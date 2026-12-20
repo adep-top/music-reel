@@ -32,7 +32,9 @@ function waitMetadata(audio, timeoutMs = 4000) {
  * @param {number} [opts.fps]
  */
 export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30 }) {
+  // 自动按 fps 捕获画布；每帧可选 requestFrame 补强，避免个别内核脏检测漏推帧。
   const stream = engine.canvas.captureStream(fps)
+  const videoTrack = stream.getVideoTracks()[0]
 
   // 独立音频元素专供录制，避免与预览播放器争抢 MediaElementSource。
   const audio = new Audio()
@@ -40,12 +42,18 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   audio.crossOrigin = 'anonymous'
   await waitMetadata(audio)
 
-  const actx = new (window.AudioContext || window.webkitAudioContext)()
-  if (actx.state === 'suspended') await actx.resume()
-  const src = actx.createMediaElementSource(audio)
-  const dest = actx.createMediaStreamDestination()
-  src.connect(dest)
-  dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t))
+  // 音频轨接入 AudioContext（容错：采集失败不阻塞视频轨录制）。
+  let actx = null
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)()
+    if (actx.state === 'suspended') await actx.resume()
+    const src = actx.createMediaElementSource(audio)
+    const dest = actx.createMediaStreamDestination()
+    src.connect(dest)
+    dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t))
+  } catch {
+    actx = null
+  }
 
   const mime = pickMime()
   const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 })
@@ -53,18 +61,33 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
   const stopped = new Promise((res) => { rec.onstop = res })
 
-  await audio.play()
-
   const metaMs = isFinite(audio.duration) ? audio.duration * 1000 : 0
-  const total = durationMs || metaMs || 0
+  const total = durationMs || metaMs || 30000
+
+  // 尝试播放音频；被自动播放拦截或音频失效时不阻塞画面录制。
+  let audioPlayed = false
+  try { await audio.play(); audioPlayed = true } catch { audioPlayed = false }
+
   rec.start()
 
+  // 画面时间轴按真实时钟推进，与音频播放进度解耦：音频被限流或失效时
+  // 仍按 elapsed 跑满总时长并保持逐帧动画；音频自然播完仅作提前退出条件。
+  // 按 fps 节流渲染，避免 rAF 高频推帧产生冗余帧。
+  const frameMs = 1000 / fps
+  const t0 = performance.now()
   await new Promise((resolve) => {
+    let last = -1
     const tick = () => {
-      const t = audio.currentTime * 1000
-      engine.render(t)
-      onProgress?.(Math.min(1, total ? t / total : 0))
-      if ((total && t >= total) || audio.ended) return resolve()
+      const elapsed = performance.now() - t0
+      if (elapsed - last >= frameMs) {
+        last = elapsed
+        const t = Math.min(elapsed, total)
+        engine.render(t)
+        videoTrack?.requestFrame?.()
+        onProgress?.(total ? t / total : 0)
+      }
+      const ended = audioPlayed && audio.ended
+      if (elapsed >= total || ended) return resolve()
       requestAnimationFrame(tick)
     }
     tick()
@@ -74,6 +97,6 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   audio.pause()
   audio.src = ''
   await stopped
-  actx.close()
+  if (actx) await actx.close().catch(() => {})
   return new Blob(chunks, { type: mime })
 }
