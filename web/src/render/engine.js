@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=7'
-import { ParticleSystem } from './particles.js?v=7'
+import { PALETTES } from './themes.js?v=8'
+import { ParticleSystem } from './particles.js?v=8'
 
 const W = 1080
 const H = 1920
@@ -321,7 +321,7 @@ export class ReelEngine {
     this._drawMarbleWall(st.camX, st.camY)
 
     // 背景散布空拨片：满墙氛围层，不绑定歌词
-    this._drawMarbleBackdrop(st.camX, st.camY, colors)
+    this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
 
     // 拨片节点（世界坐标 → 屏幕）
     nodes.forEach((n, i) => {
@@ -465,7 +465,7 @@ export class ReelEngine {
   }
 
   /** 背景散布空拨片：按世界网格确定性平铺，作为满墙氛围层。 */
-  _drawMarbleBackdrop(camX, camY, colors) {
+  _drawMarbleBackdrop(camX, camY, colors, nodes = []) {
     const ctx = this.ctx
     const cellW = 360
     const cellH = 330
@@ -479,6 +479,8 @@ export class ReelEngine {
         if (r < 0.34) continue
         const wx = cx * cellW + this._prand(cx * 51 + cy * 97) * cellW
         const wy = cy * cellH + this._prand(cx * 29 + cy * 61) * cellH
+        // 避开主拨片位置，避免背景空卡与歌词卡片叠放
+        if (nodes.some((n) => Math.hypot(n.wx - wx, n.wy - wy) < 170)) continue
         const sx = wx - camX
         const sy = wy - camY
         if (sy < -180 || sy > H + 180 || sx < -180 || sx > W + 180) continue
