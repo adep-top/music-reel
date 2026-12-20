@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=3'
-import { ParticleSystem } from './particles.js?v=3'
+import { PALETTES } from './themes.js?v=4'
+import { ParticleSystem } from './particles.js?v=4'
 
 const W = 1080
 const H = 1920
@@ -81,8 +81,8 @@ export class ReelEngine {
     ctx.clearRect(0, 0, W, H)
     if (this.bgImage) {
       ctx.drawImage(this.bgImage, 0, 0, W, H)
-    } else if (tpl === 'wind') {
-      // 风铃模板：灰蓝紫雾感底，比通用底色更亮，衬托 pastel 挂卡
+    } else if (tpl === 'wind' || tpl === 'marble') {
+      // 风铃 / 弹珠模板：灰蓝紫雾感底，比通用底色更亮，衬托 pastel 挂卡
       const g = ctx.createLinearGradient(0, 0, 0, H)
       g.addColorStop(0, '#6b6582')
       g.addColorStop(1, '#46415e')
@@ -97,7 +97,7 @@ export class ReelEngine {
       ctx.fillRect(0, 0, W, H)
     }
     // 雾感蒙层
-    const mist = (cfg.background?.mist ?? 0.55) * (tpl === 'wind' ? 0.65 : 1)
+    const mist = (cfg.background?.mist ?? 0.55) * ((tpl === 'wind' || tpl === 'marble') ? 0.65 : 1)
     const mistG = ctx.createLinearGradient(0, 0, 0, H)
     mistG.addColorStop(0, `rgba(30,26,48,${0.35 * mist})`)
     mistG.addColorStop(0.5, `rgba(30,26,48,${0.15 * mist})`)
@@ -118,11 +118,13 @@ export class ReelEngine {
       this.particles.draw(ctx)
     }
 
-    // ---- 歌词 ----
+    // ---- 歌词 / 拨片 ----
     const mode = cfg.lyricMode || 'cards'
-    if (mode !== 'none') {
+    const lines = this._lines()
+    if (tpl === 'marble') {
+      this._drawMarble(ms, palette, lines)
+    } else if (mode !== 'none') {
       const idx = this._currentIndex(ms)
-      const lines = this._lines()
       if (tpl === 'wind') {
         this._drawWind(ms, palette, lines, idx)
       } else if (idx >= 0) {
@@ -231,6 +233,272 @@ export class ReelEngine {
     ctx.restore()
   }
 
+  // ---------- 弹珠落片模板（marble） ----------
+
+  /** 由歌词构建拨片节点：绑定节奏时刻与世界坐标（无限墙内纵向排布，横向蜿蜒）。 */
+  _marbleNodes(lines) {
+    const total = this.song?.durationMs || 30000
+    const nodes = (lines || []).map((l, i) => ({
+      tMs: Number(l.startMs) || 0,
+      text: String(l.text || ''),
+      wx: 0,
+      wy: 0,
+      seed: i,
+    }))
+    const hasTime = nodes.some((n) => n.tMs > 0)
+    if (!hasTime && nodes.length) {
+      nodes.forEach((n, i) => { n.tMs = (total * i) / nodes.length })
+    }
+    nodes.sort((a, b) => a.tMs - b.tMs)
+    // 纵向间距按节奏间隔加权：段落密则间距小、疏则间距大，模拟重力落点对应节奏
+    let acc = 0
+    nodes.forEach((n, i) => {
+      const prev = i ? nodes[i - 1].tMs : 0
+      const span = Math.max(n.tMs - prev, 1) / total
+      acc += Math.max(span * H * 1.7, H * 0.12)
+      n.wy = acc
+      n.wx = W / 2 + Math.sin(i * 0.85) * W * 0.2 + (this._prand(i + 3) - 0.5) * W * 0.22
+    })
+    return nodes
+  }
+
+  /** 由当前 ms 推导弹珠世界坐标与相机偏移（纯函数，便于导出逐帧复现）。 */
+  _marbleState(nodes, ms) {
+    const empty = { bx: W / 2, by: H * 0.34, camX: 0, camY: 0, hit: -1, p: 0 }
+    if (!nodes.length) return empty
+    let i = 0
+    for (let k = 0; k < nodes.length - 1; k++) if (ms >= nodes[k].tMs) i = k
+    const cur = nodes[i]
+    const next = nodes[i + 1] || null
+    let bx = cur.wx
+    let by = cur.wy
+    let p = 0
+    if (next) {
+      const span = Math.max(next.tMs - cur.tMs, 1)
+      p = Math.min(Math.max((ms - cur.tMs) / span, 0), 1)
+      bx = cur.wx + (next.wx - cur.wx) * p
+      by = cur.wy + (next.wy - cur.wy) * p
+    } else if (ms > cur.tMs) {
+      // 末节点之后继续沿墙下滑
+      by = cur.wy + ((ms - cur.tMs) / 1000) * 300
+    }
+    return { bx, by, camX: bx - W / 2, camY: by - H * 0.34, hit: i, p, nodes }
+  }
+
+  _drawMarble(ms, palette, lines) {
+    const ctx = this.ctx
+    const cfg = this.config || {}
+    const card = cfg.card || {}
+    const text = cfg.text || {}
+    const colors = palette.cardColors.concat(['#c6f7e3', '#f7c6dd', '#b7d6f5'])
+
+    const nodes = this._marbleNodes(lines)
+    const st = this._marbleState(nodes, ms)
+
+    // 无限墙面：玻璃分格 + 淡枝剪影，随相机平移
+    this._drawMarbleWall(st.camX, st.camY)
+
+    // 背景散布空拨片：满墙氛围层，不绑定歌词
+    this._drawMarbleBackdrop(st.camX, st.camY, colors)
+
+    // 拨片节点（世界坐标 → 屏幕）
+    nodes.forEach((n, i) => {
+      const sx = n.wx - st.camX
+      const sy = n.wy - st.camY
+      if (sy < -220 || sy > H + 220 || sx < -220 || sx > W + 220) return
+
+      const hit = Math.exp(-Math.abs(ms - n.tMs) / 170)
+      const passed = ms > n.tMs + 260
+      const color = colors[i % colors.length]
+      // 命中回弹角：脉冲随时间衰减
+      const kick = hit * (card.swing ?? 5) * Math.PI / 180
+      const tilt = (this._prand(i + 5) - 0.5) * 0.44
+
+      const isLand = this._prand(i + 76) > 0.45
+      const cw = isLand ? 112 + 30 * this._prand(i + 9) : 62 + 14 * this._prand(i + 9)
+      const ch = isLand ? 60 + 22 * this._prand(i + 3) : 128 + 40 * this._prand(i + 3)
+      const alpha = passed ? 0.46 : hit > 0.25 ? 0.88 : 0.74
+
+      ctx.save()
+      ctx.translate(sx, sy)
+      ctx.rotate(tilt + kick)
+      // 挂点黑珠 + 短吊杆
+      ctx.strokeStyle = 'rgba(20,18,30,0.5)'
+      ctx.lineWidth = 2.5
+      ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(0, 0); ctx.stroke()
+      ctx.fillStyle = 'rgba(20,18,30,0.75)'
+      ctx.beginPath(); ctx.arc(0, -26, 6, 0, Math.PI * 2); ctx.fill()
+
+      this._drawMarbleCard(-cw / 2, 0, cw, ch, color, alpha)
+
+      // 绑定歌词文字（单字/短句居中于卡内）
+      if (text.scatter !== false && n.text) {
+        const fontSize = Math.min((text.size || 44) * 0.86, cw * 0.6)
+        ctx.fillStyle = text.color || '#ffffff'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.font = `${Math.round(fontSize)}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
+        const chs = Array.from(n.text.replace(/\s/g, ''))
+        chs.slice(0, 3).forEach((c, k) => {
+          const ty = ch / 2 + (k - (Math.min(chs.length, 3) - 1) / 2) * fontSize * 1.1
+          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 4; ctx.strokeText(c, 0, ty) }
+          ctx.fillText(c, 0, ty)
+        })
+      }
+      ctx.restore()
+    })
+
+    // 弹珠：沿轨迹滚动的虹彩气泡球，命中节点时轻微放大弹跳
+    this._drawMarbleBall(st, ms, cfg)
+  }
+
+  /** 无限墙玻璃分格与枝影，按相机偏移平铺覆盖整屏。 */
+  _drawMarbleWall(camX, camY) {
+    const ctx = this.ctx
+    ctx.save()
+    // 玻璃分格细线
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+    ctx.lineWidth = 2
+    const gw = W / 3
+    const gh = H / 3
+    const x0 = Math.floor(camX / gw) * gw
+    const y0 = Math.floor(camY / gh) * gh
+    for (let x = x0 - gw; x <= x0 + W + gw; x += gw) {
+      const sx = x - camX
+      ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H); ctx.stroke()
+    }
+    for (let y = y0 - gh; y <= y0 + H + gh; y += gh) {
+      const sy = y - camY
+      ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(W, sy); ctx.stroke()
+    }
+    // 枝影：世界空间确定性分叉枝干，随相机平移（轻微视差）
+    ctx.lineCap = 'round'
+    const trees = 4
+    for (let k = 0; k < trees; k++) {
+      const baseX = (k + 0.5) * (W / trees) + (this._prand(k + 21) - 0.5) * 160
+      const topY = -120 - this._prand(k + 22) * 260
+      this._branchSeg(baseX - camX * 0.35, topY - camY * 0.35, Math.PI / 2 + (this._prand(k + 23) - 0.5) * 0.5, 300, 4, k)
+    }
+    ctx.restore()
+  }
+
+  /** 递归分叉枝干：确定性伪随机分叉角，depth 控制粗细与递归层数。 */
+  _branchSeg(x, y, angle, len, depth, seed) {
+    if (depth <= 0 || len < 36) return
+    const ctx = this.ctx
+    const nx = x + Math.cos(angle) * len
+    const ny = y + Math.sin(angle) * len
+    ctx.strokeStyle = `rgba(226,220,240,${(0.15 * depth / 4).toFixed(3)})`
+    ctx.lineWidth = depth * 2.6
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke()
+    const j1 = this._prand(seed * 31 + depth * 7)
+    const j2 = this._prand(seed * 17 + depth * 11)
+    this._branchSeg(nx, ny, angle + 0.32 + j1 * 0.18, len * 0.72, depth - 1, seed)
+    this._branchSeg(nx, ny, angle - 0.32 - j2 * 0.18, len * 0.7, depth - 1, seed)
+  }
+
+  /** 颜色向白色混合 t，得到更明亮的 pastel。 */
+  _mixWhite(hex, t) {
+    const m = String(hex).replace('#', '')
+    const f = (v) => Math.round(v + (255 - v) * t)
+    return `rgb(${f(parseInt(m.slice(0, 2), 16))},${f(parseInt(m.slice(2, 4), 16))},${f(parseInt(m.slice(4, 6), 16))})`
+  }
+
+  /** marble 专用明亮磨砂卡：保留 pastel 本色，顶部提高光，不铺白底片。 */
+  _drawMarbleCard(x, y, w, h, color, alpha) {
+    const ctx = this.ctx
+    const r = 16
+    ctx.save()
+    roundRect(ctx, x, y, w, h, r)
+    ctx.clip()
+    const g = ctx.createLinearGradient(0, y, 0, y + h)
+    g.addColorStop(0, this._mixWhite(color, 0.12))
+    g.addColorStop(1, this._mixWhite(color, 0.0))
+    ctx.globalAlpha = alpha
+    ctx.fillStyle = g
+    ctx.fillRect(x, y, w, h)
+    const hl = ctx.createLinearGradient(0, y, 0, y + h * 0.3)
+    hl.addColorStop(0, 'rgba(255,255,255,0.28)')
+    hl.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.globalAlpha = 1
+    ctx.fillStyle = hl
+    ctx.fillRect(x, y, w, h)
+    ctx.restore()
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+    ctx.lineWidth = 1.5
+    roundRect(ctx, x, y, w, h, r)
+    ctx.stroke()
+  }
+
+  /** 背景散布空拨片：按世界网格确定性平铺，作为满墙氛围层。 */
+  _drawMarbleBackdrop(camX, camY, colors) {
+    const ctx = this.ctx
+    const cellW = 360
+    const cellH = 330
+    const x0 = Math.floor((camX - 160) / cellW)
+    const x1 = Math.floor((camX + W + 160) / cellW)
+    const y0 = Math.floor((camY - 160) / cellH)
+    const y1 = Math.floor((camY + H + 160) / cellH)
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const r = this._prand(cx * 733 + cy * 131)
+        if (r < 0.34) continue
+        const wx = cx * cellW + this._prand(cx * 51 + cy * 97) * cellW
+        const wy = cy * cellH + this._prand(cx * 29 + cy * 61) * cellH
+        const sx = wx - camX
+        const sy = wy - camY
+        if (sy < -180 || sy > H + 180 || sx < -180 || sx > W + 180) continue
+        const color = colors[Math.floor(r * 100) % colors.length]
+        const isLand = this._prand(cx * 17 + cy * 31) > 0.45
+        const jitter = this._prand(cx * 11 + cy * 23)
+        const cw = isLand ? 92 + 26 * jitter : 52 + 12 * jitter
+        const ch = isLand ? 52 + 18 * jitter : 100 + 30 * jitter
+        const tilt = (this._prand(cx * 13 + cy * 7) - 0.5) * 0.5
+        const alpha = 0.56 + 0.14 * this._prand(cx * 3 + cy * 5)
+        ctx.save()
+        ctx.translate(sx, sy)
+        ctx.rotate(tilt)
+        this._drawMarbleCard(-cw / 2, 0, cw, ch, color, alpha)
+        ctx.restore()
+      }
+    }
+  }
+
+  /** 弹珠本体：世界坐标定位的虹彩气泡球，命中呼吸放大。 */
+  _drawMarbleBall(st, ms, cfg) {
+    const ctx = this.ctx
+    const r = (cfg.ball?.size || 200) / 2 * 0.78
+    const sx = st.bx - st.camX
+    const sy = st.by - st.camY
+    const breathe = 1 + 0.05 * Math.sin(ms / 500)
+    const R = r * breathe
+
+    ctx.save()
+    const g = ctx.createRadialGradient(sx - R * 0.3, sy - R * 0.3, R * 0.1, sx, sy, R)
+    g.addColorStop(0, 'rgba(255,255,255,0.34)')
+    g.addColorStop(0.38, 'rgba(247,198,221,0.14)')
+    g.addColorStop(0.7, 'rgba(198,220,247,0.14)')
+    g.addColorStop(1, 'rgba(170,150,230,0.24)')
+    ctx.fillStyle = g
+    ctx.beginPath(); ctx.arc(sx, sy, R, 0, Math.PI * 2); ctx.fill()
+
+    const rim = ctx.createLinearGradient(sx - R, sy - R, sx + R, sy + R)
+    rim.addColorStop(0, 'rgba(247,158,199,0.85)')
+    rim.addColorStop(0.5, 'rgba(158,200,247,0.85)')
+    rim.addColorStop(1, 'rgba(200,168,247,0.85)')
+    ctx.strokeStyle = rim
+    ctx.lineWidth = 3
+    ctx.beginPath(); ctx.arc(sx, sy, R, 0, Math.PI * 2); ctx.stroke()
+
+    ctx.save()
+    ctx.translate(sx - R * 0.32, sy - R * 0.36)
+    ctx.rotate(-0.5)
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'
+    ctx.beginPath(); ctx.ellipse(0, 0, R * 0.24, R * 0.12, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.restore()
+    ctx.restore()
+  }
+
   // ---------- 风铃挂卡模板（wind） ----------
 
   /** 弧形挂杆在归一化位置 x(0..1) 处的 y 坐标：中部略下垂。 */
@@ -245,7 +513,7 @@ export class ReelEngine {
     const cfg = this.config || {}
     const card = cfg.card || {}
     const text = cfg.text || {}
-    const colors = palette.cardColors.concat(['#c6f7e3', '#fdeef4', '#ffffff'])
+    const colors = palette.cardColors.concat(['#c6f7e3', '#f7c6dd', '#b7d6f5'])
 
     const line = idx >= 0 ? lines[idx] : null
     const chars = line ? Array.from(line.text.replace(/\s/g, '')) : []
