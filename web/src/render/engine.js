@@ -470,16 +470,18 @@ export class ReelEngine {
     st.camY = cam.camY
     this.lastMarble = st
     const nodes = sim.nodes
+    // 霜玻风铃：每片拨片一个专属色（不再几色循环）——从主题主色出发按黄金角步进色相 + 饱和度/明度微差，片片不同
+    const runColors = cfg.template === 'marbleFrost' ? this._frostRunColors(palette, Math.max(48, nodes.length)) : colors
 
     // 玻璃折射 / 霜玻风铃：物理与 2D 版完全一致，仅把拨片/弹珠换成 Three.js 真折射玻璃渲染
     if ((cfg.template === 'marbleGlass' || cfg.template === 'marbleFrost') && this._ensureGlass()) {
-      this._drawMarbleGlass(ms, palette, cfg, sim, st, colors)
+      this._drawMarbleGlass(ms, palette, cfg, sim, st, runColors)
       return
     }
 
     // 霜玻风铃（无 WebGL 回退）：专属 2D 画法，同样按暗/亮状态绘制
     if (cfg.template === 'marbleFrost') {
-      this._drawMarbleRun2D(ms, palette, cfg, sim, st, colors)
+      this._drawMarbleRun2D(ms, palette, cfg, sim, st, runColors)
       return
     }
 
@@ -852,6 +854,41 @@ export class ReelEngine {
     }
     ctx.fillText(glyph, 0, 0)
     ctx.restore()
+  }
+
+  /** HSL(0–360, 0–100, 0–100) → #rrggbb（不依赖 THREE，供 2D 层与 GL 层共用色值）。 */
+  _hslHex(h, s, l) {
+    h = ((h % 360) + 360) % 360
+    s = Math.min(1, Math.max(0, s / 100))
+    l = Math.min(1, Math.max(0, l / 100))
+    const a = s * Math.min(l, 1 - l)
+    const f = (n) => {
+      const k = (n + h / 30) % 12
+      return l - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)))
+    }
+    const to = (v) => Math.round(v * 255).toString(16).padStart(2, '0')
+    return '#' + to(f(0)) + to(f(8)) + to(f(4))
+  }
+
+  /**
+   * 霜玻风铃·按字落片：每片拨片一个专属色。从主题主色取出色相，按黄金角 137.5° 步进色相，
+   * 饱和度 62–80%、明度 70–78% 微差——36 片 36 个不同色相，相邻两片色差明显（晶莹剔透的彩玻感）。
+   */
+  _frostRunColors(palette, count) {
+    const seedHex = (palette && palette.cardColors && palette.cardColors[0]) || '#f7c6dd'
+    const r = parseInt(seedHex.slice(1, 3), 16) / 255, g = parseInt(seedHex.slice(3, 5), 16) / 255, b = parseInt(seedHex.slice(5, 7), 16) / 255
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn
+    let h0 = 0
+    if (d > 1e-6) h0 = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4
+    h0 *= 60
+    const out = []
+    for (let i = 0; i < count; i++) {
+      const h = h0 + 44 + i * 137.508
+      const sat = 62 + 18 * this._prand(i * 13 + 5)
+      const lig = 70 + 8 * this._prand(i * 17 + 9)
+      out.push(this._hslHex(h, sat, lig))
+    }
+    return out
   }
 
   /** 已点亮拨片的柔光晕：画在玻璃层下方的背景画布上，透过半透明霜玻散射出来，让「亮/暗」对比更明显。 */

@@ -4,6 +4,7 @@
 // 渲染结果画进 WebGL canvas，再由 engine.js 合成进 1080×1920 主画布，导出/预览管线不变。
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { prand } from './marbleLayout.js'
 
 // 第十一轮：真实三维分层——墙面在 z=0，拨片连同钢筋悬在墙前 Z_CARD，弹珠在最前 Z_BALL；
 // 透视相机架在 z=D，用 k=(D-z)/D 补偿让每层投影后与 2D 物理平面（1 世界单位 = 1 画布像素）严格对齐，
@@ -199,20 +200,22 @@ export class MarbleGlassRenderer {
       // frost：霜玻风铃样式——奶白磨砂半透玻璃 + 内部粉彩辉光，像视频里的背光磨砂拨片
       const frost = style === 'frost'
       m = new THREE.MeshPhysicalMaterial({
-        color: lighten(hex, frost ? 0.62 : 0.58),
-        transmission: frost ? 0.7 : 0.72,
-        thickness: frost ? 16 : 13,
-        roughness: frost ? 0.12 : 0.08,
+        // 第十二轮：晶莹剔透的彩玻——更清的透射（0.86）、更厚的厚度（22）+ 贴合本色的衰减（22），
+        // 高频清漆 + 色散 1.1 + 微弱虹彩，未撞时由 render 的暗态“玉瓷”压成不发光的冷白半透
+        color: lighten(hex, frost ? 0.42 : 0.58),
+        transmission: frost ? 0.86 : 0.72,
+        thickness: frost ? 22 : 13,
+        roughness: frost ? 0.05 : 0.08,
         metalness: 0,
         ior: frost ? 1.52 : 1.5,
         attenuationColor: base,
-        attenuationDistance: frost ? 40 : 42,
+        attenuationDistance: frost ? 22 : 42,
         clearcoat: frost ? 1 : 1,
-        clearcoatRoughness: frost ? 0.05 : 0.04,
-        envMapIntensity: frost ? 1.35 : 1.4,
+        clearcoatRoughness: frost ? 0.04 : 0.04,
+        envMapIntensity: frost ? 1.55 : 1.4,
         specularIntensity: frost ? 1 : 1,
-        dispersion: frost ? 0.5 : 0.7,
-        iridescence: frost ? 0.12 : 0,
+        dispersion: frost ? 1.1 : 0.7,
+        iridescence: frost ? 0.3 : 0,
         emissive: lighten(hex, frost ? 0.72 : 0.45),
         emissiveIntensity: frost ? 0.0 : 0.18,
         transparent: true,
@@ -276,12 +279,15 @@ export class MarbleGlassRenderer {
       card.position.z = Z_CARD
       card.castShadow = true
       group.add(card)
+      // 第十二轮：每片“插进墙里的深浅”确定性微差（±4.5px，人工一片片插进去的手感）；非霜玻模式为 0
+      const zj = frost ? (prand(i * 23 + 11) * 2 - 1) * 4.5 : 0
+      group.position.z = zj
       // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
       if (frost) {
         // 第十一轮：真实立体——拨片背面长边正中粘一根黑色螺纹钢筋，沿法线方向（-z）直插入墙面。
         const edgeY = -ch / 2 + 6
         const cardBack = Z_CARD - 9
-        const rodLen = cardBack + 26 // 从拨片背面一路穿进墙里 26px
+        const rodLen = cardBack + 26 + zj // 从拨片背面一路穿进世界墙面 26px（补偿本片 z 抖动）
         const rod = new THREE.Mesh(this._rodGeo, rodMat)
         rod.rotation.x = Math.PI / 2
         rod.scale.y = rodLen
@@ -290,7 +296,7 @@ export class MarbleGlassRenderer {
         // 贴墙的法兰圈（入墙孔）与拨片背面的垫圈
         const collar = new THREE.Mesh(this._collarGeo, this._collarMat)
         collar.rotation.x = Math.PI / 2
-        collar.position.set(0, edgeY, 1.6)
+        collar.position.set(0, edgeY, 1.6 - zj) // 本地墙面在 z=-zj
         collar.castShadow = true
         const washer = new THREE.Mesh(this._washerGeo, this._collarMat)
         washer.rotation.x = Math.PI / 2
@@ -314,7 +320,7 @@ export class MarbleGlassRenderer {
         rod.castShadow = true
         group.add(rod, bead)
       }
-      group.userData = { card, cw, ch, baseHex: colors[i % colors.length] || '#f7c6dd' }
+      group.userData = { card, cw, ch, zj, baseHex: colors[i % colors.length] || '#f7c6dd' }
       group.visible = false
       this.root.add(group)
       this.paddleGroups.push(group)
@@ -407,9 +413,11 @@ export class MarbleGlassRenderer {
       const { cw, ch } = group.userData
       if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) { group.visible = false; continue }
       group.visible = true
-      // 透视补偿：把 z=Z_CARD 的拨片按 k=(D-Z)/D 缩放并向画面中心收拢，使它的投影与 2D 物理平面逐像素重合
-      group.position.set((sx - W / 2) * this.kCard, (H / 2 - sy) * this.kCard, 0)
-      group.scale.setScalar(this.kCard)
+      // 透视补偿：把 z=Z_CARD+zj 的拨片按 k=(D-Z-zj)/D 缩放并向画面中心收拢，使它的投影与 2D 物理平面逐像素重合
+      const zj = group.userData.zj || 0
+      const kc = (CAM_D - Z_CARD - zj) / CAM_D
+      group.position.set((sx - W / 2) * kc, (H / 2 - sy) * kc, zj)
+      group.scale.setScalar(kc)
       group.rotation.z = -pose.angle
       const hitAt = nodes[i]?.hitAtMs
       const since = hitAt == null ? -1 : ms - hitAt
@@ -417,31 +425,35 @@ export class MarbleGlassRenderer {
       const mat = card.material
       const frost = this.style === 'frost'
       if (frost && this.runMode) {
-        // 按字落片：暗 → 亮 状态机。未碰撞 = 冷灰暗玻璃、不发光；命中后 150ms 内点亮成配色粉彩
-        // 发光磨砂玻璃并保持常亮，命中瞬间有一次亮度/尺寸脉冲（之后缓慢回落到稳定亮态）。
+        // 按字落片：暗（玉瓷）→ 亮（彩玻发光）状态机。未碰撞 = 不发光的半透玉片（磨砂、带一点自身色相）；
+        // 命中后 150ms 内点亮成这片自己的颜色、晶莹剔透并常亮，命中瞬间有一次亮度/尺寸脉冲。
         const lit = since < 0 ? 0 : Math.min(1, since / 150)
         const flash = since >= 0 ? Math.exp(-since / 220) : 0
         const u = group.userData
         if (!u.palette) {
           const base = new THREE.Color(u.baseHex)
           u.palette = {
-            litColor: lighten(u.baseHex, 0.12),
-            litEmissive: lighten(u.baseHex, 0.06),
+            litColor: lighten(u.baseHex, 0.3),
+            litEmissive: lighten(u.baseHex, 0.12),
             litAtten: base.clone(),
-            // 未撞：不发光的玉片/白瓷玻璃——淡青玉色、高透半透明、无自发光
+            // 未撞：不发光的玉片/白瓷玻璃——淡玉色（掺 55% 本色，片片有色差但都很淡）、无自发光
             darkColor: new THREE.Color('#dcebe4'),
-            darkEmissive: new THREE.Color('#10161a'),
-            darkAtten: new THREE.Color('#cfe0d6'),
+            darkEmissive: new THREE.Color('#0b1114'),
+            darkAtten: new THREE.Color('#d5e8df').lerp(base, 0.45),
           }
         }
         const pal = u.palette
         mat.color.copy(pal.darkColor).lerp(pal.litColor, lit)
         mat.emissive.copy(pal.darkEmissive).lerp(pal.litEmissive, lit)
         mat.attenuationColor.copy(pal.darkAtten).lerp(pal.litAtten, lit)
-        mat.transmission = 0.82 - 0.42 * lit
-        mat.roughness = 0.1 + 0.12 * lit
+        mat.transmission = 0.8 + 0.1 * lit
+        mat.roughness = 0.16 - 0.12 * lit
+        mat.bumpScale = 0.9 - 0.55 * lit
+        mat.thickness = 18 + 6 * lit
+        mat.attenuationDistance = 60 - 38 * lit
+        mat.iridescence = 0.12 + 0.25 * lit
         mat.opacity = 1
-        mat.emissiveIntensity = lit > 0 ? 0.72 * lit + 0.95 * flash : 0
+        mat.emissiveIntensity = lit > 0 ? 0.62 * lit + 0.85 * flash : 0
         card.scale.setScalar(1 + 0.055 * flash)
       } else {
         // 命中脉冲：釉面提亮泛光 + 轻微放大
