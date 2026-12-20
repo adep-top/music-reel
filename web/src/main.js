@@ -1,4 +1,4 @@
-import { resolveRoute } from './router.js?v=13'
+import { resolveRoute } from './router.js?v=16'
 
 function mount() {
   const app = document.getElementById('app')

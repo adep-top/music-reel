@@ -1,9 +1,9 @@
-import { api } from '../api.js?v=13'
-import { h, fmtTime, toast } from '../ui.js?v=13'
-import { ReelEngine } from '../render/engine.js?v=13'
-import { exportVideo } from '../render/exporter.js?v=13'
-import { playPluck, resumeAudio } from '../render/pluck.js?v=13'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=13'
+import { api } from '../api.js?v=16'
+import { h, fmtTime, toast } from '../ui.js?v=16'
+import { ReelEngine } from '../render/engine.js?v=16'
+import { exportVideo } from '../render/exporter.js?v=16'
+import { playPluck, resumeAudio } from '../render/pluck.js?v=16'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=16'
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -50,6 +50,8 @@ export async function renderEditor(container, params = []) {
   audio.loop = true // 循环播放，播完自动回到开头继续碰撞
   const durMs = song?.durationMs || 30000
   if (song?.audioUrl) audio.src = song.audioUrl
+  audio.style.display = 'none'
+  stage.append(audio)
 
   // 自定义迷你播放条（替代原生 audio 控件，与深色主题一致）
   const mpBtn = h('button', { class: 'mp-btn' }, ['▶'])
@@ -115,12 +117,12 @@ export async function renderEditor(container, params = []) {
     audio.currentTime = 0
     lastAudioMs = -1
     engine.render(0)
-    resumeAudio()
     audio.play().catch(() => {})
   }
 
-  // 自动播放被浏览器策略拦截时，首次任意交互即解锁播放
-  const unlock = () => { resumeAudio(); audio.play().catch(() => {}) }
+  // 自动播放被浏览器策略拦截时，首次交互只解锁 WebAudio 上下文；
+  // 不在这里调 audio.play()，避免与随后的按钮 click 切换竞态导致刚播放就被暂停。
+  const unlock = () => { resumeAudio() }
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
 

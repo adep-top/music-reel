@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=13'
-import { ParticleSystem } from './particles.js?v=13'
+import { PALETTES } from './themes.js?v=16'
+import { ParticleSystem } from './particles.js?v=16'
 
 const W = 1080
 const H = 1920

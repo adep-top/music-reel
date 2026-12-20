@@ -14,13 +14,16 @@ export function ensureAudio() {
     master.gain.value = 0.45
     master.connect(ctx.destination)
   }
-  if (ctx.state === 'suspended') ctx.resume()
   return ctx
 }
 
-/** 用户手势里调用，解锁音频上下文（自动播放策略）。 */
-export function resumeAudio() {
-  ensureAudio()
+/** 用户手势里调用，解锁并异步恢复音频上下文（自动播放策略）。 */
+export async function resumeAudio() {
+  const c = ensureAudio()
+  if (c && c.state === 'suspended') {
+    try { await c.resume() } catch { /* 忽略 */ }
+  }
+  return c
 }
 
 /**
@@ -31,7 +34,9 @@ export function resumeAudio() {
 export function playPluck(index, opts = {}) {
   try {
     ensureAudio()
-    if (!ctx || ctx.state !== 'running') return
+    if (!ctx) return
+    if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
+    if (ctx.state !== 'running') return
     const freq = SCALE[((index % SCALE.length) + SCALE.length) % SCALE.length]
     const t = ctx.currentTime
 
