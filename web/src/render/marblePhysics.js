@@ -1,0 +1,275 @@
+// 弹珠落片物理：planck.js（Box2D 2D 刚体引擎）驱动的真实刚体模拟。
+//
+// 设计要点：
+// - 弹珠是带连续碰撞检测（bullet CCD）的刚体圆，飞行段只受重力支配，抛物线由物理解算得到；
+// - 每片歌词拨片是绕顶部黑珠铰接的刚体，命中时获得角冲量真实摆动，再由弹簧阻尼慢慢回正；
+// - 命中瞬间由引擎 begin-contact 回调给出接触点/法线，物理引擎负责"球是否真的碰到了拨片"；
+// - 每次命中后由拨片"弹射"给球下一段初速度（解算出的抛体初速度，使球在下一句时间点命中下一片）；
+// - 固定步长 1/240s + 确定性布局，保证预览、重播、逐帧导出完全可复现。
+import { World, Vec2, Circle, Box, RevoluteJoint, Settings } from 'planck'
+import { nodeGeometry, prand } from './marbleLayout.js'
+
+export const PHYS = {
+  G: 680, // 重力加速度 px/s²（1080×1920 画布坐标系）
+  DT: 1 / 240, // 固定物理步长（秒）
+  VEL_ITER: 6,
+  POS_ITER: 2,
+  BALL_RESTITUTION: 0.56,
+  BALL_FRICTION: 0.06,
+  PADDLE_RESTITUTION: 0.25,
+  PADDLE_FRICTION: 0.18,
+  BALL_DENSITY: 0.0016,
+  PADDLE_DENSITY: 0.0008,
+  SPRING_HZ: 1.5, // 拨片回正弹簧固有频率
+  SPRING_ZETA: 0.1, // 阻尼比（越小余摆越久）
+  SWING_LIMIT: 0.55, // 铰链最大摆角 rad
+  HANG_LEN: 26, // 黑珠到卡片上沿的吊杆长度
+  // 每次命中给拨片的角速度（rad/s）：swing=5° 时约 1.7 rad/s，最大摆角 ≈ 1.7/ωn ≈ 10°
+  SWING_OMEGA_PER_DEG: 0.34,
+  HIT_LEAD_FACTOR: 1.0, // 命中提前量补偿系数（瞄准拨片中心，接触发生在到达中心之前）
+}
+
+// planck 默认单步最大位移 2（米/步），在 px 坐标系 + 1/240s 步长下会变成 480px/s 的速度钳制；
+// 放宽到单步 200px，覆盖弹珠最高 ~5000px/s 的飞行速度，同时仍保留引擎的防穿透上限。
+Settings.maxTranslation = 200
+
+const CAT_BALL = 0x0002
+const CAT_PADDLE = 0x0004
+
+const paddleFilter = (mask) => ({ categoryBits: CAT_PADDLE, maskBits: mask, groupIndex: 0 })
+
+export class MarbleSimulation {
+  /**
+   * @param {object} opts
+   * @param {Array} opts.nodes buildMarbleNodes 生成的节点（会被回填 hitAtMs）
+   * @param {number} opts.ballRadius 弹珠半径 px
+   * @param {number} [opts.swing] 拨片摆动幅度（度）
+   */
+  constructor({ nodes, ballRadius, swing = 5 }) {
+    this.nodes = nodes
+    this.ballRadius = ballRadius
+    this.swing = swing
+    this.geoms = nodes.map((n, i) => nodeGeometry(n, i))
+    this.hits = []
+    this.reset()
+  }
+
+  reset() {
+    const nodes = this.nodes
+    this.hits = []
+    this.started = false
+    this.simMs = 0
+    this.targetIndex = nodes.length ? 0 : -1
+    this.pendingHit = null
+    this.paddles = []
+    this.ball = null
+    this.world = null
+    nodes.forEach((n) => { n.hitAtMs = null })
+    if (!nodes.length) return
+
+    const world = new World({ gravity: new Vec2(0, PHYS.G) })
+    world.setAllowSleeping(false)
+    this.world = world
+    this.ground = world.createBody({ type: 'static' })
+
+    // 逐片创建：铰接在顶部黑珠（枢轴）上的动态刚体拨片
+    nodes.forEach((n, i) => {
+      const g = this.geoms[i]
+      const body = world.createDynamicBody({ position: new Vec2(n.wx, n.wy), angle: n.tilt })
+      const fixture = body.createFixture(new Box(g.cw / 2, g.ch / 2), {
+        density: PHYS.PADDLE_DENSITY,
+        friction: PHYS.PADDLE_FRICTION,
+        restitution: PHYS.PADDLE_RESTITUTION,
+        filterCategoryBits: CAT_PADDLE,
+        filterMaskBits: 0,
+      })
+      // 枢轴：卡片局部坐标 (0, -(ch/2 + HANG_LEN))，随 tilt 旋转到世界坐标
+      const localAnchor = new Vec2(0, -(g.ch / 2 + PHYS.HANG_LEN))
+      const pivot = body.getWorldPoint(localAnchor)
+      const joint = world.createJoint(new RevoluteJoint({
+        enableLimit: true,
+        lowerAngle: -PHYS.SWING_LIMIT,
+        upperAngle: PHYS.SWING_LIMIT,
+        collideConnected: false,
+      }, this.ground, body, pivot))
+      const mass = body.getMass()
+      const inertia = body.getInertia() // 绕质心
+      const d = localAnchor.length()
+      const inertiaPivot = inertia + mass * d * d
+      const wn = 2 * Math.PI * PHYS.SPRING_HZ
+      this.paddles.push({
+        body,
+        fixture,
+        joint,
+        mass,
+        inertia,
+        springK: inertiaPivot * wn * wn,
+        springC: 2 * PHYS.SPRING_ZETA * inertiaPivot * wn,
+        geom: g,
+        tilt: n.tilt,
+      })
+    })
+
+    // 弹珠：从第一片拨片上沿静止待发
+    const r = this.ballRadius
+    const first = this.paddles[0]
+    const restLocal = new Vec2(0, -(this.geoms[0].ch / 2 + r))
+    const restPos = first.body.getWorldPoint(restLocal)
+    this.restPos = { x: restPos.x, y: restPos.y }
+    const ball = world.createDynamicBody({
+      position: new Vec2(restPos.x, restPos.y),
+      bullet: true, // 连续碰撞检测，防止高速穿透薄拨片
+      fixedRotation: true,
+    })
+    ball.createFixture(new Circle(r), {
+      density: PHYS.BALL_DENSITY,
+      friction: PHYS.BALL_FRICTION,
+      restitution: PHYS.BALL_RESTITUTION,
+      filterCategoryBits: CAT_BALL,
+      filterMaskBits: CAT_PADDLE,
+    })
+    this.ball = ball
+
+    // 初始只对第一片开启与球的碰撞，命中后逐片"点亮"下一片，保证不会误碰其它拨片
+    first.fixture.setFilterData(paddleFilter(CAT_BALL))
+
+    world.on('begin-contact', (contact) => {
+      const fa = contact.getFixtureA()
+      const fb = contact.getFixtureB()
+      const isA = fa.getBody() === ball
+      const isB = fb.getBody() === ball
+      if (!isA && !isB) return
+      const idx = this.targetIndex
+      if (idx < 0 || this.pendingHit) return
+      const other = isA ? fb : fa
+      if (other !== this.paddles[idx].fixture) return
+      let px = ball.getPosition().x
+      let py = ball.getPosition().y
+      try {
+        const wm = contact.getWorldManifold(null)
+        if (wm?.points?.length) {
+          px = wm.points[0].x
+          py = wm.points[0].y
+        }
+      } catch { /* 退化为球心坐标 */ }
+      this.pendingHit = { index: idx, x: px, y: py }
+    })
+  }
+
+  /** 推进模拟到指定时刻（ms）。仅向前推进；倒退时由调用方 reset 后重放。 */
+  advanceTo(ms) {
+    if (!this.world) return
+    if (ms < this.simMs - 1e-6) this.reset()
+    const t0 = this.nodes[0].tMs
+    if (!this.started) {
+      if (ms < t0) { this.simMs = ms; return }
+      // 第一句到点：拨片托着球弹射出去
+      this.simMs = t0
+      this.started = true
+      this._onHit(0, { x: this.restPos.x, y: this.restPos.y }, { x: 0, y: 0 })
+      if (this.simMs >= ms) return
+    }
+    const dtMs = PHYS.DT * 1000
+    while (this.simMs + dtMs <= ms + 1e-6) {
+      this._step()
+      this.simMs += dtMs
+    }
+  }
+
+  _step() {
+    const world = this.world
+    const ball = this.ball
+    // 逐片施加回正弹簧阻尼力矩（绕枢轴等效惯量折算）
+    for (const p of this.paddles) {
+      const angle = p.body.getAngle() - p.tilt
+      const omega = p.body.getAngularVelocity()
+      p.body.applyTorque(-p.springK * angle - p.springC * omega, true)
+    }
+    const preVel = ball.getLinearVelocity()
+    this._preVel = { x: preVel.x, y: preVel.y }
+    this.pendingHit = null
+    world.step(PHYS.DT, PHYS.VEL_ITER, PHYS.POS_ITER)
+    if (this.pendingHit) this._onHit(this.pendingHit.index, this.pendingHit, this._preVel)
+    this.pendingHit = null
+  }
+
+  /** 命中处理：记录事件、拨片获得角冲量真实摆动、并弹射球飞向下一片。 */
+  _onHit(index, point, preVel) {
+    const node = this.nodes[index]
+    const paddle = this.paddles[index]
+    const tMs = this.simMs
+    const speed = Math.hypot(preVel.x, preVel.y)
+    node.hitAtMs = tMs
+    this.hits.push({
+      tMs,
+      index,
+      speed,
+      x: point.x,
+      y: point.y,
+      pan: Math.max(-0.65, Math.min(0.65, ((node.wx - 540) / 540) * 0.65)),
+    })
+
+    // 拨片摆动：真实角冲量（绕质心惯量 × 角速度增量），方向取来球水平方向/奇偶交替
+    const swingDeg = Math.max(0, this.swing)
+    const dir = Math.abs(preVel.x) > 40 ? Math.sign(preVel.x) : (index % 2 ? 1 : -1)
+    const jitter = 0.78 + 0.44 * prand(index * 13 + 7)
+    const omega = dir * swingDeg * PHYS.SWING_OMEGA_PER_DEG * jitter
+    paddle.body.applyAngularImpulse(paddle.inertia * omega, true)
+
+    // 关闭当前拨片的碰撞，准备点亮下一片
+    paddle.fixture.setFilterData(paddleFilter(0))
+    const nextIndex = index + 1
+    if (nextIndex < this.nodes.length) {
+      const next = this.nodes[nextIndex]
+      const nextPaddle = this.paddles[nextIndex]
+      nextPaddle.fixture.setFilterData(paddleFilter(CAT_BALL))
+      this.targetIndex = nextIndex
+      this._kickToward(next, tMs)
+    } else {
+      this.targetIndex = -1
+    }
+  }
+
+  /** 解算抛体初速度：球在 gravity 下从当前位置出发，于 (targetMs + 提前量) 到达下一片拨片中心。 */
+  _kickToward(next, fromMs) {
+    const ball = this.ball
+    const p = ball.getPosition()
+    const dx = next.wx - p.x
+    const dy = next.wy - p.y
+    let dt = (next.tMs - fromMs) / 1000
+    if (!(dt > 0.05)) dt = 0.05
+    const nextIdx = this.nodes.indexOf(next)
+    const g = this.geoms[nextIdx] || { cw: 90, ch: 70 }
+    // 提前量：接触发生在球心到达拨片中心之前（球半径 + 拨片沿来向半厚），
+    // 按"到达中心时的落速"迭代折算，使 begin-contact 时刻贴合歌词时间点。
+    const gap = (this.ballRadius + Math.min(g.cw, g.ch) / 2) * PHYS.HIT_LEAD_FACTOR
+    let T = dt
+    let vx = dx / T
+    let vy = 0
+    for (let iter = 0; iter < 4; iter++) {
+      vx = dx / T
+      vy = (dy - 0.5 * PHYS.G * T * T) / T
+      const vEnd = Math.hypot(vx, vy + PHYS.G * T)
+      T = dt + gap / Math.max(vEnd, 200)
+    }
+    ball.setLinearVelocity(new Vec2(vx, vy))
+    ball.setAwake(true)
+  }
+
+  /** 当前状态快照：弹珠世界坐标 + 每片拨片姿态（供渲染）。 */
+  state() {
+    const n = this.nodes.length
+    const out = {
+      bx: 540, by: 600, camX: 0, camY: 0, paddles: [], targetIndex: this.targetIndex, simMs: this.simMs,
+    }
+    if (!n || !this.ball) return out
+    const b = this.ball.getPosition()
+    out.bx = b.x
+    out.by = b.y
+    out.paddles = this.paddles.map((p) => {
+      const pos = p.body.getPosition()
+      return { x: pos.x, y: pos.y, angle: p.body.getAngle(), omega: p.body.getAngularVelocity() }
+    })
+    return out
+  }
+}

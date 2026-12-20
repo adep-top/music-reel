@@ -1,6 +1,8 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
 import { PALETTES } from './themes.js'
 import { ParticleSystem } from './particles.js'
+import { buildMarbleNodes, nodeGeometry } from './marbleLayout.js'
+import { MarbleSimulation } from './marblePhysics.js'
 
 const W = 1080
 const H = 1920
@@ -25,6 +27,12 @@ export class ReelEngine {
     this.config = config
     this.bgImage = null
     this.particles = null
+    this._sim = null
+    this._simSig = ''
+    this._hitCursor = 0
+    this._pendingHits = []
+    this._lastRenderMs = null
+    this.lastMarble = null
     this._loadBg()
     this._rebuildParticles()
   }
@@ -235,100 +243,70 @@ export class ReelEngine {
 
   // ---------- 弹珠落片模板（marble） ----------
 
-  /** 由歌词构建拨片节点：绑定节奏时刻与世界坐标（无限墙内纵向排布，横向蜿蜒）。 */
+  /** 由歌词构建拨片节点（布局算法见 marbleLayout.js，渲染与物理共用）。 */
   _marbleNodes(lines) {
-    const total = this.song?.durationMs || 30000
-    const nodes = (lines || []).map((l, i) => ({
-      tMs: Number(l.startMs) || 0,
-      text: String(l.text || ''),
-      wx: 0,
-      wy: 0,
-      seed: i,
-    }))
-    const hasTime = nodes.some((n) => n.tMs > 0)
-    if (!hasTime && nodes.length) {
-      nodes.forEach((n, i) => { n.tMs = (total * i) / nodes.length })
-    }
-    nodes.sort((a, b) => a.tMs - b.tMs)
-    // 纵向间距按节奏间隔加权：密则近、疏则远，并夹紧在球可逐片接住的范围内
-    const minGap = H * 0.16
-    const maxGap = H * 0.42
-    let acc = 0
-    nodes.forEach((n, i) => {
-      const prev = i ? nodes[i - 1].tMs : 0
-      const span = Math.max(n.tMs - prev, 1) / total
-      const gap = Math.min(Math.max(span * H * 1.7, minGap), maxGap)
-      acc += gap
-      n.wy = acc
-    })
-    // 横向递推游走：每片相对前一片小幅左右摆动，相邻横向差受限，保证球能逐片弹射接住
-    const maxDx = W * 0.16
-    nodes.forEach((n, i) => {
-      if (i === 0) {
-        n.wx = W / 2 + (this._prand(3) - 0.5) * W * 0.1
-        return
-      }
-      const prev = nodes[i - 1]
-      const dir = Math.sin(i * 0.9 + this._prand(3) * Math.PI) >= 0 ? 1 : -1
-      const step = dir * (W * 0.08 + this._prand(i + 11) * W * 0.06)
-      n.wx = Math.min(Math.max(prev.wx + step, W * 0.2), W * 0.8)
-      n.wx = Math.min(Math.max(n.wx, prev.wx - maxDx), prev.wx + maxDx)
-    })
-    // 拨片倾角：轻微跟随相邻段方向，幅度收敛，避免挡板大幅偏转脱离轨迹
-    for (let i = 0; i < nodes.length; i++) {
-      const cur = nodes[i]
-      const next = nodes[i + 1]
-      if (next) {
-        const dx = next.wx - cur.wx
-        const dy = Math.max(next.wy - cur.wy, 1)
-        const ang = Math.atan2(dx, dy) // 相对竖直向下的偏角
-        cur.tilt = Math.max(-0.22, Math.min(0.22, ang * 0.4)) + (this._prand(i + 5) - 0.5) * 0.06
-      } else {
-        cur.tilt = (this._prand(i + 5) - 0.5) * 0.12
-      }
-    }
-    // 段落与强弱编排：段首 / 句子时长 / 歌词字数 → 强弱 weight；近中远分层
-    const spans = nodes.map((n, i) => i ? Math.max(n.tMs - nodes[i - 1].tMs, 1) : Math.max(n.tMs, 1))
-    const avgSpan = spans.slice(1).reduce((a, b) => a + b, 0) / ((spans.length - 1) || 1) || 1
-    nodes.forEach((n, i) => {
-      const span = spans[i]
-      const isSection = i === 0 || span > avgSpan * 1.4 || span > total * 0.12
-      const len = Array.from(n.text.replace(/\s/g, '')).length
-      const spanW = Math.min(span / (total * 0.35), 1)
-      const lenW = Math.min(len / 6, 1)
-      n.weight = Math.min(Math.max(0.42 + (isSection ? 0.26 : 0) + 0.18 * spanW + 0.12 * lenW, 0.35), 1)
-      n.layer = n.weight > 0.72 ? 'near' : n.weight > 0.52 ? 'mid' : 'far'
-    })
-    return nodes
+    return buildMarbleNodes(lines, this.song?.durationMs || 30000)
   }
 
-  /** 由当前 ms 推导弹珠世界坐标与相机偏移（纯函数，便于导出逐帧复现）。 */
-  _marbleState(nodes, ms) {
-    const empty = { bx: W / 2, by: H * 0.34, camX: 0, camY: 0, hit: -1, p: 0 }
-    if (!nodes.length) return empty
-    let i = 0
-    for (let k = 0; k < nodes.length; k++) if (ms >= nodes[k].tMs) i = k
-    const cur = nodes[i]
-    const next = nodes[i + 1] || null
-    let bx = cur.wx
-    let by = cur.wy
-    let p = 0
-    if (next) {
-      const span = Math.max(next.tMs - cur.tMs, 1)
-      p = Math.min(Math.max((ms - cur.tMs) / span, 0), 1)
-      const dx = next.wx - cur.wx
-      const dy = Math.max(next.wy - cur.wy, 1)
-      bx = cur.wx + dx * p
-      // 垂直方向：两端严格落在相邻拨片中心，中段向上拱起成弹射抛物线
-      const baseY = cur.wy + dy * p
-      const arcH = Math.min(Math.max(dy * 0.3, 70), 150)
-      const arc = arcH * 4 * p * (1 - p)
-      by = baseY - arc
-    } else if (ms > cur.tMs) {
-      // 末节点之后继续沿墙下滑
-      by = cur.wy + ((ms - cur.tMs) / 1000) * 300
+  /** 物理模拟实例：歌词 / 球大小 / 摆动幅度变化时重建（planck.js 刚体世界）。 */
+  _ensureMarbleSim(lines) {
+    const nodes = this._marbleNodes(lines)
+    const ballRadius = ((this.config?.ball?.size || 200) / 2) * 0.62
+    const swing = this.config?.card?.swing ?? 5
+    const sig = JSON.stringify([
+      ballRadius, swing,
+      nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.weight * 1000)]),
+    ])
+    if (!this._sim || this._simSig !== sig) {
+      this._sim = new MarbleSimulation({ nodes, ballRadius, swing })
+      this._simSig = sig
+      this._hitCursor = 0
+      this._pendingHits = []
+      this._lastRenderMs = null
     }
-    return { bx, by, camX: bx - W / 2, camY: by - H * 0.34, hit: i, p, nodes }
+    return this._sim
+  }
+
+  /**
+   * 推进物理到 ms；倒退（重播/回绕/拖动）时重置模拟后重放，保证确定性。
+   * 时间大跳（拖动进度、改参数重播、空闲切播放）时只保留落在目标时刻附近的命中声，
+   * 避免把跳过的整段命中事件一次性同时播放；逐帧播放（间隔 < 400ms）则逐个入队。
+   */
+  _advanceSim(sim, ms) {
+    const last = this._lastRenderMs
+    const jumped = last == null || ms < last - 1e-6 || ms - last > 400
+    if (ms < sim.simMs - 1e-6) {
+      sim.reset()
+      this._hitCursor = 0
+    }
+    sim.advanceTo(ms)
+    while (this._hitCursor < sim.hits.length) {
+      const h = sim.hits[this._hitCursor++]
+      if (jumped && h.tMs < ms - 150) continue
+      this._pendingHits.push(h)
+    }
+    this._lastRenderMs = ms
+  }
+
+  /** 取走自上次调用以来新产生的命中事件（预览播放音效用）。 */
+  takeHits() {
+    const out = this._pendingHits
+    this._pendingHits = []
+    return out
+  }
+
+  /** 预先跑完整条时间轴，返回全部命中事件（导出时离线合成叮当声用）；跑完后复位准备逐帧渲染。 */
+  simulateAll(totalMs) {
+    const sim = this._ensureMarbleSim(this._lines())
+    sim.reset()
+    if (totalMs > 0) sim.advanceTo(totalMs)
+    const hits = sim.hits.map((h) => ({ ...h }))
+    sim.reset()
+    this._hitCursor = 0
+    this._pendingHits = []
+    this._lastRenderMs = null
+    this.lastMarble = null
+    return hits
   }
 
   _drawMarble(ms, palette, lines) {
@@ -338,9 +316,15 @@ export class ReelEngine {
     const text = cfg.text || {}
     const colors = palette.cardColors.concat(['#c6f7e3', '#f7c6dd', '#b7d6f5'])
 
-    const nodes = this._marbleNodes(lines)
-    const st = this._marbleState(nodes, ms)
+    // 真实刚体模拟：弹珠飞行受重力支配，拨片绕枢轴铰接，命中由引擎 begin-contact 判定
+    const sim = this._ensureMarbleSim(lines)
+    this._advanceSim(sim, ms)
+    const st = sim.state()
+    // 相机跟随弹珠：弹珠始终位于画面横向中心、纵向 34% 处
+    st.camX = st.bx - W / 2
+    st.camY = st.by - H * 0.34
     this.lastMarble = st
+    const nodes = sim.nodes
 
     // 无限墙面：玻璃分格 + 淡枝剪影，随相机平移
     this._drawMarbleWall(st.camX, st.camY)
@@ -348,41 +332,36 @@ export class ReelEngine {
     // 背景散布空拨片：满墙氛围层，不绑定歌词
     this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
 
-    // 拨片节点（世界坐标 → 屏幕）
+    // 拨片节点（世界坐标 → 屏幕；姿态来自物理刚体）
     nodes.forEach((n, i) => {
-      const sx = n.wx - st.camX
-      const sy = n.wy - st.camY
-      if (sy < -220 || sy > H + 220 || sx < -220 || sx > W + 220) return
+      const pose = st.paddles[i] || { x: n.wx, y: n.wy, angle: n.tilt }
+      const sx = pose.x - st.camX
+      const sy = pose.y - st.camY
+      if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) return
 
-      const hit = Math.exp(-Math.abs(ms - n.tMs) / 170)
-      const passed = ms > n.tMs + 260
+      // 命中脉冲：按物理引擎回填的真实命中时刻衰减
+      const since = n.hitAtMs == null ? -1 : ms - n.hitAtMs
+      const hit = since >= 0 ? Math.exp(-since / 170) : 0
+      const passed = since > 260
       const color = colors[i % colors.length]
-      // 命中回弹角：脉冲随时间衰减；基础倾角由段方向编排
-      const kick = hit * (card.swing ?? 5) * Math.PI / 180
-      const tilt = n.tilt ?? 0
-
-      const isLand = this._prand(i + 76) > 0.45
-      // 强弱缩放：强拍/段首拨片更大更近，弱句更小更远
-      const s = n.weight
-      const scale = 0.82 + 0.30 * s
-      const cw = (isLand ? 112 + 30 * this._prand(i + 9) : 62 + 14 * this._prand(i + 9)) * scale
-      const ch = (isLand ? 60 + 22 * this._prand(i + 3) : 128 + 40 * this._prand(i + 3)) * scale
-      let alpha = passed ? 0.46 : hit > 0.25 ? 0.88 : 0.74
+      const { isLand, cw, ch } = nodeGeometry(n, i)
+      let alpha = passed ? 0.46 : hit > 0.25 ? 0.92 : 0.78
       // 远近层次：远层压暗、近层提亮
-      if (n.layer === 'far') alpha *= 0.82
+      if (n.layer === 'far') alpha *= 0.84
       else if (n.layer === 'near') alpha = Math.min(alpha + 0.06, 1)
 
       ctx.save()
       ctx.translate(sx, sy)
-      ctx.rotate(tilt + kick)
-      // 挂点黑珠 + 短吊杆（卡片以中心为原点，吊杆向上）
+      ctx.rotate(pose.angle)
+      // 挂点黑珠 + 短吊杆（卡片以质心为原点，吊杆向上接枢轴）
       ctx.strokeStyle = 'rgba(20,18,30,0.5)'
       ctx.lineWidth = 2.5
       ctx.beginPath(); ctx.moveTo(0, -ch / 2 - 26); ctx.lineTo(0, -ch / 2); ctx.stroke()
-      ctx.fillStyle = 'rgba(20,18,30,0.75)'
+      ctx.fillStyle = 'rgba(20,18,30,0.78)'
       ctx.beginPath(); ctx.arc(0, -ch / 2 - 26, 6, 0, Math.PI * 2); ctx.fill()
 
-      this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha)
+      // 玻璃瓷拨片：命中瞬间釉面提亮泛光
+      this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha, hit > 0.2)
 
       // 绑定歌词文字：横卡横排一行，竖卡竖排三行，字号自适应卡片
       if (text.scatter !== false && n.text) {
@@ -390,6 +369,9 @@ export class ReelEngine {
         ctx.fillStyle = text.color || '#ffffff'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
+        ctx.shadowColor = 'rgba(18,12,40,0.55)'
+        ctx.shadowBlur = 8
+        ctx.shadowOffsetY = 1.5
         const font = (fs) => `${Math.round(fs)}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
         if (isLand) {
           const shown = chs.slice(0, 4)
@@ -408,6 +390,9 @@ export class ReelEngine {
             ctx.fillText(c, 0, ty)
           })
         }
+        ctx.shadowColor = 'transparent'
+        ctx.shadowBlur = 0
+        ctx.shadowOffsetY = 0
       }
 
       // 命中瞬间外发光环，随命中脉冲衰减
@@ -424,8 +409,10 @@ export class ReelEngine {
       ctx.restore()
     })
 
-    // 弹珠：沿轨迹滚动的虹彩气泡球，命中节点时轻微放大弹跳
-    this._drawMarbleBall(st, ms, cfg)
+    // 弹珠：沿物理轨迹滚动的虹彩玻璃球，命中时轻微脉冲
+    const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
+    const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
+    this._drawMarbleBall(st, ms, cfg, ballPulse)
   }
 
   /** 无限墙玻璃分格与枝影，按相机偏移平铺覆盖整屏。 */
@@ -480,30 +467,141 @@ export class ReelEngine {
     return `rgb(${f(parseInt(m.slice(0, 2), 16))},${f(parseInt(m.slice(2, 4), 16))},${f(parseInt(m.slice(4, 6), 16))})`
   }
 
-  /** marble 专用明亮磨砂卡：保留 pastel 本色，顶部提高光，不铺白底片。 */
-  _drawMarbleCard(x, y, w, h, color, alpha) {
+  /** 颜色向白色混合 t 后带 alpha，返回 rgba()。 */
+  _mixWhiteA(hex, t, alpha) {
+    const m = String(hex).replace('#', '')
+    const f = (i) => Math.round(parseInt(m.slice(i, i + 2), 16) + (255 - parseInt(m.slice(i, i + 2), 16)) * t)
+    return `rgba(${f(0)},${f(2)},${f(4)},${alpha})`
+  }
+
+  /** 两个 hex 颜色按 t 混合，返回 hex（供渐变节点使用）。 */
+  _mixHex(a, b, t) {
+    const pa = String(a).replace('#', '')
+    const pb = String(b).replace('#', '')
+    const ch = (i) => Math.round(parseInt(pa.slice(i, i + 2), 16) * (1 - t) + parseInt(pb.slice(i, i + 2), 16) * t)
+    const h = (v) => v.toString(16).padStart(2, '0')
+    return `#${h(ch(0))}${h(ch(2))}${h(ch(4))}`
+  }
+
+  /**
+   * 玻璃瓷拨片：半透明瓷胎 + 釉面高光 + 菲涅尔亮边 + 底部透光聚光。
+   * 纯 Canvas 2D 分层合成（不依赖 WebGL），在预览与逐帧导出中保持一致。
+   * @param {boolean} [glow] 命中瞬间加强外发光
+   * @param {boolean} [rich] 是否绘制柔影/外发光（歌词拨片用完整效果，背景装饰片用轻量效果省 GPU）
+   */
+  _drawMarbleCard(x, y, w, h, color, alpha, glow = false, rich = true) {
     const ctx = this.ctx
-    const r = 16
-    ctx.save()
+    const r = Math.max(4, Math.min(16, h / 2 - 1, w / 2 - 1))
+    const cx = x + w / 2
+    const cy = y + h / 2
+    const m = Math.max(w, h)
+
+    // 1) 贴墙柔影：玻璃片离墙悬浮的厚度感
+    if (rich) {
+      ctx.save()
+      ctx.globalAlpha = 0.34 * alpha
+      ctx.fillStyle = 'rgba(10,8,26,1)'
+      ctx.shadowColor = 'rgba(10,8,26,0.95)'
+      ctx.shadowBlur = 20
+      ctx.shadowOffsetY = 12
+      roundRect(ctx, x + 4, y + 5, w - 8, h - 8, r)
+      ctx.fill()
+      ctx.restore()
+    }
+
+    // 2) 半透明瓷胎：顶部奶白高光 → 彩色玻璃体 → 底部沉色（透出背景）
     roundRect(ctx, x, y, w, h, r)
+    ctx.save()
     ctx.clip()
-    const g = ctx.createLinearGradient(0, y, 0, y + h)
-    g.addColorStop(0, this._mixWhite(color, 0.12))
-    g.addColorStop(1, this._mixWhite(color, 0.0))
-    ctx.globalAlpha = alpha
-    ctx.fillStyle = g
+    const a = Math.min(1, alpha)
+    const body = ctx.createLinearGradient(x + w * 0.15, y, x + w * 0.35, y + h)
+    body.addColorStop(0, this._mixWhiteA(color, 0.34, 0.92 * a))
+    body.addColorStop(0.38, this._hexA(color, 0.78 * a))
+    body.addColorStop(0.8, this._hexA(this._mixHex(color, '#4a3a85', 0.3), 0.8 * a))
+    body.addColorStop(1, this._hexA(this._mixHex(color, '#3a2f6b', 0.5), 0.86 * a))
+    ctx.fillStyle = body
     ctx.fillRect(x, y, w, h)
-    const hl = ctx.createLinearGradient(0, y, 0, y + h * 0.3)
-    hl.addColorStop(0, 'rgba(255,255,255,0.28)')
-    hl.addColorStop(1, 'rgba(255,255,255,0)')
-    ctx.globalAlpha = 1
-    ctx.fillStyle = hl
+
+    // 3) 底部透光聚光：光穿过玻璃在底缘堆出的亮带（caustic）
+    const caustic = ctx.createRadialGradient(cx, y + h * 1.05, 1, cx, y + h * 0.92, m * 0.66)
+    caustic.addColorStop(0, this._mixWhiteA(color, 0.72, 0.6 * a))
+    caustic.addColorStop(0.42, this._mixWhiteA(color, 0.35, 0.22 * a))
+    caustic.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = caustic
+    ctx.fillRect(x, y, w, h)
+
+    // 4) 左上釉面柔光
+    const sheen = ctx.createRadialGradient(x + w * 0.26, y + h * 0.16, 1, x + w * 0.26, y + h * 0.16, m * 0.58)
+    sheen.addColorStop(0, 'rgba(255,255,255,0.36)')
+    sheen.addColorStop(0.45, 'rgba(255,255,255,0.08)')
+    sheen.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = sheen
+    ctx.fillRect(x, y, w, h)
+
+    // 5) 斜向折射光带 + 一道锐利细反光（玻璃内部的通透感）
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(-0.52)
+    const band = ctx.createLinearGradient(-w * 0.34, 0, -w * 0.02, 0)
+    band.addColorStop(0, 'rgba(255,255,255,0)')
+    band.addColorStop(0.55, 'rgba(255,255,255,0.16)')
+    band.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = band
+    ctx.fillRect(-w * 0.4, -m, w * 0.34, m * 2)
+    ctx.fillStyle = 'rgba(255,255,255,0.3)'
+    ctx.fillRect(-w * 0.06, -m, Math.max(1.6, w * 0.032), m * 2)
+    ctx.restore()
+
+    // 6) 底缘内阴影：瓷胎厚度与体积
+    const shade = ctx.createLinearGradient(0, y + h * 0.72, 0, y + h)
+    shade.addColorStop(0, 'rgba(18,12,46,0)')
+    shade.addColorStop(1, 'rgba(18,12,46,0.24)')
+    ctx.fillStyle = shade
     ctx.fillRect(x, y, w, h)
     ctx.restore()
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'
-    ctx.lineWidth = 1.5
-    roundRect(ctx, x, y, w, h, r)
+
+    // 7) 菲涅尔釉边：外发光 + 渐变亮边
+    ctx.save()
+    if (rich) {
+      ctx.shadowColor = this._mixWhiteA(color, 0.45, glow ? 0.95 : 0.75)
+      ctx.shadowBlur = glow ? 24 : 11
+    }
+    const rim = ctx.createLinearGradient(x, y, x + w, y + h)
+    rim.addColorStop(0, 'rgba(255,255,255,0.95)')
+    rim.addColorStop(0.32, 'rgba(255,255,255,0.42)')
+    rim.addColorStop(0.64, this._mixWhiteA(color, 0.78, 0.9))
+    rim.addColorStop(1, 'rgba(255,255,255,0.58)')
+    ctx.strokeStyle = rim
+    ctx.lineWidth = 2.4
+    roundRect(ctx, x + 1.2, y + 1.2, w - 2.4, h - 2.4, r)
     ctx.stroke()
+    ctx.restore()
+
+    // 8) 内圈倒角细线：瓷釉边缘的内折射
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)'
+    ctx.lineWidth = 1
+    roundRect(ctx, x + 4.5, y + 4.5, w - 9, h - 9, Math.max(r - 4, 2))
+    ctx.stroke()
+
+    // 9) 釉面高光：顶部宽亮条 + 左上角高光点（瓷器釉面镜面反射）
+    const hlW = w * 0.58
+    const hlH = Math.max(2.5, Math.min(5.5, h * 0.09))
+    const topHl = ctx.createLinearGradient(x + w * 0.1, 0, x + w * 0.1 + hlW, 0)
+    topHl.addColorStop(0, 'rgba(255,255,255,0.85)')
+    topHl.addColorStop(0.6, 'rgba(255,255,255,0.55)')
+    topHl.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = topHl
+    roundRect(ctx, x + w * 0.1, y + Math.max(3, hlH * 0.75), hlW, hlH, hlH / 2)
+    ctx.fill()
+    const dotR = Math.max(3, Math.min(w, h) * 0.1)
+    const dot = ctx.createRadialGradient(x + w * 0.17, y + h * 0.3, 0, x + w * 0.17, y + h * 0.3, dotR * 2.2)
+    dot.addColorStop(0, 'rgba(255,255,255,0.92)')
+    dot.addColorStop(0.4, 'rgba(255,255,255,0.35)')
+    dot.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = dot
+    ctx.beginPath()
+    ctx.arc(x + w * 0.17, y + h * 0.3, dotR * 2.2, 0, Math.PI * 2)
+    ctx.fill()
   }
 
   /** 背景散布空拨片：按世界网格确定性平铺，作为满墙氛围层。 */
@@ -536,44 +634,69 @@ export class ReelEngine {
         ctx.save()
         ctx.translate(sx, sy)
         ctx.rotate(tilt)
-        this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha)
+        this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha, false, false)
         ctx.restore()
       }
     }
   }
 
-  /** 弹珠本体：世界坐标定位的虹彩气泡球，命中呼吸放大。 */
-  _drawMarbleBall(st, ms, cfg) {
+  /** 弹珠本体：世界坐标定位的虹彩玻璃球，命中时轻微脉冲放大。 */
+  _drawMarbleBall(st, ms, cfg, pulse = 0) {
     const ctx = this.ctx
-    const r = (cfg.ball?.size || 200) / 2 * 0.62
+    const r = ((cfg.ball?.size || 200) / 2) * 0.62
     const sx = st.bx - st.camX
     const sy = st.by - st.camY
-    const breathe = 1 + 0.05 * Math.sin(ms / 500)
+    const breathe = 1 + 0.04 * Math.sin(ms / 500) + 0.08 * pulse
     const R = r * breathe
 
     ctx.save()
-    const g = ctx.createRadialGradient(sx - R * 0.3, sy - R * 0.3, R * 0.1, sx, sy, R)
-    g.addColorStop(0, 'rgba(255,255,255,0.34)')
-    g.addColorStop(0.38, 'rgba(247,198,221,0.14)')
-    g.addColorStop(0.7, 'rgba(198,220,247,0.14)')
-    g.addColorStop(1, 'rgba(170,150,230,0.24)')
+    // 球下投影：贴在墙面上的一小片柔影
+    const shadow = ctx.createRadialGradient(sx + R * 0.28, sy + R * 0.42, R * 0.1, sx + R * 0.28, sy + R * 0.42, R * 1.05)
+    shadow.addColorStop(0, 'rgba(12,8,30,0.34)')
+    shadow.addColorStop(1, 'rgba(12,8,30,0)')
+    ctx.fillStyle = shadow
+    ctx.beginPath(); ctx.arc(sx + R * 0.28, sy + R * 0.42, R * 1.05, 0, Math.PI * 2); ctx.fill()
+
+    // 球体（玻璃）：通透底 + 底部折射聚光
+    const g = ctx.createRadialGradient(sx - R * 0.3, sy - R * 0.34, R * 0.08, sx, sy, R)
+    g.addColorStop(0, 'rgba(255,255,255,0.42)')
+    g.addColorStop(0.36, 'rgba(247,198,221,0.16)')
+    g.addColorStop(0.68, 'rgba(198,220,247,0.15)')
+    g.addColorStop(0.9, 'rgba(170,150,230,0.28)')
+    g.addColorStop(1, 'rgba(255,255,255,0.42)')
     ctx.fillStyle = g
     ctx.beginPath(); ctx.arc(sx, sy, R, 0, Math.PI * 2); ctx.fill()
 
+    // 底部月牙透光
+    const caustic = ctx.createRadialGradient(sx + R * 0.12, sy + R * 0.72, 1, sx + R * 0.12, sy + R * 0.68, R * 0.62)
+    caustic.addColorStop(0, 'rgba(255,255,255,0.5)')
+    caustic.addColorStop(0.5, 'rgba(247,214,255,0.16)')
+    caustic.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = caustic
+    ctx.beginPath(); ctx.arc(sx, sy, R, 0, Math.PI * 2); ctx.fill()
+
+    // 虹彩边缘环
     const rim = ctx.createLinearGradient(sx - R, sy - R, sx + R, sy + R)
-    rim.addColorStop(0, 'rgba(247,158,199,0.85)')
-    rim.addColorStop(0.5, 'rgba(158,200,247,0.85)')
-    rim.addColorStop(1, 'rgba(200,168,247,0.85)')
+    rim.addColorStop(0, 'rgba(247,158,199,0.9)')
+    rim.addColorStop(0.5, 'rgba(158,200,247,0.9)')
+    rim.addColorStop(1, 'rgba(200,168,247,0.9)')
     ctx.strokeStyle = rim
     ctx.lineWidth = 3
+    ctx.shadowColor = 'rgba(230,190,255,0.6)'
+    ctx.shadowBlur = 12 + 16 * pulse
     ctx.beginPath(); ctx.arc(sx, sy, R, 0, Math.PI * 2); ctx.stroke()
+    ctx.shadowBlur = 0
 
+    // 左上主高光
     ctx.save()
-    ctx.translate(sx - R * 0.32, sy - R * 0.36)
+    ctx.translate(sx - R * 0.34, sy - R * 0.38)
     ctx.rotate(-0.5)
-    ctx.fillStyle = 'rgba(255,255,255,0.7)'
-    ctx.beginPath(); ctx.ellipse(0, 0, R * 0.24, R * 0.12, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = 'rgba(255,255,255,0.78)'
+    ctx.beginPath(); ctx.ellipse(0, 0, R * 0.25, R * 0.115, 0, 0, Math.PI * 2); ctx.fill()
     ctx.restore()
+    // 右下小反光点
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'
+    ctx.beginPath(); ctx.arc(sx + R * 0.36, sy + R * 0.36, R * 0.075, 0, Math.PI * 2); ctx.fill()
     ctx.restore()
   }
 

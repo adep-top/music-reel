@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { fmtTime, toast } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo } from '../render/exporter.js'
-import { playPluck, resumeAudio } from '../render/pluck.js'
+import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import RangeField from '../components/RangeField.vue'
 
@@ -47,12 +47,9 @@ let saveTimer = 0
 let rafId = 0
 let durMs = 30000
 
-// 碰撞发声去抖 + 空闲演示相位
-const fired = new Set()
-const PLUCK_RADIUS = 160
+// 空闲演示相位（碰撞事件由物理引擎逐个给出，不再靠时间窗 + 半径猜测）
 let idleMs = 0
 let lastNow = 0
-let lastAudioMs = -1
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -74,8 +71,12 @@ function refreshPlayer() {
 
 function togglePlay() {
   resumeAudio()
-  if (audio.paused) audio.play().catch(() => {})
-  else audio.pause()
+  if (audio.paused) {
+    engine?.takeHits()
+    audio.play().catch(() => {})
+  } else {
+    audio.pause()
+  }
 }
 
 function seek(e) {
@@ -86,17 +87,15 @@ function seek(e) {
 
 function onSeeked() {
   idleMs = 0
-  fired.clear()
-  lastAudioMs = -1
+  engine?.takeHits()
   engine?.render(audio.currentTime * 1000)
 }
 
-// 重头播放：回到开头、清空已发声去抖、重新自动播放
+// 重头播放：回到开头、物理模拟随渲染时间倒退自动重置，重新自动播放
 function restart() {
   idleMs = 0
-  fired.clear()
   audio.currentTime = 0
-  lastAudioMs = -1
+  engine?.takeHits()
   engine?.render(0)
   audio.play().catch(() => {})
 }
@@ -105,21 +104,12 @@ function restart() {
 // 不在这里调 audio.play()，避免与随后的按钮 click 切换竞态导致刚播放就被暂停。
 const unlock = () => { resumeAudio() }
 
-// 碰撞发声：球进入某拨片的时间窗 + 空间半径内，触发一次拨弦音（去抖）
-function checkPluck() {
-  if (!audio.src || audio.paused) return
-  const st = engine.lastMarble
-  if (!st || !st.nodes?.length) return
-  const ms = audio.currentTime * 1000
-  st.nodes.forEach((n, i) => {
-    if (fired.has(i)) return
-    const nearTime = Math.abs(ms - n.tMs) < 200
-    const nearSpace = Math.hypot(st.bx - n.wx, st.by - n.wy) < PLUCK_RADIUS
-    if (nearTime && nearSpace) {
-      fired.add(i)
-      playPluck(i, { velocity: 0.55 })
-    }
-  })
+// 碰撞发声：消费物理引擎 begin-contact 产生的真实命中事件，逐声合成瓷片叮当
+function playHitSounds() {
+  const hits = engine.takeHits()
+  for (const h of hits) {
+    playChime(h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan })
+  }
 }
 
 function loop() {
@@ -131,14 +121,13 @@ function loop() {
   if (!exporting.value && engine) {
     if (audio.src && !audio.paused) {
       const t = audio.currentTime * 1000
-      // 音频循环回绕：清空去抖集合，从头重新依次碰撞发声
-      if (lastAudioMs >= 0 && t < lastAudioMs - 500) { idleMs = 0; fired.clear() }
-      lastAudioMs = t
+      // 音频循环回绕 / 拖动进度：render 内检测到时间倒退会自动重置物理模拟并重放
       engine.render(t)
-      checkPluck()
+      playHitSounds()
     } else {
       idleMs = (idleMs + idleDelta) % durMs // 空闲演示相位循环在曲目时长内
       engine.render(idleMs)
+      engine.takeHits() // 空闲演示不出声，丢弃累积的命中事件
       timeLabel.value = `${fmtTime(idleMs)} / ${fmtTime(durMs)}`
       barPercent.value = (idleMs / durMs) * 100
     }
@@ -224,11 +213,14 @@ async function onExport() {
   exporting.value = true
   audio.pause()
   try {
+    // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
+    const hits = engine.simulateAll(song.durationMs || durMs)
     const blob = await exportVideo({
       engine,
       audioUrl: song.audioUrl,
       durationMs: song.durationMs,
       onProgress: (p) => { exportProgress.value = p },
+      hits,
     })
     const cover = dataUrlToBlob(engine.snapshot())
     const fd = new FormData()

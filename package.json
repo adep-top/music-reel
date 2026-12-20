@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
+    "planck": "1.5.1",
     "vue": "^3.5.48",
     "vue-router": "^4.6.5"
   },
