@@ -1,7 +1,7 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
-- 版本：v1.6（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v2.6
-- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；P1-4 剩节拍算法（多频段 onset）；P1-5 仅余可选 Worker 优化
+- 版本：v1.7（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v2.7
+- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；P1-4 剩节拍算法（多频段 onset）；P1-5 仅余可选 Worker 优化
 - 用法：本文件回答「先做什么、做到什么算完、做不动时怎么退」。需求与验收口径以需求文档为准，本文只排优先级、写验收和风险。
 
 ---
@@ -123,6 +123,19 @@
   - 建立 3–5 条节拍 fixture（demo 慢快慢、纯钢琴、人声清唱、无明显节拍的氛围曲），分析结果入库。
 - **验收（剩余）**：夹具中纯钢琴/人声清唱能提取到 ≥ 有效拍数阈值（或明确走兜底且不丢字）；默认档时序不退化。
 - **依赖**：P1-1（✅）；**风险**：调阈值可能让快段合并/拍距变化，需每次对比 demo 36 字时间表与 `verify:marble`。
+
+### P1-8 单字念白 + 拨片旁文字（用户新需求）✅ 已完成 2026-12-21
+
+- **需求**（参考视频 + 原音频转写「再遇见，能见一面就见一面」）：每个钢琴拨片对应一个歌词字；弹一下拨片、念一个字，节奏踩对；每个拨片旁边显示该字（原视频为白色衬线字浮在拨片上方/侧边，片面不刻字）。
+- **实现**：
+  - `functions/tts.ts`（新建）：`GET /api/tts?ch=字` 云函数代理百度 `fanyi.baidu.com/gettts`（主，单字覆盖全）与有道 `dict.youdao.com/dictvoice`（兜底），返回 `{ok,ch,mime,b64}`（云函数 Response 会按文本归一，二进制走 base64 JSON）；出网白名单未放行时返回 200 `{ok:false}` 由前端静默回退。
+  - `vite.config.js`：新增 `/baidutts`（→ `fanyi.baidu.com/gettts`，改写 `Referer` 为站内避免空响应）与 `/dictvoice`（→ `dict.youdao.com`）dev 代理兜底。
+  - `web/src/render/voice.js`（新建）：`firstChar` / `fetchVoiceBytes`（按字缓存，`/api/tts` → `/baidutts` → `/dictvoice`）/ `preloadVoices` / `decodeVoice`（字节副本解码，按 AudioContext 缓存）/ `scheduleVoice`（可指定 pan/gain、实时与离线通用）/ `playVoice` / `resumeVoice`。
+  - `marblePhysics.js`：`_onHit` 的 runStyle 命中事件新增 `text: node.text`；`Editor.vue` 在加载歌词与保存时 `preloadVoices`，`playHitSounds` 命中时同时 `playChime` 与 `playVoice(h.text)`；`exporter.js` 的 `renderMixedTrack` 预取并解码全曲去重字音，按 `h.tMs` 以 `scheduleVoice(off,bus,t,vb,{pan,gain:0.8})` 与叮当声同一时刻混入成片音轨（失败的字静默跳过）。
+  - `engine.js`：`_drawFrostChars` 由片面中央刻字改为拨片旁白色衬线标签（局部 −y 外缘偏移 `ch/2 + fs·0.74`、正立微随倾角、暗色描边 + 投影，命中上弹放大 + 配色柔光），WebGL 与 2D 回退共用；`Editor.vue` 提示同步为白字显示在拨片旁边。
+- **验收**：`verify:marble` 第九段 3/3 通过（36/36 命中事件带对应字、取字规则与 32 个不同字同字复用、节点文字未改）；浏览器实测 32/32 字发音可拉取解码（7.5–10KB、~0.43s）、离线混音峰值 0.157、页面无 console 报错；`verify:render`（2D 回退 + night 抽帧方差 42.3/43.1/44.2）、`verify:long -- --export=0`、`verify:export`（31.6s ≤45s）、`vite build` 通过；截图 `output/verify-frames/p17-{night,amber}-{gl,2d}-*.png` 确认旁字样式。
+- **取舍与限制**：念白来自公开词典单字发音（非用户音色），音色/语速不可调；不替代原瓷片叮当声，为叠加音层；生产部署需在 `FUNCTIONS_FETCH_ALLOWLIST` 放行 `fanyi.baidu.com`，否则导出/预览无念白（仅保留叮当声）；密排快段相邻字尾音可能轻微重叠。
+- **依赖**：P1-7 ✅、P1-3 ✅。
 
 ### P1-7 固定金属轨道支架 + 烟雾尾迹 + 拨片背面火花（用户新需求）✅ 已完成 2026-12-21
 

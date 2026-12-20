@@ -1042,27 +1042,42 @@ export class ReelEngine {
     const since = litAt == null ? -1 : ms - litAt
     const lit = since < 0 ? 0 : Math.min(1, since / 150)
     const flash = since >= 0 ? Math.exp(-since / 220) : 0
-    // 第九轮：字直接刻在钢琴片正面中央（随片旋转，正读方向贴近片身），字高约短边的 0.62
-    const fs = Math.min(Math.max((text.size || 44) * 0.62, ch * 0.6) * (ch / 28), 40)
+    // 原视频样式：字不刻在拨片上，而是白色衬线字浮在拨片上方/侧边（保持正立可读）
+    // 未撞：白字 + 暗色描边阴影；命中：随拨片闪亮、轻微上弹并加彩色柔光
+    const fs = Math.max(26, Math.min(46, Math.max((text.size || 44) * 0.8, ch * 0.9)))
+    const tilt = n.tilt || 0
+    // 拨片局部 -y 方向的世界向量 = (sin tilt, -cos tilt)，偏移到拨片外缘之外
+    const gap = ch * 0.5 + fs * 0.74
+    const tx = sx + Math.sin(tilt) * gap
+    const ty = sy - Math.cos(tilt) * gap - flash * 4
     ctx.save()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.font = `600 ${Math.round(fs)}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif`
-    ctx.translate(sx, sy - flash * 2)
-    ctx.rotate(n.tilt || 0)
-    const sc = 1 + 0.12 * flash
+    ctx.translate(tx, ty)
+    ctx.rotate(tilt * 0.18)
+    const sc = 1 + 0.16 * flash
     ctx.scale(sc, sc)
+    // 暗色描边 + 柔和投影：亮/暗背景上都清晰
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = Math.max(3, fs * 0.1)
+    ctx.strokeStyle = 'rgba(10,16,30,0.62)'
+    ctx.shadowColor = 'rgba(6,10,22,0.55)'
+    ctx.shadowBlur = 6
+    ctx.shadowOffsetY = 2
+    ctx.strokeText(glyph, 0, 0)
     if (lit > 0.05) {
-      ctx.globalAlpha = 0.55 + 0.45 * lit
+      ctx.globalAlpha = 0.88 + 0.12 * lit
       ctx.shadowColor = this._mixHex(color, '#ffffff', 0.25)
-      ctx.shadowBlur = 8 + 18 * lit + 10 * flash
+      ctx.shadowBlur = 10 + 20 * lit + 12 * flash
+      ctx.shadowOffsetY = 0
       ctx.fillStyle = text.color || '#ffffff'
     } else {
-      // 未撞：玉片上的阴刻字——墨青色半透，不发光
-      ctx.globalAlpha = 0.72
-      ctx.shadowColor = 'rgba(255,255,255,0.55)'
-      ctx.shadowBlur = 2
-      ctx.fillStyle = 'rgba(62,84,86,0.9)'
+      ctx.globalAlpha = 0.94
+      ctx.shadowColor = 'rgba(6,10,22,0.0)'
+      ctx.shadowBlur = 0
+      ctx.shadowOffsetY = 0
+      ctx.fillStyle = '#f4f8ff'
     }
     ctx.fillText(glyph, 0, 0)
     ctx.restore()

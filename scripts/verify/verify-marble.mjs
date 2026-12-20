@@ -423,6 +423,27 @@ console.log('\n[P1-3 上传歌曲验收矩阵] 通过 = 扩展档全部门槛；
   console.log(`  ${ok}/${total} 项通过`)
 }
 
+{
+  // P1-8 单字念白 / 拨片旁文字：命中事件携带对应拨片文字，逐字与节点一致，供预览与离线导出排入念白
+  console.log('\n[P1-8 单字念白 / 拨片旁文字]')
+  let ok = 0, total = 0
+  const chk = (name, cond, detail = '') => { total++; if (cond) ok++; console.log(`  ${cond ? '✓' : '✗'} ${name}${detail ? '：' + detail : ''}`); if (!cond) failed++ }
+  const { firstChar } = await import('../../web/src/render/voice.js')
+  clearRunMemo()
+  const R8 = (DEMO_BALL_SIZE / 2) * 0.62
+  const nodes8 = buildRunNodes(DEMO_LINES, DEMO_TOTAL_MS, DEMO_RHYTHM, { ballRadius: R8, gravity: DEMO_GRAVITY })
+  const sim = new MarbleSimulation({ nodes: nodes8, ballRadius: R8, swing: 4, runStyle: true, ...DEMO_PHYSICS })
+  sim.advanceTo(DEMO_TOTAL_MS + 300)
+  const nodes = nodes8
+  const textOk = sim.hits.length === nodes.length && sim.hits.every((h) => h.text && h.text === nodes[h.index].text)
+  const firstOk = sim.hits.every((h) => firstChar(h.text) === Array.from(String(h.text).replace(/\s/g, ''))[0])
+  const chars = new Set(sim.hits.map((h) => firstChar(h.text)))
+  chk('每次命中事件携带对应拨片的歌词字', textOk, `${sim.hits.length}/${nodes.length}，如 #${sim.hits[2].index}「${sim.hits[2].text}」`)
+  chk('念白取字规则：去掉空白后的首字，与旁字一致', firstOk && chars.size >= 10, `不同字 ${chars.size} 个（同字复用同一发音缓存）`)
+  chk('旁字仍是拨片对应文字（文字数据未改、仅改渲染位置）', nodes.every((n, i) => n.text === DEMO_LINES.flatMap((l) => Array.from(l.text.replace(/\s/g, '')))[i]))
+  console.log(`  ${ok}/${total} 项通过`)
+}
+
 console.log(`\n基线 fixture: ${countChars(DEMO_LINES)} 字 / ${DEMO_TOTAL_MS / 1000}s / 球 ${DEMO_BALL_SIZE} / 重力 ${DEMO_GRAVITY} / 原始节拍 ${DEMO_RHYTHM.beats.length} 拍 / 物理 ${JSON.stringify(DEMO_PHYSICS)}`)
 if (failed) {
   console.error(`\n✗ 验收失败：${failed} 项未通过`)

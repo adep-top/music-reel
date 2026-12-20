@@ -3,6 +3,7 @@
 // 音频优先用 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），混音失败时回退为仅原曲音轨。
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
+import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice } from './voice.js'
 
 function pickMime() {
   const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
@@ -39,7 +40,7 @@ function decodeAudio(arr, sr) {
   })
 }
 
-/** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声按时间点排入，混成一条 AudioBuffer。 */
+/** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声/单字念白按时间点排入，混成一条 AudioBuffer。 */
 async function renderMixedTrack(audioUrl, totalMs, hits) {
   const res = await fetch(audioUrl)
   if (!res.ok) throw new Error(`音频获取失败（${res.status}）`)
@@ -49,6 +50,19 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
   const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext
   const length = Math.max(1, Math.ceil((totalMs / 1000) * sr))
   const off = new OfflineCtor(2, length, sr)
+
+  // 单字念白：先预取并解码本曲所有命中字的发音（失败的字静默跳过，不影响导出）
+  const voiceBufs = new Map()
+  const chars = [...new Set((hits || []).map((h) => firstChar(h.text)).filter(Boolean))]
+  if (chars.length) {
+    await Promise.all(chars.map(async (ch) => {
+      try {
+        const bytes = await fetchVoiceBytes(ch)
+        const buf = await decodeVoice(off, ch, bytes)
+        if (buf) voiceBufs.set(ch, buf)
+      } catch { /* 该字无发音资源 */ }
+    }))
+  }
 
   const src = off.createBufferSource()
   src.buffer = decoded
@@ -61,6 +75,8 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
       const t = Math.max(0, h.tMs) / 1000
       if (t * sr >= length) continue
       scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
+      const vb = h.text ? voiceBufs.get(firstChar(h.text)) : null
+      if (vb) scheduleVoice(off, bus, t, vb, { pan: h.pan || 0, gain: 0.8 })
     }
   }
   return off.startRendering()
@@ -73,7 +89,7 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
  * @param {number} [opts.durationMs]
  * @param {(p:number)=>void} [opts.onProgress]
  * @param {number} [opts.fps]
- * @param {Array<{tMs:number,index:number,speed:number,pan:number}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
+ * @param {Array<{tMs:number,index:number,speed:number,pan:number,text?:string}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
  */
 export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30, hits = [] }) {
   // 自动按 fps 捕获画布；每帧可选 requestFrame 补强，避免个别内核脏检测漏推帧。

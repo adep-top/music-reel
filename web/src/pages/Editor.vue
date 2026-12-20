@@ -5,6 +5,7 @@ import { fmtTime, toast } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
+import { playVoice, preloadVoices, resumeVoice } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
 import { validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
@@ -105,13 +106,15 @@ function restart() {
 
 // 自动播放被浏览器策略拦截时，首次交互只解锁 WebAudio 上下文；
 // 不在这里调 audio.play()，避免与随后的按钮 click 切换竞态导致刚播放就被暂停。
-const unlock = () => { resumeAudio() }
+const unlock = () => { resumeAudio(); resumeVoice() }
 
 // 碰撞发声：消费物理引擎 begin-contact 产生的真实命中事件，逐声合成瓷片叮当
 function playHitSounds() {
   const hits = engine.takeHits()
   for (const h of hits) {
     playChime(h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan })
+    // 弹一下、念一个字：与该拨片对应的歌词字在同一命中时刻播出
+    if (h.text) playVoice(h.text, { pan: h.pan })
   }
 }
 
@@ -141,6 +144,7 @@ function loop() {
 // ---------- 配置保存 ----------
 function syncOverride() {
   config.overrideLines = lines
+  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))))
 }
 
 function scheduleSave() {
@@ -456,6 +460,8 @@ onMounted(async () => {
   lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
   title.value = video.title
   ready.value = true
+  // 提前预取所有歌词单字的发音，首次命中即可即时念出
+  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))))
 
   await init()
 })
@@ -675,7 +681,7 @@ onBeforeUnmount(() => {
             <input type="checkbox" :checked="config.text.scatter ?? true" @change="bindText({ scatter: $event.target.checked })" />
             <span>{{ isFrost ? '显示片心刻字' : '散落单字' }}</span>
           </label>
-          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃：未撞时刻字固定墨青阴刻，文字颜色只在点亮后生效；描边不适用。</p>
+          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃：每个拨片旁边浮一个白色衬线歌词字（不再刻在片面），文字颜色只在点亮后生效；描边不适用。</p>
         </div>
 
         <div class="ctrl-group">
@@ -699,7 +705,7 @@ onBeforeUnmount(() => {
           <h4>弹珠物理</h4>
           <template v-if="isFrost">
             <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
+            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
           </template>
           <template v-else>
             <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />

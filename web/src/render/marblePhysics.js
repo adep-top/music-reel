@@ -369,6 +369,7 @@ export class MarbleSimulation {
       // 碰拨片就弹走：拨片固定不动，球被弹向下一片（时刻按节拍解算）
       this.hits.push({
         tMs, index, speed, x: point.x, y: point.y, omega: 0, fixed: true,
+        text: node.text,
         pan: Math.max(-0.65, Math.min(0.65, ((node.wx - 540) / 540) * 0.65)),
       })
       paddle.fixture.setFilterData(paddleFilter(0))

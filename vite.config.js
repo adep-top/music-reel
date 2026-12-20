@@ -10,6 +10,21 @@ export default defineConfig({
   plugins: [vue(), adep()],
   server: {
     host: '127.0.0.1',
+    proxy: {
+      // 本地开发兜底：云函数出网白名单未放行发音源时，单字念白走同源代理
+      '/baidutts': {
+        target: 'https://fanyi.baidu.com',
+        changeOrigin: true,
+        // 百度会拒绝来自本地页面的 Referer（返回空 HTML），改写为站内来源
+        headers: { Referer: 'https://fanyi.baidu.com/' },
+        rewrite: (p) => p.replace(/^\/baidutts/, '/gettts'),
+      },
+      '/dictvoice': {
+        target: 'https://dict.youdao.com',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/dictvoice/, '/dictvoice'),
+      },
+    },
   },
   build: {
     outDir: 'site',
