@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=8'
-import { ParticleSystem } from './particles.js?v=8'
+import { PALETTES } from './themes.js?v=10'
+import { ParticleSystem } from './particles.js?v=10'
 
 const W = 1080
 const H = 1920
@@ -277,6 +277,18 @@ export class ReelEngine {
         cur.tilt = (this._prand(i + 5) - 0.5) * 0.2
       }
     }
+    // 段落与强弱编排：段首 / 句子时长 / 歌词字数 → 强弱 weight；近中远分层
+    const spans = nodes.map((n, i) => i ? Math.max(n.tMs - nodes[i - 1].tMs, 1) : Math.max(n.tMs, 1))
+    const avgSpan = spans.slice(1).reduce((a, b) => a + b, 0) / ((spans.length - 1) || 1) || 1
+    nodes.forEach((n, i) => {
+      const span = spans[i]
+      const isSection = i === 0 || span > avgSpan * 1.4 || span > total * 0.12
+      const len = Array.from(n.text.replace(/\s/g, '')).length
+      const spanW = Math.min(span / (total * 0.35), 1)
+      const lenW = Math.min(len / 6, 1)
+      n.weight = Math.min(Math.max(0.42 + (isSection ? 0.26 : 0) + 0.18 * spanW + 0.12 * lenW, 0.35), 1)
+      n.layer = n.weight > 0.72 ? 'near' : n.weight > 0.52 ? 'mid' : 'far'
+    })
     return nodes
   }
 
@@ -285,7 +297,7 @@ export class ReelEngine {
     const empty = { bx: W / 2, by: H * 0.34, camX: 0, camY: 0, hit: -1, p: 0 }
     if (!nodes.length) return empty
     let i = 0
-    for (let k = 0; k < nodes.length - 1; k++) if (ms >= nodes[k].tMs) i = k
+    for (let k = 0; k < nodes.length; k++) if (ms >= nodes[k].tMs) i = k
     const cur = nodes[i]
     const next = nodes[i + 1] || null
     let bx = cur.wx
@@ -337,9 +349,15 @@ export class ReelEngine {
       const tilt = n.tilt ?? 0
 
       const isLand = this._prand(i + 76) > 0.45
-      const cw = isLand ? 112 + 30 * this._prand(i + 9) : 62 + 14 * this._prand(i + 9)
-      const ch = isLand ? 60 + 22 * this._prand(i + 3) : 128 + 40 * this._prand(i + 3)
-      const alpha = passed ? 0.46 : hit > 0.25 ? 0.88 : 0.74
+      // 强弱缩放：强拍/段首拨片更大更近，弱句更小更远
+      const s = n.weight
+      const scale = 0.82 + 0.30 * s
+      const cw = (isLand ? 112 + 30 * this._prand(i + 9) : 62 + 14 * this._prand(i + 9)) * scale
+      const ch = (isLand ? 60 + 22 * this._prand(i + 3) : 128 + 40 * this._prand(i + 3)) * scale
+      let alpha = passed ? 0.46 : hit > 0.25 ? 0.88 : 0.74
+      // 远近层次：远层压暗、近层提亮
+      if (n.layer === 'far') alpha *= 0.82
+      else if (n.layer === 'near') alpha = Math.min(alpha + 0.06, 1)
 
       ctx.save()
       ctx.translate(sx, sy)
@@ -353,19 +371,30 @@ export class ReelEngine {
 
       this._drawMarbleCard(-cw / 2, 0, cw, ch, color, alpha)
 
-      // 绑定歌词文字（单字/短句居中于卡内）
+      // 绑定歌词文字：横卡横排一行，竖卡竖排三行，字号自适应卡片
       if (text.scatter !== false && n.text) {
-        const fontSize = Math.min((text.size || 44) * 0.86, cw * 0.6)
+        const chs = Array.from(n.text.replace(/\s/g, ''))
         ctx.fillStyle = text.color || '#ffffff'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.font = `${Math.round(fontSize)}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
-        const chs = Array.from(n.text.replace(/\s/g, ''))
-        chs.slice(0, 3).forEach((c, k) => {
-          const ty = ch / 2 + (k - (Math.min(chs.length, 3) - 1) / 2) * fontSize * 1.1
-          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 4; ctx.strokeText(c, 0, ty) }
-          ctx.fillText(c, 0, ty)
-        })
+        const font = (fs) => `${Math.round(fs)}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
+        if (isLand) {
+          const shown = chs.slice(0, 4)
+          const fs = Math.min((text.size || 44) * 0.8, ch / 1.15, cw / (shown.length * 1.05))
+          ctx.font = font(fs)
+          const str = shown.join('')
+          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(str, 0, ch / 2) }
+          ctx.fillText(str, 0, ch / 2)
+        } else {
+          const shown = chs.slice(0, 3)
+          const fs = Math.min((text.size || 44) * 0.86, cw * 0.6)
+          ctx.font = font(fs)
+          shown.forEach((c, k) => {
+            const ty = ch / 2 + (k - (shown.length - 1) / 2) * fs * 1.1
+            if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(c, 0, ty) }
+            ctx.fillText(c, 0, ty)
+          })
+        }
       }
 
       // 命中瞬间外发光环，随命中脉冲衰减

@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=8'
-import { h, fmtDate } from '../ui.js?v=8'
+import { api } from '../api.js?v=10'
+import { h, fmtDate } from '../ui.js?v=10'
 
 export async function renderHome(container) {
   container.append(
