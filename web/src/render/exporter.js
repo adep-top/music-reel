@@ -75,6 +75,7 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   // 按 fps 节流渲染，避免 rAF 高频推帧产生冗余帧。
   const frameMs = 1000 / fps
   const t0 = performance.now()
+  let iv = null
   await new Promise((resolve) => {
     let last = -1
     const tick = () => {
@@ -88,10 +89,13 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
       }
       const ended = audioPlayed && audio.ended
       if (elapsed >= total || ended) return resolve()
-      requestAnimationFrame(tick)
     }
-    tick()
+    // rAF 负责前台高频重绘；interval 兜底，避免标签被后台节流时循环不再被调度而挂起
+    const raf = () => { tick(); requestAnimationFrame(raf) }
+    raf()
+    iv = setInterval(tick, frameMs)
   })
+  if (iv) clearInterval(iv)
 
   rec.stop()
   audio.pause()
