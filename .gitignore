@@ -1,0 +1,22 @@
+# 依赖与构建产物
+node_modules/
+data/
+.adep/
+site/
+dist/
+
+# 锁文件不进仓（Docker 按 package.json 精确版本装；gitsync 也不收锁文件）
+bun.lock
+bun.lockb
+package-lock.json
+pnpm-lock.yaml
+
+# 本地环境
+.env
+.env.local
+.env.*.local
+
+# 编辑器 / 系统噪音
+.wbapp_*
+.DS_Store
+*.log

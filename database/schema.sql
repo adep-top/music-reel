@@ -1,0 +1,44 @@
+-- Music Reel 项目数据库结构（SQLite）。
+-- 裸逐条执行、可重复执行：表 / 索引全部带 IF NOT EXISTS。
+
+-- 歌曲：AI 生成或用户上传的音频及其歌词结构化数据。
+CREATE TABLE IF NOT EXISTS songs (
+  id           TEXT PRIMARY KEY,
+  title        TEXT NOT NULL,
+  source       TEXT NOT NULL DEFAULT 'upload',      -- ai | upload
+  prompt       TEXT,                                 -- AI 生成提示词
+  audio_url    TEXT,                                 -- 音频存储路径 / URL
+  duration_ms  INTEGER,                              -- 时长（毫秒，可空）
+  lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }
+  status       TEXT NOT NULL DEFAULT 'succeeded',   -- queued | running | succeeded | failed
+  error        TEXT,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_songs_created_at ON songs (created_at DESC);
+
+-- 视频项目：一次 MV 编排的配置、状态与成片。
+CREATE TABLE IF NOT EXISTS videos (
+  id           TEXT PRIMARY KEY,
+  title        TEXT NOT NULL,
+  song_id      TEXT,
+  config_json  TEXT NOT NULL DEFAULT '{}',           -- 视觉配置（模板/配色/背景/粒子/卡片/文字）
+  status       TEXT NOT NULL DEFAULT 'draft',       -- draft | exported
+  result_url   TEXT,
+  cover_url    TEXT,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_videos_created_at ON videos (created_at DESC);
+
+-- 素材：可复用的背景图 / 装饰图。
+CREATE TABLE IF NOT EXISTS assets (
+  id           TEXT PRIMARY KEY,
+  kind         TEXT NOT NULL DEFAULT 'background', -- background | decoration
+  name         TEXT NOT NULL,
+  url          TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets (kind);

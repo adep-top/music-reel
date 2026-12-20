@@ -1,0 +1,22 @@
+{
+  "name": "music-reel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Music Reel · 音乐情绪卡片 MV 生成器（ADEP：云函数 + 项目库 + 存储 + 静态托管）",
+  "scripts": {
+    "dev": "bun --bun adep serve --watch --static web --schema database/schema.sql",
+    "serve": "bun --bun adep serve --static web --schema database/schema.sql --spa",
+    "start": "bun --bun adep serve --host 0.0.0.0 --static web --schema database/schema.sql --spa",
+    "deploy": "adep publish --only functions",
+    "site:deploy": "adep site deploy web --spa",
+    "doctor": "adep doctor"
+  },
+  "dependencies": {
+    "@adep/cli": "0.5.18"
+  },
+  "engines": {
+    "node": ">=22.19",
+    "bun": ">=1.3"
+  }
+}

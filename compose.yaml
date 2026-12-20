@@ -1,0 +1,23 @@
+# 一键运行：cp .env.example .env && docker compose up --build
+services:
+  app:
+    build: .
+    container_name: music-reel-app
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8105}:8787"
+    env_file:
+      - .env
+    volumes:
+      # SQLite 库与本地态（.adep/ 下）挂卷——数据活得过容器重建
+      - app-data:/app/.adep
+    healthcheck:
+      test: ["CMD", "bun", "-e", "await fetch('http://localhost:8787/healthz').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  app-data:
+    driver: local

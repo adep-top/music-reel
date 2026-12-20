@@ -1,0 +1,17 @@
+# 镜像构建排除（依赖容器内重装；本地态与密钥绝不烤进镜像层）
+# ⚠️ web/（站点）、functions/、database/、data.yml 是容器运行时必需，别加进本文件
+node_modules/
+.adep/
+site/
+data/
+.env
+.env.local
+.env.*.local
+compose.yaml
+.env.example
+README.md
+preview.webp
+.git/
+.gitignore
+*.log
+.DS_Store

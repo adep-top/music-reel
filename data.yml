@@ -1,0 +1,15 @@
+additionalProperties:
+  formFields:
+    - envKey: MUSIC_PROVIDER
+      label: AI 音乐服务商
+      type: select
+      options: [none, suno, custom]
+      default: none
+    - envKey: MUSIC_API_BASE
+      label: 音乐服务 API 地址（custom/suno 时填写）
+      type: text
+      default: ""
+    - envKey: MUSIC_STYLE_DEFAULT
+      label: 默认风格提示词
+      type: text
+      default: "抒情，钢琴与人声，治愈氛围"
