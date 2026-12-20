@@ -1,9 +1,9 @@
-import { api } from '../api.js?v=11'
-import { h, fmtTime, toast } from '../ui.js?v=11'
-import { ReelEngine } from '../render/engine.js?v=11'
-import { exportVideo } from '../render/exporter.js?v=11'
-import { playPluck, resumeAudio } from '../render/pluck.js?v=11'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=11'
+import { api } from '../api.js?v=13'
+import { h, fmtTime, toast } from '../ui.js?v=13'
+import { ReelEngine } from '../render/engine.js?v=13'
+import { exportVideo } from '../render/exporter.js?v=13'
+import { playPluck, resumeAudio } from '../render/pluck.js?v=13'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=13'
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -47,6 +47,8 @@ export async function renderEditor(container, params = []) {
   const canvas = stage.querySelector('canvas')
   const audio = new Audio()
   audio.preload = 'auto'
+  audio.loop = true // 循环播放，播完自动回到开头继续碰撞
+  const durMs = song?.durationMs || 30000
   if (song?.audioUrl) audio.src = song.audioUrl
 
   // 自定义迷你播放条（替代原生 audio 控件，与深色主题一致）
@@ -101,9 +103,27 @@ export async function renderEditor(container, params = []) {
 
   // 预览循环（页面切走后自动停止）
   // 播放中跟随音频进度；未播放/被自动播放策略拦截时，用空闲时钟叠加演示相位，
-  // 避免打开页面就看到一张静止首帧。
+  // 两个相位都在曲目时长内循环，避免播完球脱轨直坠。
   let idleMs = 0
   let lastNow = performance.now()
+  let lastAudioMs = -1
+
+  // 重头播放：回到开头、清空已发声去抖、重新自动播放
+  function restart() {
+    idleMs = 0
+    fired.clear()
+    audio.currentTime = 0
+    lastAudioMs = -1
+    engine.render(0)
+    resumeAudio()
+    audio.play().catch(() => {})
+  }
+
+  // 自动播放被浏览器策略拦截时，首次任意交互即解锁播放
+  const unlock = () => { resumeAudio(); audio.play().catch(() => {}) }
+  window.addEventListener('pointerdown', unlock)
+  window.addEventListener('keydown', unlock)
+
   const loop = () => {
     if (!canvas.isConnected) {
       // 布局尚未把舞台插入文档：跳过本帧但继续调度，避免循环就此永久退出
@@ -114,18 +134,26 @@ export async function renderEditor(container, params = []) {
     const idleDelta = now - lastNow
     lastNow = now
     if (audio.src && !audio.paused) {
-      engine.render(audio.currentTime * 1000)
+      const t = audio.currentTime * 1000
+      // 音频循环回绕：清空去抖集合，从头重新依次碰撞发声
+      if (lastAudioMs >= 0 && t < lastAudioMs - 500) { idleMs = 0; fired.clear() }
+      lastAudioMs = t
+      engine.render(t)
       checkPluck()
     } else {
-      idleMs += idleDelta
-      engine.render(audio.currentTime * 1000 + idleMs)
+      idleMs = (idleMs + idleDelta) % durMs // 空闲演示相位循环在曲目时长内
+      engine.render(idleMs)
+      mpTime.textContent = `${fmtTime(idleMs)} / ${fmtTime(durMs)}`
+      mpBar.firstChild.style.width = `${(idleMs / durMs) * 100}%`
     }
     requestAnimationFrame(loop)
   }
   loop()
+  restart() // 首次进入画布即自动从头播放
   audio.addEventListener('seeked', () => {
     idleMs = 0
     fired.clear()
+    lastAudioMs = -1
     engine.render(audio.currentTime * 1000)
   })
 
@@ -181,8 +209,8 @@ export async function renderEditor(container, params = []) {
   function bindConfig(patch) {
     Object.assign(config, patch)
     engine.setConfig(config)
-    engine.render(audio.currentTime * 1000)
     scheduleSave()
+    restart() // 改参数后自动从头重播
   }
 
   function renderControls() {
