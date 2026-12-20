@@ -188,11 +188,13 @@ export class MarbleGlassRenderer {
   }
 
   /** 重建拨片网格（节点、配色或样式变化时调用）。style: 'glass' 透明玻璃瓷 | 'frost' 霜玻风铃。 */
-  syncNodes(nodes, geoms, colors, radius = 16, style = 'glass') {
-    const key = nodes.map((n, i) => `${n.tMs}:${colors[i % colors.length]}:${Math.round(geoms[i].cw)}x${Math.round(geoms[i].ch)}`).join('|') + `#r${radius}#${style}`
+  syncNodes(nodes, geoms, colors, radius = 16, style = 'glass', opts = null) {
+    const run = style === 'frost' && !!opts?.run
+    const key = nodes.map((n, i) => `${n.tMs}:${colors[i % colors.length]}:${Math.round(geoms[i].cw)}x${Math.round(geoms[i].ch)}`).join('|') + `#r${radius}#${style}#${run ? 'run' : 'plain'}`
     if (this._nodesKey === key) return
     this._nodesKey = key
     this.style = style
+    this.runMode = run
     for (const g of this.paddleGroups) {
       this.root.remove(g)
       g.userData.card.material.dispose()
@@ -230,7 +232,7 @@ export class MarbleGlassRenderer {
         bead.position.set(0, ch / 2 + rodLen, Z_CARD + 8)
         group.add(rod, bead)
       }
-      group.userData = { card, cw, ch }
+      group.userData = { card, cw, ch, baseHex: colors[i % colors.length] || '#f7c6dd' }
       group.visible = false
       this.root.add(group)
       this.paddleGroups.push(group)
@@ -325,17 +327,45 @@ export class MarbleGlassRenderer {
       group.visible = true
       group.position.set(sx - W / 2, H / 2 - sy, 0)
       group.rotation.z = -pose.angle
-      // 命中脉冲：釉面提亮泛光 + 轻微放大
       const hitAt = nodes[i]?.hitAtMs
       const since = hitAt == null ? -1 : ms - hitAt
-      const hit = since >= 0 ? Math.exp(-since / 170) : 0
-      const passed = since > 260
       const card = group.userData.card
       const mat = card.material
       const frost = this.style === 'frost'
-      mat.emissiveIntensity = (frost ? 0.44 : 0.18) + 0.6 * hit
-      mat.opacity = passed ? (frost ? 0.58 : 0.62) : hit > 0.25 ? 1 : frost ? 0.94 : 0.9
-      card.scale.setScalar(1 + 0.035 * hit)
+      if (frost && this.runMode) {
+        // 按字落片：暗 → 亮 状态机。未碰撞 = 冷灰暗玻璃、不发光；命中后 150ms 内点亮成配色粉彩
+        // 发光磨砂玻璃并保持常亮，命中瞬间有一次亮度/尺寸脉冲（之后缓慢回落到稳定亮态）。
+        const lit = since < 0 ? 0 : Math.min(1, since / 150)
+        const flash = since >= 0 ? Math.exp(-since / 220) : 0
+        const u = group.userData
+        if (!u.palette) {
+          const base = new THREE.Color(u.baseHex)
+          u.palette = {
+            litColor: lighten(u.baseHex, 0.34),
+            litEmissive: lighten(u.baseHex, 0.22),
+            litAtten: base.clone(),
+            darkColor: new THREE.Color('#333d4c'),
+            darkEmissive: new THREE.Color('#0e1622'),
+            darkAtten: new THREE.Color('#18202e'),
+          }
+        }
+        const pal = u.palette
+        mat.color.copy(pal.darkColor).lerp(pal.litColor, lit)
+        mat.emissive.copy(pal.darkEmissive).lerp(pal.litEmissive, lit)
+        mat.attenuationColor.copy(pal.darkAtten).lerp(pal.litAtten, lit)
+        mat.transmission = 0.24 + 0.38 * lit
+        mat.roughness = 0.48 - 0.18 * lit
+        mat.opacity = 0.88 + 0.12 * lit
+        mat.emissiveIntensity = 0.02 + lit * (0.66 + 0.9 * flash)
+        card.scale.setScalar(1 + 0.055 * flash)
+      } else {
+        // 命中脉冲：釉面提亮泛光 + 轻微放大
+        const hit = since >= 0 ? Math.exp(-since / 170) : 0
+        const passed = since > 260
+        mat.emissiveIntensity = (frost ? 0.44 : 0.18) + 0.6 * hit
+        mat.opacity = passed ? (frost ? 0.58 : 0.62) : hit > 0.25 ? 1 : frost ? 0.94 : 0.9
+        card.scale.setScalar(1 + 0.035 * hit)
+      }
     }
 
     // 弹珠

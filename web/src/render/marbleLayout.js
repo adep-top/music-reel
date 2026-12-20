@@ -82,6 +82,7 @@ export function buildMarbleNodes(lines, total = 30000) {
 
 /** 单节点视觉与碰撞共用的几何：横卡 / 竖卡、缩放、宽高。 */
 export function nodeGeometry(n, i) {
+  if (n.geom) return n.geom
   const isLand = prand(i + 76) > 0.45
   const scale = 0.82 + 0.30 * n.weight
   const cw = (isLand ? 112 + 30 * prand(i + 9) : 62 + 14 * prand(i + 9)) * scale

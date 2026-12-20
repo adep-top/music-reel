@@ -69,10 +69,11 @@ export class MarbleSimulation {
    * @param {number} [opts.springHz] 拨片回摆频率 Hz
    * @param {number} [opts.springZeta] 回摆阻尼比
    */
-  constructor({ nodes, ballRadius, swing = 5, ...physOpts }) {
+  constructor({ nodes, ballRadius, swing = 5, runStyle = false, ...physOpts }) {
     this.nodes = nodes
     this.ballRadius = ballRadius
     this.swing = swing
+    this.runStyle = !!runStyle
     const phys = normalizePhysOptions(physOpts)
     this.gravity = phys.gravity
     this.restitution = phys.restitution
@@ -93,6 +94,7 @@ export class MarbleSimulation {
     this.pendingKick = null
     this.paceImpulse = null
     this.paceSpec = null
+    this.parked = null
     this.paddles = []
     this.ball = null
     this.world = null
@@ -217,6 +219,23 @@ export class MarbleSimulation {
       const omega = p.body.getAngularVelocity()
       p.body.applyTorque(-p.springK * angle - p.springC * omega, true)
     }
+    // 按字落片：停留等待 → 到点以设定好的轻弹初速度出发（停在拨片上时每步回写位置、清零速度）
+    if (this.runStyle && this.parked) {
+      const pk = this.parked
+      if (this.simMs >= pk.launchAt - 1e-6) {
+        this.parked = null
+        ball.setPosition(new Vec2(pk.x, pk.y))
+        ball.setLinearVelocity(new Vec2(pk.vx, pk.vy))
+        ball.setAwake(true)
+        if (pk.index >= 0 && this.paddles[pk.index]) {
+          this.paddles[pk.index].fixture.setFilterData(paddleFilter(CAT_BALL))
+          this.targetIndex = pk.index
+        }
+      } else {
+        ball.setPosition(new Vec2(pk.x, pk.y))
+        ball.setLinearVelocity(new Vec2(0, 0))
+      }
+    }
     // 飞行中段节奏脉冲：给球一次「冲刺加速」或「空气托慢」，让速度时快时慢（仍按原时刻命中）
     if (this.paceImpulse && this.simMs >= this.paceImpulse.atMs - 1e-6) {
       const v = ball.getLinearVelocity()
@@ -267,6 +286,14 @@ export class MarbleSimulation {
     this.paceImpulse = null
     this.paceSpec = null
     const nextIndex = index + 1
+    if (this.runStyle) {
+      // 按字落片：一字一片。慢段轻弹（先停在拨片上，到点再弹），快段俯冲滚落台阶
+      // 用球心（而不是接触点）作为出发位置：停在拨片上时球应悬浮在拨片表面上方一个半径处
+      const center = this.ball ? this.ball.getPosition() : point
+      if (nextIndex < this.nodes.length) this._planRunKick(nextIndex, center, tMs)
+      else this.targetIndex = -1
+      return
+    }
     if (nextIndex < this.nodes.length) {
       const next = this.nodes[nextIndex]
       const gapMs = next.tMs - tMs
@@ -307,6 +334,64 @@ export class MarbleSimulation {
       }
     } else {
       this.targetIndex = -1
+    }
+  }
+
+  /**
+   * 按字落片模式的出发规划：
+   * - 慢段：先停在当前拨片上等待，到点以「刚好弹起 hMax（26–48px）」的初速度出发；
+   * - 快段（台阶）：时间不够慢慢飘，直接解算俯冲初速度，贴着台阶按时刻落到下一片。
+   */
+  _planRunKick(nextIndex, cur, fromMs) {
+    const next = this.nodes[nextIndex]
+    const g = this.geoms[nextIndex] || { cw: 102, ch: 54 }
+    const gAcc = this.gravity
+    const dx = next.wx - cur.x
+    const dy = next.wy - cur.y
+    const gapS = Math.max(next.tMs - fromMs, 30) / 1000
+    const r = prand(nextIndex * 17 + 5)
+    const fast = next.mode === 'fast'
+    // 提前量：球心沿来向到拨片表面的距离（圆 + 矩形支撑函数），比粗估的"半径+短边"更贴合接触时刻
+    const gapAlong = (ux, uy) => this.ballRadius + (g.cw / 2) * Math.abs(ux) + (g.ch / 2) * Math.abs(uy) + 3
+    // 低弹起：慢段轻弹 26–48px；快段几乎贴着台阶滚落（≤6px）
+    const hMax = fast ? 6 * r : 26 + 22 * r
+    const v0 = Math.sqrt(2 * gAcc * Math.max(hMax, 0))
+    const dyPos = Math.max(dy, 40)
+    const vEndSlow = Math.sqrt(v0 * v0 + 2 * gAcc * dyPos)
+    // vy = -v0 上抛：0.5·g·T² − v0·T − dy = 0 的正根
+    const tSlow = (v0 + vEndSlow) / gAcc
+    const distSlow = Math.hypot(dx, dyPos) || 1
+    const leadSlow = gapAlong(dx / distSlow, dyPos / distSlow) / Math.max(vEndSlow, 250)
+    const needS = tSlow - leadSlow
+    if (gapS > needS + 0.05) {
+      // 时间充裕：先在拨片上停一会儿，到点再轻弹出发（弹起高度恒定不超过 hMax）
+      const launchAt = next.tMs - needS * 1000
+      this.parked = { x: cur.x, y: cur.y, launchAt, vx: dx / tSlow, vy: -v0, index: nextIndex }
+      this.targetIndex = -1
+      if (this.ball) {
+        this.ball.setPosition(new Vec2(cur.x, cur.y))
+        this.ball.setLinearVelocity(new Vec2(0, 0))
+      }
+    } else {
+      // 时间紧（快段台阶）：直接解算俯冲初速度，按时贴到下一片
+      let T = gapS
+      let vx = dx / T
+      let vy = 0
+      for (let iter = 0; iter < 6; iter++) {
+        vx = dx / T
+        vy = (dy - 0.5 * gAcc * T * T) / T
+        const vyEnd = vy + gAcc * T
+        const vEnd = Math.hypot(vx, vyEnd) || 1
+        T = gapS + gapAlong(vx / vEnd, vyEnd / vEnd) / Math.max(vEnd, 250)
+      }
+      this.parked = null
+      this.targetIndex = nextIndex
+      this.paddles[nextIndex].fixture.setFilterData(paddleFilter(CAT_BALL))
+      if (this.ball) {
+        this.ball.setPosition(new Vec2(cur.x, cur.y))
+        this.ball.setLinearVelocity(new Vec2(vx, vy))
+        this.ball.setAwake(true)
+      }
     }
   }
 

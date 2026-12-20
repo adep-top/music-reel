@@ -6,6 +6,7 @@ import { ReelEngine } from '../render/engine.js'
 import { exportVideo } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
+import { analyzeRhythm } from '../render/marbleRun.js'
 import RangeField from '../components/RangeField.vue'
 
 const props = defineProps({
@@ -161,7 +162,58 @@ function bindConfig(patch) {
   Object.assign(config, patch)
   engine?.setConfig(config)
   scheduleSave()
+  if (config.template === 'marbleFrost') ensureRhythm()
   restart() // 改参数后自动从头重播
+}
+
+// ---------- 节奏分析（霜玻风铃：按字落片） ----------
+// 加载歌曲后解码音频 → 提取节拍 onset 与快慢段 → 写入 config.rhythm，预览与导出共用同一份节拍表。
+let rhythmTask = null
+let rhythmForUrl = ''
+function needsRhythm() {
+  return config.template === 'marbleFrost'
+}
+async function ensureRhythm() {
+  if (!song?.audioUrl || !needsRhythm() || config.rhythm?.beats?.length) return
+  if (rhythmTask || rhythmForUrl === song.audioUrl) return
+  rhythmForUrl = song.audioUrl
+  rhythmTask = (async () => {
+    try {
+      // 同源代理路径（/api/*）直接相对请求，避免跨域 fetch 被拦
+      let url = song.audioUrl
+      try {
+        const u = new URL(song.audioUrl, location.href)
+        if (u.origin !== location.origin && u.pathname.startsWith('/api/')) url = u.pathname + u.search
+      } catch { /* 保留原 URL */ }
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const buf = await res.arrayBuffer()
+      const AC = window.AudioContext || window.webkitAudioContext
+      const ac = new AC()
+      const audioBuf = await ac.decodeAudioData(buf)
+      ac.close?.()
+      const n = audioBuf.length
+      const mono = new Float32Array(n)
+      const chs = Math.min(audioBuf.numberOfChannels, 2)
+      for (let c = 0; c < chs; c++) {
+        const data = audioBuf.getChannelData(c)
+        for (let i = 0; i < n; i++) mono[i] += data[i] / chs
+      }
+      const rhythm = analyzeRhythm(mono, audioBuf.sampleRate)
+      if (disposed) return
+      if (rhythm.beats.length) {
+        config.rhythm = rhythm
+        engine?.setConfig(config)
+        scheduleSave()
+        restart()
+      }
+    } catch (err) {
+      console.warn('[rhythm] 节奏分析失败，按歌词均分：', err)
+    } finally {
+      rhythmTask = null
+    }
+  })()
+  return rhythmTask
 }
 
 const bindBg = (patch) => bindConfig({ background: { ...config.background, ...patch } })
@@ -256,6 +308,7 @@ async function init() {
   await nextTick()
   engine = new ReelEngine(canvasRef.value, { song, config })
   engine.render(0)
+  ensureRhythm()
 
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
