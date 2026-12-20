@@ -39,6 +39,7 @@ bun run verify:tts / verify:voice          # 云函数 KV 缓存单测 / 多音�
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
 bun run verify:render                      # 需先 bun run dev（127.0.0.1:5173）；WebGL + 2D 回退 + night 抽帧
 bun run verify:export                      # 端到端导出 WebM（需 dev server，≤45s）
+bun run verify:export2                     # 同页连续导出回归：WebM→MP4 无终帧副本穿插 / PTS 不回退（需 dev server + ffmpeg）
 bun run verify:long -- --export=0          # 180s / 150 字长曲验收
 bunx --bun vite build                      # 生产构建
 ```

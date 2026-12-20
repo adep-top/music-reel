@@ -119,8 +119,16 @@ async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 录制）
  */
 export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30, hits = [], voice, format = 'webm' }) {
-  // 自动按 fps 捕获画布；每帧可选 requestFrame 补强，避免个别内核脏检测漏推帧。
-  const stream = engine.canvas.captureStream(fps)
+  // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
+  // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
+  // 不支持 requestFrame 的内核回退为 captureStream(fps) 自动捕获。
+  const probe = engine.canvas.captureStream(0)
+  const canRequestFrame = typeof probe.getVideoTracks()[0]?.requestFrame === 'function'
+  let stream = probe
+  if (!canRequestFrame) {
+    probe.getTracks().forEach((t) => t.stop())
+    stream = engine.canvas.captureStream(fps)
+  }
   const videoTrack = stream.getVideoTracks()[0]
 
   let total = durationMs || 0
@@ -191,34 +199,65 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   // 按 fps 节流渲染，避免 rAF 高频推帧产生冗余帧。
   const frameMs = 1000 / fps
   let iv = null
-  await new Promise((resolve) => {
-    let last = -1
-    const tick = () => {
-      const elapsed = performance.now() - t0
-      if (elapsed - last >= frameMs) {
-        last = elapsed
-        const t = Math.min(elapsed, total)
-        engine.render(t)
-        videoTrack?.requestFrame?.()
-        onProgress?.(total ? t / total : 0)
+  let rafId = 0
+  let done = false
+  let exportErr = null
+  try {
+    await new Promise((resolve, reject) => {
+      let last = -1
+      const tick = () => {
+        if (done) return
+        try {
+          const elapsed = performance.now() - t0
+          if (elapsed - last >= frameMs) {
+            last = elapsed
+            const t = Math.min(elapsed, total)
+            engine.render(t)
+            if (canRequestFrame) videoTrack?.requestFrame?.()
+            onProgress?.(total ? t / total : 0)
+          }
+          const ended = !mixedSrc && audioPlayed && audio?.ended
+          if (elapsed >= total || ended) {
+            done = true
+            resolve()
+          }
+        } catch (err) {
+          done = true
+          reject(err)
+        }
       }
-      const ended = !mixedSrc && audioPlayed && audio?.ended
-      if (elapsed >= total || ended) return resolve()
-    }
-    // rAF 负责前台高频重绘；interval 兜底，避免标签被后台节流时循环不再被调度而挂起
-    const raf = () => { tick(); requestAnimationFrame(raf) }
-    raf()
-    iv = setInterval(tick, frameMs)
-  })
-  if (iv) clearInterval(iv)
+      // rAF 负责前台高频重绘；interval 兜底，避免标签被后台节流时循环不再被调度而挂起
+      const raf = () => {
+        if (done) return
+        tick()
+        if (!done) rafId = requestAnimationFrame(raf)
+      }
+      rafId = requestAnimationFrame(raf)
+      iv = setInterval(tick, frameMs)
+    })
+  } catch (err) {
+    exportErr = err
+  } finally {
+    // 导出循环必须彻底停机：只清 interval 不够，残留的 rAF 链会在导出结束后继续每帧
+    // engine.render(total) 把共享画布重绘成终帧，污染预览并让同页后续导出的成片随机穿插终帧。
+    done = true
+    if (iv) clearInterval(iv)
+    if (rafId) cancelAnimationFrame(rafId)
+    iv = null
+    rafId = 0
+  }
 
-  rec.stop()
+  const stopping = rec.state !== 'inactive'
+  if (stopping) rec.stop()
   try { mixedSrc?.stop() } catch { /* 已自然停止 */ }
   if (audio) {
     audio.pause()
     audio.src = ''
   }
-  await stopped
+  if (stopping) await stopped
+  // 停止画布捕获轨（含混音目的轨），释放旧捕获管线，避免残留轨继续推帧
+  stream.getTracks().forEach((t) => t.stop())
   if (actx) await actx.close().catch(() => {})
+  if (exportErr) throw exportErr
   return new Blob(chunks, { type: mime })
 }

@@ -23,7 +23,7 @@
    - **AI 生成**：填主题 / 意象、情绪、风格、人声或纯音乐、时长；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
    - **上传音乐**：上传 mp3 / wav / m4a / ogg，粘贴纯文本或 LRC 歌词，也可留空走纯背景片。
 2. **编排台**：左侧按句编辑歌词与时间戳（可覆盖原曲歌词），中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片与文字、气泡球、弹珠物理（弹珠模板专属：重力 / 弹珠弹性 / 拨片回摆速度 / 回摆阻尼）、歌词显示；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
-3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
+3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
 
 ## 界面截图
 
@@ -111,7 +111,7 @@ docker compose up --build     # http://localhost:8108
 ### 验证（marbleFrost）
 
 ```bash
-bun run verify:all       # 一键：verify:tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:all       # 一键：verify:tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
 bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
@@ -123,6 +123,7 @@ bun run verify:long:real # 同上 + 真实 180s m4a（先用 ffmpeg 由 piano-sl
 bun run dev              # 另开终端起 dev server 后：
 bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围；并自动跑 2D 回退 + night 配色抽帧与方差检查（空帧/误走 WebGL 退出码 1）
 bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
+bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
 ```
 
 口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。

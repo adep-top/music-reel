@@ -1,7 +1,7 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
-- 版本：v1.11（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.0
-- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；**P1-4 多频段节拍分析 ✅（2026-12-21）**；P1-5 仅余可选 Worker 优化（当前无卡顿反馈，暂不排期）；**后续 TODO：T1–T7/T9 ✅、T3 ✅（7 首 CC0 真实样本 + 内置 2 首硬门槛 9/9 通过，5 PASS + 4 WARN）、T10 快歌时序优化 ☐、T8 暂不排期；开源发布 O1–O4 ✅（GitHub 公开仓 + v0.1.0 Release + Star 入口 + 横竖宣传片/封面/拼图/发布文档）、O5 ☐（Social preview 上传 + 四平台发布，待用户当次授权）（详见 `TODO.md`）**
+- 版本：v1.12（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.1
+- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；**P1-4 多频段节拍分析 ✅（2026-12-21）**；**P1-9 导出错误帧修复（残留 rAF 循环停机 + 单帧源捕获去重 + `verify:export2`）✅（2026-12-21）**；P1-5 仅余可选 Worker 优化（当前无卡顿反馈，暂不排期）；**后续 TODO：T1–T7/T9 ✅、T3 ✅（7 首 CC0 真实样本 + 内置 2 首硬门槛 9/9 通过，5 PASS + 4 WARN）、T10 快歌时序优化 ☐、T8 暂不排期；开源发布 O1–O4 ✅（GitHub 公开仓 + v0.1.0 Release + Star 入口 + 横竖宣传片/封面/拼图/发布文档）、O5 ☐（Social preview 上传 + 四平台发布，待用户当次授权）（详见 `TODO.md`）**
 - 用法：本文件回答「先做什么、做到什么算完、做不动时怎么退」。需求与验收口径以需求文档为准，本文只排优先级、写验收和风险。
 
 ---
@@ -162,6 +162,14 @@
 - **取舍与限制**：击退为渲染层解析响应（非动态刚体），不产生拨片二次撞球、不改变时序/穿透门槛；弹簧参数不可调（未要求）；F 架金属件不参与碰撞、外伸部分在极限密排时可能被邻片遮挡；1080p 下细节较小（约 8–12px）。
 - **依赖**：P1-2（球径比例缩放）✅、P1-3 ✅。
 
+### P1-9 导出成片随机穿插终帧错误帧（用户反馈）✅ 已完成 2026-12-21
+
+- **问题**：同页第二次及以后的导出成片会随机闪出几张「终帧」（弹珠停在最后一个字）；与格式无关（用户先导 WebM 正常、再导 MP4 中招），并伴随导出后页面 60fps 空转与预览被终帧覆盖。
+- **根因**：`exporter.js` 的 `exportVideo()` 计时结束只清 `setInterval`，`raf` 回调无条件续订、没有结束标志 → 残留 rAF 链每帧 `engine.render(total)` + `requestFrame()` 把共享画布重绘成终帧，与新导出 tick / 预览循环抢画布。
+- **实现**：循环加 `done` 标志，raf 仅在未结束时续订并保存 `rafId`，`finally` 中 `cancelAnimationFrame` + `clearInterval`；`tick` 内异常 `reject` 且清理段只在 `rec.state !== 'inactive'` 时 `stop()`；结束时 `stream.getTracks().forEach(t => t.stop())` 释放画布捕获轨与混音目的轨；捕获改为 `captureStream(0)` + 每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)`），消除自动捕获 + 手动补帧的双重推帧（重复帧/重复时间戳）。
+- **验收结果**：新增 `verify:export2`（`scripts/verify/export-twice.mjs`，接入 `verify:all`）：同页连续导出 WebM 30.9s / 733 帧、MP4 31.1s / 724 帧，ffmpeg 抽帧 `backwards=0 dups=0 injected=0`、console errors none；`bun run verify:all -- --no-browser` 全通过；修复前同页第二次导出实测 911 帧中 398 帧为终帧。
+- **取舍与限制**：`requestFrame` 不可用的内核回退自动捕获（仍保证停机，不保证无重复帧）；`verify:export2` 依赖 ffmpeg/ffprobe 与 dev server，属按需浏览器验证。
+
 ### P1-5 其他已知项
 
 | 项 | 内容 | 验收 |
@@ -192,7 +200,7 @@
 
 ## 5. 完成定义（DoD）与工作流
 
-1. 任何改动先跑 `bun run verify:marble`；涉及渲染/导出再跑 `bun run verify:render` / `verify:export`（需 `bun run dev`）。
+1. 任何改动先跑 `bun run verify:marble`；涉及渲染/导出再跑 `bun run verify:render` / `verify:export` / `verify:export2`（需 `bun run dev`）。
 2. 涉及数字变化 → 同步更新需求文档 §6 表格与 README 对应句子；涉及能力范围变化 → 同步更新 §2.5、§3.1 与本文件状态。
 3. 不许新增「用户可操作但文档声明不保证」的控件：要么夹紧/隐藏，要么做到并写进支持矩阵。
 4. 每次提交信息写清「改了什么口径/哪项 P0/P1」，避免文档和提交再次漂移。

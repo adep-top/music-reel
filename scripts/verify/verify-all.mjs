@@ -53,4 +53,7 @@ if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/veri
 if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export 失败'); process.exit(1)
 }
+if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:export2 失败'); process.exit(1)
+}
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')
