@@ -1,0 +1,56 @@
+// T9 一键验收：先跑无浏览器门槛（布局/物理/时序、云函数缓存、念白偏好、真实歌曲节拍、构建），
+// dev server 在线时再追加浏览器抽帧与端到端导出；离线 CI 用 --fast 或 --no-browser 跳过浏览器段。
+// 用法：bun run verify:all [-- --fast | --no-browser]
+import { spawnSync } from 'node:child_process'
+
+const args = process.argv.slice(2)
+const noBrowser = args.includes('--no-browser') || args.includes('--fast')
+const DEV_URL = process.env.DEV_URL || 'http://127.0.0.1:5173'
+
+function run(label, cmd, argv, optional = false) {
+  process.stdout.write(`\n━━━ ${label} ━━━\n`)
+  const r = spawnSync(cmd, argv, { stdio: 'inherit', env: process.env })
+  const code = r.status ?? 1
+  if (code !== 0 && !optional) {
+    console.error(`\n✗ ${label} 失败（exit ${code}）`)
+    process.exit(code)
+  }
+  return code === 0
+}
+
+async function devUp() {
+  try {
+    const res = await fetch(DEV_URL + '/', { signal: AbortSignal.timeout(2500) })
+    return res.ok
+  } catch { return false }
+}
+
+const steps = []
+steps.push(['T2 单字念白云函数 KV 缓存', 'bun', ['scripts/verify/verify-tts.mjs']])
+steps.push(['T4/T7 单字念白偏好', 'bun', ['scripts/verify/verify-voice.mjs']])
+steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
+if (spawnSync('ffmpeg', ['-version']).status === 0) {
+  steps.push(['T3 真实歌曲节拍回归', 'bun', ['scripts/verify/rhythm-samples.mjs', '--strict']])
+} else {
+  console.log('（本机无 ffmpeg，跳过 T3 真实歌曲节拍回归）')
+}
+steps.push(['生产构建', 'bunx', ['--bun', 'vite', 'build']])
+
+for (const [label, cmd, argv] of steps) run(label, cmd, argv)
+
+if (noBrowser) {
+  console.log('\n✓ verify:all（--no-browser）通过：已跑完无浏览器门槛')
+  process.exit(0)
+}
+if (!(await devUp())) {
+  console.log(`\n（dev server ${DEV_URL} 未启动，跳过浏览器段：verify:render / verify:export；先 bun run dev 再跑可覆盖）`)
+  console.log('\n✓ verify:all 通过：无浏览器门槛全部通过')
+  process.exit(0)
+}
+if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/verify/render-frames.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:render 失败'); process.exit(1)
+}
+if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:export 失败'); process.exit(1)
+}
+console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')

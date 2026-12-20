@@ -3,9 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { api } from '../api.js'
 import { fmtTime, toast } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
-import { exportVideo } from '../render/exporter.js'
+import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
-import { playVoice, preloadVoices, resumeVoice } from '../render/voice.js'
+import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
 import { validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
@@ -38,6 +38,9 @@ const bgFileName = ref('')
 const exporting = ref(false)
 const exportProgress = ref(0)
 const downloadUrl = ref('')
+const downloadName = ref('reel.webm')
+const exportFormat = ref('webm')
+const fmtOptions = exportFormats()
 const playing = ref(false)
 const timeLabel = ref('0:00 / 0:00')
 const barPercent = ref(0)
@@ -111,10 +114,11 @@ const unlock = () => { resumeAudio(); resumeVoice() }
 // 碰撞发声：消费物理引擎 begin-contact 产生的真实命中事件，逐声合成瓷片叮当
 function playHitSounds() {
   const hits = engine.takeHits()
+  const vs = normalizeVoicePrefs(config.voice)
   for (const h of hits) {
     playChime(h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan })
-    // 弹一下、念一个字：与该拨片对应的歌词字在同一命中时刻播出
-    if (h.text) playVoice(h.text, { pan: h.pan })
+    // 弹一下、念一个字：与该拨片对应的歌词字在同一命中时刻播出（T7 开关/音量，T4 多音字纠正）
+    if (h.text && vs.enabled) playVoice(h.text, { pan: h.pan, gain: vs.gain, overrides: vs.overrides })
   }
 }
 
@@ -144,7 +148,7 @@ function loop() {
 // ---------- 配置保存 ----------
 function syncOverride() {
   config.overrideLines = lines
-  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))))
+  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
 }
 
 function scheduleSave() {
@@ -329,6 +333,7 @@ const bindCard = (patch) => bindConfig({ card: { ...config.card, ...patch } })
 const bindText = (patch) => bindConfig({ text: { ...config.text, ...patch } })
 const bindBall = (patch) => bindConfig({ ball: { ...config.ball, ...patch } })
 const bindPhysics = (patch) => bindConfig({ physics: { ...config.physics, ...patch } })
+const bindVoice = (patch) => bindConfig({ voice: { ...(config.voice || {}), ...patch } })
 
 // ---------- 歌词编辑 ----------
 function onLineInput(i, e) {
@@ -390,10 +395,14 @@ async function onExport() {
       durationMs: song.durationMs,
       onProgress: (p) => { exportProgress.value = p },
       hits,
+      voice: normalizeVoicePrefs(config.voice),
+      format: exportFormat.value,
     })
+    const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
+    downloadName.value = `reel.${outExt}`
     const cover = dataUrlToBlob(engine.snapshot())
     const fd = new FormData()
-    fd.append('file', blob, 'reel.webm')
+    fd.append('file', blob, `reel.${outExt}`)
     fd.append('cover', cover, 'cover.jpg')
     await api.videos.uploadResult(video.id, fd)
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
@@ -456,12 +465,14 @@ onMounted(async () => {
   for (const [key, def] of Object.entries(DEFAULT_NESTED)) {
     config[key] = { ...def, ...(config[key] || {}) }
   }
+  // T4/T7 单字念白偏好：旧作品缺省开启、音量 0.8、无多音字纠正
+  config.voice = { enabled: true, gain: 0.8, overrides: '', ...(config.voice || {}) }
   const srcLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
   lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
   title.value = video.title
   ready.value = true
   // 提前预取所有歌词单字的发音，首次命中即可即时念出
-  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))))
+  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
 
   await init()
 })
@@ -495,6 +506,14 @@ onBeforeUnmount(() => {
     <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
       <input v-model="title" type="text" style="max-width:240px" @input="scheduleSave" />
       <button class="btn" @click="saveNow">💾 保存草稿</button>
+      <select v-model="exportFormat" title="导出格式" style="width:auto;padding:8px 10px">
+        <option
+          v-for="f in fmtOptions"
+          :key="f.key"
+          :value="f.key"
+          :disabled="!f.supported"
+        >{{ f.key.toUpperCase() }}{{ f.supported ? '' : '（当前浏览器不支持）' }}</option>
+      </select>
       <button class="btn primary" :disabled="exporting || frostBlocked || frostInputBlocked" @click="onExport">🎬 导出视频</button>
       <div class="progress" style="flex:1;max-width:260px">
         <i :style="{ width: `${exportProgress * 100}%` }"></i>
@@ -502,7 +521,7 @@ onBeforeUnmount(() => {
       <a
         class="btn ghost"
         :href="downloadUrl || undefined"
-        download="reel.webm"
+        :download="downloadName"
         :style="{ display: downloadUrl ? 'inline-flex' : 'none' }"
       >⬇️ 下载成片</a>
     </div>
@@ -714,6 +733,25 @@ onBeforeUnmount(() => {
             <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
             <p class="hint" style="margin:6px 0 0">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用上方「歌词卡片 · 摆动幅度」调。</p>
           </template>
+        </div>
+
+        <div v-if="isFrost" class="ctrl-group">
+          <h4>单字念白</h4>
+          <label class="check-row">
+            <input type="checkbox" :checked="config.voice?.enabled !== false" @change="bindVoice({ enabled: $event.target.checked })" />
+            <span>弹一下念一个字（关闭后仅保留瓷片叮当声）</span>
+          </label>
+          <RangeField label="念白音量" :min="0" :max="1.2" :step="0.05" :model-value="config.voice?.gain ?? 0.8" @update:model-value="bindVoice({ gain: $event })" />
+          <div class="field">
+            <span class="field-label">多音字发音纠正</span>
+            <input
+              type="text"
+              placeholder="如：长=常 重=众 行=形（用空格分隔）"
+              :value="config.voice?.overrides || ''"
+              @change="bindVoice({ overrides: $event.target.value })"
+            />
+          </div>
+          <p class="hint" style="margin:6px 0 0">单字念白直接按字取词典发音，多音字（长/重/行/了…）可能读错；填「原字=同音字」后，预览与导出都改用同音字发音，歌词显示仍是原字。</p>
         </div>
 
         <div class="ctrl-group">

@@ -20,3 +20,10 @@ pnpm-lock.yaml
 .wbapp_*
 .DS_Store
 *.log
+
+# 按需生成的真实长音频样本（verify:long --audio 用，不入库）
+public/assets/audio/long-*.m4a
+
+# 真实歌曲节拍回归样本（T3）：只保留说明，音频不入库
+samples/rhythm/*
+!samples/rhythm/README.md

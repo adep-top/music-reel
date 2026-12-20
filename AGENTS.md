@@ -26,13 +26,17 @@
 - **全部代码渲染**：Canvas / Three.js / WebAudio / 命令行合成，严禁调用文生视频模型生成视频。
 - `marbleFrost`：一字一片、片片必被撞、不静默丢字；排不下由编辑器容量守卫拦截预览与导出；弹珠 240Hz 子步穿透单步 ≤2px 且 >2px 帧数为 0；默认 demo 36 字 36/36 命中、时序 ≤40ms。
 - 弹簧击退回弹只作用于渲染姿态（`state().paddles[].recoil`），不改变物理 OBB / 弹道 / 时序；固定轨道支架为零位移静态 OBB。
-- 单字念白是叠加音层，不替代瓷片叮当声；发音不可用时静默降级，不阻断预览/导出。
+- 单字念白是叠加音层，不替代瓷片叮当声；发音不可用时静默降级，不阻断预览/导出。`config.voice = { enabled, gain, overrides }` 控制念白开关/音量/多音字纠正（`原字=同音字`），预览与导出离线混音共用 `normalizeVoicePrefs`。
+- 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
 - 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
 
 ## 4. 必跑验证
 
 ```bash
+bun run verify:all -- --no-browser          # 一键：tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
+bun run verify:tts / verify:voice          # 云函数 KV 缓存单测 / 多音字纠正与念白偏好单测（不联网）
+bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
 bun run verify:render                      # 需先 bun run dev（127.0.0.1:5173）；WebGL + 2D 回退 + night 抽帧
 bun run verify:export                      # 端到端导出 WebM（需 dev server，≤45s）
 bun run verify:long -- --export=0          # 180s / 150 字长曲验收

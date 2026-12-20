@@ -4,6 +4,8 @@
 //   3) 全时间轴每 0.25s 抽帧渲染耗时（先预热一帧）（均值 / p95 / 最大）与弹珠屏幕范围（相机跟随是否把球留在画面内）；
 //   4) 实际导出 180s webm（真实时钟 MediaRecorder），校验 ≤1.5×曲长（≤270s），记录内存与产物大小。
 // 用法：先 bun run dev，再 bun run verify:long            （--export=0 可只跑引擎级测量，不录 180s 视频）
+// T5：加 --audio=/assets/audio/long-180s.m4a 用真实编码 180s m4a 做解码内存与导出实测（不传则用 8kHz 静音 WAV）
+// 生成 180s 真实 m4a 样本：ffmpeg -y -stream_loop 6 -i public/assets/audio/piano-slow-fast.m4a -t 180 -c:a aac -b:a 128k -ar 44100 public/assets/audio/long-180s.m4a
 import { compactSparse150 } from './lib.mjs'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
 
@@ -12,6 +14,7 @@ const args = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith
   return [k, v]
 }))
 const doExport = args.export !== '0'
+const realAudioUrl = args.audio || ''
 const { lines, rhythm, totalMs } = compactSparse150()
 
 await assertDevServer()
@@ -22,7 +25,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(`[error] ${m.t
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 await page.goto(DEV_URL + '/', { waitUntil: 'networkidle' })
 
-const res = await page.evaluate(async ({ lines, rhythm, totalMs, doExport }) => {
+const res = await page.evaluate(async ({ lines, rhythm, totalMs, doExport, realAudioUrl }) => {
   const { ReelEngine } = await import('/web/src/render/engine.js')
   const { buildRunNodes, clearRunMemo } = await import('/web/src/render/marbleRun.js')
   const { exportVideo } = await import('/web/src/render/exporter.js')
@@ -95,24 +98,48 @@ const res = await page.evaluate(async ({ lines, rhythm, totalMs, doExport }) => 
   }
   gc(); const memAfterRender = mem()
 
-  // 4) 真实导出 180s（8kHz 单声道静音 WAV，只为给 MediaRecorder 一条真实音轨；画面与叮当声仍走完整导出链路）
+  // 4) 真实导出 180s：默认 8kHz 静音 WAV；传 realAudioUrl 时用真实编码 m4a 并先测解码耗时/内存
   let exp = null
+  let audioDecode = null
   if (doExport) {
-    const sr = 8000
-    const n = sr * Math.round(totalMs / 1000)
-    const wav = new Uint8Array(44 + n * 2)
-    const dv = new DataView(wav.buffer)
-    const w = (o, s) => { for (let i = 0; i < s.length; i++) wav[o + i] = s.charCodeAt(i) }
-    w(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ')
-    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true)
-    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true)
-    w(36, 'data'); dv.setUint32(40, n * 2, true)
-    const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }))
+    let url
+    let revoke = false
+    if (realAudioUrl) {
+      const r = await fetch(realAudioUrl)
+      if (!r.ok) throw new Error(`真实音频获取失败 ${r.status}: ${realAudioUrl}`)
+      const arr = await r.arrayBuffer()
+      const AC = window.AudioContext || window.webkitAudioContext
+      const ac = new AC()
+      gc(); const memB = mem()
+      const td = performance.now()
+      const ab = await ac.decodeAudioData(arr.slice(0))
+      const decodeMs = +(performance.now() - td).toFixed(1)
+      ac.close?.()
+      gc(); const memA = mem()
+      audioDecode = {
+        bytesMB: +(arr.byteLength / 1048576).toFixed(2),
+        duration: +ab.duration.toFixed(2), sampleRate: ab.sampleRate, channels: ab.numberOfChannels,
+        decodeMs, memBefore: memB, memAfter: memA,
+      }
+      url = realAudioUrl
+    } else {
+      const sr = 8000
+      const n = sr * Math.round(totalMs / 1000)
+      const wav = new Uint8Array(44 + n * 2)
+      const dv = new DataView(wav.buffer)
+      const w = (o, s) => { for (let i = 0; i < s.length; i++) wav[o + i] = s.charCodeAt(i) }
+      w(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ')
+      dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true)
+      dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true)
+      w(36, 'data'); dv.setUint32(40, n * 2, true)
+      url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }))
+      revoke = true
+    }
     const t0 = performance.now()
     let lastP = 0
     const blob = await exportVideo({ engine, audioUrl: url, durationMs: totalMs, hits, fps: 30, onProgress: (p) => { lastP = p } })
     const elapsed = +((performance.now() - t0) / 1000).toFixed(1)
-    URL.revokeObjectURL(url)
+    if (revoke) URL.revokeObjectURL(url)
     gc(); const memAfterExport = mem()
     exp = { elapsed, sizeMB: +(blob.size / 1048576).toFixed(1), type: blob.type, progress: +lastP.toFixed(3), memAfterExport }
   }
@@ -121,9 +148,9 @@ const res = await page.evaluate(async ({ lines, rhythm, totalMs, doExport }) => 
     nodes: nodes.length, chars: lines.reduce((a, l) => a + Array.from(l.text).length, 0),
     layoutMs, simMs, hits: hits.length, glass,
     mem: { before: memBefore, afterSim: memAfterSim, afterRender: memAfterRender },
-    renderStats, exp,
+    renderStats, exp, audioDecode, realAudio: !!realAudioUrl,
   }
-}, { lines, rhythm, totalMs, doExport })
+}, { lines, rhythm, totalMs, doExport, realAudioUrl })
 
 console.log('\n== P1-3 长时间轴验收：180s / 150 字 / 0.6s 慢拍 / 球 160 / 重力 680 ==')
 console.log(`布局: ${res.nodes}/${res.chars} 字，冷启动 ${res.layoutMs}ms`)
@@ -145,6 +172,11 @@ if (res.renderStats.max > 200) fails.push(`单帧最大 ${res.renderStats.max}ms
 const [x0, x1] = res.renderStats.ballScreen.x
 const [y0, y1] = res.renderStats.ballScreen.y
 if (x0 < -20 || x1 > 1100 || y0 < -20 || y1 > 1940) fails.push(`弹珠出画：x ${x0}..${x1} y ${y0}..${y1}`)
+if (res.audioDecode) {
+  const d = res.audioDecode
+  console.log(`真实音频解码: ${d.duration}s / ${d.sampleRate}Hz / ${d.channels}ch，${d.bytesMB}MB，耗时 ${d.decodeMs}ms｜JS 堆 ${d.memBefore?.usedMB}MB → ${d.memAfter?.usedMB}MB`)
+  if (d.duration < totalMs / 1000 - 1) fails.push(`真实音频时长 ${d.duration}s < ${totalMs / 1000}s`)
+}
 if (res.exp) {
   const limit = 1.5 * (totalMs / 1000)
   console.log(`导出 180s: 实际 ${res.exp.elapsed}s（门槛 ≤${limit}s → ${res.exp.elapsed <= limit ? 'PASS' : 'FAIL'}）｜产物 ${res.exp.type} ${res.exp.sizeMB}MB｜进度到 ${res.exp.progress}`)

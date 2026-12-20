@@ -116,10 +116,12 @@ export default async function videos(ctx: AdepContext) {
     let coverUrl: string | null = null
 
     if (videoFile) {
-      const vpath = `videos/${id}.webm`
+      // T6：按上传类型/MIME 决定扩展名（webm 或 mp4），成片链接与下载文件名保持一致
+      const isMp4 = /mp4/.test(videoFile.type || '') || /\.mp4$/i.test(videoFile.name || '')
+      const vpath = `videos/${id}.${isMp4 ? 'mp4' : 'webm'}`
       await ctx.cloud.storage.upload(vpath, videoFile.data, {
         visibility: 'public',
-        contentType: videoFile.type || 'video/webm',
+        contentType: videoFile.type || (isMp4 ? 'video/mp4' : 'video/webm'),
       })
       resultUrl = (await ctx.cloud.storage.getUrl(vpath)).url
     }

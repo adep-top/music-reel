@@ -8,9 +8,53 @@ const bufCache = new WeakMap() // AudioContext -> Map<ch, Promise<AudioBuffer>>
 let vctx = null
 let vmaster = null
 
+export const DEFAULT_VOICE_GAIN = 0.8
+
 export function firstChar(text) {
   const s = String(text ?? '').replace(/\s/g, '')
   return Array.from(s)[0] || ''
+}
+
+/**
+ * T4 多音字发音纠正：把「原字=同音字」列表（空格/逗号/分号分隔）解析为映射表。
+ * 单字 TTS 脱离上下文会读错多音字（长/重/行/了…），用同音字替换送 TTS 即可得到目标读音。
+ */
+export function parseVoiceOverrides(input) {
+  const out = {}
+  if (!input) return out
+  if (typeof input === 'object') {
+    for (const [k, v] of Object.entries(input)) {
+      const a = firstChar(k); const b = firstChar(v)
+      if (a && b && a !== b) out[a] = b
+    }
+    return out
+  }
+  for (const item of String(input).split(/[\s,，;；/]+/)) {
+    const m = /^([^=＝]+)[=＝](.+)$/.exec(item.trim())
+    if (!m) continue
+    const a = firstChar(m[1]); const b = firstChar(m[2])
+    if (a && b && a !== b) out[a] = b
+  }
+  return out
+}
+
+/** 某个歌词字实际送给 TTS 的字（命中纠正表则用同音字，否则原字）。 */
+export function ttsCharFor(text, overrides) {
+  const ch = firstChar(text)
+  if (!ch) return ''
+  const map = typeof overrides === 'string' ? parseVoiceOverrides(overrides) : overrides
+  return (map && map[ch]) || ch
+}
+
+/** 归一化声音偏好（config.voice）：旧作品缺省 = 开启、音量 0.8、无纠正。 */
+export function normalizeVoicePrefs(voice) {
+  const v = voice || {}
+  const gain = Number(v.gain ?? DEFAULT_VOICE_GAIN)
+  return {
+    enabled: v.enabled !== false,
+    gain: Math.max(0, Math.min(1.5, Number.isFinite(gain) ? gain : DEFAULT_VOICE_GAIN)),
+    overrides: parseVoiceOverrides(v.overrides),
+  }
 }
 
 function b64ToBytes(b64) {
@@ -48,9 +92,9 @@ async function fetchFromProxy(ch) {
   throw lastErr || new Error('no tts source')
 }
 
-/** 取单字发音字节（带缓存；失败会清缓存允许下次重试）。 */
-export function fetchVoiceBytes(text) {
-  const ch = firstChar(text)
+/** 取单字发音字节（带缓存；失败会清缓存允许下次重试）。overrides 为纠正映射（见 parseVoiceOverrides）。 */
+export function fetchVoiceBytes(text, overrides) {
+  const ch = ttsCharFor(text, overrides)
   if (!ch) return Promise.reject(new Error('empty char'))
   let p = rawCache.get(ch)
   if (!p) {
@@ -63,18 +107,18 @@ export function fetchVoiceBytes(text) {
 }
 
 /** 预取一批歌词字的发音（不阻塞、不抛错），进入页面/开始播放前调用，命中时即可瞬时发声。 */
-export function preloadVoices(texts) {
+export function preloadVoices(texts, overrides) {
   const chars = new Set()
   for (const t of texts || []) {
-    const ch = firstChar(t)
+    const ch = ttsCharFor(t, overrides)
     if (ch) chars.add(ch)
   }
   return Promise.allSettled(Array.from(chars).map((ch) => fetchVoiceBytes(ch)))
 }
 
 /** 把字节解码成指定上下文的 AudioBuffer（decodeAudioData 会 detach，传入独立副本）。 */
-export async function decodeVoice(ac, text, bytes) {
-  const ch = firstChar(text)
+export async function decodeVoice(ac, text, bytes, overrides) {
+  const ch = ttsCharFor(text, overrides)
   if (!ch) return null
   let m = bufCache.get(ac)
   if (!m) { m = new Map(); bufCache.set(ac, m) }
@@ -139,7 +183,7 @@ export function playVoice(text, opts = {}) {
     const ac = ensureVoiceCtx()
     if (!ac) return
     if (ac.state === 'suspended') ac.resume().catch(() => {})
-    decodeVoice(ac, ch)
+    decodeVoice(ac, ch, null, opts.overrides)
       .then((buffer) => {
         if (!buffer || ac !== vctx) return
         if (ac.state !== 'running') { ac.resume().catch(() => {}) }

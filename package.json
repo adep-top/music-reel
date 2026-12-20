@@ -20,7 +20,12 @@
     "verify:export": "bun scripts/verify/export-webm.mjs",
     "verify:browser": "bun scripts/verify/render-frames.mjs && bun scripts/verify/export-webm.mjs",
     "verify:sweep": "bun scripts/verify/sweep.mjs",
-    "verify:long": "bun scripts/verify/verify-long.mjs"
+    "verify:long": "bun scripts/verify/verify-long.mjs",
+    "verify:tts": "bun scripts/verify/verify-tts.mjs",
+    "verify:voice": "bun scripts/verify/verify-voice.mjs",
+    "verify:rhythm": "bun scripts/verify/rhythm-samples.mjs",
+    "verify:long:real": "bun scripts/verify/verify-long.mjs --audio=/assets/audio/long-180s.m4a",
+    "verify:all": "bun scripts/verify/verify-all.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

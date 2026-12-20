@@ -1,6 +1,6 @@
 # Music Reel · 音乐情绪卡片 MV 生成器
 
-把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现；也可以切换到「弹珠落片」模板，让一颗虹彩弹珠在真实 2D 刚体物理（planck.js / Box2D）下受重力飞行、逐片命中绕枢轴铰接的玻璃瓷拨片，边落边弹出清脆的叮当声。最后代码合成导出 1080×1920 WebM 成片。
+把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现；也可以切换到「弹珠落片」模板，让一颗虹彩弹珠在真实 2D 刚体物理（planck.js / Box2D）下受重力飞行、逐片命中绕枢轴铰接的玻璃瓷拨片，边落边弹出清脆的叮当声。最后代码合成导出 1080×1920 成片（默认 WebM VP9，浏览器支持时可直出 MP4 H.264/AAC）。
 
 **在线示例**：https://music-reel.adep.top
 
@@ -16,7 +16,7 @@
    - **AI 生成**：填主题 / 意象、情绪、风格、人声或纯音乐、时长；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
    - **上传音乐**：上传 mp3 / wav / m4a / ogg，粘贴纯文本或 LRC 歌词，也可留空走纯背景片。
 2. **编排台**：左侧按句编辑歌词与时间戳（可覆盖原曲歌词），中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片与文字、气泡球、弹珠物理（弹珠模板专属：重力 / 弹珠弹性 / 拨片回摆速度 / 回摆阻尼）、歌词显示；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
-3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成 WebM（VP9 / VP8 + 音频轨，30fps）；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
+3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
 
 ## 特性
 
@@ -38,7 +38,7 @@
   - 拟人镜头跟拍（`engine.js` `_updateMarbleCamera`）：不再把弹珠钉死在画面固定位置，而是二阶弹簧-阻尼云台（0.9Hz / ζ≈0.6）带动相机位置与速度——球加速时镜头被甩在后面，球慢下来或折返时追上并略微过冲；先对球速做 τ≈150ms 低通模拟反应延迟，再按平滑速度做前视预判；叠加低频手持微晃（摇得越快手越不稳）与命中瞬间的轻抖；画面四周设软弹簧安全框，球快贴边时镜头慌忙加速追回；1/120s 固定子步 + 时间戳确定性推进，预览 / 重播 / 导出行为一致（实测屏幕中弹珠在画面 14%–56% 高度间游走，命中后镜头过冲约 380px）；
   - 确定性：固定步长 1/240s + 确定性布局，重播 / 拖动 / 循环回绕 / 导出逐帧完全可复现；向后跳转自动重置重放。
 - **玻璃瓷拨片材质**：纯 Canvas 2D 分层合成透明玻璃瓷器质感——半透明彩色瓷胎、底部透光聚光（caustic）、左上釉面柔光、斜向折射光带、菲涅尔渐变亮边 + 外发光、内圈倒角线、顶部釉面高光条与高光点；命中瞬间外发光环加强。歌词拨片用完整效果，背景装饰片用轻量效果省 GPU；命中瞬间在接触点（物理回调给出的真实坐标）放出透过玻璃散射的闪光环与星芒。
-- **碰撞叮当声与单字念白**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。每次命中同一时刻还会念出该拨片对应的歌词字（P1-8：`web/src/render/voice.js` 按字缓存并解码单字发音，`functions/tts.ts` 以百度 `fanyi.baidu.com/gettts` 为主、有道 `dictvoice` 兜底代理，本地 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底；预览 `playVoice` 实时播出，导出 `renderMixedTrack` 用 `scheduleVoice` 在 `h.tMs` 混入成片音轨，发音不可用时静默降级为仅叮当声）。
+- **碰撞叮当声与单字念白**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。每次命中同一时刻还会念出该拨片对应的歌词字（P1-8：`web/src/render/voice.js` 按字缓存并解码单字发音，`functions/tts.ts` 以百度 `fanyi.baidu.com/gettts` 为主、有道 `dictvoice` 兜底代理，本地 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底；预览 `playVoice` 实时播出，导出 `renderMixedTrack` 用 `scheduleVoice` 在 `h.tMs` 混入成片音轨，发音不可用时静默降级为仅叮当声）。云函数 `functions/tts.ts` 用 `ctx.cloud.kv` 按字缓存（`tts:v1:<字>`，TTL 30 天）；编辑器「单字念白」控件组支持念白开关、念白音量（`config.voice.gain`，缺省 0.8）与多音字纠正（`原字=同音字`，如 `长=常 重=众`，存 `config.voice.overrides`），预览与导出共用；英文/数字/生僻字按原字送 TTS 可能读成字母或无声，属已知边界。
 - **弹珠物理可调**：`config.physics` 保存 `gravity`（300–1400 px/s²，默认 680）、`restitution`（弹珠弹性 0–0.9，默认 0.56）、`springHz`（拨片回摆频率 0.6–3 Hz，默认 1.5）、`springZeta`（回摆阻尼 0.03–0.4，默认 0.1）；缺省或越界自动回落/夹紧，改参数后物理世界重建并从头重播，命中时序默认重力下实测 ≤ 46ms，全参数范围（重力 300–1400 等极端组合）最坏 ≤ 75ms。**仅 `marble` / `marbleGlass` 生效**；`marbleFrost`（按字落片）拨片物理为静态刚体，受击后走 F 形弹簧架解析击退回弹（P1-6），弹性与回摆参数不适用（编辑器已隐藏）；球大小 80–260 与重力 300–1400 已全范围开放（P1-2：真扩重力 `gEff = gravity × 0.8` 300→240、1400→1120，拨片按球径等比例缩放），个别组合排不下时由容量守卫拦截并提示（全网格实测见 `docs/requirements-marbleFrost.md` §6.6）。
 - **玻璃折射渲染层**（marbleGlass，`web/src/render/marbleGlass.js`）：
   - 物理与 2D 版完全共用 `MarbleSimulation`，姿态、命中、火花、叮当声逐帧一致，编辑器「弹珠物理」滑杆同样生效；
@@ -51,7 +51,7 @@
   - 背景弧线：`_drawFrostRacks` 只在墙面留几道若隐若现的暗色弧线做工业纹理，不再有挂轨挂钩/圆头等任何金属钉饰；场景里出现的每一片拨片都对应一个歌词字、都会真实碰撞，没有任何不参与碰撞的装饰拨片；
   - F 形金属架 + 弹簧击退回弹（P1-6）：`marbleGlass.js` 霜玻风铃分支移除旧单根螺纹钢筋，改为独立 `bracketGroups` 的 F 形钢架（竖脊外移 `16·pk`、从 `-ch/2-4·pk` 到 `ch/2+34·pk`，底端沿 −z 弯入墙面并带法兰；两道横臂位于 `y=-0.32ch/+0.22ch` 伸到 `+0.18cw`；每道横臂外段套 4.5 圈螺旋弹簧，击退时压缩 −36%、回弹舒展；横臂末端在拨片正面是两颗内六角螺丝：深色垫圈 + 亮钢螺丝头 + 内六角孔），全部按 `pk=ch/28` 缩放，F 架固定在墙上不随拨片位移；`marblePhysics.js` 的 `frostRecoilOffset(tMs, pk)` 按真实命中时刻给出欠阻尼弹簧响应（峰值 7.5px·pk、封顶 8.5px < 净空 10px、3.4Hz、ζ=0.28，约 63ms 达峰、反向过冲约 −3px、1400ms 归零），`state()` 输出 `paddles[].recoil` 与 `ballRecoil`（球停在拨片上时随片位移），`engine._marbleVisualState` 只把偏移叠加到渲染坐标——物理 OBB / 弹道 / 穿透 / 时序口径不变；2D 回退 `_drawMarbleRun2D` 按同比例画 F 架/弹簧/螺丝；`verify:marble` 第七段 13 项校验覆盖解析模型、状态输出与 runWait 随片位移；
   - 固定轨道支架 + 烟雾尾迹 + 火花（P1-7）：`marbleRun.js` 的 `RAIL_GEOM`（球 160 时 50×9、净空 ≥4px、间隔 ≥4 段、末段正面入射 ≥0.6）在 `computeRunNodes` 末尾挂 `.rail`（demo 2 个：node 14/35）；`marblePhysics.js` 把轨道建为静态 OBB、两级弹射 `_kickToRail → _onRailHit → _kickRun(skipRail)` 并记录 `railHits` / `trail`（每 4 步采样、≤700 点）；`marbleFx.js` 提供确定性 `spawnSparkBurst` / `sparkPoint`；`engine.js` 的 `_drawFrostRails`（浅蓝斜纹胶囊+钢托边+铆钉，静态）、`_drawFrostSmokeTrail`、`_drawFrostSparks`（WebGL 在背景层/`_drawGlassHitFx` 后，2D 回退同位置）；`verify:marble` 第八段 16 项校验。
-  - 单字念白 + 拨片旁文字（P1-8）：`marblePhysics._onHit` 的 runStyle 命中事件携带 `text: node.text`；`Editor.vue` 载入/改词时 `preloadVoices` 预取全曲字的发音，`playHitSounds` 命中时同时 `playChime` 与 `playVoice(h.text)`；`exporter.js` 的 `renderMixedTrack` 预取并解码去重后的歌词字，按 `h.tMs` 用 `scheduleVoice` 与叮当声同一时刻混入离线音轨（gain 0.8）；`engine._drawFrostChars` 把歌词字由片面中央刻字改为拨片旁边的白色衬线标签（局部 −y 外缘偏移 `ch/2 + fs·0.74`、正立微随倾角、暗色描边 + 投影，命中后上弹放大 + 配色柔光），WebGL 与 2D 回退共用；`verify:marble` 第九段 3 项校验命中文字与取字规则，浏览器实测 32/32 不同字可拉取解码（7.5–10KB、约 0.43s/字）。
+  - 单字念白 + 拨片旁文字（P1-8）：`marblePhysics._onHit` 的 runStyle 命中事件携带 `text: node.text`；`Editor.vue` 载入/改词时 `preloadVoices` 预取全曲字的发音，`playHitSounds` 命中时同时 `playChime` 与 `playVoice(h.text)`；`exporter.js` 的 `renderMixedTrack` 预取并解码去重后的歌词字，按 `h.tMs` 用 `scheduleVoice` 与叮当声同一时刻混入离线音轨（gain 0.8）；`engine._drawFrostChars` 把歌词字由片面中央刻字改为拨片旁边的白色衬线标签（局部 −y 外缘偏移 `ch/2 + fs·0.74`、正立微随倾角、暗色描边 + 投影，命中后上弹放大 + 配色柔光），WebGL 与 2D 回退共用；`verify:marble` 第九段 3 项校验命中文字与取字规则，浏览器实测 32/32 不同字可拉取解码（7.5–10KB、约 0.43s/字）；T4/T7 增加 `parseVoiceOverrides` / `ttsCharFor` / `normalizeVoicePrefs`，`verify:voice` 11 项校验。
   - 按字落片 + 节奏分析（`web/src/render/marbleRun.js`）：`analyzeRhythm` 从音频 10ms 步进的对数能量包络里提取击键 onset（相对前 140ms 最低点跃升 ≥ 1.3dB 的局部峰值，最小间隔 120ms；P1-4 起叠加低/中/高三频段 biquad 融合，在相邻拍间隔 >650ms 的稀疏区补漏，`score = 0.75·low + 0.55·mid + 0.45·high ≥ 3.0dB`、与既有拍保持 ≥130ms），按局部击键间隔判定快/慢段（< 420ms 为快段）并做 3 点中值平滑；编辑器加载 `marbleFrost` 作品时自动解码音频分析并把 `{beats, fast, beatPeriod}` 写入 `config.rhythm`（预览与离线导出共用）；
   - 逐字拨片排布（固定拨片 · 正中撞点 · 长阶梯 / 横排 / 散落之字 / 快段窄阶梯）：每句歌词拆成单字、一字一片，字的时刻吸附到节拍上，场景里出现的每一片都会被球撞到（未碰暗、碰后常亮）；拨片固定不摇摆；**拨片按球径等比例缩放**（P1-2）：球 160 时 66×28（圆角 `min(config.card.radius, 9)`），一般档位 `cw = round(66·R/49.6)`、`ch = round(cw·28/66)`（球 80→33×14、球 260→107×45），长边恒为球径的 0.665 倍，所以「正面长边正中间」的撞点两侧始终留出余量，圆角 / 厚度 / 倒角 / 刻字字号 / 钢筋法兰等五金随片高同比例缩放；每片的摆放位置、倾角各不相同，**球每一次都撞在每片正面长边正中间**（球心沿拨片法线外推到 `ch/2 + R + 1` 处，`topBall` / `_topCenter` 同语义）；**快段节拍自动合并**（击键间隔 <380ms 的连续快拍两两并成 ~0.45–0.5s 一拍，慢段原样保留；真实 demo 的 52 拍并成 43 拍），歌词时间表相应重排（默认 demo：月光落在旧窗台@0.4s / 风把思念轻轻吹来@6s / 夜色慢慢白@13.2s / 雨滴敲醒沉睡的街@17.6s[快] / 月光还是那么温柔@22.8s，共 5 句 36 字）；
   - 逐片摆放算法（第十二轮「乱中有序」· `placeLine` + `placeChar`）：每句按 `patterns = ['stairR','row','scatter','stairL']` 轮换样式（快句固定 `fast`），**任何样式都不再量化落差、不再共用同一倾角**——逐片给出「理想落差 / 理想倾角 / 理想拍距」再按比例回退（落差 ×0.92→0.08、倾角理想值→×0.62→0→反向），并叠加逐片确定性微抖动（横向 ±6px、纵向 ±8px、拍距权重 0.78–1.22），所以每级台阶的高低、每片的倾斜、片与片的间距片片不同；`stairR/stairL` 是**带弧度的长阶梯**（首级陡、中段坡度沿 `bend` 弯折成弧形/直线，一路走到底）、`row` 是**波浪横排**（正弦波谷形，纵向 11–45px 起伏，跨度 ~770px）、`scatter` 是**左右两侧随机落点的大之字折返**、`fast` 是**快段窄阶梯**（横向 75–101px/字、纵向 29–50px/字，之字连续弹落）；句首先看上一片的出射方向，若那一侧横向行程不足 360px（上一句收在中路）就改探另一侧，再从探步片朝场地更宽的一侧横跨——探步片（k=0）与第二片（k=1）做两步前瞻，两级都通过才接受；**只返回通过 `validPlacement` 校验的位置，绝不返回未校验位置**；P1-2 自适应重排：逐句按样式候选队列做 DFS 回溯（预算 120 节点），句内 `placeLine` 支持换侧探步 + 12 档横向放宽，仍不行才退 `free` 兜底，全失败才交给容量守卫拦截；算力用**确定性调用次数预算**兜底（第一轮 60k 次校验 / 单句 1500 次；被截断则放宽单句预算补跑一轮，再不行走逐片兜底），同输入恒同结果。真实 demo 五句实测样式：`stairR`（月光落在旧窗台）→ `row`（风把思念轻轻吹来）→ `scatter`（夜色慢慢白）→ `fast`（雨滴敲醒沉睡的街）→ `stairL`（月光还是那么温柔）；
@@ -92,10 +92,15 @@ docker compose up --build     # http://localhost:8108
 ### 验证（marbleFrost）
 
 ```bash
+bun run verify:all       # 一键：verify:tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
+bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
+bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
 bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
 bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与回退原因
 bun run verify:sweep     # 容量扫描：球 80–260 × 重力 300–1400 网格（去 clamp 后 1064 组/场景），5 个核心场景（约 5–6 分钟；可 -- --only=demo 单跑）
-bun run verify:long      # P1-3 长时间轴：180s / 150 字冷布局、物理全程、抽帧与相机跟随、JS 堆、真实导出 180s（≤270s；-- --export=0 跳过录制）
+bun run verify:long      # P1-3 长时间轴：180s / 150 字冷布局、物理全程、抽帧与相机跟随、JS 堆、真实导出 180s（≤270s；-- --export=0 跳过录制；-- --audio=/assets/audio/long-180s.m4a 用真实编码 m4a 测解码内存）
+bun run verify:long:real # 同上 + 真实 180s m4a（先用 ffmpeg 由 piano-slow-fast.m4a 循环生成 public/assets/audio/long-180s.m4a，该文件不入库）
 bun run dev              # 另开终端起 dev server 后：
 bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围；并自动跑 2D 回退 + night 配色抽帧与方差检查（空帧/误走 WebGL 退出码 1）
 bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
@@ -144,7 +149,7 @@ music-reel/
 | `MUSIC_MODEL` | 桥接实际模型（如 `minimax-music-3`） | `minimax-music-3` |
 | `MUSIC_STYLE_DEFAULT` | 默认风格提示词 | 抒情，钢琴与人声，治愈氛围 |
 
-> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机。
+> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机；**单字念白（`functions/tts.ts`）还必须在白名单放行 `fanyi.baidu.com`（及可选的 `dict.youdao.com`）**，否则线上云函数取不到发音、会自动静默降级为仅叮当声（本地 dev 由 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底，生产构建不存在）。
 >
 > **异步任务链路**：生成接口先落 `running` 并记录外部任务 ID，前端轮询详情时向后端续查；任务完成后由函数把桥接内网地址的音频下载下来回存项目存储，前端拿到的始终是项目存储直链。
 

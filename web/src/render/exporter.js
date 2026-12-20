@@ -3,14 +3,38 @@
 // 音频优先用 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），混音失败时回退为仅原曲音轨。
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
-import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice } from './voice.js'
+import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice, normalizeVoicePrefs, ttsCharFor } from './voice.js'
 
-function pickMime() {
-  const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-  if (window.MediaRecorder?.isTypeSupported) {
-    for (const c of candidates) if (MediaRecorder.isTypeSupported(c)) return c
-  }
-  return 'video/webm'
+// T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
+const EXPORT_FORMATS = {
+  mp4: {
+    ext: 'mp4',
+    fallback: 'video/mp4',
+    candidates: ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.42001E,mp4a.40.2', 'video/mp4'],
+  },
+  webm: {
+    ext: 'webm',
+    fallback: 'video/webm',
+    candidates: ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'],
+  },
+}
+
+function supportsMime(c) {
+  return typeof window !== 'undefined' && window.MediaRecorder?.isTypeSupported ? MediaRecorder.isTypeSupported(c) : false
+}
+
+/** 当前浏览器可用的导出格式（供编辑器导出格式下拉使用）。 */
+export function exportFormats() {
+  return Object.entries(EXPORT_FORMATS).map(([key, f]) => {
+    const hit = f.candidates.find(supportsMime) || null
+    return { key, ext: f.ext, supported: !!hit, mime: hit }
+  })
+}
+
+function pickMime(format = 'webm') {
+  const f = EXPORT_FORMATS[format] || EXPORT_FORMATS.webm
+  for (const c of f.candidates) if (supportsMime(c)) return c
+  return f.fallback
 }
 
 /** 等待音频元数据就绪，超时兜底避免卡在加载阶段。 */
@@ -41,7 +65,7 @@ function decodeAudio(arr, sr) {
 }
 
 /** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声/单字念白按时间点排入，混成一条 AudioBuffer。 */
-async function renderMixedTrack(audioUrl, totalMs, hits) {
+async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
   const res = await fetch(audioUrl)
   if (!res.ok) throw new Error(`音频获取失败（${res.status}）`)
   const arr = await res.arrayBuffer()
@@ -51,9 +75,10 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
   const length = Math.max(1, Math.ceil((totalMs / 1000) * sr))
   const off = new OfflineCtor(2, length, sr)
 
-  // 单字念白：先预取并解码本曲所有命中字的发音（失败的字静默跳过，不影响导出）
+  // 单字念白（T4/T7）：按 config.voice 开关/音量/多音字纠正映射，预取解码本曲所有命中字的发音（失败静默跳过）
+  const vs = normalizeVoicePrefs(voice)
   const voiceBufs = new Map()
-  const chars = [...new Set((hits || []).map((h) => firstChar(h.text)).filter(Boolean))]
+  const chars = vs.enabled ? [...new Set((hits || []).map((h) => ttsCharFor(h.text, vs.overrides)).filter(Boolean))] : []
   if (chars.length) {
     await Promise.all(chars.map(async (ch) => {
       try {
@@ -75,8 +100,8 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
       const t = Math.max(0, h.tMs) / 1000
       if (t * sr >= length) continue
       scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
-      const vb = h.text ? voiceBufs.get(firstChar(h.text)) : null
-      if (vb) scheduleVoice(off, bus, t, vb, { pan: h.pan || 0, gain: 0.8 })
+      const vb = h.text ? voiceBufs.get(ttsCharFor(h.text, vs.overrides)) : null
+      if (vb) scheduleVoice(off, bus, t, vb, { pan: h.pan || 0, gain: vs.gain })
     }
   }
   return off.startRendering()
@@ -90,8 +115,10 @@ async function renderMixedTrack(audioUrl, totalMs, hits) {
  * @param {(p:number)=>void} [opts.onProgress]
  * @param {number} [opts.fps]
  * @param {Array<{tMs:number,index:number,speed:number,pan:number,text?:string}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
+ * @param {{enabled?:boolean,gain?:number,overrides?:string|object}} [opts.voice] 单字念白偏好（config.voice）
+ * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 录制）
  */
-export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30, hits = [] }) {
+export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30, hits = [], voice, format = 'webm' }) {
   // 自动按 fps 捕获画布；每帧可选 requestFrame 补强，避免个别内核脏检测漏推帧。
   const stream = engine.canvas.captureStream(fps)
   const videoTrack = stream.getVideoTracks()[0]
@@ -105,7 +132,7 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   // 路径 A：离线混音轨（原曲 + 叮当声）
   if (hits.length && total > 0) {
     try {
-      const mixed = await renderMixedTrack(audioUrl, total, hits)
+      const mixed = await renderMixedTrack(audioUrl, total, hits, voice)
       actx = new (window.AudioContext || window.webkitAudioContext)()
       if (actx.state === 'suspended') await actx.resume()
       const dest = actx.createMediaStreamDestination()
@@ -141,7 +168,7 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   }
   if (!total) total = 30000
 
-  const mime = pickMime()
+  const mime = pickMime(format)
   const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 })
   const chunks = []
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }

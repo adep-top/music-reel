@@ -1,6 +1,7 @@
 # music-reel · 后续 TODO 清单（T1–T9）
 
-- 版本：v1.0（2026-12-21）｜来源：P1 全清后的下一步建议评审（上线可用性 / 真实素材泛化 / 产出兼容性 / 工程化）
+- 版本：v1.1（2026-12-21）｜来源：P1 全清后的下一步建议评审（上线可用性 / 真实素材泛化 / 产出兼容性 / 工程化）
+- 本轮进展：T2/T4/T5/T6/T7/T9 ✅，T1 ◐（平台 env 已写入，待发布后线上实测），T3 ◐（工具与内置基线已就位，真实样本待补 4–8 首），T8 暂不排期
 - 关联文档：[`requirements-marbleFrost.md`](requirements-marbleFrost.md)（需求基线）、[`plan-marbleFrost.md`](plan-marbleFrost.md)（路线图，§4 P2 指向本文）、[`../AGENTS.md`](../AGENTS.md)（强制规则：需求变更须同步回写文档）
 - 状态图例：☐ 待做｜◐ 进行中｜✅ 已完成（完成时在这一行写日期、改动文件与实测数字，并同步需求文档 / 路线图 / README）
 
@@ -8,25 +9,25 @@
 
 | ID | 事项 | 现状与问题 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- |
-| T1 | 生产单字念白链路 | `/baidutts`、`/dictvoice` 只是 Vite dev 代理，生产构建不存在；平台 env（dev/prod）当前 0 键，`FUNCTIONS_FETCH_ALLOWLIST` 未配置 → 云函数 `cloud.fetch` 被禁，线上念白静默降级 | 平台 dev/prod env 写入 `FUNCTIONS_FETCH_ALLOWLIST=fanyi.baidu.com,dict.youdao.com`（保留桥接主机）；对部署后的 `/api/tts?ch=窗` 实测返回 `ok:true`；`.env.example` 写明 | ☐ |
-| T2 | 念白服务端按字缓存 | 每次请求都回源公开词典接口，慢且易触发限流 | `functions/tts.ts` 用 `ctx.cloud.kv` 按字缓存（TTL 30 天），命中不再回源；KV 异常不影响出音；单测 `verify:tts` 覆盖命中/回填/失败不缓存 | ☐ |
+| T1 | 生产单字念白链路 | `/baidutts`、`/dictvoice` 只是 Vite dev 代理，生产构建不存在；平台 env（dev/prod）原为 0 键，`FUNCTIONS_FETCH_ALLOWLIST` 未配置 → 云函数 `cloud.fetch` 被禁，线上念白静默降级 | 平台 dev/prod env 写入 `FUNCTIONS_FETCH_ALLOWLIST=100.64.0.2,fanyi.baidu.com,dict.youdao.com`；`.env`/`.env.example` 同步；本地 `adep serve` 实测 `/api/tts?ch=窗` → `ok:true`（首次 `cached:false`、二次 `cached:true`）。**剩余**：线上 `music-reel.adep.top` 仍是旧版（`/api/tts` → `FN_NOT_FOUND`），需 `adep publish`（仅 functions 或全栈）后实测线上 `ok:true` | ◐ 平台 env ✅ 2026-12-21；待发布线上实测 |
+| T2 | 念白服务端按字缓存 | 每次请求都回源公开词典接口，慢且易触发限流 | `functions/tts.ts` 用 `ctx.cloud.kv` 按字缓存（`tts:v1:<字>`，TTL 30 天），命中不再回源；KV 异常不影响出音；`verify:tts` 13 项（命中/回填/有道兜底/无 KV/KV 抛错/双源失败不缓存/入参校验）。**实测**：本地 `adep serve` 首次 `source:baidu,cached:false`、第二次 `cached:true`；并修复平台 `cloud.fetch` 响应头是普通对象导致取不到音频、百度源需 `Referer` 两个真实运行时问题 | ✅ 2026-12-21（`functions/tts.ts`、`scripts/verify/verify-tts.mjs`） |
 
 ## P1 —— 质量泛化
 
 | ID | 事项 | 现状与问题 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- |
-| T3 | 真实歌曲节拍回归样本 | 现有 6 条节拍夹具全为合成音频；真实混音下的人声清唱/钢琴召回率未知 | 新增 `verify:rhythm` 脚本：对 `samples/rhythm/` 与 `public/assets/audio/` 的真实音频跑 `analyzeRhythm` + 排布/物理命中，输出「拍数 / 快段数 / 拍距 / 命中 / 最大时序偏差」表；真实样本 ≥6 首并记录到需求文档 §6.4c；偏差超标曲风给出调参结论 | ☐ |
-| T4 | 多音字 / 非汉字发音纠正 | `firstChar` 取首字直接送 TTS，多音字（长/重/行/了）脱离上下文可能读错 | 编辑器新增「发音纠正」（`原字=同音字`，空格分隔，存 `config.voice.overrides`）；预览与离线导出统一走映射后的同音字；单测覆盖解析与映射 | ☐ |
-| T5 | 180s 真实歌曲解码内存实测 | `verify:long` 用 8kHz 静音 WAV，未覆盖真实编码音频解码 | `verify:long` 支持 `--audio=<file>`；用 ffmpeg 合成 180s 旋律 m4a 实测解码内存/导出耗时/无报错并记入需求文档风险表 | ☐ |
+| T3 | 真实歌曲节拍回归样本 | 现有 6 条节拍夹具全为合成音频；真实混音下的人声清唱/钢琴召回率未知 | 新增 `verify:rhythm`（`scripts/verify/rhythm-samples.mjs`）：ffmpeg 解码 → `analyzeRhythm` → 22 字×N 拍 `runCase`，输出拍数/快段/拍距/分析耗时/落片/命中/时序/穿透表，硬门槛=不丢字+全命中+穿透≤2px。**内置 2 首实测 PASS**（demo 113 拍/109 快/220ms/22 字 max 77.5ms/穿透 0；piano-slow-fast 52 拍/19 快/790ms/max 71.7ms/穿透 0.1px），已记入需求文档 §6.4c。**剩余**：`samples/rhythm/` 放 4–8 首真实歌曲重跑并把清单/结论补进 §6.4c（目录与 README 已建，音频不入库） | ◐ 工具+基线 ✅ 2026-12-21；真实样本 0/6 待补 |
+| T4 | 多音字 / 非汉字发音纠正 | `firstChar` 取首字直接送 TTS，多音字（长/重/行/了）脱离上下文可能读错 | 编辑器新增「多音字发音纠正」（`原字=同音字`，空格/逗号/分号分隔，存 `config.voice.overrides`）；`voice.js` 的 `parseVoiceOverrides`/`ttsCharFor` 统一预览与离线导出用字；`verify:voice` 11 项；浏览器实测「夜=叶」触发 `/api/tts?ch=叶`。英文/数字/生僻字仍按原字送 TTS，已在需求文档写明边界 | ✅ 2026-12-21（`voice.js`、`Editor.vue`、`exporter.js`） |
+| T5 | 180s 真实歌曲解码内存实测 | `verify:long` 用 8kHz 静音 WAV，未覆盖真实编码音频解码 | `verify:long --audio=/assets/audio/long-180s.m4a`（ffmpeg 循环 `piano-slow-fast.m4a` 生成 180s AAC m4a，2.86MB，gitignore 不入库）；实测解码 179.88s/48kHz/2ch/310.7ms、JS 堆 21.9→21.9MB、导出 208.1s（≤270s）/78.5MB/抽帧 11.08ms/帧、无报错；记入需求文档 §6.4d 与风险表 | ✅ 2026-12-21（`verify-long.mjs`、`package.json` `verify:long:real`） |
 
 ## P2 —— 体验与工程化（可暂缓）
 
 | ID | 事项 | 现状与问题 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- |
-| T6 | 导出 MP4 选项 | 现在只出 WebM（VP9），导入部分剪辑软件/平台不兼容 | 检测 `MediaRecorder.isTypeSupported` MP4(H.264/AAC) 时导出面板可选 MP4（否则禁用并说明）；文件名/上传扩展名随格式变化；`verify:export` 覆盖可选格式 | ☐ |
-| T7 | 声音可调 | 念白音量固定 0.8、不可关闭、无叮当/念白比例 | `config.voice = { enabled, gain, overrides }`；编辑器加开关与音量滑杆；预览与导出共用；关掉后导出音轨不含念白 | ☐ |
+| T6 | 导出 MP4 选项 | 现在只出 WebM（VP9），导入部分剪辑软件/平台不兼容 | `exporter.exportFormats()` 检测 `MediaRecorder.isTypeSupported` MP4（avc1+mp4a）；编辑器导出格式下拉 WEBM/MP4（不支持置灰）；`exportVideo({format})`、下载/上传文件名随 blob 类型 `reel.mp4`/`reel.webm`，`videos.ts` 存储路径按 MIME 用 `.mp4`/`.webm`。Chrome 实测 MP4：32.1s、19.6MB、`video/mp4;codecs=avc1.42e01e,mp4a.40.2`、`ftypisom`、无报错；WebM 默认路径仍由 `verify:export` 覆盖（31.1s） | ✅ 2026-12-21（`exporter.js`、`Editor.vue`、`functions/videos.ts`） |
+| T7 | 声音可调 | 念白音量固定 0.8、不可关闭、无叮当/念白比例 | `config.voice = { enabled, gain, overrides }`（旧作品缺省开启/0.8/无纠正，gain 夹 0–1.5）；编辑器「单字念白」控件组（开关/音量 0–1.2）；`playHitSounds` 与 `renderMixedTrack` 共用 `normalizeVoicePrefs`，关闭后导出不混念白；`verify:voice` 覆盖归一化 | ✅ 2026-12-21（`voice.js`、`Editor.vue`、`exporter.js`） |
 | T8 | 多比例导出与移动端验收 | 画布固定 1080×1920；P0 只验桌面 Chrome | 16:9 / 1:1 布局参数按画布尺寸泛化；iOS Safari / Android Chrome 预览帧率与导出成功率记录（原路线图 P2，暂不排期） | ☐ |
-| T9 | 一键验收 `verify:all` 与 CI | 验证命令分散、无 CI | `bun run verify:all` 串起 marble/tts/voice/rhythm/build（dev server 在线时追加 render/export）；`.github/workflows/verify.yml` 跑无浏览器部分 | ☐ |
+| T9 | 一键验收 `verify:all` 与 CI | 验证命令分散、无 CI | `bun run verify:all` 串起 tts/voice/marble/rhythm/build（dev server 在线时追加 render/export，`--no-browser` 跳过）；`.github/workflows/verify.yml`（setup-bun → `bun install` → `verify:all -- --no-browser`）；本地全量实测通过（export 31.1s、errors none） | ✅ 2026-12-21（`scripts/verify/verify-all.mjs`、`package.json`、`.github/workflows/verify.yml`） |
 
 ## 建议顺序
 
