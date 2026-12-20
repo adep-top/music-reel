@@ -165,6 +165,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   position: relative;
 }
 .stage canvas { width: 100%; height: 100%; display: block; }
+.stage-block {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 18px; text-align: center; line-height: 1.5;
+  background: rgba(12, 10, 24, 0.82); color: #ffd9d9; font-weight: 600;
+  backdrop-filter: blur(2px);
+}
+.stage-block span { font-size: 12px; font-weight: 400; color: #f3c8c8; }
 
 .lyric-list { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow-y: auto; padding-right: 4px; }
 .lyric-item {

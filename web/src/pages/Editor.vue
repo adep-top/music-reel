@@ -1,12 +1,12 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { fmtTime, toast } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
-import { analyzeRhythm } from '../render/marbleRun.js'
+import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
 import RangeField from '../components/RangeField.vue'
 
 const props = defineProps({
@@ -168,15 +168,24 @@ function bindConfig(patch) {
 
 // ---------- 节奏分析（霜玻风铃：按字落片） ----------
 // 加载歌曲后解码音频 → 提取节拍 onset 与快慢段 → 写入 config.rhythm，预览与导出共用同一份节拍表。
+// 节拍表只与音频有关：用 sourceUrl 标记它属于哪首歌，换歌后旧表自动失效重算；
+// 分析失败时解除 URL 锁，下次改参数/重进页面会重试（不再永久卡死在同一首歌）。
 let rhythmTask = null
 let rhythmForUrl = ''
+const rhythmState = ref('idle') // idle | analyzing | ok | fallback | error
 function needsRhythm() {
   return config.template === 'marbleFrost'
 }
+function rhythmMatchesSong() {
+  const r = config.rhythm
+  return !!(r?.beats?.length && r.sourceUrl && r.sourceUrl === song?.audioUrl)
+}
 async function ensureRhythm() {
-  if (!song?.audioUrl || !needsRhythm() || config.rhythm?.beats?.length) return
+  if (!song?.audioUrl || !needsRhythm()) return
+  if (rhythmMatchesSong()) { rhythmState.value = 'ok'; return }
   if (rhythmTask || rhythmForUrl === song.audioUrl) return
   rhythmForUrl = song.audioUrl
+  rhythmState.value = 'analyzing'
   rhythmTask = (async () => {
     try {
       // 同源代理路径（/api/*）直接相对请求，避免跨域 fetch 被拦
@@ -202,18 +211,77 @@ async function ensureRhythm() {
       const rhythm = analyzeRhythm(mono, audioBuf.sampleRate)
       if (disposed) return
       if (rhythm.beats.length) {
-        config.rhythm = rhythm
+        config.rhythm = { ...rhythm, sourceUrl: song.audioUrl }
+        rhythmState.value = 'ok'
         engine?.setConfig(config)
         scheduleSave()
         restart()
+      } else {
+        // 未检测到节拍：丢弃别首歌遗留的节拍表，按歌词均分兜底，并在界面明示
+        if (config.rhythm && config.rhythm.sourceUrl !== song.audioUrl) {
+          delete config.rhythm
+          engine?.setConfig(config)
+          scheduleSave()
+        }
+        rhythmState.value = 'fallback'
       }
     } catch (err) {
       console.warn('[rhythm] 节奏分析失败，按歌词均分：', err)
+      rhythmForUrl = '' // 允许之后重试
+      rhythmState.value = 'error'
     } finally {
       rhythmTask = null
     }
   })()
   return rhythmTask
+}
+
+// ---------- 按字落片容量守卫（P0：排不下就拦截，绝不静默丢字） ----------
+// 与引擎共用 buildRunNodes：统计「应排字数」与「实际放下的拨片数」，少一个就阻止预览与导出并提示。
+const isFrost = computed(() => config.template === 'marbleFrost')
+const frostGuard = reactive({ checked: false, expected: 0, placed: 0 })
+const frostBlocked = computed(() => isFrost.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
+let guardTimer = 0
+function checkFrostLayout() {
+  if (config.template !== 'marbleFrost') {
+    frostGuard.checked = false
+    frostGuard.expected = 0
+    frostGuard.placed = 0
+    return
+  }
+  const ln = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+  const expected = ln.reduce((a, l) => a + Array.from(l.text.replace(/\s/g, '')).length, 0)
+  const ballRadius = ((config.ball?.size || 200) / 2) * 0.62
+  const gravity = Number(config.physics?.gravity) || 680
+  const nodes = buildRunNodes(ln, durMs || song?.durationMs || 30000, config.rhythm || null, { ballRadius, gravity })
+  frostGuard.expected = expected
+  frostGuard.placed = nodes.length
+  frostGuard.checked = true
+}
+const frostGuardKey = computed(() => (config.template === 'marbleFrost'
+  ? JSON.stringify([
+      config.ball?.size, config.physics?.gravity,
+      config.rhythm?.beats?.length || 0, config.rhythm?.sourceUrl || '',
+      lines.map((l) => [l.startMs, l.text]),
+    ])
+  : ''))
+watch(frostGuardKey, () => {
+  if (!ready.value) return
+  clearTimeout(guardTimer)
+  guardTimer = setTimeout(checkFrostLayout, 180)
+})
+watch(frostBlocked, (blocked) => {
+  if (blocked) {
+    audio?.pause()
+    refreshPlayer()
+  }
+})
+function resetFrostDefaults() {
+  config.ball = { ...config.ball, size: 160 }
+  config.physics = { ...config.physics, gravity: 680 }
+  engine?.setConfig(config)
+  scheduleSave()
+  restart()
 }
 
 const bindBg = (patch) => bindConfig({ background: { ...config.background, ...patch } })
@@ -264,6 +332,10 @@ async function onExport() {
     toast('当前作品还没有关联音频')
     return
   }
+  if (frostBlocked.value) {
+    toast(`当前只能排下 ${frostGuard.placed} / ${frostGuard.expected} 个字，已拦截导出：请删减歌词或恢复推荐球径/重力`)
+    return
+  }
   exporting.value = true
   audio.pause()
   try {
@@ -308,6 +380,7 @@ async function init() {
   await nextTick()
   engine = new ReelEngine(canvasRef.value, { song, config })
   engine.render(0)
+  checkFrostLayout()
   ensureRhythm()
 
   window.addEventListener('pointerdown', unlock)
@@ -351,6 +424,7 @@ onBeforeUnmount(() => {
   disposed = true
   cancelAnimationFrame(rafId)
   clearTimeout(saveTimer)
+  clearTimeout(guardTimer)
   window.removeEventListener('pointerdown', unlock)
   window.removeEventListener('keydown', unlock)
   if (audio) {
@@ -375,7 +449,7 @@ onBeforeUnmount(() => {
     <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
       <input v-model="title" type="text" style="max-width:240px" @input="scheduleSave" />
       <button class="btn" @click="saveNow">💾 保存草稿</button>
-      <button class="btn primary" :disabled="exporting" @click="onExport">🎬 导出视频</button>
+      <button class="btn primary" :disabled="exporting || frostBlocked" @click="onExport">🎬 导出视频</button>
       <div class="progress" style="flex:1;max-width:260px">
         <i :style="{ width: `${exportProgress * 100}%` }"></i>
       </div>
@@ -385,6 +459,15 @@ onBeforeUnmount(() => {
         download="reel.webm"
         :style="{ display: downloadUrl ? 'inline-flex' : 'none' }"
       >⬇️ 下载成片</a>
+    </div>
+
+    <div
+      v-if="frostBlocked"
+      class="panel error"
+      style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap"
+    >
+      <span>当前歌词与参数下只能排下 <b>{{ frostGuard.placed }} / {{ frostGuard.expected }}</b> 个字，已拦截预览与导出（不会静默丢字）。请删减歌词、恢复推荐球径/重力，或换用其它模板。</span>
+      <button class="btn ghost sm" @click="resetFrostDefaults">恢复推荐值（球 160 / 重力 680）</button>
     </div>
 
     <div class="editor-layout">
@@ -408,12 +491,19 @@ onBeforeUnmount(() => {
       <div class="stage-wrap">
         <div class="stage">
           <canvas ref="canvasRef"></canvas>
+          <div v-if="frostBlocked" class="stage-block">
+            排不下：{{ frostGuard.placed }} / {{ frostGuard.expected }} 字
+            <span>请删减歌词，或恢复推荐球径 / 重力</span>
+          </div>
         </div>
         <div class="mini-player">
           <button class="mp-btn" @click="togglePlay">{{ playing ? '⏸' : '▶' }}</button>
           <span class="mp-time">{{ timeLabel }}</span>
           <div ref="mpBarRef" class="mp-bar" @click="seek"><i :style="{ width: `${barPercent}%` }"></i></div>
         </div>
+        <p v-if="isFrost && rhythmState === 'analyzing'" class="hint" style="margin:0">正在分析音频节拍…</p>
+        <p v-else-if="isFrost && rhythmState === 'fallback'" class="hint" style="margin:0">未检测到节拍，已按歌词均分排片（命中时机可能偏差）</p>
+        <p v-else-if="isFrost && rhythmState === 'error'" class="hint" style="margin:0">节拍分析失败：暂用已保存的节拍表或按歌词均分，修改参数后会重试</p>
       </div>
 
       <!-- 右侧：视觉配置 -->
@@ -487,17 +577,27 @@ onBeforeUnmount(() => {
 
         <div class="ctrl-group">
           <h4>歌词卡片</h4>
-          <RangeField label="圆角" :min="0" :max="40" :step="1" :model-value="config.card.radius" @update:model-value="bindCard({ radius: $event })" />
-          <RangeField label="不透明度" :min="0" :max="0.6" :step="0.02" :model-value="config.card.alpha" @update:model-value="bindCard({ alpha: $event })" />
-          <RangeField label="随机倾角" :min="0" :max="15" :step="1" :model-value="config.card.rotate" @update:model-value="bindCard({ rotate: $event })" />
-          <RangeField label="摆动幅度" :min="0" :max="15" :step="1" :model-value="config.card.swing ?? 5" @update:model-value="bindCard({ swing: $event })" />
-          <div class="field">
-            <span class="field-label">排布</span>
-            <select :value="config.card.layout" @change="bindCard({ layout: $event.target.value })">
-              <option value="stagger">错落旋转</option>
-              <option value="center">居中横排</option>
-            </select>
-          </div>
+          <RangeField
+            label="圆角"
+            :min="0"
+            :max="isFrost ? 9 : 40"
+            :step="1"
+            :model-value="isFrost ? Math.min(config.card.radius ?? 22, 9) : config.card.radius"
+            @update:model-value="bindCard({ radius: $event })"
+          />
+          <template v-if="!isFrost">
+            <RangeField label="不透明度" :min="0" :max="0.6" :step="0.02" :model-value="config.card.alpha" @update:model-value="bindCard({ alpha: $event })" />
+            <RangeField label="随机倾角" :min="0" :max="15" :step="1" :model-value="config.card.rotate" @update:model-value="bindCard({ rotate: $event })" />
+            <RangeField label="摆动幅度" :min="0" :max="15" :step="1" :model-value="config.card.swing ?? 5" @update:model-value="bindCard({ swing: $event })" />
+            <div class="field">
+              <span class="field-label">排布</span>
+              <select :value="config.card.layout" @change="bindCard({ layout: $event.target.value })">
+                <option value="stagger">错落旋转</option>
+                <option value="center">居中横排</option>
+              </select>
+            </div>
+          </template>
+          <p v-else class="hint" style="margin:6px 0 0">霜玻风铃的拨片圆角上限 9px；拨片位置 / 倾角 / 间距由排布算法决定，不透明度、倾角、摆动、排布不适用。</p>
         </div>
 
         <div class="ctrl-group">
@@ -507,14 +607,15 @@ onBeforeUnmount(() => {
             <span class="field-label">文字颜色</span>
             <input type="color" :value="config.text.color || '#ffffff'" @input="bindText({ color: $event.target.value })" />
           </div>
-          <label class="check-row">
+          <label v-if="!isFrost" class="check-row">
             <input type="checkbox" :checked="config.text.stroke" @change="bindText({ stroke: $event.target.checked })" />
             <span>描边</span>
           </label>
           <label class="check-row">
             <input type="checkbox" :checked="config.text.scatter ?? true" @change="bindText({ scatter: $event.target.checked })" />
-            <span>散落单字</span>
+            <span>{{ isFrost ? '显示片心刻字' : '散落单字' }}</span>
           </label>
+          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃：未撞时刻字固定墨青阴刻，文字颜色只在点亮后生效；描边不适用。</p>
         </div>
 
         <div class="ctrl-group">
@@ -523,16 +624,30 @@ onBeforeUnmount(() => {
             <input type="checkbox" :checked="config.ball.enabled !== false" @change="bindBall({ enabled: $event.target.checked })" />
             <span>显示气泡球</span>
           </label>
-          <RangeField label="球大小" :min="80" :max="260" :step="5" :model-value="config.ball.size" @update:model-value="bindBall({ size: $event })" />
+          <RangeField
+            label="球大小"
+            :min="isFrost ? 150 : 80"
+            :max="isFrost ? 160 : 260"
+            :step="5"
+            :model-value="config.ball.size"
+            @update:model-value="bindBall({ size: $event })"
+          />
+          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃当前只开放已验证档位 150–160；P1 将支持 80–260 全范围自动适配。</p>
         </div>
 
         <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="ctrl-group">
           <h4>弹珠物理</h4>
-          <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-          <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />
-          <RangeField label="拨片回摆速度" :min="0.6" :max="3" :step="0.1" :model-value="config.physics.springHz" @update:model-value="bindPhysics({ springHz: $event })" />
-          <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
-          <p class="hint" style="margin:6px 0 0">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用上方「歌词卡片 · 摆动幅度」调。</p>
+          <template v-if="isFrost">
+            <RangeField label="重力" :min="680" :max="720" :step="10" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
+            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：拨片固定不动，弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度均不适用，已隐藏。当前只开放已验证档位：球 150–160、重力 680–720；P1 将放开 80–260 与 300–1400 全范围自动适配。</p>
+          </template>
+          <template v-else>
+            <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
+            <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />
+            <RangeField label="拨片回摆速度" :min="0.6" :max="3" :step="0.1" :model-value="config.physics.springHz" @update:model-value="bindPhysics({ springHz: $event })" />
+            <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
+            <p class="hint" style="margin:6px 0 0">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用上方「歌词卡片 · 摆动幅度」调。</p>
+          </template>
         </div>
 
         <div class="ctrl-group">

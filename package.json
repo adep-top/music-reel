@@ -13,7 +13,12 @@
     "deploy": "adep publish --only functions",
     "site:deploy": "adep site deploy site --spa",
     "frontend:deploy": "adep publish --only frontend",
-    "doctor": "adep doctor"
+    "doctor": "adep doctor",
+    "verify:marble": "bun scripts/verify/verify-marble.mjs",
+    "verify:probe": "bun scripts/verify/probe-layout.mjs",
+    "verify:render": "bun scripts/verify/render-frames.mjs",
+    "verify:export": "bun scripts/verify/export-webm.mjs",
+    "verify:browser": "bun scripts/verify/render-frames.mjs && bun scripts/verify/export-webm.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
@@ -24,6 +29,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.2",
+    "playwright-core": "1.66.1",
     "vite": "^7.3.8"
   },
   "engines": {

@@ -20,14 +20,14 @@
 
 ## 特性
 
-- **需求与实现文档**：`marbleFrost`（弹珠落片 · 霜玻风铃）的总体需求、硬约束、代码地图与验收基线见 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md)。
+- **需求与实现文档**：`marbleFrost`（弹珠落片 · 霜玻风铃）的总体需求、硬约束、代码地图与验收基线见 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md)；优先级路线图与 P0/P1/P2 行动计划见 [`docs/plan-marbleFrost.md`](docs/plan-marbleFrost.md)。
 - **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
 - **九套视觉模板**：
   - **风铃挂卡**（wind）：弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片。
   - **弹珠落片**（marble）：虹彩气泡弹珠沿无限墙面逐片下滑，命中绑定歌词的拨片；镜头跟随弹珠平移。
   - **弹珠落片 · 玻璃折射**（marbleGlass）：同一套 planck 物理与命中时序，拨片与弹珠改由 Three.js WebGL 渲染成带倒角、折射、环境反射与虹彩的厚玻璃；无 WebGL 时自动回退到 marble 的 Canvas 2D 玻璃瓷画法。
-  - **弹珠落片 · 霜玻风铃**（marbleFrost）：霜玻璃窗墙 + 弧形不锈钢挂轨 + 镀铬长钉挂着的空白背光磨砂玻璃拨片 + 悬浮在拨片上的宋体白字歌词单字 + 肥皂泡虹彩弹珠 + 成列飘落的橙色枫叶，贴近冬日霜窗风铃参考片；同样共用 planck 物理、弹珠物理滑杆、叮当声与导出管线。
+  - **弹珠落片 · 霜玻风铃**（marbleFrost）：霜玻璃窗墙（冷调渐变、玻璃分格缝、斜向冷白光带与暗角，不再有挂轨/挂钩/金属钉饰）+ 背面黑色螺纹钢筋垂直入墙 26px 的拨片 + 未撞时呈淡玉/白瓷不发光、撞后点亮为各自专属彩色并发光的玻璃拨片 + 刻在片心正中的单字歌词 + 肥皂泡虹彩弹珠 + 成列飘落的橙色枫叶；拨片固定不摇摆，同样共用 planck 物理、叮当声与导出管线（细节见下方「霜玻风铃渲染层」）。
   - **雾感毛玻璃**（mist）、**极简卡片**（clean）、**霓虹描边**（neon）、**胶片怀旧**（film，暗角 + 颗粒）、**舞台聚光**（stage，双锥光束 + 居中发光）。
 - **弹珠物理与碰撞**（marble，`web/src/render/marblePhysics.js` + `marbleLayout.js`）：
   - 布局：纵向间距按歌词节奏间隔加权（密近疏远），横向递推小幅蜿蜒、相邻片横向差受限；拨片倾角跟随相邻段方向，段首 / 长句 / 多字更大更近，形成近 / 中 / 远三层；背景空拨片自动避让主拨片；
@@ -39,7 +39,7 @@
   - 确定性：固定步长 1/240s + 确定性布局，重播 / 拖动 / 循环回绕 / 导出逐帧完全可复现；向后跳转自动重置重放。
 - **玻璃瓷拨片材质**：纯 Canvas 2D 分层合成透明玻璃瓷器质感——半透明彩色瓷胎、底部透光聚光（caustic）、左上釉面柔光、斜向折射光带、菲涅尔渐变亮边 + 外发光、内圈倒角线、顶部釉面高光条与高光点；命中瞬间外发光环加强。歌词拨片用完整效果，背景装饰片用轻量效果省 GPU；命中瞬间在接触点（物理回调给出的真实坐标）放出透过玻璃散射的闪光环与星芒。
 - **碰撞叮当声**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。
-- **弹珠物理可调**：`config.physics` 保存 `gravity`（300–1400 px/s²，默认 680）、`restitution`（弹珠弹性 0–0.9，默认 0.56）、`springHz`（拨片回摆频率 0.6–3 Hz，默认 1.5）、`springZeta`（回摆阻尼 0.03–0.4，默认 0.1）；缺省或越界自动回落/夹紧，改参数后物理世界重建并从头重播，命中时序默认重力下实测 ≤ 46ms，全参数范围（重力 300–1400 等极端组合）最坏 ≤ 75ms。
+- **弹珠物理可调**：`config.physics` 保存 `gravity`（300–1400 px/s²，默认 680）、`restitution`（弹珠弹性 0–0.9，默认 0.56）、`springHz`（拨片回摆频率 0.6–3 Hz，默认 1.5）、`springZeta`（回摆阻尼 0.03–0.4，默认 0.1）；缺省或越界自动回落/夹紧，改参数后物理世界重建并从头重播，命中时序默认重力下实测 ≤ 46ms，全参数范围（重力 300–1400 等极端组合）最坏 ≤ 75ms。**仅 `marble` / `marbleGlass` 生效**；`marbleFrost`（按字落片）拨片固定，弹性与回摆参数不适用（编辑器已隐藏），当前只开放已验证档位（球 150–160、重力 680–720），全范围 80–260 / 300–1400 见 P1 自动适配（`docs/plan-marbleFrost.md`）。
 - **玻璃折射渲染层**（marbleGlass，`web/src/render/marbleGlass.js`）：
   - 物理与 2D 版完全共用 `MarbleSimulation`，姿态、命中、火花、叮当声逐帧一致，编辑器「弹珠物理」滑杆同样生效；
   - 拨片：圆角矩形 `ExtrudeGeometry` 带斜切倒角 + `MeshPhysicalMaterial`（`transmission` 0.72 / `ior` 1.5 / `clearcoat` / 按配色 `attenuationColor` 染色），带轻微色散（`dispersion` 0.7）；每片独立材质做命中自发光脉冲与已过淡化；
@@ -52,9 +52,9 @@
   - 按字落片 + 节奏分析（`web/src/render/marbleRun.js`）：`analyzeRhythm` 从音频 10ms 步进的对数能量包络里提取击键 onset（相对前 140ms 最低点跃升 ≥ 1.3dB 的局部峰值，最小间隔 120ms），按局部击键间隔判定快/慢段（< 420ms 为快段）并做 3 点中值平滑；编辑器加载 `marbleFrost` 作品时自动解码音频分析并把 `{beats, fast, beatPeriod}` 写入 `config.rhythm`（预览与离线导出共用）；
   - 逐字拨片排布（固定拨片 · 正中撞点 · 长阶梯 / 横排 / 散落之字 / 快段窄阶梯）：每句歌词拆成单字、一字一片，字的时刻吸附到节拍上，场景里出现的每一片都会被球撞到（未碰暗、碰后常亮）；拨片固定不摇摆；**所有钢琴拨片统一为同样大小的长方形（66×28，圆角 9 = `min(config.card.radius, 9)`）**——长边加长到 66、仍然明显窄于球径（默认 99），所以「正面长边正中间」的撞点两侧留出足够余量；每片的摆放位置、倾角各不相同，**球每一次都撞在每片正面长边正中间**（球心沿拨片法线外推到 `ch/2 + R + 1` 处，`topBall` / `_topCenter` 同语义）；**快段节拍自动合并**（击键间隔 <380ms 的连续快拍两两并成 ~0.45–0.5s 一拍，慢段原样保留；真实 demo 的 52 拍并成 43 拍），歌词时间表相应重排（默认 demo：月光落在旧窗台@0.4s / 风把思念轻轻吹来@6s / 夜色慢慢白@13.2s / 雨滴敲醒沉睡的街@17.6s[快] / 月光还是那么温柔@22.8s，共 5 句 36 字）；
   - 逐片摆放算法（第十二轮「乱中有序」· `placeLine` + `placeChar`）：每句按 `patterns = ['stairR','row','scatter','stairL']` 轮换样式（快句固定 `fast`），**任何样式都不再量化落差、不再共用同一倾角**——逐片给出「理想落差 / 理想倾角 / 理想拍距」再按比例回退（落差 ×0.92→0.08、倾角理想值→×0.62→0→反向），并叠加逐片确定性微抖动（横向 ±6px、纵向 ±8px、拍距权重 0.78–1.22），所以每级台阶的高低、每片的倾斜、片与片的间距片片不同；`stairR/stairL` 是**带弧度的长阶梯**（首级陡、中段坡度沿 `bend` 弯折成弧形/直线，一路走到底）、`row` 是**波浪横排**（正弦波谷形，纵向 11–45px 起伏，跨度 ~770px）、`scatter` 是**左右两侧随机落点的大之字折返**、`fast` 是**快段窄阶梯**（横向 75–101px/字、纵向 29–50px/字，之字连续弹落）；句首先看上一片的出射方向，若那一侧横向行程不足 360px（上一句收在中路）就改探另一侧，再从探步片朝场地更宽的一侧横跨——探步片（k=0）与第二片（k=1）做两步前瞻，两级都通过才接受；**只返回通过 `validPlacement` 校验的位置，绝不返回未校验位置**，任意一字找不到合法位就整句回滚换下一种样式，全都不行才退到 `free`（散落）兜底。真实 demo 五句实测样式：`stairR`（月光落在旧窗台）→ `row`（风把思念轻轻吹来）→ `scatter`（夜色慢慢白）→ `fast`（雨滴敲醒沉睡的街）→ `stairL`（月光还是那么温柔），零失败、仅 8 处落差/倾角回退；
-  - 零穿模：球与拨片的接触点统一取在「正面长边中点沿法线外推一个球半径」处；弹道校验同时检查落点落差 `dy ≤ 0.40·gEff·T²`（保证初速沿法线向外离开拨片）、弦线（`distSegOBB`）与向上拱起的真实抛物线（`arcClear`，拱高 g·T²/8），以及本片不挡上一段飞行线；布局摆放用 `validPlacement`（拨片间 ≥10px、接触球心距其它片 ≥ R+6、弦线/弧线距其它片 ≥ R+5、本片不挡上一段弧线 ≥ R+8）；默认 demo 配置（球 160、重力 680、真实节拍表）36 字 36 片、`validPlacement` 零失败零穿插（拨片间最小间隙 13.8px），240Hz 逐帧模拟命中时刻最大误差 21.7ms（均值 11.3ms）、命中后无穿模（接触瞬间擦边 ≤1.9px，不到 1 帧）；球放大到 200 / 缩小到 100 的极端配置仍可能穿模或丢字（布局搜索容量不足），当前仅保证默认球径；
+  - 零穿模（分层验收口径）：**布局层硬性**——一字一片零丢字、100% 命中、片间净空 ≥10px，`validPlacement` 校验接触球心距其它片 ≥ R+6、弦线/弧线距其它片 ≥ R+5、本片不挡上一段弧线 ≥ R+8；**物理层容差**——240Hz 每个子步计算球心到各拨片 OBB 的穿透深度，最大 ≤2px（贴面停靠可连续多帧），超过 2px 的帧数必须为 0；**排不下时编辑器守卫拦截预览与导出并提示，绝不静默丢字**（如球 200 → 27/36 字拦截、无节拍均分 → 29/36 字拦截）。默认 demo 配置（球 160、重力 680、真实节拍表）36 字 36 片、`validPlacement` 零失败零穿插（拨片间最小间隙 13.81px），240Hz 逐帧模拟命中时刻最大误差 21.7ms（p95 20ms、均值 11.3ms）、最大穿透 1.85px（超容差帧 0，贴面最长连续 46 帧 ≈0.19s）；`bun run verify:marble` 为硬门槛（布局 + 物理 + 时序），`bun run verify:render` / `bun run verify:export` 为浏览器按需验证（需先 `bun run dev`）；
   - 低重力物理：run 模式有效重力 `clamp(gravity×0.8, 430, 720)`（布局与物理共用同一公式），`runWait` 让长停顿的球先静止等待、再走 ≤0.9s 的小弧，避免大抛物线穿过下方拨片；慢段一字一拍、轻弹不高弹，快段连续弹落；
-  - 每片专属彩色 + 晶莹剔透材质（第十二轮）：`engine.js` 的 `_frostRunColors` 从主题主色（`palette.cardColors[0]`）取色相，按黄金角 137.5° 步进色相、饱和度 62–80% / 明度 70–78% 微差生成 48 个互不相同的颜色，第 i 片用第 i 个——**36 片 36 个颜色，相邻两片色相相差明显**（颜色同时流向 3D 材质、柔光晕 `_drawFrostLitGlow`、刻字 `_drawFrostChars` 与 2D 回退层）；`marbleGlass.js` 的 frost 材质走「晶莹剔透彩玻」参数（transmission 0.86、thickness 22、roughness 0.05、attenuationDistance 22、clearcoat 1、envMapIntensity 1.55、dispersion 1.1、iridescence 0.3）；暗 / 亮状态机：未碰撞的拨片是不发光的玉片/白瓷玻璃（淡玉色 `#dcebe4` 掺 45% 本色、transmission 0.80、roughness 0.16、bumpScale 0.9、thickness 18、attenuationDistance 60、自发光为 0），字是玉片上的墨青阴刻字；命中后 150ms 内点亮成**这片自己的颜色**并发光（`litColor = lighten(hex,0.30)`、`litEmissive = lighten(hex,0.12)`、transmission 0.9、roughness 0.04、bumpScale 0.35、thickness 24、attenuationDistance 22、iridescence 0.37、emissiveIntensity 0.62 + 0.85·flash），命中瞬间尺寸脉冲 + 背景柔光晕 + 玻璃裂纹特效，之后保持常亮；字刻在钢琴片正面中央随片旋转，命中后变白并带配色柔光（`_drawFrostChars`）；
+  - 每片专属彩色 + 晶莹剔透材质（第十二轮）：`engine.js` 的 `_frostRunColors` 从主题主色（`palette.cardColors[0]`）取色相，按黄金角 137.5° 步进色相、饱和度 62–80% / 明度 70–78% 微差逐片生成互不相同的颜色（至少 48 个候选，第 i 片用第 i 个）——**36 片 36 个颜色，相邻两片色相相差明显**（颜色同时流向 3D 材质、柔光晕 `_drawFrostLitGlow`、刻字 `_drawFrostChars` 与 2D 回退层）；`marbleGlass.js` 的 frost 材质走「晶莹剔透彩玻」参数（transmission 0.86、thickness 22、roughness 0.05、attenuationDistance 22、clearcoat 1、envMapIntensity 1.55、dispersion 1.1、iridescence 0.3）；暗 / 亮状态机：未碰撞的拨片是不发光的玉片/白瓷玻璃（淡玉色 `#dcebe4` 掺 45% 本色、transmission 0.80、roughness 0.16、bumpScale 0.9、thickness 18、attenuationDistance 60、自发光为 0），字是玉片上的墨青阴刻字；命中后 150ms 内点亮成**这片自己的颜色**并发光（`litColor = lighten(hex,0.30)`、`litEmissive = lighten(hex,0.12)`、transmission 0.9、roughness 0.04、bumpScale 0.35、thickness 24、attenuationDistance 22、iridescence 0.37、emissiveIntensity 0.62 + 0.85·flash），命中瞬间尺寸脉冲 + 背景柔光晕 + 玻璃裂纹特效，之后保持常亮；字刻在钢琴片正面中央随片旋转，命中后变白并带配色柔光（`_drawFrostChars`）；
   - 真实三维分层与光影（`marbleGlass.js`）：透视相机（fov 按焦距 1500px 反算，墙面处 1 单位 = 1 画布像素）——**墙板在 z=0、拨片悬在墙前 46px、弹珠在最前 120px**，拨片/弹珠用 `k=(D−z)/D` 做透视补偿，投影与 2D 物理平面逐像素对齐又保留真实遮挡；拨片背面长边正中粘的黑色螺纹钢筋**沿法线方向（−z）垂直穿入墙体**（入墙 26px，贴墙法兰圈 + 两道筋环 + 背面垫圈）；**每片插进墙里的深浅有 ±4.5px 的确定性微差**（`group.position.z` 抖动、投影补偿 `k=(D−Z_CARD−zj)/D` 与钢筋长度/法兰位置同步补偿，看起来像人一片片按进去的）；左上斜射主光带 VSM 软阴影（radius 7 / blurSamples 14，2048 阴影贴图）投在墙面 `ShadowMaterial` 接收层上——每片拨片、钢筋、弹珠都在墙上拖出右下方柔和影子，一眼看出「离墙悬着」；玉片材质加程序噪声 `bumpMap + roughnessMap` 做磨砂颗粒与高光破碎；
   - 主拨片与弹珠：WebGL 层切到 `frost` 材质，每片独立材质逐帧切换暗/亮参数；弹珠切到 `bubble` 肥皂泡材质（高透、薄膜虹彩、强色散），2D 层另叠 12 段彩虹膜弧、柔光与左上镜面高光弧，以及 12 个上升小气泡；
   - 前景：`_drawFrostLeaves` 按 7 列 × 5 片绘制确定性飘落的五裂橙色枫叶（叶脉 + 暖色柔光），越靠下越淡，速度受 `config.particles.speed` 影响；
@@ -86,6 +86,18 @@ docker compose up --build     # http://localhost:8108
 
 ⚠️ **serve 需 Bun 宿主**：`@adep/cli` 的 dist 为 bun build 产物，scripts 已显式 `bun --bun adep serve …`。前端发布前需先 `bun run build` 生成 `site/`。
 
+### 验证（marbleFrost）
+
+```bash
+bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
+bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与回退原因
+bun run dev              # 另开终端起 dev server 后：
+bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围
+bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
+```
+
+口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。
+
 ## 目录结构（@adep/cli canonical）
 
 ```
@@ -96,7 +108,8 @@ music-reel/
 ├── index.html              # SPA 入口（挂载 #app，加载 /web/src/main.js）
 ├── database/schema.sql     # 项目库结构（gitsync 与 serve --schema 同吃，幂等）
 ├── data.yml                # 模板参数声明（一键导入时弹参数表单）
-├── docs/                   # 需求与实现文档（requirements-marbleFrost.md）
+├── docs/                   # 需求与实现文档（requirements-marbleFrost.md）+ 路线图（plan-marbleFrost.md）
+├── scripts/verify/         # 可入库验收脚本（verify:marble / probe / render / export）与 demo fixture
 ├── functions/              # 云函数（.ts，HTTP 触发，前缀 /api）
 │   ├── songs.ts            # 音乐：AI 生成适配层 / 上传 / 列表 / 详情
 │   ├── videos.ts           # 视频项目：CRUD / 配置 / 成片登记与上传
