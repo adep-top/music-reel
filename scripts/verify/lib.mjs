@@ -146,3 +146,13 @@ export function timingGateExtended(r) {
   if (r.hitTiming.p95 > 50) fails.push(`p95 误差 ${r.hitTiming.p95}ms > 50ms`)
   return fails
 }
+/** P1-3 长时间轴场景：180s / 150 字 / 8 句（20×7+10）/ 0.6s 慢拍，喂给 engine 级浏览器验收。 */
+export function compactSparse150() {
+  const phrase = '弹珠落片霜玻风铃月光落在旧窗台夜色慢慢白'
+  const starts = [2000, 24000, 46000, 68000, 90000, 112000, 134000, 156000]
+  const counts = [20, 20, 20, 20, 20, 20, 20, 10]
+  const lines = starts.map((s, i) => ({ startMs: s, text: Array.from({ length: counts[i] }, (_, k) => phrase[k % phrase.length]).join('') }))
+  const beats = [], fast = []
+  for (let t = 0; t < 180000; t += 600) { beats.push(t); fast.push(0) }
+  return { lines, rhythm: { beats, fast, beatPeriod: 600 }, totalMs: 180000 }
+}

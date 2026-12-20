@@ -1,12 +1,14 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）需求与实现文档
 
-- 文档版本：v2.2（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排（本次提交）；v1.0 基线为 `9cd7f7b` 第十二轮打磨
+- 文档版本：v2.3（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排 + P1-3 上传歌曲输入校验与长时间轴验收（本次提交）；v1.0 基线为 `9cd7f7b` 第十二轮打磨
 - 适用范围：`music-reel` 项目 template `marbleFrost`，样板作品 `id_demo_frost`（30s、1080×1920）
 - 素材来源：本会话第 1–12 轮需求沟通记录、第 13 轮（P0）审查决策与实测、第 14 轮（P1-1）容量扫描实测、第 15 轮（P1-2）实现与复扫实测、历次提交信息、`README.md` 与当前代码
 - 用法：本文是「需求基线 + 实现地图」。后续改动的原则、约束、验收数字以本文为准；**优先级路线图与 P0/P1/P2 行动计划见 `docs/plan-marbleFrost.md`**；逐轮细节见文末变更记录
 - v2.0 变更摘要：验收改为**分层口径**（布局硬性 + 物理容差）；新增支持范围（§2.5）与异常/降级路径（§2.6）；验收从临时 `/tmp` 脚本改为**可执行命令**（§6）；新增**容量守卫**（排不下就拦截，绝不静默丢字）；修正节拍表换歌失效与失败不重试；编辑器隐藏 marbleFrost 无效控件并只开放已验证档位
 - v2.1 变更摘要：新增 `verify:sweep` 容量探测（§6.6）；**P1 目标范围回调**——原「相邻字 ≥0.25s」全网格不可行，改为「慢段 ≥0.5s、快段 ≥0.8s」，并记录 `fast` 样式小间隔穿模、小球穿模、兜底默认档不可行、守卫耗时四类待修项
 - v2.2 变更摘要：**P1-2 落地回写**——重力去掉 clamp（`gEff = gravity × 0.8`，300–1400 真扩）；拨片按球径等比例缩放（H6 改比例约束）；布局与物理接触点对齐（默认档穿透 1.85px → 0px）；逐句 DFS 回溯 + 换侧探步 + 放宽档 + 确定性算力预算 + LRU 缓存（守卫 150 字冷启动 1–8ms，最坏排不下档位约 150ms）；`fast` 长句穿模与小球穿模修复（dense150 通过组合 0 → 139）；无节拍兜底默认档 36/36 合格；编辑器开放球 80–260 / 重力 300–1400；§6.6 换为去 clamp 后的全网格复扫结果
+
+- v2.3 变更摘要：**P1-3 上传歌曲支持验收回写**——新增 `marbleLimits.js` 输入校验（曲长 30–180s、总字数 ≤150、单句 ≤20 字、按 `planRunTiming` 行内实际字距判定慢段 ≥0.5s/长句 ≥0.7s、快段长句 ≥0.8s）；编辑器拦截“不进入排布”并由引擎 `setMarbleBlocked` 跳过布局与物理，上传页增加范围说明与预估提示；`planRunTiming` 从 `computeRunNodes` 抽出供布局与校验共用；`verify:marble` 新增 P1-3 验收矩阵（慢歌/快歌/弱节拍/清唱/无歌词/单句 20 字/慢段密集/0.8s 快段/150 字满额）；新增 `verify:long`（180s/150 字实测：布局 4.8ms、物理全程 86.1ms、抽帧 6.57ms/帧、导出 192.1s ≤270s、JS 堆 9.9→21MB）
 
 ---
 
@@ -78,8 +80,10 @@
 | **默认档（硬门槛，CI）** | 样板 demo：30s / 36 字 / 球 160 / 重力 680 / 真实节拍 / pink | 通过 §6 全部门槛：零丢字、100% 命中、净空 ≥10px、穿透 ≤2px、时序 p100 ≤40ms & p95 ≤33ms、五句样式符合基线；由 `bun run verify:marble` 判定 |
 | **P0 回归档位** | 球 150–160、重力 680–720 的 7 组已验证组合（§6.2） | 默认档全部门槛（继续保留为回归） |
 | **编辑器开放范围（P1-2）** | **球 80–260（步进 5）× 重力 300–1400（步进 20）** 全范围可调；代表组合见 §6.2b，全网格通过图见 §6.6 | 能排下且物理/时序达标的组合正常输出；**排不下或物理/时序不达标时由容量守卫拦截（节点数 < 字数 → 遮罩 + 禁用导出 + 恢复推荐值），不静默出片**。推荐默认档为球 160 / 重力 680 |
-| **已知不支持组合（守卫拦截，不承诺）** | 见 §6.6：demo 下球 200、球 220–260、球的 210（除 1400）等；球 160 重力 300–540 / 球 190+ 多数中低重力；`fast` 快段字间隔 <0.8s（快段 20 字 @0.6s → 0/100、10 字密集 → 0/22）；连续慢拍且句间无空档（单句 20 字 0.5–0.6s 间隔，实际字距不足） | 不得静默出片；`verify:marble` 的「超范围档位」段校验「拦截或全门槛合格」 |
-| **目标范围（P1-3，未验收，不得写入承诺）** | 上传歌曲 30–180s、总字数 ≤150、单句 ≤20 字；相邻字时刻：**慢段 ≥0.5s、快段（`fast` 样式）≥0.8s**（P1-1 回调）；无节拍均分兜底不丢字（默认档 36/36 已达标）；纯钢琴/人声清唱改进节拍提取 | 见 `docs/plan-marbleFrost.md` P1-3/P1-4 与 §6.6：慢歌代表 sparse150（180s/150 字）全网格 844 布局 / 713 物理+时序通过；单句 20 字与 150 字上限成立；**上传歌曲整条链路（输入校验、长时长相机/导出）尚未验收**，P1-3 落地后才写入承诺 |
+| **已知不支持组合（布局守卫拦截，不承诺）** | 见 §6.6：demo 下球 200、球 220–260、球的 210（除 1400）等；球 160 重力 300–540 / 球 190+ 多数中低重力 | 不得静默出片；`verify:marble` 的「超范围档位」段校验「拦截或全门槛合格」 |
+| **上传歌曲范围（P1-3 已验收，2026-12-21）** | 曲长 **30–180s**、歌词总字数 **≤150 字**、单句 **≤20 字**；无歌词允许（只显示背景与粒子）；节奏按 `planRunTiming` 的**行内实际字距**判定：慢段相邻 ≥0.5s 且慢段长句（≥10 字）≥0.7s；快段长句（≥10 字）≥0.8s、快段短句（6–9 字）≥0.45s；短句 ≤5 字不套用长句阈值（样板 demo 快句 8 字 @0.48s 在支持域内） | `validateMarbleInput` 在编辑器拦截超范围输入，**不进入排布**（引擎 `setMarbleBlocked` 返回 0 节点、不跑物理），横幅逐条说明原因、禁用预览与导出；支持域内通过校验后仍由容量守卫按实际球径/重力再试算；`verify:marble` 第六段验收矩阵：慢歌/150 字满额、弱节拍纯钢琴、人声清唱、无歌词、单句 20 字、0.8s 快段通过扩展档全部门槛，快歌 0.4s 与慢段密集段（20 字占 12s）被明确归类不支持并给原因 |
+| **明确不支持（输入校验拦截，不承诺）** | 曲长 <30s 或 >180s、总字数 >150、单句 >20 字；快段长句（≥10 字）字间隔 <0.8s（如 180s/150 字/0.4s 快歌、快段 20 字 @0.6s）；慢段相邻 <0.5s；慢段长句（≥10 字）行内实际字距 <0.7s（如单句 20 字只占 12s、句间无空档） | 输入校验直接拦截并解释原因，不上屏；阈值按实测边界保守取值（取“已实测通过”为下限、不把偶然可排的组合写进承诺），边界内的实际排布仍由容量守卫兜底 |
+| **待改进（P1-4，不阻塞）** | 真实音频的纯钢琴 / 人声清唱节拍提取（多频段 onset）；当前验收矩阵里的弱节拍/清唱用合成节拍夹具（1.2s 慢拍、0.8s±80ms 不规则慢拍），不是真实音频分析结果 | 见 `docs/plan-marbleFrost.md` P1-4；默认档时序不退化 |
 | **非功能（P0 桌面档）** | 桌面 Chrome 1080p | 抽帧渲染均值 ≤33ms/帧（实测 2.5ms/帧）；完整导出耗时 ≤1.5×曲长（30s 实测 31.1s ≤45s）；无 WebGL 回退能出片（`_drawMarbleRun2D`）；移动端 / 弱机不在 P0，放 P2 |
 
 ### 2.6 异常与降级路径
@@ -91,7 +95,8 @@
 | 未检测到节拍（`beats` 为空） | 丢弃别首歌遗留的旧节拍表，按歌词均分兜底并在舞台下方明示「未检测到节拍，已按歌词均分排片」；若均分排不下 → 容量守卫拦截 | P1-2 实测：默认档 36/36、穿透 0px、时序 16.7/12.5ms → 合格（§6.2b）；全网格 644 布局 / 609 物理+时序通过（§6.6） |
 | 排不下（节点数 < 字数） | **容量守卫**：舞台遮罩显示「排不下 X / Y 字」、暂停播放、导出按钮禁用、顶部横幅提示、提供「恢复推荐值（球 160 / 重力 680）」一键回退；守卫按输入键缓存，与引擎共用布局 LRU 缓存 | §6.4 浏览器实测（P0）：球 200 拦截 → 恢复解除；§6.2b/§6.3：P1-2 后球 200 → 24/36、球 260/1400 → 26/36、球 160/300 → 10/36 拦截 |
 | WebGL 不可用 | 回退专用 2D 画法 `_drawMarbleRun2D`（同配色、同暗亮逻辑），底图仍为霜玻璃 | 手工 / 后续纳入 verify:browser |
-| 空歌词 | 无拨片，正常输出背景与粒子 | 手工 |
+| 输入超出支持范围（P1-3） | `validateMarbleInput` 返回非空 `errors` → 编辑器显示「超出支持范围，未进入排布」横幅（逐条原因 + 支持范围说明）、舞台遮罩、暂停播放、禁用导出；`engine.setMarbleBlocked(true)` 不建节点、不跑物理；恢复合法输入后自动解除；上传页在选文件 / 贴歌词后预先提示静态范围问题（仍允许上传给其它模板用） | `verify:marble` 第六段（规则与矩阵）；浏览器实测：demo 改 21 字句 → 横幅 + 导出禁用 → 恢复原句后解除（拦截 PUT 未改库） |
+| 空歌词 | 无拨片，正常输出背景与粒子；校验按 0 字放行 | `verify:marble` 第六段「无歌词」 |
 | 暗夜配色（`night`） | 未撞拨片为淡玉底 + 墨青字，可读性未复核 | 列入 P1 |
 
 ---
@@ -102,7 +107,10 @@
 音频 ──► analyzeRhythm(mono, sr) ──► config.rhythm {beats, fast, beatPeriod, sourceUrl}
                                          │   （sourceUrl 不匹配当前音频 → 重算；失败解除重试锁）
 歌词 overrideLines ─┐                    │
-config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadius, gravity})   ← LRU 缓存（同输入复用，返回节点副本）
+config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总字数/单句）+ planRunTiming 行内实际字距 → 不通过则不进入排布
+                    │         │  （engine.setMarbleBlocked(true)：节点=[], 不跑物理；Editor 横幅逐条列原因）
+                    │         ▼ 通过
+                    └──► buildRunNodes(lines, totalMs, rhythm, {ballRadius, gravity})   ← planRunTiming 逐字时刻 + LRU 缓存（同输入复用，返回节点副本）
                               │  一字一片节点：{tMs, text, wx, wy, tilt, _out, geom{cw,ch} 按球径比例缩放，球160→66×28}
                               │  ▲ Editor 容量守卫：同函数试算（按键缓存），节点数 < 字数 → frostBlocked 拦截预览/导出
                               │  ▲ Engine._marbleNodes：按内容键缓存，逐帧渲染不重算布局
@@ -122,7 +130,7 @@ config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadi
              └─ 无 WebGL 回退 _drawMarbleRun2D（同配色、同暗亮逻辑）
 ```
 
-编辑器（`web/src/pages/Editor.vue`）加载 `marbleFrost` 作品时自动解码音频 → `analyzeRhythm` → 写入 `config.rhythm`（含 `sourceUrl`）；预览与离线导出共用同一引擎。加载/改参数/改歌词 180ms 防抖后运行容量守卫 `checkFrostLayout`。
+编辑器（`web/src/pages/Editor.vue`）加载 `marbleFrost` 作品时自动解码音频 → `analyzeRhythm` → 写入 `config.rhythm`（含 `sourceUrl`）；预览与离线导出共用同一引擎。输入校验（`frostInput`）随歌词 / 节拍 / 模板变化即时重算：不通过则不进入排布；通过后加载/改参数/改歌词 180ms 防抖运行容量守卫 `checkFrostLayout`。上传页（`Composer.vue`）在选文件/贴歌词后做同一份校验的静态预估提示（不阻塞上传）。
 
 ### 3.1 marbleFrost 控件生效矩阵（P1-2）
 
@@ -143,16 +151,18 @@ config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadi
 
 | 文件 | 行数 | 职责 | 关键符号 / 位置 |
 | --- | --- | --- | --- |
-| `web/src/render/marbleRun.js` | 737 | 节拍分析 + 逐字布局 + 防穿模校验 + 自适应重排 + LRU 缓存 | `analyzeRhythm` L18；`obbCS` L101；`distPointOBB` L105；`arcClear`（含 `stopAt` 早停）L152；常量 `CARD_CW=66` / `CARD_CH=28` / `CARD_REF_R=49.6` L170–172；`cardGeomFor(R)` L173；`topBall` L186；`validPlacement` L201；`computeRunNodes` L267（`dropCapOf` L353、两轮算力预算 L400 起、`tryLine`/`dfs`/全量兜底）；`clearRunMemo` L722；`buildRunNodes`（LRU 缓存包装）L723 |
+| `web/src/render/marbleRun.js` | 746 | 节拍分析 + 逐字时刻 + 逐字布局 + 防穿模校验 + 自适应重排 + LRU 缓存 | `analyzeRhythm` L18；`obbCS` L101；`distPointOBB` L105；`arcClear`（含 `stopAt` 早停）L152；常量 `CARD_CW=66` / `CARD_CH=28` / `CARD_REF_R=49.6` L170–172；`cardGeomFor(R)` L173；`topBall` L186；`validPlacement` L201；**`planRunTiming` L272（逐字时刻规划，布局与输入校验共用）**；`computeRunNodes` L345（`dropCapOf`、两轮算力预算、`tryLine`/`dfs`/全量兜底）；`clearRunMemo` L731；`buildRunNodes`（LRU 缓存包装）L732 |
+| `web/src/render/marbleLimits.js` | 171 | **P1-3 输入范围校验（新增）** | `MARBLE_LIMITS`（30–180s / 150 字 / 单句 20 / 慢 500ms·长句 700ms / 快 800ms·短句 450ms）；`countLineChars`；`validateMarbleInput` L48（错误码 `E_DURATION_UNKNOWN/OUT`、`E_TOTAL_CHARS`、`E_LINE_CHARS`、`E_FAST_LONG_DENSE`、`E_FAST_SHORT_DENSE`、`E_SLOW_DENSE`、`E_SLOW_LONG_DENSE`；返回 `stats.lines[]` 含每句实际字距/快慢）；`parseLyricLines`（上传页预估，与云函数 `parseLyrics` 同规则）；`formatInputErrors` |
 | `web/src/render/marblePhysics.js` | 485 | planck.js 物理（runStyle 模式） | 构造 L80（`gravity = runStyle ? phys.gravity * 0.8 : phys.gravity`，去 clamp）；runStyle 拨片为 static 刚体；`_step`；`_onHit`；`_topCenter`；`_kickRun` L398；`_kickToward`；`state` |
 | `web/src/render/marbleGlass.js` | 501 | Three.js 玻璃渲染层 | `_cardGeometry` L173（厚 `17·ch/28`、倒角 `3.5·ch/28`）；`_cardMaterial`；`_rodMaterial`；`syncNodes` L249 起（圆角 `min(radius, 9·ch/28)`；钢筋/法兰/筋环/垫圈按 `pk=ch/28` 缩放，L292 起）；`render`（透视补偿、暗→亮状态机、弹珠泡泡材质） |
-| `web/src/render/engine.js` | 2050 | 主渲染引擎（2D 合成 + 调度） | `rhythmId` L10（节拍对象身份号）；`_marbleNodes` L286（内容键缓存）；`_ensureMarbleSim` L306；`_drawMarble`；`_drawMarbleGlass`；`_drawFrostChars` L839（字号 `×ch/28`）；`_drawFrostLitGlow` L910（光晕半径随 `ch/28`）；`_drawMarbleRun2D` L937（2D 回退：圆角/钢筋/线宽随 `k=ch/28` 缩放） |
+| `web/src/render/engine.js` | 2068 | 主渲染引擎（2D 合成 + 调度） | `rhythmId` L10（节拍对象身份号）；`setMarbleBlocked` L62（输入拦截时不建节点/不跑物理）；`_marbleNodes` L303（内容键缓存 + 拦截早退）；`_ensureMarbleSim` L325；`_drawMarble`；`_drawMarbleGlass`；`_drawFrostChars` L839（字号 `×ch/28`）；`_drawFrostLitGlow` L910（光晕半径随 `ch/28`）；`_drawMarbleRun2D` L937（2D 回退：圆角/钢筋/线宽随 `k=ch/28` 缩放） |
 | `web/src/render/marbleLayout.js` | 90 | 确定性伪随机 + 通用布局几何 | `prand(n)` L6；`nodeGeometry` L84 |
 | `web/src/render/themes.js` | 41 | 配色 / 模板 / 粒子表 | `PALETTES.pink/mint/sunset/night`；`TEMPLATES.marbleFrost = { name:'弹珠落片 · 霜玻风铃', marble:true, glass:true, frost:true }` |
-| `web/src/pages/Editor.vue` | 672 | 编辑器：节拍分析 + 容量守卫 + 控件矩阵 | `rhythmState`；`rhythmMatchesSong`/`ensureRhythm`（`sourceUrl` 校验、失败清 `rhythmForUrl`）；`guardCache` L245；`checkFrostLayout` L246；`frostGuardKey` L266（含球径/重力/时长/节拍指纹/歌词）；`resetFrostDefaults`；`onExport` 守卫；滑杆：球 80–260 / 重力 300–1400 |
+| `web/src/pages/Editor.vue` | 726 | 编辑器：节拍分析 + 输入校验 + 容量守卫 + 控件矩阵 | `rhythmState`；`rhythmMatchesSong`/`ensureRhythm`；**`frostInput` / `frostInputBlocked` L248–255（输入校验）**；`guardCache` / `checkFrostLayout`（输入不通过直接跳过）；`frostGuardKey`（含球径/重力/时长/节拍指纹含 fast/歌词）；`watch(frostInputBlocked)` → `engine.setMarbleBlocked`；`resetFrostDefaults`；`onExport` 双守卫；滑杆：球 80–260 / 重力 300–1400 |
+| `web/src/pages/Composer.vue` | 253 | 上传页：霜玻风铃支持范围说明 + 预估提示 | `onPickFile`（读时长）；`frostPreview`（`parseLyricLines` + `validateMarbleInput`，不阻塞上传）；上传表单下方「霜玻风铃模板支持…」说明 |
 | `web/src/style.css` | — | 舞台遮罩样式 | `.stage-block` |
-| `scripts/verify/` | — | 可入库验收脚本 | `lib.mjs`（纯模拟指标与门槛）、`verify-marble.mjs`（硬门槛 + P1-2 扩展域/必修回归/性能断言）、`probe-layout.mjs`（布局探针）、`sweep.mjs`（容量扫描，输出 `output/verify-sweep/report-*.md`）、`browser.mjs`、`render-frames.mjs`、`export-webm.mjs`、`fixtures/demo.mjs` + `demo-rhythm.json` |
-| `package.json` | — | 验证命令 | `verify:marble` / `verify:probe` / `verify:sweep` / `verify:render` / `verify:export` / `verify:browser`；devDependency `playwright-core` |
+| `scripts/verify/` | — | 可入库验收脚本 | `lib.mjs`（纯模拟指标与门槛 + `compactSparse150`）、`verify-marble.mjs`（硬门槛 + P1-2 扩展域/必修回归/性能断言 + P1-3 验收矩阵）、`verify-long.mjs`（**P1-3 180s 长时间轴**：冷布局 / 物理全程 / 抽帧与相机 / 真实导出 / JS 堆）、`probe-layout.mjs`、`sweep.mjs`、`browser.mjs`（`launchBrowser(extraArgs)`）、`render-frames.mjs`、`export-webm.mjs`、`fixtures/demo.mjs` + `demo-rhythm.json` |
+| `package.json` | — | 验证命令 | `verify:marble` / `verify:probe` / `verify:sweep` / `verify:long` / `verify:render` / `verify:export` / `verify:browser`；devDependency `playwright-core` |
 | `public/assets/bg/frost-glass.jpg` | — | 霜玻璃窗写实底图 | 引擎按需加载 |
 | `README.md` | — | 功能与验收说明 | 模板条目与「验证（marbleFrost）」小节已回写 |
 
@@ -173,6 +183,7 @@ config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadi
 | 物理穿透容差 | 单步最大 / 超容差帧数 | ≤2px / 必须为 0（贴面停靠可连续多帧） |
 | 时序门槛 | 默认档 max / p95；扩展档 max / p95 | ≤40ms / ≤33ms；≤80ms / ≤50ms |
 | 编辑器 P1-2 开放档位 | 球大小 / 重力 | 80–260（步进 5）/ 300–1400（步进 20）；推荐 160 / 680 |
+| 输入支持范围（P1-3） | 曲长 / 总字数 / 单句 / 节奏字距 | 30–180s / ≤150 字 / ≤20 字；慢段相邻 ≥0.5s 且长句（≥10 字）≥0.7s；快段长句（≥10 字）≥0.8s、快段短句（6–9 字）≥0.45s；短句 ≤5 字不套长句阈值 |
 | 颜色 | 步进 / 饱和度 / 明度 | 黄金角 137.508°，62–80%，70–78% |
 | 状态机 | 亮起时间 / 脉冲衰减 | 150ms / `exp(−since/220)` |
 
@@ -191,7 +202,8 @@ config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadi
 | 第 12 轮 | `9cd7f7b` | 每片色彩可以不一样、有晶莹剔透感；下楼梯太规矩不自然，要看起来乱但乱中有序、节奏对得上；楼梯可有弧度也可直；间距角度不要每片一样；像人工插到墙上；不改既有规矩 | 每片专属色（`_frostRunColors`）+ 晶莹剔透彩玻材质 + 暗玉瓷/亮彩玻；有机排布（非量化落差、逐片倾角/拍距/微抖动、弧形长阶梯 / 波浪横排 / 两侧散落 / 快段之字、句首按行程选侧 + 两步前瞻）；zj ±4.5px 插深微差 |
 | 第 13 轮（P0） | `0826c79` | 文档审查：验收口径矛盾、验收不可复现、控件与承诺冲突、场景/异常缺失、事实漂移、计划缺失 | v2.0 文档：分层容差口径（H3a/H3b）、支持范围（§2.5）、异常与降级（§2.6）、控件矩阵（§3.1）、可执行验收（§6）；代码：容量守卫（排不下拦截 + 恢复推荐值）、节拍 `sourceUrl` 重算与失败重试、marbleFrost 隐藏无效控件并只开放已验证档位（球 150–160 / 重力 680–720）、`scripts/verify/` 入库；新增 `docs/plan-marbleFrost.md` |
 | 第 14 轮（P1-1） | `7b4f480` | 目标范围「相邻 ≥0.25s」是否可行、可行域形状、兜底默认档是否可用 | 新增 `verify:sweep` + §6.6：回调为慢段 ≥0.5s / 快段 ≥0.8s；确认 30–180s / 150 字 / 单句 20 字成立；发现 `fast` 长句穿模、小球穿模、兜底默认档不可行、守卫 150 字最慢 898ms 四项 P1-2/P1-4 前置 |
-| 第 15 轮（P1-2） | 本次提交 | 「继续」推进 P1-2：物理真扩 + 球径比例缩放 + 自适应重排 + 修 P1-1 四项问题 | 去 `gEff` clamp（300–1400 真扩）；`cardGeomFor(R)` 比例几何（球 160 仍 66×28），2D/WebGL/五金/刻字/光晕随 `ch/28` 缩放；`validPlacement` 与物理起止接触点对齐（默认档穿透 1.85px→0px）；`dropCapOf` 防起跳向下穿片；修 `placeLine` 失败未回滚孤儿片；逐句 DFS 回溯 + 换侧探步 + 12 档放宽 + 两轮确定性预算；LRU 缓存 + 引擎逐帧缓存 + 守卫键缓存；编辑器放开球 80–260 / 重力 300–1400；`verify:marble` 重写档位矩阵（P0 回归 7 组 + P1-2 扩展域 11 组 + 必修回归 + 性能断言）；去 clamp 全网格复扫（§6.6） |
+| 第 16 轮（P1-3） | 本次提交 | 「继续」推进 P1-3：上传歌曲输入校验 + 长时长验收矩阵 + 180s 实测 | 抽出 `planRunTiming` 供布局与校验共用；新增 `marbleLimits.js`（曲长/字数/单句/行内实际字距规则 + 支持域错误码）；编辑器校验不通过不进入排布（引擎 `setMarbleBlocked` 空节点，不跑物理），上传页范围说明 + 预估提示；`verify:marble` 新增 P1-3 验收矩阵（9 类场景 + 静态上限）；新增 `verify:long`：180s/150 字冷布局 4.8ms、物理全程 86.1ms、721 帧抽帧均值 6.57ms/p95 11.1ms、弹珠屏幕范围 x 362–722 / y 651–775、JS 堆 9.9→21MB、导出 192.1s ≤270s |
+| 第 15 轮（P1-2） | 「继续」推进 P1-2：物理真扩 + 球径比例缩放 + 自适应重排 + 修 P1-1 四项问题 | 去 `gEff` clamp（300–1400 真扩）；`cardGeomFor(R)` 比例几何（球 160 仍 66×28），2D/WebGL/五金/刻字/光晕随 `ch/28` 缩放；`validPlacement` 与物理起止接触点对齐（默认档穿透 1.85px→0px）；`dropCapOf` 防起跳向下穿片；修 `placeLine` 失败未回滚孤儿片；逐句 DFS 回溯 + 换侧探步 + 12 档放宽 + 两轮确定性预算；LRU 缓存 + 引擎逐帧缓存 + 守卫键缓存；编辑器放开球 80–260 / 重力 300–1400；`verify:marble` 重写档位矩阵（P0 回归 7 组 + P1-2 扩展域 11 组 + 必修回归 + 性能断言）；去 clamp 全网格复扫（§6.6） |
 
 ---
 
@@ -200,6 +212,7 @@ config(ball/physics)┴──► buildRunNodes(lines, totalMs, rhythm, {ballRadi
 **硬门槛（必跑，CI 可接）**：`bun run verify:marble` —— 纯布局 + 240Hz 物理模拟，不依赖浏览器，失败退出码 1。口径：布局层（零丢字、100% 命中、净空 ≥10px）+ 物理层（单步最大穿透 ≤2px，>2px 帧数为 0）+ 时序层（默认档 max ≤40ms / p95 ≤33ms）+ 五句样式符合基线。对「已知超范围档位」额外校验**禁止静默破片**：要么丢字 >0（被编辑器守卫拦截），要么满足全部门槛——不允许「没丢字但穿模/时序超标」被当成正常输出。
 
 **按需（浏览器，需先 `bun run dev`）**：
+- `bun run verify:long` —— P1-3 长时间轴（180s / 150 字 / 0.6s 慢拍）：引擎级实测冷布局、`simulateAll(180s)`、每 0.25s 抽帧耗时、弹珠屏幕范围（相机跟随）、JS 堆、真实导出 180s（≤1.5×曲长 = ≤270s）；`-- --export=0` 可跳过 180s 录制
 - `bun run verify:probe` —— 布局探针，打印五句样式、逐字坐标与回退原因
 - `bun run verify:render` —— 抽帧到 `output/verify-frames/`，打印 `frostBg`、命中数、每帧耗时、弹珠屏幕范围
 - `bun run verify:export` —— 打开 `#/editor/id_demo_frost` 等节拍落库后走完整导出，保存 `output/marbleFrost-sample.webm`，判断导出耗时 ≤1.5×曲长
@@ -254,6 +267,23 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - 布局耗时（冷 / 命中缓存）：默认档 0.3ms / 0.02ms；sparse150 1.1ms / 0.02ms；dense150（默认参数排不下）7.9ms / 0.05ms；球 200/重力 680（排不下档位，最坏路径）145.7ms / 0.01ms；均返回浅拷贝且结果逐字一致。
 - 全网格（§6.6）：dense150 通过组合 0 → 139（快段穿模与小球穿模已修）；fallback36 61 → 609（默认档 36/36）；sparse150 697 → 713；demo 248 → 499；mid150 0 → 15。
 
+### 6.2c P1-3 上传歌曲验收矩阵实测（`verify:marble` 第六段，默认参数 球 160 / 重力 680）
+
+| 场景（合成夹具，非真实音频分析） | 校验结果 | 布局+物理+时序（扩展档门槛） |
+| --- | --- | --- |
+| 默认档 demo（真实节拍 52 拍） | 通过（L1–L5：慢 800ms ×4、快 480ms ×1） | 36/36，见 §6.1（默认档门槛） |
+| 慢歌 / 150 字满额（180s / 150 字 / 0.6s 慢拍 / 8 句 20×7+10） | 通过（各行实际字距 1155–1493ms） | 150/150 命中 150，净空 85.44px，时序 max 47.5ms / p95 8.3ms，穿透 0.01px → PASS |
+| 快歌（180s / 150 字 / 0.4s 快拍） | 不支持：8 条 `E_FAST_LONG_DENSE`（快段长句 ≥10 字 <0.8s） | 不进入排布 |
+| 纯钢琴（弱节拍 1.2s 稀疏慢拍 / 30s / 36 字） | 通过（各行实际字距 735–1085ms） | 36/36，净空 54.78px，时序 max 51.7ms / p95 40ms，穿透 0px → PASS |
+| 人声清唱（0.8s±80ms 不规则慢拍 / 30s / 36 字） | 通过（各行实际字距 734–875ms） | 36/36，净空 33.88px，时序 max 15.8ms / p95 14.7ms，穿透 0px → PASS |
+| 无歌词（30s / 0 字） | 通过（0 字放行） | 不排片，仅背景与粒子 |
+| 单句 20 字（30s / 1 句 20 字 / 0.8s 慢拍） | 通过（实际字距 1470ms） | 20/20，净空 148.32px，时序 8.3/8.3ms，穿透 0px → PASS |
+| 慢段密集段（20 字占 12s、约 0.6s/字、句间无空档） | 不支持：`E_SLOW_LONG_DENSE`（行内实际字距 0.60s < 0.7s） | 不进入排布（实测确认 10/30 字丢字） |
+| 0.8s 快段（5 句 × 20 字 @0.8s） | 通过（每行 800ms） | 100/100，净空 91.11px，时序 8.3/8.3ms，穿透 0.01px → PASS |
+| 静态上限（200s / 151 字 / 单句 21 字） | 不支持：`E_DURATION_OUT` / `E_TOTAL_CHARS`+`E_LINE_CHARS` / `E_LINE_CHARS` | 不进入排布 |
+
+> 校验阈值来自边界探测（1.2s 固定慢拍、0.4s 快拍、0.8s 长句快拍、11 字以内短句等逐组合测 runCase），按「已实测通过」保守取值；未实测过的组合即使偶然可排也不写入承诺，仍在边界内由容量守卫兜底。
+
 ### 6.3 已知超范围档位（编辑器未承诺的组合；`verify:marble` 第五段校验「拦截或全门槛合格」）
 
 | 配置 | 节点/字数 | 穿透 max（>2px 帧） | 时序 max | 处理 |
@@ -271,6 +301,11 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - 编辑器守卫实测：把 demo 配置的 `ball.size` 改为 200 → 横幅「只能排下 27 / 36 个字」、导出按钮禁用、舞台遮罩「排不下：27 / 36 字」；点「恢复推荐值」→ 球 160 / 重力 680、遮罩消失、导出恢复可用
 - marbleFrost 控件实测（P0 记录）：右侧只剩生效控件（圆角 0–9、字号 28–64、球大小、重力等），弹性 / 回摆 / 不透明度 / 随机倾角 / 摆动幅度 / 排布 / 描边均不显示
 - P1-2 浏览器冒烟（headless Chrome，引擎级，未改用户作品数据）：球 160/680、80/1400、120/900、260/1400、200/680、140/600 六档均无 console 报错、WebGL 玻璃层正常、逐帧渲染 ~1.0–1.1ms/帧；球 80/1400 与 260/1400 截图可见拨片/字/五金随球径等比例缩放、排不下的档位节点数不足由守卫逻辑拦截；编辑器页面滑杆 min/max 与提示文案由代码审查 + `vite build` 通过确认（编辑器交互未在真实作品数据上复测，避免触发草稿自动保存）
+
+- P1-3 浏览器实测（headless Chrome）：
+  - 编辑器输入校验（`id_demo_frost`，`page.route` 拦截 PUT 不改库）：初始无拦截、导出可用；把第 1 句改为 21 字 → 横幅列出「单句不能超过 20 字」「快段字间隔 0.28s < 0.8s（≥10 字）」、舞台遮罩「输入超出支持范围」、导出按钮禁用；恢复原句 → 横幅消失、导出恢复可用；无 console 报错。截图 `output/verify-frames/p13-editor-input-blocked.png` / `p13-editor-input-ok.png`
+  - 上传页（`#/composer?mode=upload`）：静态说明含 30–180s / ≤150 字 / 单句 ≤20 字；选择 30.0s 示例音频并贴 21 字句 → 预估提示「若使用霜玻风铃模板：单句不能超过 20 字…」；截图 `output/verify-frames/p13-composer-hint.png`
+  - `bun run verify:long`（180s / 150 字 / 0.6s 慢拍 / 球 160 / 重力 680）：冷布局 4.8ms、节点 150/150；`simulateAll(180s)` 86.1ms / 150 次命中（240Hz 全程约 43200 步）；WebGL 玻璃层就绪；抽帧 721 帧（每 0.25s，先预热 1 帧）均值 6.57ms/帧、p95 11.1ms、最大 98.1ms；相机跟随弹珠屏幕范围 x 362–722 / y 651–775（画布 1080×1920，未出画）；JS 堆 9.9MB → 物理全程后 11.3MB → 抽帧后 17.2MB → 导出后 21MB（total 32.2MB）；真实导出 180s 用时 192.1s（门槛 ≤270s）、产物 VP9 WebM 79.3MB、进度到 1、无 console 报错
 
 ### 6.5 构建与手工检查
 
@@ -304,10 +339,11 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 
 - **大球 / 低重力仍可能排不下**：demo 下球 200+ 与球 160 重力 ≤540 排不下（§6.6）；编辑器已开放全范围，靠容量守卫拦截并提示「排不下 X / Y 字 → 调小球径或调高重力 / 恢复推荐值」。这是「全范围可调 + 守卫兜底」而非「全范围必过」。
 - **最坏布局耗时**：排不下的组合会跑满两轮预算 + 逐片兜底，单次 `buildRunNodes` 实测最长 241ms（demo）/ 337ms（sparse150），发生在滑杆停在同一无效档位时（结果被 LRU/守卫键缓存，不会持续重算）；通过档位冷启动 ≤15ms。若后续要求零卡顿可把布局移入 Worker（P2 可选项）。
-- **快段门槛**：`fast` 快段需 ≥0.8s（20 字长句 @0.6s → 0/100 被拦截）；0.5–0.7s 快段仍不支持，编辑器提示应引导降低快段密度。
-- **连续慢拍无空档**：真正的单句连续 0.5–0.6s 一拍（20 字仅占 12s）在默认档排不下（0/20 拦截）；慢歌行跨 22s 时按均摊字距可过。P1-3 输入校验/提示需区分「节拍步长」与「行内实际字距」。
-- **上传歌曲链路未验收**：30–180s / ≤150 字 / 单句 ≤20 字只在 `verify:sweep` 合成场景（sparse150 等）验证布局与物理，真实上传歌曲的节拍分析质量、长时长相机跟随、导出耗时与内存属 P1-3。
-- **节拍算法仍单一**：纯钢琴 / 人声清唱的节拍提取改进（多频段 onset）仍在 P1-4；无节拍兜底已达标（默认档 36/36），节拍分析失败仍走兜底。
+- **快段门槛（P1-3 已写入输入校验）**：快段长句（≥10 字）需 ≥0.8s（20 字 @0.6s → 0/100 拦截；0.4s 快歌 8 句全部 `E_FAST_LONG_DENSE` 拦截）；快段短句 6–9 字下限 0.45s（demo 快句 8 字 @0.48s 通过）；≤5 字不套长句阈值。
+- **慢段长句密度**：慢段相邻 <0.5s 直接不支持；慢段长句（≥10 字）行内实际字距 <0.7s 不支持（20 字占 12s、约 0.6s/字 → 校验拦截，实测 10/30 字丢字）；短句（≤9 字）0.55s 左右可过。校验按 `planRunTiming` 的**行内实际字距**判定（与布局同口径），不再拿节拍步长当字距。
+- **输入校验阈值是保守边界**：由合成夹具实测边界得出；真实歌曲的节拍表由 `analyzeRhythm` 分析，字距落点可能因吸附抖动在阈值附近波动；校验放行后仍由容量守卫按实际球径/重力试算兜底，排不下同样拦截。**纯钢琴/人声清唱的验收矩阵用的是合成节拍夹具，不代表真实音频分析质量**——多频段 onset 改进仍在 P1-4。
+- **长时间轴已验收（引擎级）**：180s / 150 字 / 0.6s 慢拍实测冷布局 4.8ms、物理全程 86.1ms、抽帧均值 6.57ms/帧（p95 11.1ms，预热后最大 98.1ms）、弹珠全程在画内、JS 堆 21MB、导出 192.1s（≤270s）。180s 导出用 8kHz 静音 WAV 提供音轨（画面与 150 次叮当混音走真实导出链路），真实 180s 歌曲的音频解码内存未单测；`verify:long` 需先开 dev server 与 Chrome，属按需验证。
+- **节拍算法仍单一**：多频段（低频鼓点 + 中高频钢琴/人声起音）onset 融合与真实样本 fixture 仍在 P1-4；无节拍兜底已达标（默认档 36/36），节拍分析失败仍走兜底。
 - **`scatter` 句**：个别字可能因回退落到路中，视觉上呈紧凑折返而非典型左右跨边，P1-5 可再调。
 - **字色对比**：`night` 暗夜配色下未撞拨片的淡玉底 + 墨青字可读性未复核（P1-5）。
 - **移动端 / 无 WebGL 自动验证**：P0 仅桌面 Chrome 验证；无 WebGL 回退靠手工，移动端放 P2。
@@ -318,7 +354,8 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 
 ## 8. 交付物
 
-- 验收脚本：`scripts/verify/`（`verify:marble` 硬门槛 + `verify:probe` / `verify:sweep` / `verify:render` / `verify:export` 按需）+ fixture `scripts/verify/fixtures/`
+- 验收脚本：`scripts/verify/`（`verify:marble` 硬门槛 + `verify:probe` / `verify:sweep` / `verify:long` / `verify:render` / `verify:export` 按需）+ fixture `scripts/verify/fixtures/`
+- P1-3 新增/更新代码：`web/src/render/marbleLimits.js`（输入校验规则，编辑器/上传页/验收共用）；`web/src/render/marbleRun.js` 抽出 `planRunTiming`；`Editor.vue` 输入拦截横幅与 `engine.setMarbleBlocked`；`Composer.vue` 范围说明与预估提示；`scripts/verify/verify-long.mjs`
 - 文档：`README.md`（功能与验收）、`docs/requirements-marbleFrost.md`（本文，需求基线 + 实现地图）、`docs/plan-marbleFrost.md`（决策记录 + P0/P1/P2 路线图）
-- 成片：`output/marbleFrost-sample.mp4`（30s，H.264 + AAC 160k，faststart；由 webm 转码）与 `output/marbleFrost-sample.webm`（VP9，`verify:export` 最近一次产物）；`output/verify-frames/` 为抽帧/界面截图（验证产物，含 P1-2 球 80/160/260 档位截图 `p12-b*.png`）
+- 成片：`output/marbleFrost-sample.mp4`（30s，H.264 + AAC 160k，faststart；由 webm 转码）与 `output/marbleFrost-sample.webm`（VP9，`verify:export` 最近一次产物）；`output/verify-frames/` 为抽帧/界面截图（验证产物，含 P1-2 球 80/160/260 档位截图 `p12-b*.png`、P1-3 输入拦截/恢复/上传页提示截图 `p13-editor-input-blocked.png`、`p13-editor-input-ok.png`、`p13-composer-hint.png`）
 - P1-2 容量复扫报告：`output/verify-sweep/report-p12.md`（未进 git，可用 `bun run verify:sweep -- --out=report-p12.md` 重现）

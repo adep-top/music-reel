@@ -264,10 +264,12 @@ export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gE
  */
 const numBudget = (v, d) => (typeof v === 'number' && v > 0 ? v : d)
 
-function computeRunNodes(lines, totalMs, rhythm, opts) {
-  const R = Math.min(Math.max(opts.ballRadius || 50, 18), 120)
-  // P1-2：真扩重力——gEff = gravity × 0.8（300→240，1400→1120），不再夹在 430–720
-  const gEff = (opts.gravity || 680) * 0.8
+/**
+ * 逐字时刻规划（从 computeRunNodes 抽出，布局与输入校验共用同一套口径）：
+ * 每句把字吸附到曲目节拍（慢段一字一拍、快段一字一拍连击），再全局单调（任意两片至少 150ms）并按首字时刻排序。
+ * @returns {Array<{li:number, cs:Array<{t:number,ch:string,li:number,k:number}>, fast:boolean}>}
+ */
+export function planRunTiming(lines, totalMs = 30000, rhythm = null) {
   const rawBeats = Array.isArray(rhythm?.beats) ? rhythm.beats : []
   // 快段节拍合并：密集击键（<380ms 一拍）两两合并成 ~0.45–0.5s 一拍，慢段节拍原样保留
   const beats = []
@@ -279,8 +281,6 @@ function computeRunNodes(lines, totalMs, rhythm, opts) {
     beats.push(rawBeats[i]); fastFlags.push(isFast)
   }
   const sorted = (lines || []).map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).sort((a, b) => a.startMs - b.startMs)
-
-  // ---------- 1) 逐字时刻：吸附到曲目节拍（慢段一字一拍、快段一字一拍连击） ----------
   const lineGroups = []
   sorted.forEach((l, li) => {
     const chars = Array.from(l.text.replace(/\s/g, ''))
@@ -339,6 +339,15 @@ function computeRunNodes(lines, totalMs, rhythm, opts) {
   allRaw.sort((a, b) => a.t - b.t || a.li - b.li || a.k - b.k)
   for (let i = 1; i < allRaw.length; i++) if (allRaw[i].t < allRaw[i - 1].t + 150) allRaw[i].t = allRaw[i - 1].t + 150
   lineGroups.sort((a, b) => a.cs[0].t - b.cs[0].t)
+  return lineGroups
+}
+
+function computeRunNodes(lines, totalMs, rhythm, opts) {
+  const R = Math.min(Math.max(opts.ballRadius || 50, 18), 120)
+  // P1-2：真扩重力——gEff = gravity × 0.8（300→240，1400→1120），不再夹在 430–720
+  const gEff = (opts.gravity || 680) * 0.8
+  const lineGroups = planRunTiming(lines, totalMs, rhythm)
+
   // 每个字与上一个字的间隔（秒）→ 该段「向上弹起」允许的接触点向下落差上限
   {
     let prevT = null

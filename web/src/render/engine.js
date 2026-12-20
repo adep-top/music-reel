@@ -45,6 +45,7 @@ export class ReelEngine {
     this._pendingHits = []
     this._lastRenderMs = null
     this.lastMarble = null
+    this._marbleBlocked = false
     this._loadBg()
     this._rebuildParticles()
   }
@@ -55,6 +56,22 @@ export class ReelEngine {
     this.config = config
     this._loadBg()
     this._rebuildParticles()
+  }
+
+  /** 霜玻风铃输入校验未通过时置 true：不布局、不建物理（背景/粒子照常展示）。 */
+  setMarbleBlocked(blocked) {
+    const next = !!blocked
+    if (this._marbleBlocked === next) return
+    this._marbleBlocked = next
+    if (next) {
+      this._runNodesCache = null
+      this._sim = null
+      this._simSig = ''
+      this._hitCursor = 0
+      this._pendingHits = []
+      this._lastRenderMs = null
+      this.lastMarble = null
+    }
   }
 
   _loadBg() {
@@ -288,6 +305,7 @@ export class ReelEngine {
     // 霜玻风铃：按字落片——每个歌词字一片固定拨片，时刻吸附到节拍；
     // 拨片样式/角度/排布按句轮换（横排阵 / 斜向阶梯 / 自由散落 / 拱形弧线 / 快段台阶）
     if (this.config?.template === 'marbleFrost') {
+      if (this._marbleBlocked) return []
       const ballRadius = ((this.config?.ball?.size || 200) / 2) * 0.62
       const gravity = Number(this.config?.physics?.gravity) || 680
       const rhythm = this.config?.rhythm || null

@@ -7,6 +7,7 @@ import { exportVideo } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
+import { validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import RangeField from '../components/RangeField.vue'
 
 const props = defineProps({
@@ -241,10 +242,29 @@ async function ensureRhythm() {
 const isFrost = computed(() => config.template === 'marbleFrost')
 const frostGuard = reactive({ checked: false, expected: 0, placed: 0 })
 const frostBlocked = computed(() => isFrost.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
+
+// P1-3 输入校验：超出承诺范围（曲长 / 字数 / 单句长度 / 繁密快慢段）先拦住，不进入排布与导出
+const frostInput = computed(() => (isFrost.value
+  ? validateMarbleInput({
+      durationMs: durMs || song?.durationMs || 30000,
+      lines: lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })),
+      rhythm: config.rhythm || null,
+    })
+  : { ok: true, errors: [], warnings: [], stats: { totalChars: 0, maxLineChars: 0, lines: [] } }))
+const frostInputBlocked = computed(() => isFrost.value && !frostInput.value.ok)
+const frostInputSummary = computed(() => formatInputErrors(frostInput.value.errors))
+
 let guardTimer = 0
 const guardCache = { key: '' }
 function checkFrostLayout() {
   if (config.template !== 'marbleFrost') {
+    frostGuard.checked = false
+    frostGuard.expected = 0
+    frostGuard.placed = 0
+    return
+  }
+  if (frostInputBlocked.value) {
+    // 输入本身超出支持范围：不进入排布，由上方输入校验横幅说明原因
     frostGuard.checked = false
     frostGuard.expected = 0
     frostGuard.placed = 0
@@ -268,6 +288,7 @@ const frostGuardKey = computed(() => (config.template === 'marbleFrost'
       config.ball?.size, config.physics?.gravity, durMs || song?.durationMs || 30000,
       config.rhythm?.beats?.length || 0, config.rhythm?.beatPeriod || 0, config.rhythm?.sourceUrl || '',
       (config.rhythm?.beats || []).reduce((h, b) => (h * 31 + Math.round(b)) | 0, 0),
+      (config.rhythm?.fast || []).reduce((h, f) => (h * 31 + (f ? 1 : 0)) | 0, 0),
       lines.map((l) => [l.startMs, l.text]),
     ])
   : ''))
@@ -277,6 +298,14 @@ watch(frostGuardKey, () => {
   guardTimer = setTimeout(checkFrostLayout, 180)
 })
 watch(frostBlocked, (blocked) => {
+  if (blocked) {
+    audio?.pause()
+    refreshPlayer()
+  }
+})
+// 输入超出范围时引擎不建节点、不跑物理（背景与粒子照常展示），恢复合法后自动重建
+watch(frostInputBlocked, (blocked) => {
+  engine?.setMarbleBlocked(blocked)
   if (blocked) {
     audio?.pause()
     refreshPlayer()
@@ -338,6 +367,10 @@ async function onExport() {
     toast('当前作品还没有关联音频')
     return
   }
+  if (frostInputBlocked.value) {
+    toast(`当前输入超出「霜玻风铃」支持范围，已拦截导出：${frostInputSummary.value}`)
+    return
+  }
   if (frostBlocked.value) {
     toast(`当前只能排下 ${frostGuard.placed} / ${frostGuard.expected} 个字，已拦截导出：请删减歌词或恢复推荐球径/重力`)
     return
@@ -385,6 +418,7 @@ async function init() {
 
   await nextTick()
   engine = new ReelEngine(canvasRef.value, { song, config })
+  engine.setMarbleBlocked(frostInputBlocked.value)
   engine.render(0)
   checkFrostLayout()
   ensureRhythm()
@@ -455,7 +489,7 @@ onBeforeUnmount(() => {
     <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
       <input v-model="title" type="text" style="max-width:240px" @input="scheduleSave" />
       <button class="btn" @click="saveNow">💾 保存草稿</button>
-      <button class="btn primary" :disabled="exporting || frostBlocked" @click="onExport">🎬 导出视频</button>
+      <button class="btn primary" :disabled="exporting || frostBlocked || frostInputBlocked" @click="onExport">🎬 导出视频</button>
       <div class="progress" style="flex:1;max-width:260px">
         <i :style="{ width: `${exportProgress * 100}%` }"></i>
       </div>
@@ -468,7 +502,22 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      v-if="frostBlocked"
+      v-if="frostInputBlocked"
+      class="panel error"
+      style="grid-column:1/-1"
+    >
+      <b>当前歌曲 / 歌词超出「弹珠落片 · 霜玻风铃」支持范围，未进入排布，已拦截预览与导出：</b>
+      <ul style="margin:6px 0 0 18px;padding:0">
+        <li v-for="(e, i) in frostInput.errors" :key="i">{{ e.message }}</li>
+      </ul>
+      <div class="hint" style="margin-top:6px">
+        支持范围：曲长 30–180s、歌词 ≤150 字、单句 ≤20 字；节奏上慢段相邻字间隔 ≥0.5s（长句 ≥10 字需 ≥0.7s）、快段长句（≥10 字）≥0.8s。
+        可删减 / 拆句、改用歌词时间更宽松的 LRC 后重试，或改用其它模板。
+      </div>
+    </div>
+
+    <div
+      v-else-if="frostBlocked"
       class="panel error"
       style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap"
     >
@@ -497,7 +546,11 @@ onBeforeUnmount(() => {
       <div class="stage-wrap">
         <div class="stage">
           <canvas ref="canvasRef"></canvas>
-          <div v-if="frostBlocked" class="stage-block">
+          <div v-if="frostInputBlocked" class="stage-block">
+            输入超出支持范围
+            <span>未进入排布：请查看上方提示</span>
+          </div>
+          <div v-else-if="frostBlocked" class="stage-block">
             排不下：{{ frostGuard.placed }} / {{ frostGuard.expected }} 字
             <span>请删减歌词，或恢复推荐球径 / 重力</span>
           </div>
@@ -510,6 +563,7 @@ onBeforeUnmount(() => {
         <p v-if="isFrost && rhythmState === 'analyzing'" class="hint" style="margin:0">正在分析音频节拍…</p>
         <p v-else-if="isFrost && rhythmState === 'fallback'" class="hint" style="margin:0">未检测到节拍，已按歌词均分排片（命中时机可能偏差）</p>
         <p v-else-if="isFrost && rhythmState === 'error'" class="hint" style="margin:0">节拍分析失败：暂用已保存的节拍表或按歌词均分，修改参数后会重试</p>
+        <p v-if="isFrost && !frostInputBlocked && frostInput.warnings.length" class="hint" style="margin:0">{{ frostInput.warnings.join('；') }}</p>
       </div>
 
       <!-- 右侧：视觉配置 -->

@@ -10,6 +10,7 @@ import {
   DEMO_BALL_SIZE, DEMO_GRAVITY, DEMO_LINES, DEMO_PHYSICS, DEMO_RHYTHM, DEMO_TOTAL_MS, countChars, PEN_MAX_PX,
 } from './lib.mjs'
 import { buildRunNodes, clearRunMemo } from '../../web/src/render/marbleRun.js'
+import { validateMarbleInput } from '../../web/src/render/marbleLimits.js'
 
 const BASELINE_STYLES = ['stairR', 'row', 'scatter', 'fast', 'stairL']
 let failed = 0
@@ -148,6 +149,132 @@ for (const [name, opts] of blocked) {
   }
   console.log(`  ${status.startsWith('FAIL') ? '✗' : '•'} ${name}: ${status}`)
   console.log(`      ${fmt(r)}`)
+}
+
+// ---------- 6. P1-3 上传歌曲验收矩阵（与 validateMarbleInput 同一份支持域口径） ----------
+// 每类要么「通过布局 + 物理 + 时序（扩展档）」，要么被 validateMarbleInput 明确归类为不支持并给出原因；
+// 不允许出现「校验放行但丢字 / 静默破片」，也不允许「不支持却没有解释」。
+console.log('\n[P1-3 上传歌曲验收矩阵] 通过 = 扩展档全部门槛；不支持 = validateMarbleInput 明确拦截并给原因')
+{
+  const phrase = '弹珠落片霜玻风铃月光落在旧窗台夜色慢慢白'
+  const makeLines = (starts, counts) => starts.map((s, i) => ({
+    startMs: s,
+    text: Array.from({ length: counts[i] }, (_, k) => phrase[k % phrase.length]).join(''),
+  }))
+  const makeRhythm = (totalMs, stepMs, fastAll, jitterMs = 0, seed = 1) => {
+    const beats = [], fast = []
+    let st = seed
+    const rnd = () => { st = (st * 1103515245 + 12345) & 0x7fffffff; return st / 0x7fffffff }
+    for (let t = 0; t < totalMs; t += stepMs) {
+      beats.push(Math.max(0, Math.round(t + (jitterMs ? (rnd() - 0.5) * 2 * jitterMs : 0))))
+      fast.push(fastAll ? 1 : 0)
+    }
+    return { beats, fast, beatPeriod: stepMs }
+  }
+  const DENSE_STARTS = [2000, 24000, 46000, 68000, 90000, 112000, 134000, 156000]
+  const DENSE_COUNTS = [20, 20, 20, 20, 20, 20, 20, 10]
+  const sparse150 = {
+    durationMs: 180000,
+    lines: makeLines(DENSE_STARTS, DENSE_COUNTS),
+    rhythm: makeRhythm(180000, 600, false),
+  }
+  const checkPass = (name, input) => {
+    const v = validateMarbleInput(input)
+    if (!v.ok) {
+      failed++
+      console.log(`  ✗ ${name}: 校验误拦截 → ${v.errors.map((e) => e.message).join('；')}`)
+      return
+    }
+    const r = runCase(name, { ln: input.lines, rh: input.rhythm, totalMs: input.durationMs })
+    const fails = [...layoutGate(r), ...physicsGate(r), ...timingGateExtended(r)]
+    console.log(`  ${fails.length ? '✗' : '✓'} ${name}: ${fmt(r)}`)
+    if (fails.length) { failed++; console.log('    FAIL: ' + fails.join('；')) }
+  }
+  const checkBlocked = (name, input, expectCode, alsoRun = false) => {
+    const v = validateMarbleInput(input)
+    const codes = v.errors.map((e) => e.code)
+    const hit = !v.ok && (!expectCode || codes.includes(expectCode))
+    if (!hit) {
+      failed++
+      console.log(`  ✗ ${name}: 应被 ${expectCode} 拦截，实际 ok=${v.ok} codes=${codes.join(',') || '-'}`)
+      return
+    }
+    let extra = ''
+    if (alsoRun) {
+      const r = runCase(name, { ln: input.lines, rh: input.rhythm, totalMs: input.durationMs })
+      // 实测确认：不支持段确实排不下（丢字 → 容量守卫拦截），而不是校验误杀
+      const reallyFails = r.dropped > 0 || [...layoutGate(r), ...physicsGate(r), ...timingGateExtended(r)].length > 0
+      extra = `｜实测 ${r.nodes}/${r.chars} 字${r.dropped > 0 ? '（丢字，守卫拦截）' : ''}`
+      if (!reallyFails) {
+        failed++
+        console.log(`  ✗ ${name}: 校验判不支持但实测全门槛通过（保守范围与实测不一致）`)
+        return
+      }
+    }
+    console.log(`  ✓ ${name}: 不支持（${codes.filter((c) => c === expectCode).length} 条 ${expectCode}）— ${v.errors[0].message}${extra}`)
+  }
+
+  // 默认档 demo 必须落在支持域内
+  {
+    const v = validateMarbleInput({ durationMs: DEMO_TOTAL_MS, lines: DEMO_LINES, rhythm: DEMO_RHYTHM })
+    const gaps = v.stats.lines.map((l) => `L${l.li + 1}:${l.chars}字/${l.style}/${l.gapMs}ms`).join(' ')
+    console.log(`  ${v.ok ? '✓' : '✗'} 默认档 demo 校验${v.ok ? '通过' : '误拦截：' + v.errors.map((e) => e.message).join('；')}（${gaps}）`)
+    if (!v.ok) failed++
+  }
+
+  // 1) 慢歌代表 + 150 字满额（180s / 150 字 / 0.6s 慢拍，8 句 20×7+10）
+  checkPass('慢歌 / 150 字满额（180s / 150 字 / 0.6s 慢拍）', sparse150)
+  // 2) 快歌代表（180s / 150 字 / 0.4s 快拍，单句 20 字）→ 明确不支持
+  checkBlocked('快歌（180s / 150 字 / 0.4s 快拍）', {
+    durationMs: 180000, lines: sparse150.lines, rhythm: makeRhythm(180000, 400, true),
+  }, 'E_FAST_LONG_DENSE')
+  // 3) 纯钢琴（弱节拍）：30s / 36 字 / 1.2s 稀疏慢拍
+  checkPass('纯钢琴（弱节拍 1.2s / 30s / 36 字）', {
+    durationMs: DEMO_TOTAL_MS, lines: DEMO_LINES, rhythm: makeRhythm(DEMO_TOTAL_MS, 1200, false),
+  })
+  // 4) 人声清唱：30s / 36 字 / 0.8s ± 80ms 不规则慢拍（无鼓点）
+  checkPass('人声清唱（0.8s±80ms 不规则慢拍 / 30s / 36 字）', {
+    durationMs: DEMO_TOTAL_MS, lines: DEMO_LINES, rhythm: makeRhythm(DEMO_TOTAL_MS, 800, false, 80, 1),
+  })
+  // 5) 无歌词：允许（只显示背景与粒子），不算丢字
+  {
+    const v = validateMarbleInput({ durationMs: 30000, lines: [], rhythm: null })
+    const ok = v.ok && v.stats.totalChars === 0
+    console.log(`  ${ok ? '✓' : '✗'} 无歌词（30s / 0 字）: 校验${v.ok ? '通过' : '拦截'}，按 0 字放行（只显示背景与粒子）`)
+    if (!ok) failed++
+  }
+  // 6) 单句 20 字（30s / 1 句 20 字 / 0.8s 慢拍）
+  checkPass('单句 20 字（30s / 1 句 20 字 / 0.8s 慢拍）', {
+    durationMs: 30000, lines: [{ startMs: 400, text: '春夏秋冬风花雪月山川湖海日月星辰云雨雷电' }], rhythm: makeRhythm(30000, 800, false),
+  })
+  // 7) 相邻 0.5–0.6s 慢段密集段（20 字只占 12s、句间无空档）→ 明确不支持（按行内实际字距）
+  {
+    const lines = [{ startMs: 400, text: '春夏秋冬风花雪月山川湖海日月星辰云雨雷电' }, { startMs: 12400, text: '再来一句慢点的歌词吧' }]
+    checkBlocked('慢段密集段（20 字占 12s，约 0.6s/字）', {
+      durationMs: 30000, lines, rhythm: makeRhythm(30000, 600, false),
+    }, 'E_SLOW_LONG_DENSE', true)
+  }
+  // 8) 0.8s 快段（5 句 × 20 字 @0.8s）→ 支持上限
+  {
+    const gap = 800
+    const lines = [0, 1, 2, 3, 4].map((i) => ({ startMs: 400 + i * 20 * gap, text: '春夏秋冬风花雪月山川湖海日月星辰云雨雷电' }))
+    const beats = [], fast = []
+    for (let k = 0; k < 100; k++) { beats.push(400 + k * gap); fast.push(1) }
+    checkPass('0.8s 快段（5 句 × 20 字 @0.8s）', {
+      durationMs: 400 + 100 * gap + 800, lines, rhythm: { beats, fast, beatPeriod: gap },
+    })
+  }
+  // 9) 静态上限：曲长超 180s / 总字数 >150 / 单句 >20 字
+  {
+    const tooLong = validateMarbleInput({ durationMs: 200000, lines: DEMO_LINES, rhythm: DEMO_RHYTHM })
+    const tooManyChars = validateMarbleInput({ durationMs: 180000, lines: makeLines(DENSE_STARTS, [20, 20, 20, 20, 20, 20, 20, 21]), rhythm: null })
+    const tooLongLine = validateMarbleInput({ durationMs: 60000, lines: [{ startMs: 400, text: '春夏秋冬风花雪月山川湖海日月星辰云雨雷电风' }], rhythm: null })
+    const ok = tooLong.errors.some((e) => e.code === 'E_DURATION_OUT')
+      && tooManyChars.errors.some((e) => e.code === 'E_TOTAL_CHARS') && tooManyChars.errors.some((e) => e.code === 'E_LINE_CHARS')
+      && tooLongLine.errors.some((e) => e.code === 'E_LINE_CHARS')
+    console.log(`  ${ok ? '✓' : '✗'} 静态上限: 200s→${tooLong.errors.map((e) => e.code).join(',')} / 151 字→${tooManyChars.errors.map((e) => e.code).join(',')} / 单句 21 字→${tooLongLine.errors.map((e) => e.code).join(',')}`)
+    if (!ok) failed++
+  }
 }
 
 console.log(`\n基线 fixture: ${countChars(DEMO_LINES)} 字 / ${DEMO_TOTAL_MS / 1000}s / 球 ${DEMO_BALL_SIZE} / 重力 ${DEMO_GRAVITY} / 原始节拍 ${DEMO_RHYTHM.beats.length} 拍 / 物理 ${JSON.stringify(DEMO_PHYSICS)}`)

@@ -28,11 +28,11 @@ export function findChrome() {
   throw new Error('未找到 Chrome，请设置环境变量 CHROME_PATH 指向 Chrome/Chromium 可执行文件')
 }
 
-export async function launchBrowser() {
+export async function launchBrowser(extraArgs = []) {
   return chromium.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', ...extraArgs],
   })
 }
 

@@ -19,7 +19,8 @@
     "verify:render": "bun scripts/verify/render-frames.mjs",
     "verify:export": "bun scripts/verify/export-webm.mjs",
     "verify:browser": "bun scripts/verify/render-frames.mjs && bun scripts/verify/export-webm.mjs",
-    "verify:sweep": "bun scripts/verify/sweep.mjs"
+    "verify:sweep": "bun scripts/verify/sweep.mjs",
+    "verify:long": "bun scripts/verify/verify-long.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

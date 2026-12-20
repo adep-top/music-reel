@@ -1,8 +1,9 @@
 <script setup>
-import { onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { toast } from '../ui.js'
+import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +25,24 @@ const ai = reactive({
 })
 const up = reactive({ title: '', lyrics: '' })
 const fileInput = ref(null)
+const fileDurMs = ref(0)
+const fileDurText = computed(() => (fileDurMs.value ? `${(fileDurMs.value / 1000).toFixed(1)}s` : ''))
+// 上传前只做静态范围提示（曲长 / 总字数 / 单句长度）与无节拍下的字距预估；
+// 真正的节奏校验在编辑器拿到节拍表后由 validateMarbleInput 负责，两处共用同一份规则。
+const frostPreview = computed(() => {
+  if (mode.value !== 'upload' || !fileDurMs.value) return null
+  const v = validateMarbleInput({
+    durationMs: fileDurMs.value,
+    lines: parseLyricLines(up.lyrics, fileDurMs.value),
+    rhythm: null,
+  })
+  return v.ok ? null : formatInputErrors(v.errors, 2)
+})
+
+async function onPickFile(e) {
+  const f = e.target.files?.[0]
+  fileDurMs.value = f ? await audioDuration(f) : 0
+}
 
 let pollTimer = null
 
@@ -205,7 +224,11 @@ onBeforeUnmount(stopPoll)
     <template v-else>
       <div>
         <label>音频文件（mp3 / wav / m4a / ogg）</label>
-        <input ref="fileInput" type="file" accept="audio/*" />
+        <input ref="fileInput" type="file" accept="audio/*" @change="onPickFile" />
+        <div class="hint" style="margin-top:6px">
+          霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
+          <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
+        </div>
         <label>曲名</label>
         <input v-model="up.title" type="text" placeholder="曲名（可选）" />
         <label>歌词</label>
@@ -213,6 +236,9 @@ onBeforeUnmount(stopPoll)
         <div style="margin-top:16px;display:flex;gap:12px;align-items:center">
           <button class="btn primary" :disabled="uploadBusy" @click="upload">🎧 上传并继续</button>
           <div :class="status.kind">{{ status.text }}</div>
+        </div>
+        <div v-if="frostPreview" class="hint" style="margin-top:10px;color:#ffb4b4">
+          若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）
         </div>
       </div>
     </template>
