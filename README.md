@@ -20,10 +20,10 @@
 ## 玩法
 
 1. **音乐台**：两种方式拿到曲目——
-   - **AI 生成**：填主题 / 意象、情绪、风格、人声或纯音乐、时长；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
-   - **上传音乐**：上传 mp3 / wav / m4a / ogg，粘贴纯文本或 LRC 歌词，也可留空走纯背景片。
-2. **编排台**：左侧按句编辑歌词与时间戳（可覆盖原曲歌词），中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片与文字、气泡球、弹珠物理（弹珠模板专属：重力 / 弹珠弹性 / 拨片回摆速度 / 回摆阻尼）、歌词显示；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
-3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
+   - **AI 生成**：填主题 / 意象，点选情绪 / 风格 / 时长预设 chip，选人声或纯音乐；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
+   - **上传音乐**：把 mp3 / wav / m4a / ogg 拖进上传区（或点击选择），粘贴纯文本或 LRC 歌词（实时统计句数/字数），也可留空走纯背景片。
+2. **编排台**：左侧按句编辑歌词与时间戳（当前播放句高亮 + 节拍条动画，点时间芯片把该句起点卡到当前进度，可增删句子）；中间实时预览竖屏成片，带调色盘辉光与沉浸预览（`F`），下方是带节拍刻度的可拖动时间轴；快捷键 `空格` 播放/暂停、`R` 重播、`Esc` 退出沉浸。右侧检查器分「风格 / 画面 / 物理 / 声音」四个标签：9 套模板卡片、4 套配色（「换一换」随机）、背景/粒子/卡片/文字、气泡球与弹珠物理（球径 / 重力 / 恢复推荐值）、单字念白开关/音量/多音字纠正、节拍分析状态与「重新分析」；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
+3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储。导出完成会撒礼花、弹出「下载成片」按钮（不遮挡再导出），作品库可筛选/搜索/悬停预览 / 下载 / 删除 / 继续编辑。
 
 ## 界面截图
 
@@ -31,14 +31,19 @@
 | --- | --- |
 | ![首页](docs/screenshots/home.png) | ![音乐台](docs/screenshots/composer.png) |
 
-| 编排台 · 弹珠落片（命中瞬间） | 顶栏「开源 + Star」悬停 |
+| 编排台 · 弹珠落片（风格检查器） | 编排台 · 声音设置（单字念白 + 节拍分析） |
 | --- | --- |
-| ![编排台](docs/screenshots/editor-marbleFrost-late.png) | ![开源入口](docs/screenshots/star-hover.png) |
+| ![编排台·风格](docs/screenshots/editor-marbleFrost-hit.png) | ![编排台·声音](docs/screenshots/editor-marbleFrost-late.png) |
 
-> 弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP）。
+| 作品库 | 顶栏「开源 + Star」悬停 |
+| --- | --- |
+| ![作品库](docs/screenshots/gallery.png) | ![开源入口](docs/screenshots/star-hover.png) |
+
+> 以上截图为 v3.2「Aurora Glass」新界面（1440×900）。弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP，v3.0 时录制）。
 
 ## 特性
 
+- **界面（Aurora Glass 设计系统，v3.2 重构）**：深空紫底 + 极光柔光/星点背景、磨砂玻璃面板、樱粉→长春花蓝→天青渐变主色、宋体衬线展示标题、40+ 统一线性 SVG 图标、胶囊导航与页面过渡；底部常驻弹珠吉祥物「小弹珠」（瞳孔跟随鼠标、眨眼、随播放/导出/排不下切换表情并说台词，点击随机卖萌，≤760px 自动隐藏）；导出成功礼花 + 堆叠 Toast；响应式适配 1200 / 1080 / 760px 与 `prefers-reduced-motion` 降级。界面只做壳层，不影响成片画面与任何渲染/物理/导出逻辑。
 - **需求与实现文档**：`marbleFrost`（弹珠落片 · 霜玻风铃）的总体需求、硬约束、代码地图与验收基线见 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md)；优先级路线图与 P0/P1/P2 行动计划见 [`docs/plan-marbleFrost.md`](docs/plan-marbleFrost.md)。
 - **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
@@ -149,8 +154,8 @@ music-reel/
 ├── public/                 # Vite 原样拷贝的静态资源
 │   └── assets/audio/demo.m4a
 ├── web/src/                # 前端源码（Vue 3 + vue-router）
-│   ├── main.js / App.vue / router.js / api.js / state.js / ui.js
-│   ├── components/         # RangeField 滑杆控件 / ToastHost 全局轻提示
+│   ├── main.js / App.vue / router.js / api.js / state.js / ui.js（堆叠 toast + 吉祥物状态）
+│   ├── components/         # Icon 图标 / ToggleSwitch 开关 / RangeField 滑杆 / ConfirmDialog 确认弹层 / ToastHost / MarbleMascot 吉祥物 / RepoStar
 │   ├── pages/              # Home 首页 / Composer 音乐台 / Editor 编排台 / Gallery 作品库
 │   └── render/             # themes 主题 / particles 粒子 / engine 帧合成引擎 / marbleLayout 弹珠布局 / marblePhysics planck 物理 / marbleGlass Three.js 玻璃折射层 / pluck 瓷片叮当声 / exporter 导出器
 ├── site/                   # vite build 产物（git / docker 忽略，发布时生成）

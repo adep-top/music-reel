@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
+import Icon from '../components/Icon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,6 +14,10 @@ const song = ref(null)
 const status = reactive({ text: '', kind: 'hint' })
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
+
+const MOODS = ['治愈', '忧伤', '空灵', '激昂', '浪漫', '怀旧']
+const STYLES = ['民谣', '流行', '电子', '古典', '国风', '爵士', 'R&B']
+const DURATIONS = [30, 60, 120, 180]
 
 const ai = reactive({
   prompt: '',
@@ -25,8 +30,16 @@ const ai = reactive({
 })
 const up = reactive({ title: '', lyrics: '' })
 const fileInput = ref(null)
+const pickedFile = ref(null)
 const fileDurMs = ref(0)
+const dragOver = ref(false)
 const fileDurText = computed(() => (fileDurMs.value ? `${(fileDurMs.value / 1000).toFixed(1)}s` : ''))
+const fileSizeText = computed(() => {
+  const s = pickedFile.value?.size || 0
+  if (!s) return ''
+  return s > 1048576 ? `${(s / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(s / 1024))} KB`
+})
+
 // 上传前只做静态范围提示（曲长 / 总字数 / 单句长度）与无节拍下的字距预估；
 // 真正的节奏校验在编辑器拿到节拍表后由 validateMarbleInput 负责，两处共用同一份规则。
 const frostPreview = computed(() => {
@@ -39,9 +52,21 @@ const frostPreview = computed(() => {
   return v.ok ? null : formatInputErrors(v.errors, 2)
 })
 
-async function onPickFile(e) {
-  const f = e.target.files?.[0]
-  fileDurMs.value = f ? await audioDuration(f) : 0
+// 歌词实时统计（纯文本 / LRC 均可解析）
+const lyricStats = computed(() => {
+  const text = (mode.value === 'upload' ? up.lyrics : ai.lyrics) || ''
+  if (!text.trim()) return null
+  const parsed = parseLyricLines(text, fileDurMs.value || 30000)
+  const chars = parsed.reduce((a, l) => a + Array.from(String(l.text || '').replace(/\s/g, '')).length, 0)
+  return { lines: parsed.length, chars }
+})
+
+function toggleChip(field, value) {
+  ai[field] = ai[field] === value ? '' : value
+}
+
+function setDuration(sec) {
+  ai.duration = String(ai.duration) === String(sec) ? '' : String(sec)
 }
 
 let pollTimer = null
@@ -66,6 +91,28 @@ function audioDuration(file) {
     a.onerror = () => resolve(0)
     a.src = URL.createObjectURL(file)
   })
+}
+
+async function pickFile(f) {
+  if (!f) return
+  pickedFile.value = f
+  fileDurMs.value = await audioDuration(f)
+  setStatus('')
+}
+
+async function onPickFile(e) {
+  await pickFile(e.target.files?.[0])
+}
+
+async function onDrop(e) {
+  dragOver.value = false
+  await pickFile(e.dataTransfer?.files?.[0])
+}
+
+function clearFile() {
+  pickedFile.value = null
+  fileDurMs.value = 0
+  if (fileInput.value) fileInput.value.value = ''
 }
 
 async function generate() {
@@ -132,7 +179,7 @@ function stopPoll() {
 }
 
 async function upload() {
-  const file = fileInput.value?.files?.[0]
+  const file = pickedFile.value
   if (!file) {
     setStatus('请先选择音频文件', 'error')
     return
@@ -140,7 +187,7 @@ async function upload() {
   uploadBusy.value = true
   setStatus('正在上传…')
   try {
-    const durationMs = await audioDuration(file)
+    const durationMs = fileDurMs.value || await audioDuration(file)
     const fd = new FormData()
     fd.append('file', file)
     fd.append('title', up.title)
@@ -174,81 +221,240 @@ onBeforeUnmount(stopPoll)
 </script>
 
 <template>
-  <div class="tabs">
-    <div class="tab" :class="{ active: mode === 'ai' }" @click="switchMode('ai')">✨ AI 生成</div>
-    <div class="tab" :class="{ active: mode === 'upload' }" @click="switchMode('upload')">🎧 上传音乐</div>
+  <div class="page-root">
+  <div class="page-head">
+    <div>
+      <h1>音乐台</h1>
+      <p>写一段情绪让 AI 谱曲，或者带来你自己的歌——下一步进入编排台做成 MV。</p>
+    </div>
   </div>
 
-  <div class="panel">
-    <template v-if="mode === 'ai'">
-      <div>
-        <label>主题 / 意象</label>
-        <textarea v-model="ai.prompt" placeholder="想表达的主题或意象，例如：深夜街头一个人走，想念远方的人"></textarea>
-        <div class="row">
-          <div>
-            <label>情绪</label>
-            <input v-model="ai.mood" type="text" placeholder="情绪：忧伤 / 治愈 / 空灵 / 激昂" />
-          </div>
-          <div>
-            <label>风格</label>
-            <input v-model="ai.style" type="text" placeholder="风格：民谣 / 流行 / 电子 / 古典" />
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label>演唱</label>
-            <select v-model="ai.vocal">
-              <option value="vocal">人声</option>
-              <option value="instrumental">纯音乐</option>
-            </select>
-          </div>
-          <div>
-            <label>时长（秒）</label>
-            <input v-model="ai.duration" type="number" min="30" max="300" placeholder="时长（秒），可选" />
-          </div>
-        </div>
-        <label>曲名</label>
-        <input v-model="ai.title" type="text" placeholder="曲名（可选）" />
-        <label>歌词（可选）</label>
-        <textarea v-model="ai.lyrics" placeholder="歌词（可选，纯文本或 LRC）" style="min-height:70px"></textarea>
-        <div style="margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <button class="btn primary" :disabled="aiBusy" @click="generate">✨ 生成音乐</button>
-          <div :class="status.kind">{{ status.text }}</div>
-        </div>
-        <div style="margin-top:10px">
-          <button class="btn ghost" @click="loadDemo">🎵 没有配置 AI 服务？载入内置示例曲体验</button>
-        </div>
+  <div class="composer-layout">
+    <div class="panel composer-main">
+      <div class="seg" role="tablist" style="margin-bottom:22px">
+        <button :class="{ active: mode === 'ai' }" role="tab" @click="switchMode('ai')">
+          <Icon name="sparkles" :size="15" />AI 生成
+        </button>
+        <button :class="{ active: mode === 'upload' }" role="tab" @click="switchMode('upload')">
+          <Icon name="upload" :size="15" />上传音乐
+        </button>
       </div>
-    </template>
 
-    <template v-else>
-      <div>
-        <label>音频文件（mp3 / wav / m4a / ogg）</label>
-        <input ref="fileInput" type="file" accept="audio/*" @change="onPickFile" />
-        <div class="hint" style="margin-top:6px">
-          霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
-          <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
+      <!-- AI 生成 -->
+      <template v-if="mode === 'ai'">
+        <div class="field-block">
+          <label class="f-label" for="ai-prompt">主题 / 意象<small v-if="ai.prompt">{{ ai.prompt.length }} 字</small></label>
+          <textarea
+            id="ai-prompt"
+            v-model="ai.prompt"
+            placeholder="想表达的主题或意象，例如：深夜街头一个人走，想念远方的人"
+          ></textarea>
         </div>
-        <label>曲名</label>
-        <input v-model="up.title" type="text" placeholder="曲名（可选）" />
-        <label>歌词</label>
-        <textarea v-model="up.lyrics" placeholder="粘贴歌词（纯文本或 LRC，可选）"></textarea>
-        <div style="margin-top:16px;display:flex;gap:12px;align-items:center">
-          <button class="btn primary" :disabled="uploadBusy" @click="upload">🎧 上传并继续</button>
-          <div :class="status.kind">{{ status.text }}</div>
-        </div>
-        <div v-if="frostPreview" class="hint" style="margin-top:10px;color:#ffb4b4">
-          若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）
-        </div>
-      </div>
-    </template>
 
-    <div v-if="song" class="panel" style="margin-top:18px">
-      <h3>{{ song.title }}</h3>
-      <audio controls :src="song.audioUrl"></audio>
-      <div style="margin-top:14px;display:flex;gap:12px">
-        <button class="btn primary" @click="goEditor">🎬 去编排 MV →</button>
-      </div>
+        <div class="field-block">
+          <span class="f-label">情绪<small>点选或直接填写</small></span>
+          <input v-model="ai.mood" type="text" placeholder="例如：忧伤 / 治愈 / 空灵 / 激昂" />
+          <div class="chips-row">
+            <button
+              v-for="m in MOODS"
+              :key="m"
+              type="button"
+              class="chip"
+              :class="{ active: ai.mood === m }"
+              @click="toggleChip('mood', m)"
+            >{{ m }}</button>
+          </div>
+        </div>
+
+        <div class="field-block">
+          <span class="f-label">风格<small>点选或直接填写</small></span>
+          <input v-model="ai.style" type="text" placeholder="例如：民谣 / 流行 / 电子 / 古典" />
+          <div class="chips-row">
+            <button
+              v-for="s in STYLES"
+              :key="s"
+              type="button"
+              class="chip"
+              :class="{ active: ai.style === s }"
+              @click="toggleChip('style', s)"
+            >{{ s }}</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field-block" style="flex:1">
+            <span class="f-label">演唱</span>
+            <div class="seg block">
+              <button type="button" :class="{ active: ai.vocal === 'vocal' }" @click="ai.vocal = 'vocal'">
+                <Icon name="mic" :size="14" />人声
+              </button>
+              <button type="button" :class="{ active: ai.vocal === 'instrumental' }" @click="ai.vocal = 'instrumental'">
+                <Icon name="volume" :size="14" />纯音乐
+              </button>
+            </div>
+          </div>
+          <div class="field-block" style="flex:1">
+            <label class="f-label" for="ai-dur">时长（秒，可选）</label>
+            <input id="ai-dur" v-model="ai.duration" type="number" min="30" max="300" placeholder="30 – 300" />
+            <div class="chips-row">
+              <button
+                v-for="d in DURATIONS"
+                :key="d"
+                type="button"
+                class="chip"
+                :class="{ active: String(ai.duration) === String(d) }"
+                @click="setDuration(d)"
+              >{{ d }}s</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-block">
+          <label class="f-label" for="ai-title">曲名<small>可选</small></label>
+          <input id="ai-title" v-model="ai.title" type="text" placeholder="给这首歌起个名字" />
+        </div>
+
+        <div class="field-block">
+          <label class="f-label" for="ai-lyrics">
+            歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
+          </label>
+          <textarea id="ai-lyrics" v-model="ai.lyrics" class="tall" placeholder="歌词（可选，纯文本或 LRC）"></textarea>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn primary" :disabled="aiBusy" @click="generate">
+            <Icon :name="aiBusy ? 'loader' : 'sparkles'" :size="16" :class="{ spin: aiBusy }" />
+            {{ aiBusy ? '生成中…' : '生成音乐' }}
+          </button>
+          <div v-show="status.text" class="status-line" :class="status.kind">
+            <Icon v-if="aiBusy" name="loader" :size="14" class="spin" />
+            <Icon v-else-if="status.kind === 'success'" name="check" :size="14" />
+            <Icon v-else-if="status.kind === 'error'" name="alert" :size="14" />
+            {{ status.text }}
+          </div>
+        </div>
+
+        <div class="demo-link">
+          <button class="btn ghost sm" @click="loadDemo">
+            <Icon name="music" :size="15" />没有配置 AI 服务？载入内置示例曲体验
+          </button>
+        </div>
+      </template>
+
+      <!-- 上传音乐 -->
+      <template v-else>
+        <div class="field-block">
+          <span class="f-label">音频文件<small>mp3 / wav / m4a / ogg</small></span>
+          <div
+            class="dropzone"
+            :class="{ drag: dragOver, 'has-file': !!pickedFile }"
+            @click="!pickedFile && fileInput?.click()"
+            @dragover.prevent="dragOver = true"
+            @dragleave.prevent="dragOver = false"
+            @drop.prevent="onDrop"
+          >
+            <template v-if="pickedFile">
+              <div class="dz-file">
+                <span class="dz-ico"><Icon name="wave" :size="24" /></span>
+                <div class="dz-file-info">
+                  <div class="dz-file-name">{{ pickedFile.name }}</div>
+                  <div class="dz-file-meta">
+                    {{ fileDurText || '读取时长…' }}<template v-if="fileSizeText"> · {{ fileSizeText }}</template>
+                  </div>
+                </div>
+                <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                <button class="icon-btn" title="重新选择" @click.stop="clearFile">
+                  <Icon name="x" :size="15" />
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <span class="dz-ico"><Icon name="upload" :size="24" /></span>
+              <div class="dz-title">点击选择，或把音频拖到这里</div>
+              <div class="dz-sub">支持 mp3 / wav / m4a / ogg，单个文件</div>
+            </template>
+            <input
+              ref="fileInput"
+              type="file"
+              accept="audio/*"
+              class="visually-hidden"
+              tabindex="-1"
+              aria-hidden="true"
+              @change="onPickFile"
+            />
+          </div>
+          <p class="hint">
+            霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
+            <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
+          </p>
+          <div v-if="frostPreview" class="note-card" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
+            若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）
+          </div>
+        </div>
+
+        <div class="field-block">
+          <label class="f-label" for="up-title">曲名<small>可选</small></label>
+          <input id="up-title" v-model="up.title" type="text" placeholder="给这首歌起个名字" />
+        </div>
+
+        <div class="field-block">
+          <label class="f-label" for="up-lyrics">
+            歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
+          </label>
+          <textarea id="up-lyrics" v-model="up.lyrics" class="tall" placeholder="粘贴歌词（纯文本或 LRC，可选）"></textarea>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn primary" :disabled="uploadBusy" @click="upload">
+            <Icon :name="uploadBusy ? 'loader' : 'upload'" :size="16" :class="{ spin: uploadBusy }" />
+            {{ uploadBusy ? '上传中…' : '上传并继续' }}
+          </button>
+          <div v-show="status.text" class="status-line" :class="status.kind">
+            <Icon v-if="uploadBusy" name="loader" :size="14" class="spin" />
+            <Icon v-else-if="status.kind === 'success'" name="check" :size="14" />
+            <Icon v-else-if="status.kind === 'error'" name="alert" :size="14" />
+            {{ status.text }}
+          </div>
+        </div>
+      </template>
     </div>
+
+    <!-- 侧栏：步骤与提示 -->
+    <aside class="composer-side">
+      <div class="guide-panel">
+        <h4><Icon name="wand" :size="16" style="color:#ff9bc8" />创作只需三步</h4>
+        <ol class="step-list">
+          <li>
+            <span class="step-no">1</span>
+            <div><b>准备一首歌</b><span>AI 生成，或上传自己的音频与歌词</span></div>
+          </li>
+          <li>
+            <span class="step-no">2</span>
+            <div><b>进编排台调教</b><span>挑模板、配色、弹珠物理，实时预览节拍</span></div>
+          </li>
+          <li>
+            <span class="step-no">3</span>
+            <div><b>一键导出成片</b><span>1080×1920 竖屏，WebM / MP4 任选</span></div>
+          </li>
+        </ol>
+      </div>
+      <div class="side-tip">
+        <b>小贴士：</b>「弹珠落片 · 霜玻风铃」会按歌词逐字排片，上传前可以先确认曲长与字数在支持范围内；不确定的话，直接上传也行，编排台会给出具体提示。
+      </div>
+    </aside>
+
+    <!-- 歌曲就绪卡 -->
+    <div v-if="song" class="song-card">
+      <div class="song-cover"><Icon name="music" :size="30" /></div>
+      <div class="song-info">
+        <h3>{{ song.title }}</h3>
+        <p class="hint">歌曲已就绪，试听一下，满意就进编排台。</p>
+        <audio controls :src="song.audioUrl"></audio>
+      </div>
+      <button class="btn primary" style="padding:12px 22px" @click="goEditor">
+        <Icon name="film" :size="17" />去编排 MV<Icon name="arrowRight" :size="16" />
+      </button>
+    </div>
+  </div>
   </div>
 </template>

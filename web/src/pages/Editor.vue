@@ -1,15 +1,18 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { fmtTime, toast } from '../ui.js'
+import { fmtTime, toast, setMascotMood, mascotSay } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
-import { validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
+import { validateMarbleInput, formatInputErrors, MARBLE_LIMITS } from '../render/marbleLimits.js'
 import RangeField from '../components/RangeField.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
+import Icon from '../components/Icon.vue'
 
 const props = defineProps({
   id: { type: String, default: '' },
@@ -24,6 +27,18 @@ const DEFAULT_NESTED = {
   physics: { gravity: 680, restitution: 0.56, springHz: 1.5, springZeta: 0.1 },
 }
 
+const TEMPLATE_ICONS = {
+  mist: 'layers', wind: 'music', marble: 'globe', marbleGlass: 'sparkles',
+  marbleFrost: 'star', clean: 'layout', neon: 'zap', film: 'film', stage: 'moon',
+}
+const INSP_TABS = [
+  { key: 'look', label: '风格', icon: 'palette' },
+  { key: 'scene', label: '画面', icon: 'image' },
+  { key: 'motion', label: '物理', icon: 'globe' },
+  { key: 'sound', label: '声音', icon: 'volume' },
+]
+const CONFETTI_COLORS = ['#ff9bc8', '#b79aff', '#8fd4ff', '#8be8c0', '#ffd08a', '#ffffff']
+
 const ready = ref(false)
 const errorText = ref('')
 const title = ref('')
@@ -31,8 +46,9 @@ const config = reactive({})
 const lines = reactive([])
 
 const canvasRef = ref(null)
+const lyricListRef = ref(null)
+const tlRef = ref(null)
 const bgFileRef = ref(null)
-const mpBarRef = ref(null)
 const bgFileName = ref('')
 
 const exporting = ref(false)
@@ -44,6 +60,13 @@ const fmtOptions = exportFormats()
 const playing = ref(false)
 const timeLabel = ref('0:00 / 0:00')
 const barPercent = ref(0)
+const currentMs = ref(0)
+const durationMs = ref(30000)
+const saveState = ref('saved') // saved | saving
+const inspTab = ref('look')
+const immersive = ref(false)
+const dragging = ref(false)
+const confetti = ref([])
 
 let video = null
 let song = null
@@ -53,10 +76,43 @@ let disposed = false
 let saveTimer = 0
 let rafId = 0
 let durMs = 30000
+let confettiTimer = 0
 
 // 空闲演示相位（碰撞事件由物理引擎逐个给出，不再靠时间窗 + 半径猜测）
 let idleMs = 0
 let lastNow = 0
+
+const isFrost = computed(() => config.template === 'marbleFrost')
+const currentTemplateName = computed(() => TEMPLATES[config.template]?.name || '视觉模板')
+const totalChars = computed(() => lines.reduce((a, l) => a + Array.from(String(l.text || '').replace(/\s/g, '')).length, 0))
+
+function hexA(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''))
+  if (!m) return `rgba(255, 143, 192, ${a})`
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+}
+const stageGlow = computed(() => hexA(PALETTES[config.palette]?.cardColors?.[0] || '#ff8fc0', 0.62))
+
+// 当前播放到的歌词句（用于高亮与自动跟随）
+const activeLine = computed(() => {
+  const t = currentMs.value
+  let idx = -1
+  for (let i = 0; i < lines.length; i++) {
+    if ((Number(lines[i].startMs) || 0) <= t) idx = i
+    else break
+  }
+  return idx
+})
+
+// 时间轴上的节拍刻度（霜玻风铃：来自分析后的节拍表）
+const beatMarks = computed(() => {
+  if (!isFrost.value) return []
+  const beats = config.rhythm?.beats || []
+  const fast = config.rhythm?.fast || []
+  const total = durationMs.value || 30000
+  return beats.map((t, i) => ({ p: Math.max(0, Math.min(100, (t / total) * 100)), fast: !!fast[i] }))
+})
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -86,21 +142,10 @@ function togglePlay() {
   }
 }
 
-function seek(e) {
-  if (!audio?.duration || !mpBarRef.value) return
-  const rect = mpBarRef.value.getBoundingClientRect()
-  audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration
-}
-
-function onSeeked() {
-  idleMs = 0
-  engine?.takeHits()
-  engine?.render(audio.currentTime * 1000)
-}
-
 // 重头播放：回到开头、物理模拟随渲染时间倒退自动重置，重新自动播放
 function restart() {
   idleMs = 0
+  currentMs.value = 0
   audio.currentTime = 0
   engine?.takeHits()
   engine?.render(0)
@@ -134,16 +179,70 @@ function loop() {
       // 音频循环回绕 / 拖动进度：render 内检测到时间倒退会自动重置物理模拟并重放
       engine.render(t)
       playHitSounds()
+      if (Math.abs(t - currentMs.value) > 120) currentMs.value = t
     } else {
       idleMs = (idleMs + idleDelta) % durMs // 空闲演示相位循环在曲目时长内
       engine.render(idleMs)
       engine.takeHits() // 空闲演示不出声，丢弃累积的命中事件
       timeLabel.value = `${fmtTime(idleMs)} / ${fmtTime(durMs)}`
       barPercent.value = (idleMs / durMs) * 100
+      if (Math.abs(idleMs - currentMs.value) > 120) currentMs.value = idleMs
     }
   }
   rafId = requestAnimationFrame(loop)
 }
+
+// ---------- 时间轴拖动 ----------
+function tlSeek(e) {
+  const el = tlRef.value
+  if (!el || !audio) return
+  const r = el.getBoundingClientRect()
+  const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+  const d = audio.duration || durationMs.value / 1000 || 1
+  audio.currentTime = ratio * d
+  currentMs.value = ratio * d * 1000
+  barPercent.value = ratio * 100
+}
+function onTlDown(e) {
+  dragging.value = true
+  try { tlRef.value?.setPointerCapture?.(e.pointerId) } catch { /* 忽略 */ }
+  tlSeek(e)
+}
+function onTlMove(e) { if (dragging.value) tlSeek(e) }
+function onTlUp() { dragging.value = false }
+
+function onSeeked() {
+  idleMs = 0
+  engine?.takeHits()
+  if (audio) currentMs.value = audio.currentTime * 1000
+  engine?.render(audio.currentTime * 1000)
+}
+
+// ---------- 沉浸预览 / 键盘快捷键 ----------
+function toggleImmersive() { immersive.value = !immersive.value }
+
+function onKeydown(e) {
+  if (!ready.value) return
+  const t = e.target
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === 'Escape' && immersive.value) { immersive.value = false; return }
+  if (e.code === 'Space') {
+    e.preventDefault()
+    if (!exporting.value) togglePlay()
+    return
+  }
+  if (e.key === 'r' || e.key === 'R') { restart(); return }
+  if (e.key === 'f' || e.key === 'F') toggleImmersive()
+}
+
+// 歌词当前句自动滚入可视区（仅在播放时跟随，避免编辑时抢滚动）
+watch(activeLine, async (idx) => {
+  if (!playing.value || idx < 0) return
+  await nextTick()
+  const el = lyricListRef.value?.querySelector(`[data-idx="${idx}"]`)
+  el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+})
 
 // ---------- 配置保存 ----------
 function syncOverride() {
@@ -154,6 +253,7 @@ function syncOverride() {
 function scheduleSave() {
   syncOverride()
   engine?.setConfig(config)
+  saveState.value = 'saving'
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, 800)
 }
@@ -161,9 +261,11 @@ function scheduleSave() {
 async function saveNow() {
   try {
     await api.videos.update(video.id, { title: title.value, config })
-    toast('已保存')
+    saveState.value = 'saved'
+    toast('草稿已保存', 'success')
   } catch (err) {
-    toast(err.message)
+    saveState.value = 'saved'
+    toast(err.message, 'error')
   }
 }
 
@@ -173,6 +275,17 @@ function bindConfig(patch) {
   scheduleSave()
   if (config.template === 'marbleFrost') ensureRhythm()
   restart() // 改参数后自动从头重播
+}
+
+// 随机换一套配色 + 粒子（不触碰排布与物理，霜玻风铃容量守卫不受影响）
+function shuffleStyle() {
+  const pkeys = Object.keys(PALETTES)
+  const kkeys = Object.keys(PARTICLE_KINDS)
+  const p = pkeys[Math.floor(Math.random() * pkeys.length)]
+  const k = kkeys[Math.floor(Math.random() * kkeys.length)]
+  bindConfig({ palette: p, particles: { ...config.particles, kind: k } })
+  setMascotMood('happy', 1600)
+  toast(`换好啦：${PALETTES[p].name}配色 · ${PARTICLE_KINDS[k].name}粒子`, 'success')
 }
 
 // ---------- 节奏分析（霜玻风铃：按字落片） ----------
@@ -245,9 +358,30 @@ async function ensureRhythm() {
   return rhythmTask
 }
 
+function reanalyzeRhythm() {
+  if (!song?.audioUrl) { toast('当前作品还没有关联音频', 'error'); return }
+  if (rhythmTask) { toast('节拍正在分析中，请稍候…'); return }
+  rhythmForUrl = ''
+  if (config.rhythm) {
+    delete config.rhythm
+    engine?.setConfig(config)
+    scheduleSave()
+  }
+  rhythmState.value = 'idle'
+  ensureRhythm()
+  toast('正在重新分析音频节拍…')
+}
+
+const rhythmChip = computed(() => {
+  if (rhythmState.value === 'analyzing') return { cls: 'warn', text: '分析节拍中…', spin: true }
+  if (rhythmState.value === 'ok') return { cls: 'ok', text: `节拍已对齐 · ${config.rhythm?.beats?.length || 0} 拍` }
+  if (rhythmState.value === 'fallback') return { cls: 'warn', text: '未检测到节拍 · 按歌词均分' }
+  if (rhythmState.value === 'error') return { cls: 'bad', text: '节拍分析失败' }
+  return { cls: '', text: '节拍待分析' }
+})
+
 // ---------- 按字落片容量守卫（P0：排不下就拦截，绝不静默丢字） ----------
 // 与引擎共用 buildRunNodes：统计「应排字数」与「实际放下的拨片数」，少一个就阻止预览与导出并提示。
-const isFrost = computed(() => config.template === 'marbleFrost')
 const frostGuard = reactive({ checked: false, expected: 0, placed: 0 })
 const frostBlocked = computed(() => isFrost.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
 
@@ -261,6 +395,14 @@ const frostInput = computed(() => (isFrost.value
   : { ok: true, errors: [], warnings: [], stats: { totalChars: 0, maxLineChars: 0, lines: [] } }))
 const frostInputBlocked = computed(() => isFrost.value && !frostInput.value.ok)
 const frostInputSummary = computed(() => formatInputErrors(frostInput.value.errors))
+
+const layoutChip = computed(() => {
+  if (!isFrost.value) return { cls: 'ok', text: `${currentTemplateName.value} · 已就绪` }
+  if (frostInputBlocked.value) return { cls: 'bad', text: '超出支持范围 · 未排布' }
+  if (frostBlocked.value) return { cls: 'bad', text: `只能排下 ${frostGuard.placed} / ${frostGuard.expected} 字` }
+  if (frostGuard.checked) return { cls: 'ok', text: `拨片 ${frostGuard.placed} / ${frostGuard.expected} 片已就位` }
+  return { cls: '', text: '正在校验排布…' }
+})
 
 let guardTimer = 0
 const guardCache = { key: '' }
@@ -319,6 +461,20 @@ watch(frostInputBlocked, (blocked) => {
     refreshPlayer()
   }
 })
+// 吉祥物情绪：排不下时晕乎乎
+watch([frostBlocked, frostInputBlocked], ([b1, b2]) => {
+  if (b1 || b2) {
+    setMascotMood('dizzy', 0)
+    mascotSay('哎哟，排不下啦～删几个字，或者恢复推荐值试试！', 3200)
+  } else {
+    setMascotMood(playing.value ? 'excited' : 'idle', 0)
+  }
+})
+watch(playing, (p) => {
+  if (p) setMascotMood('excited', 0)
+  else if (!exporting.value && !frostBlocked.value && !frostInputBlocked.value) setMascotMood('idle', 0)
+})
+
 function resetFrostDefaults() {
   config.ball = { ...config.ball, size: 160 }
   config.physics = { ...config.physics, gravity: 680 }
@@ -354,6 +510,15 @@ function addLine() {
   scheduleSave()
 }
 
+// 把这一句的起点对齐到当前播放时间（点一下即可卡点）
+function setLineStart(i) {
+  const ms = Math.max(0, Math.min(durMs, Math.round(currentMs.value)))
+  lines[i].startMs = ms
+  syncOverride()
+  scheduleSave()
+  toast(`第 ${i + 1} 句起点已设为 ${fmtTime(ms)}`, 'success')
+}
+
 // ---------- 背景图上传 ----------
 async function onBgUpload(e) {
   const f = e.target.files?.[0]
@@ -364,27 +529,46 @@ async function onBgUpload(e) {
     const { asset } = await api.assets.upload(fd)
     bgFileName.value = f.name
     bindBg({ kind: 'image', imageUrl: asset.url })
-    toast('背景图已应用')
+    toast('背景图已应用', 'success')
   } catch (err) {
-    toast(err.message)
+    toast(err.message, 'error')
   }
 }
 
 // ---------- 导出 ----------
+function burstConfetti() {
+  const arr = []
+  for (let i = 0; i < 30; i++) {
+    arr.push({
+      id: i,
+      left: Math.random() * 100,
+      delay: Math.random() * 0.4,
+      dur: 1.5 + Math.random() * 1.2,
+      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+      size: 6 + Math.random() * 7,
+      rot: Math.random() * 360,
+    })
+  }
+  confetti.value = arr
+  clearTimeout(confettiTimer)
+  confettiTimer = setTimeout(() => { confetti.value = [] }, 3200)
+}
+
 async function onExport() {
   if (!song?.audioUrl) {
-    toast('当前作品还没有关联音频')
+    toast('当前作品还没有关联音频', 'error')
     return
   }
   if (frostInputBlocked.value) {
-    toast(`当前输入超出「霜玻风铃」支持范围，已拦截导出：${frostInputSummary.value}`)
+    toast(`当前输入超出「霜玻风铃」支持范围，已拦截导出：${frostInputSummary.value}`, 'error')
     return
   }
   if (frostBlocked.value) {
-    toast(`当前只能排下 ${frostGuard.placed} / ${frostGuard.expected} 个字，已拦截导出：请删减歌词或恢复推荐球径/重力`)
+    toast(`当前只能排下 ${frostGuard.placed} / ${frostGuard.expected} 个字，已拦截导出：请删减歌词或恢复推荐球径/重力`, 'error')
     return
   }
   exporting.value = true
+  exportProgress.value = 0
   audio.pause()
   try {
     // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
@@ -407,9 +591,12 @@ async function onExport() {
     await api.videos.uploadResult(video.id, fd)
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
-    toast('成片已导出并保存')
+    toast('成片已导出并保存', 'success')
+    burstConfetti()
+    setMascotMood('happy', 3600)
+    mascotSay(`成片出炉啦！${outExt.toUpperCase()} 已就绪，点右上角下载吧～`, 3600)
   } catch (err) {
-    toast(`导出失败：${err.message}`)
+    toast(`导出失败：${err.message}`, 'error')
   } finally {
     exporting.value = false
   }
@@ -418,6 +605,8 @@ async function onExport() {
 // ---------- 初始化 / 清理 ----------
 async function init() {
   durMs = song?.durationMs || 30000
+  durationMs.value = durMs
+  timeLabel.value = `0:00 / ${fmtTime(durMs)}`
 
   audio = new Audio()
   audio.preload = 'auto'
@@ -438,6 +627,7 @@ async function init() {
 
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
+  window.addEventListener('keydown', onKeydown)
 
   lastNow = performance.now()
   loop()
@@ -482,8 +672,10 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
   clearTimeout(saveTimer)
   clearTimeout(guardTimer)
+  clearTimeout(confettiTimer)
   window.removeEventListener('pointerdown', unlock)
   window.removeEventListener('keydown', unlock)
+  window.removeEventListener('keydown', onKeydown)
   if (audio) {
     audio.removeEventListener('play', refreshPlayer)
     audio.removeEventListener('pause', refreshPlayer)
@@ -499,273 +691,493 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div class="page-root">
   <div v-if="errorText" class="panel error">{{ errorText }}</div>
 
   <template v-else-if="ready">
-    <!-- 顶部操作 -->
-    <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <input v-model="title" type="text" style="max-width:240px" @input="scheduleSave" />
-      <button class="btn" @click="saveNow">💾 保存草稿</button>
-      <select v-model="exportFormat" title="导出格式" style="width:auto;padding:8px 10px">
-        <option
-          v-for="f in fmtOptions"
-          :key="f.key"
-          :value="f.key"
-          :disabled="!f.supported"
-        >{{ f.key.toUpperCase() }}{{ f.supported ? '' : '（当前浏览器不支持）' }}</option>
-      </select>
-      <button class="btn primary" :disabled="exporting || frostBlocked || frostInputBlocked" @click="onExport">🎬 导出视频</button>
-      <div class="progress" style="flex:1;max-width:260px">
-        <i :style="{ width: `${exportProgress * 100}%` }"></i>
+    <!-- 顶部工作条 -->
+    <div class="studio-bar">
+      <RouterLink to="/gallery" class="icon-btn" title="返回作品库" aria-label="返回作品库">
+        <Icon name="arrowLeft" :size="17" />
+      </RouterLink>
+      <input v-model="title" class="title-input" type="text" aria-label="作品标题" @input="scheduleSave" />
+      <button
+        class="save-state"
+        :class="{ saving: saveState === 'saving' }"
+        type="button"
+        title="点击立即保存"
+        @click="saveNow"
+      >
+        <i class="sdot"></i>{{ saveState === 'saving' ? '保存中…' : '已保存' }}
+      </button>
+
+      <div class="studio-actions">
+        <select v-model="exportFormat" title="导出格式" class="fmt-select">
+          <option
+            v-for="f in fmtOptions"
+            :key="f.key"
+            :value="f.key"
+            :disabled="!f.supported"
+          >{{ f.key.toUpperCase() }}{{ f.supported ? '' : '（当前浏览器不支持）' }}</option>
+        </select>
+        <button
+          class="btn primary export-btn"
+          :disabled="exporting || frostBlocked || frostInputBlocked"
+          @click="onExport"
+        >
+          <Icon :name="exporting ? 'loader' : 'film'" :size="16" :class="{ spin: exporting }" />
+          导出视频<span v-if="exporting" class="export-pct">{{ Math.round(exportProgress * 100) }}%</span>
+        </button>
+        <a
+          class="btn download-btn"
+          :href="downloadUrl || undefined"
+          :download="downloadName"
+          v-show="downloadUrl"
+        ><Icon name="download" :size="16" />下载成片</a>
       </div>
-      <a
-        class="btn ghost"
-        :href="downloadUrl || undefined"
-        :download="downloadName"
-        :style="{ display: downloadUrl ? 'inline-flex' : 'none' }"
-      >⬇️ 下载成片</a>
+      <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportProgress * 100}%` }"></i></div>
     </div>
 
-    <div
-      v-if="frostInputBlocked"
-      class="panel error"
-      style="grid-column:1/-1"
-    >
-      <b>当前歌曲 / 歌词超出「弹珠落片 · 霜玻风铃」支持范围，未进入排布，已拦截预览与导出：</b>
-      <ul style="margin:6px 0 0 18px;padding:0">
-        <li v-for="(e, i) in frostInput.errors" :key="i">{{ e.message }}</li>
-      </ul>
-      <div class="hint" style="margin-top:6px">
-        支持范围：曲长 30–180s、歌词 ≤150 字、单句 ≤20 字；节奏上慢段相邻字间隔 ≥0.5s（长句 ≥10 字需 ≥0.7s）、快段长句（≥10 字）≥0.8s。
-        可删减 / 拆句、改用歌词时间更宽松的 LRC 后重试，或改用其它模板。
+    <!-- 输入超出支持范围 -->
+    <div v-if="frostInputBlocked" class="alert-banner">
+      <span class="ab-ico"><Icon name="alert" :size="17" /></span>
+      <div class="ab-body">
+        <b>当前歌曲 / 歌词超出「弹珠落片 · 霜玻风铃」支持范围，未进入排布，已拦截预览与导出：</b>
+        <ul>
+          <li v-for="(e, i) in frostInput.errors" :key="i">{{ e.message }}</li>
+        </ul>
+        <div class="hint" style="margin-top:6px">
+          支持范围：曲长 30–180s、歌词 ≤150 字、单句 ≤20 字；节奏上慢段相邻字间隔 ≥0.5s（长句 ≥10 字需 ≥0.7s）、快段长句（≥10 字）≥0.8s。
+          可删减 / 拆句、改用歌词时间更宽松的 LRC 后重试，或改用其它模板。
+        </div>
       </div>
     </div>
 
-    <div
-      v-else-if="frostBlocked"
-      class="panel error"
-      style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap"
-    >
-      <span>当前歌词与参数下只能排下 <b>{{ frostGuard.placed }} / {{ frostGuard.expected }}</b> 个字，已拦截预览与导出（不会静默丢字）。请删减歌词、恢复推荐球径/重力，或换用其它模板。</span>
-      <button class="btn ghost sm" @click="resetFrostDefaults">恢复推荐值（球 160 / 重力 680）</button>
+    <!-- 排不下 -->
+    <div v-else-if="frostBlocked" class="alert-banner">
+      <span class="ab-ico"><Icon name="alert" :size="17" /></span>
+      <div class="ab-body">
+        <b>当前歌词与参数下只能排下 {{ frostGuard.placed }} / {{ frostGuard.expected }} 个字</b>，已拦截预览与导出（不会静默丢字）。请删减歌词、恢复推荐球径/重力，或换用其它模板。
+      </div>
+      <div class="ab-actions">
+        <button class="btn ghost sm" @click="resetFrostDefaults">恢复推荐值（球 160 / 重力 680）</button>
+      </div>
     </div>
 
     <div class="editor-layout">
-      <!-- 左侧：歌词 -->
-      <div class="panel">
-        <h4 style="margin:0 0 10px">歌词编排</h4>
-        <div class="lyric-list">
-          <div v-for="(line, i) in lines" :key="i" class="lyric-item">
-            <span class="t">{{ fmtTime(line.startMs) }}</span>
-            <input type="text" :value="line.text" @input="onLineInput(i, $event)" />
-            <button class="btn ghost" title="删除" @click="removeLine(i)">✕</button>
-          </div>
+      <!-- 左：歌词编排 -->
+      <div class="panel lyrics-panel">
+        <div class="panel-head">
+          <h3><Icon name="edit" :size="15" />歌词编排</h3>
+          <span class="count-pill">{{ lines.length }} 句 · {{ totalChars }} 字</span>
         </div>
-        <div style="margin-top:12px;display:flex;gap:8px">
-          <button class="btn" @click="addLine">＋ 添加一句</button>
-        </div>
-        <p v-if="!lines.length" class="hint">无歌词：成片将只显示背景与粒子。</p>
-      </div>
-
-      <!-- 中部：舞台 -->
-      <div class="stage-wrap">
-        <div class="stage">
-          <canvas ref="canvasRef"></canvas>
-          <div v-if="frostInputBlocked" class="stage-block">
-            输入超出支持范围
-            <span>未进入排布：请查看上方提示</span>
-          </div>
-          <div v-else-if="frostBlocked" class="stage-block">
-            排不下：{{ frostGuard.placed }} / {{ frostGuard.expected }} 字
-            <span>请删减歌词，或恢复推荐球径 / 重力</span>
-          </div>
-        </div>
-        <div class="mini-player">
-          <button class="mp-btn" @click="togglePlay">{{ playing ? '⏸' : '▶' }}</button>
-          <span class="mp-time">{{ timeLabel }}</span>
-          <div ref="mpBarRef" class="mp-bar" @click="seek"><i :style="{ width: `${barPercent}%` }"></i></div>
-        </div>
-        <p v-if="isFrost && rhythmState === 'analyzing'" class="hint" style="margin:0">正在分析音频节拍…</p>
-        <p v-else-if="isFrost && rhythmState === 'fallback'" class="hint" style="margin:0">未检测到节拍，已按歌词均分排片（命中时机可能偏差）</p>
-        <p v-else-if="isFrost && rhythmState === 'error'" class="hint" style="margin:0">节拍分析失败：暂用已保存的节拍表或按歌词均分，修改参数后会重试</p>
-        <p v-if="isFrost && !frostInputBlocked && frostInput.warnings.length" class="hint" style="margin:0">{{ frostInput.warnings.join('；') }}</p>
-      </div>
-
-      <!-- 右侧：视觉配置 -->
-      <div class="panel">
-        <div class="ctrl-group">
-          <h4>模板</h4>
-          <select :value="config.template" @change="bindConfig({ template: $event.target.value })">
-            <option v-for="(tpl, key) in TEMPLATES" :key="key" :value="key">{{ tpl.name }}</option>
-          </select>
-        </div>
-
-        <div class="ctrl-group">
-          <h4>配色主题</h4>
-          <div class="palette-dots">
-            <div
-              v-for="(p, key) in PALETTES"
-              :key="key"
-              class="dot"
-              :class="{ active: config.palette === key }"
-              :title="p.name"
-              :style="{ background: p.cardColors[0] }"
-              @click="bindConfig({ palette: key })"
-            ></div>
-          </div>
-        </div>
-
-        <div class="ctrl-group">
-          <h4>背景</h4>
-          <div class="field">
-            <span class="field-label">背景类型</span>
-            <select :value="config.background.kind" @change="bindBg({ kind: $event.target.value })">
-              <option value="gradient">渐变底色</option>
-              <option value="image">上传背景图</option>
-            </select>
-          </div>
-          <div class="color-row">
-            <span class="field-label">底色</span>
-            <input type="color" :value="config.background.color || '#2b2740'" @input="bindBg({ color: $event.target.value })" />
-          </div>
-          <div class="file-row">
-            <button class="btn ghost sm" @click="bgFileRef?.click()">上传背景图</button>
-            <span class="file-name">{{ bgFileName || (config.background.kind === 'image' ? '已载入图片' : '未选择') }}</span>
-          </div>
-          <input
-            ref="bgFileRef"
-            type="file"
-            accept="image/*"
-            class="visually-hidden"
-            tabindex="-1"
-            aria-hidden="true"
-            @change="onBgUpload"
-          />
-          <RangeField label="雾感" :min="0" :max="1" :step="0.05" :model-value="config.background.mist" @update:model-value="bindBg({ mist: $event })" />
-        </div>
-
-        <div class="ctrl-group">
-          <h4>装饰粒子</h4>
-          <label class="check-row">
-            <input type="checkbox" :checked="config.particles.enabled" @change="bindParticles({ enabled: $event.target.checked })" />
-            <span>启用粒子</span>
-          </label>
-          <div class="field">
-            <span class="field-label">粒子类型</span>
-            <select :value="config.particles.kind" @change="bindParticles({ kind: $event.target.value })">
-              <option v-for="(p, key) in PARTICLE_KINDS" :key="key" :value="key">{{ p.name }}</option>
-            </select>
-          </div>
-          <RangeField label="数量" :min="0" :max="40" :step="1" :model-value="config.particles.count" @update:model-value="bindParticles({ count: $event })" />
-          <RangeField label="速度" :min="0.3" :max="2" :step="0.1" :model-value="config.particles.speed" @update:model-value="bindParticles({ speed: $event })" />
-        </div>
-
-        <div class="ctrl-group">
-          <h4>歌词卡片</h4>
-          <RangeField
-            label="圆角"
-            :min="0"
-            :max="isFrost ? 9 : 40"
-            :step="1"
-            :model-value="isFrost ? Math.min(config.card.radius ?? 22, 9) : config.card.radius"
-            @update:model-value="bindCard({ radius: $event })"
-          />
-          <template v-if="!isFrost">
-            <RangeField label="不透明度" :min="0" :max="0.6" :step="0.02" :model-value="config.card.alpha" @update:model-value="bindCard({ alpha: $event })" />
-            <RangeField label="随机倾角" :min="0" :max="15" :step="1" :model-value="config.card.rotate" @update:model-value="bindCard({ rotate: $event })" />
-            <RangeField label="摆动幅度" :min="0" :max="15" :step="1" :model-value="config.card.swing ?? 5" @update:model-value="bindCard({ swing: $event })" />
-            <div class="field">
-              <span class="field-label">排布</span>
-              <select :value="config.card.layout" @change="bindCard({ layout: $event.target.value })">
-                <option value="stagger">错落旋转</option>
-                <option value="center">居中横排</option>
-              </select>
-            </div>
-          </template>
-          <p v-else class="hint" style="margin:6px 0 0">霜玻风铃的拨片圆角上限 9px；拨片位置 / 倾角 / 间距由排布算法决定，不透明度、倾角、摆动、排布不适用。</p>
-        </div>
-
-        <div class="ctrl-group">
-          <h4>文字</h4>
-          <RangeField label="字号" :min="28" :max="64" :step="1" :model-value="config.text.size" @update:model-value="bindText({ size: $event })" />
-          <div class="color-row">
-            <span class="field-label">文字颜色</span>
-            <input type="color" :value="config.text.color || '#ffffff'" @input="bindText({ color: $event.target.value })" />
-          </div>
-          <label v-if="!isFrost" class="check-row">
-            <input type="checkbox" :checked="config.text.stroke" @change="bindText({ stroke: $event.target.checked })" />
-            <span>描边</span>
-          </label>
-          <label class="check-row">
-            <input type="checkbox" :checked="config.text.scatter ?? true" @change="bindText({ scatter: $event.target.checked })" />
-            <span>{{ isFrost ? '显示片心刻字' : '散落单字' }}</span>
-          </label>
-          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃：每个拨片旁边浮一个白色衬线歌词字（不再刻在片面），文字颜色只在点亮后生效；描边不适用。</p>
-        </div>
-
-        <div class="ctrl-group">
-          <h4>气泡球</h4>
-          <label class="check-row">
-            <input type="checkbox" :checked="config.ball.enabled !== false" @change="bindBall({ enabled: $event.target.checked })" />
-            <span>显示气泡球</span>
-          </label>
-          <RangeField
-            label="球大小"
-            :min="80"
-            :max="260"
-            :step="5"
-            :model-value="config.ball.size"
-            @update:model-value="bindBall({ size: $event })"
-          />
-          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃已开放球 80–260 全范围：拨片会按球径等比例缩放（球越大越占地方、越难排下）。排不下时下方会拦截并提示，调小「球大小」或调高「重力」通常就能恢复。</p>
-        </div>
-
-        <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="ctrl-group">
-          <h4>弹珠物理</h4>
-          <template v-if="isFrost">
-            <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
-          </template>
-          <template v-else>
-            <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-            <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />
-            <RangeField label="拨片回摆速度" :min="0.6" :max="3" :step="0.1" :model-value="config.physics.springHz" @update:model-value="bindPhysics({ springHz: $event })" />
-            <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
-            <p class="hint" style="margin:6px 0 0">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用上方「歌词卡片 · 摆动幅度」调。</p>
-          </template>
-        </div>
-
-        <div v-if="isFrost" class="ctrl-group">
-          <h4>单字念白</h4>
-          <label class="check-row">
-            <input type="checkbox" :checked="config.voice?.enabled !== false" @change="bindVoice({ enabled: $event.target.checked })" />
-            <span>弹一下念一个字（关闭后仅保留瓷片叮当声）</span>
-          </label>
-          <RangeField label="念白音量" :min="0" :max="1.2" :step="0.05" :model-value="config.voice?.gain ?? 0.8" @update:model-value="bindVoice({ gain: $event })" />
-          <div class="field">
-            <span class="field-label">多音字发音纠正</span>
+        <div ref="lyricListRef" class="lyric-list">
+          <div
+            v-for="(line, i) in lines"
+            :key="i"
+            class="lyric-item"
+            :class="{ active: activeLine === i }"
+            :data-idx="i"
+          >
+            <span class="lyric-idx">
+              <span v-if="activeLine === i && playing" class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+              <template v-else>{{ i + 1 }}</template>
+            </span>
             <input
               type="text"
-              placeholder="如：长=常 重=众 行=形（用空格分隔）"
-              :value="config.voice?.overrides || ''"
-              @change="bindVoice({ overrides: $event.target.value })"
+              :value="line.text"
+              :aria-label="`第 ${i + 1} 句歌词`"
+              @input="onLineInput(i, $event)"
             />
+            <button
+              class="time-chip"
+              type="button"
+              :title="`点击设为当前播放时间（${fmtTime(currentMs)}）`"
+              @click="setLineStart(i)"
+            ><Icon name="clock" :size="11" />{{ fmtTime(line.startMs) }}</button>
+            <button class="del-btn" type="button" title="删除这一句" aria-label="删除这一句" @click="removeLine(i)">
+              <Icon name="x" :size="13" />
+            </button>
           </div>
-          <p class="hint" style="margin:6px 0 0">单字念白直接按字取词典发音，多音字（长/重/行/了…）可能读错；填「原字=同音字」后，预览与导出都改用同音字发音，歌词显示仍是原字。</p>
+        </div>
+        <p v-if="!lines.length" class="hint" style="margin:6px 0 0">无歌词：成片将只显示背景与粒子。</p>
+        <button class="btn ghost sm add-line-btn" @click="addLine"><Icon name="plus" :size="14" />添加一句</button>
+        <div class="lyrics-foot">
+          <span>点时间可卡到当前进度</span>
+          <span :class="{ over: isFrost && totalChars > MARBLE_LIMITS.maxChars }">
+            {{ isFrost ? `${totalChars} / ${MARBLE_LIMITS.maxChars} 字` : `${totalChars} 字` }}
+          </span>
+        </div>
+      </div>
+
+      <!-- 中：舞台 -->
+      <div class="stage-col" :class="{ immersive }">
+        <div class="stage-frame" :style="{ '--stage-glow': stageGlow }">
+          <div class="stage">
+            <canvas ref="canvasRef"></canvas>
+            <div class="stage-top">
+              <span class="stage-chip"><i class="live-dot"></i>{{ currentTemplateName }} · 9:16</span>
+              <button
+                class="stage-expand"
+                :title="immersive ? '退出沉浸预览 (Esc)' : '沉浸预览 (F)'"
+                :aria-label="immersive ? '退出沉浸预览' : '沉浸预览'"
+                @click="toggleImmersive"
+              ><Icon :name="immersive ? 'minimize' : 'expand'" :size="15" /></button>
+            </div>
+            <div v-if="frostInputBlocked" class="stage-block">
+              <span class="sb-ico"><Icon name="alert" :size="21" /></span>
+              输入超出支持范围
+              <span>未进入排布：请查看上方提示</span>
+            </div>
+            <div v-else-if="frostBlocked" class="stage-block">
+              <span class="sb-ico"><Icon name="alert" :size="21" /></span>
+              排不下：{{ frostGuard.placed }} / {{ frostGuard.expected }} 字
+              <span>请删减歌词，或恢复推荐球径 / 重力</span>
+            </div>
+          </div>
         </div>
 
-        <div class="ctrl-group">
-          <h4>歌词显示</h4>
-          <div class="field">
-            <span class="field-label">显示方式</span>
-            <select :value="config.lyricMode" @change="bindConfig({ lyricMode: $event.target.value })">
-              <option value="cards">卡片歌词</option>
-              <option value="plain">纯文字</option>
-              <option value="none">隐藏歌词</option>
-            </select>
+        <div class="transport">
+          <button class="icon-btn" title="从头重播 (R)" aria-label="从头重播" @click="restart">
+            <Icon name="restart" :size="17" />
+          </button>
+          <button
+            class="play-btn"
+            :class="{ playing }"
+            :title="playing ? '暂停 (空格)' : '播放 (空格)'"
+            :aria-label="playing ? '暂停' : '播放'"
+            @click="togglePlay"
+          ><Icon :name="playing ? 'pause' : 'play'" :size="22" /></button>
+          <button
+            class="icon-btn"
+            :title="immersive ? '退出沉浸预览 (Esc)' : '沉浸预览 (F)'"
+            aria-label="沉浸预览"
+            @click="toggleImmersive"
+          ><Icon :name="immersive ? 'minimize' : 'expand'" :size="16" /></button>
+          <span class="transport-time">{{ timeLabel }}</span>
+        </div>
+
+        <div class="timeline">
+          <div
+            ref="tlRef"
+            class="timeline-track"
+            role="slider"
+            aria-label="播放进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="Math.round(barPercent)"
+            @pointerdown="onTlDown"
+            @pointermove="onTlMove"
+            @pointerup="onTlUp"
+            @pointercancel="onTlUp"
+          >
+            <div class="tl-rail"><div class="tl-fill" :style="{ width: `${barPercent}%` }"></div></div>
+            <div class="tl-beats" aria-hidden="true">
+              <i v-for="(m, k) in beatMarks" :key="k" :class="{ fast: m.fast }" :style="{ left: `${m.p}%` }"></i>
+            </div>
+            <span class="tl-thumb" :style="{ left: `${barPercent}%` }"></span>
           </div>
+          <div class="timeline-meta">
+            <span>{{ fmtTime(currentMs) }}</span>
+            <span v-if="beatMarks.length" class="tl-tip"><Icon name="wave" :size="12" />{{ beatMarks.length }} 个节拍标记</span>
+            <span>{{ fmtTime(durationMs) }}</span>
+          </div>
+        </div>
+
+        <div class="stage-status">
+          <span class="status-chip" :class="layoutChip.cls">
+            <Icon :name="layoutChip.cls === 'ok' ? 'check' : layoutChip.cls === 'bad' ? 'alert' : 'loader'" :size="12" :class="{ spin: !layoutChip.cls }" />
+            {{ layoutChip.text }}
+          </span>
+          <span v-if="isFrost" class="status-chip" :class="rhythmChip.cls">
+            <Icon :name="rhythmChip.spin ? 'loader' : rhythmChip.cls === 'ok' ? 'wave' : 'alert'" :size="12" :class="{ spin: rhythmChip.spin }" />
+            {{ rhythmChip.text }}
+          </span>
+          <span v-if="isFrost" class="status-chip" :class="config.voice?.enabled !== false ? 'ok' : ''">
+            <Icon name="mic" :size="12" />念白 {{ config.voice?.enabled !== false ? '开' : '关' }}
+          </span>
+        </div>
+
+        <p v-if="isFrost && rhythmState === 'fallback'" class="stage-note warn">未检测到节拍，已按歌词均分排片（命中时机可能偏差），可在右侧「声音」里重新分析节拍。</p>
+        <p v-else-if="isFrost && rhythmState === 'error'" class="stage-note warn">节拍分析失败：暂用已保存的节拍表或按歌词均分，修改参数后会重试，也可在右侧「声音」里重新分析。</p>
+        <p v-if="isFrost && !frostInputBlocked && frostInput.warnings.length" class="stage-note">{{ frostInput.warnings.join('；') }}</p>
+
+        <div class="kbd-hints">
+          <span><kbd>空格</kbd>播放 / 暂停</span>
+          <span><kbd>R</kbd>从头重播</span>
+          <span><kbd>F</kbd>沉浸预览</span>
+          <span><kbd>Esc</kbd>退出</span>
+        </div>
+      </div>
+
+      <!-- 右：视觉配置（分类标签 + 分组控件） -->
+      <div class="panel inspector">
+        <div class="insp-tabs" role="tablist">
+          <button
+            v-for="tab in INSP_TABS"
+            :key="tab.key"
+            type="button"
+            class="insp-tab"
+            :class="{ active: inspTab === tab.key }"
+            role="tab"
+            :aria-selected="inspTab === tab.key"
+            @click="inspTab = tab.key"
+          >
+            <Icon :name="tab.icon" :size="17" />{{ tab.label }}
+          </button>
+        </div>
+
+        <div class="insp-body">
+          <!-- 风格 -->
+          <template v-if="inspTab === 'look'">
+            <div class="group">
+              <div class="group-head"><h4>模板</h4></div>
+              <div class="template-grid">
+                <button
+                  v-for="(tpl, key) in TEMPLATES"
+                  :key="key"
+                  type="button"
+                  class="tpl-card"
+                  :class="{ active: config.template === key }"
+                  :title="tpl.name"
+                  @click="bindConfig({ template: key })"
+                >
+                  <span v-if="key === 'marbleFrost'" class="rec">推荐</span>
+                  <span class="tpl-ico"><Icon :name="TEMPLATE_ICONS[key] || 'layers'" :size="14" /></span>
+                  <span>{{ tpl.name }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="group">
+              <div class="group-head">
+                <h4>配色主题</h4>
+                <button class="mini-btn" type="button" title="随机换一套配色与粒子" @click="shuffleStyle">
+                  <Icon name="shuffle" :size="13" />换一换
+                </button>
+              </div>
+              <div class="palette-grid">
+                <button
+                  v-for="(p, key) in PALETTES"
+                  :key="key"
+                  type="button"
+                  class="pal-card"
+                  :class="{ active: config.palette === key }"
+                  @click="bindConfig({ palette: key })"
+                >
+                  <span class="pal-swatch" :style="{ '--bg1': p.bg[0], '--bg2': p.bg[1] }">
+                    <span class="pal-dots">
+                      <i v-for="(c, ci) in p.cardColors" :key="ci" :style="{ background: c }"></i>
+                    </span>
+                  </span>
+                  <span class="pal-name">{{ p.name }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="group">
+              <div class="group-head"><h4>歌词显示</h4></div>
+              <div class="seg block sm">
+                <button type="button" :class="{ active: (config.lyricMode || 'cards') === 'cards' }" @click="bindConfig({ lyricMode: 'cards' })">卡片歌词</button>
+                <button type="button" :class="{ active: config.lyricMode === 'plain' }" @click="bindConfig({ lyricMode: 'plain' })">纯文字</button>
+                <button type="button" :class="{ active: config.lyricMode === 'none' }" @click="bindConfig({ lyricMode: 'none' })">隐藏歌词</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 画面 -->
+          <template v-else-if="inspTab === 'scene'">
+            <div class="group">
+              <div class="group-head"><h4>背景</h4></div>
+              <div class="seg block sm">
+                <button type="button" :class="{ active: config.background.kind === 'gradient' }" @click="bindBg({ kind: 'gradient' })">渐变底色</button>
+                <button type="button" :class="{ active: config.background.kind === 'image' }" @click="bindBg({ kind: 'image' })">上传背景图</button>
+              </div>
+              <div class="color-row">
+                <span class="field-label">底色</span>
+                <input type="color" :value="config.background.color || '#2b2740'" aria-label="背景底色" @input="bindBg({ color: $event.target.value })" />
+              </div>
+              <div class="file-row">
+                <button class="btn ghost sm" @click="bgFileRef?.click()"><Icon name="image" :size="13" />上传背景图</button>
+                <span class="file-name">{{ bgFileName || (config.background.kind === 'image' ? '已载入图片' : '未选择') }}</span>
+              </div>
+              <input
+                ref="bgFileRef"
+                type="file"
+                accept="image/*"
+                class="visually-hidden"
+                tabindex="-1"
+                aria-hidden="true"
+                @change="onBgUpload"
+              />
+              <RangeField label="雾感" :min="0" :max="1" :step="0.05" :reset-value="0.55" :model-value="config.background.mist" @update:model-value="bindBg({ mist: $event })" />
+            </div>
+
+            <div class="group">
+              <div class="group-head"><h4>装饰粒子</h4></div>
+              <ToggleSwitch :model-value="config.particles.enabled" label="启用粒子" @update:model-value="bindParticles({ enabled: $event })" />
+              <div class="seg block sm" style="margin-top:6px">
+                <button
+                  v-for="(p, key) in PARTICLE_KINDS"
+                  :key="key"
+                  type="button"
+                  :class="{ active: config.particles.kind === key }"
+                  @click="bindParticles({ kind: key })"
+                >{{ p.name }}</button>
+              </div>
+              <RangeField label="数量" :min="0" :max="40" :step="1" :reset-value="18" :model-value="config.particles.count" @update:model-value="bindParticles({ count: $event })" />
+              <RangeField label="速度" :min="0.3" :max="2" :step="0.1" :reset-value="1" :model-value="config.particles.speed" @update:model-value="bindParticles({ speed: $event })" />
+            </div>
+
+            <div class="group">
+              <div class="group-head"><h4>歌词卡片</h4></div>
+              <RangeField
+                label="圆角"
+                :min="0"
+                :max="isFrost ? 9 : 40"
+                :step="1"
+                :reset-value="isFrost ? 9 : 22"
+                :model-value="isFrost ? Math.min(config.card.radius ?? 22, 9) : config.card.radius"
+                @update:model-value="bindCard({ radius: $event })"
+              />
+              <template v-if="!isFrost">
+                <RangeField label="不透明度" :min="0" :max="0.6" :step="0.02" :reset-value="0.28" :model-value="config.card.alpha" @update:model-value="bindCard({ alpha: $event })" />
+                <RangeField label="随机倾角" :min="0" :max="15" :step="1" :reset-value="6" :model-value="config.card.rotate" @update:model-value="bindCard({ rotate: $event })" />
+                <RangeField label="摆动幅度" :min="0" :max="15" :step="1" :reset-value="5" :model-value="config.card.swing ?? 5" @update:model-value="bindCard({ swing: $event })" />
+                <div class="field">
+                  <span class="field-label">排布</span>
+                  <div class="seg block sm">
+                    <button type="button" :class="{ active: config.card.layout === 'stagger' }" @click="bindCard({ layout: 'stagger' })">错落旋转</button>
+                    <button type="button" :class="{ active: config.card.layout === 'center' }" @click="bindCard({ layout: 'center' })">居中横排</button>
+                  </div>
+                </div>
+              </template>
+              <p v-else class="insp-note">霜玻风铃的拨片圆角上限 9px；拨片位置 / 倾角 / 间距由排布算法决定，不透明度、倾角、摆动、排布不适用。</p>
+            </div>
+
+            <div class="group">
+              <div class="group-head"><h4>文字</h4></div>
+              <RangeField label="字号" :min="28" :max="64" :step="1" :reset-value="44" :model-value="config.text.size" @update:model-value="bindText({ size: $event })" />
+              <div class="color-row">
+                <span class="field-label">文字颜色</span>
+                <input type="color" :value="config.text.color || '#ffffff'" aria-label="文字颜色" @input="bindText({ color: $event.target.value })" />
+              </div>
+              <ToggleSwitch v-if="!isFrost" :model-value="config.text.stroke" label="描边" @update:model-value="bindText({ stroke: $event })" />
+              <ToggleSwitch :model-value="config.text.scatter ?? true" :label="isFrost ? '显示片心刻字' : '散落单字'" @update:model-value="bindText({ scatter: $event })" />
+              <p v-if="isFrost" class="insp-note">霜玻风铃：每个拨片旁边浮一个白色衬线歌词字（不再刻在片面），文字颜色只在点亮后生效；描边不适用。</p>
+            </div>
+          </template>
+
+          <!-- 物理 -->
+          <template v-else-if="inspTab === 'motion'">
+            <div class="group">
+              <div class="group-head"><h4>气泡球</h4></div>
+              <ToggleSwitch :model-value="config.ball.enabled !== false" label="显示气泡球" @update:model-value="bindBall({ enabled: $event })" />
+              <RangeField
+                label="球大小"
+                :min="80"
+                :max="260"
+                :step="5"
+                :reset-value="160"
+                :model-value="config.ball.size"
+                @update:model-value="bindBall({ size: $event })"
+              />
+              <p v-if="isFrost" class="insp-note">霜玻风铃已开放球 80–260 全范围：拨片会按球径等比例缩放（球越大越占地方、越难排下）。排不下时上方会拦截并提示，调小「球大小」或调高「重力」通常就能恢复。</p>
+            </div>
+
+            <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="group">
+              <div class="group-head">
+                <h4>弹珠物理</h4>
+                <button v-if="isFrost" class="mini-btn" type="button" @click="resetFrostDefaults">
+                  <Icon name="restart" :size="13" />恢复推荐值
+                </button>
+              </div>
+              <RangeField label="重力" :min="300" :max="1400" :step="20" :reset-value="680" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
+              <template v-if="isFrost">
+                <p class="insp-note">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
+              </template>
+              <template v-else>
+                <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :reset-value="0.56" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />
+                <RangeField label="拨片回摆速度" :min="0.6" :max="3" :step="0.1" :reset-value="1.5" :model-value="config.physics.springHz" @update:model-value="bindPhysics({ springHz: $event })" />
+                <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :reset-value="0.1" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
+                <p class="insp-note">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用「画面 · 歌词卡片 · 摆动幅度」调。</p>
+              </template>
+            </div>
+          </template>
+
+          <!-- 声音 -->
+          <template v-else>
+            <template v-if="isFrost">
+              <div class="group">
+                <div class="group-head"><h4>单字念白</h4></div>
+                <ToggleSwitch :model-value="config.voice?.enabled !== false" label="弹一下念一个字（关闭后仅保留瓷片叮当声）" @update:model-value="bindVoice({ enabled: $event })" />
+                <RangeField label="念白音量" :min="0" :max="1.2" :step="0.05" :reset-value="0.8" :model-value="config.voice?.gain ?? 0.8" @update:model-value="bindVoice({ gain: $event })" />
+                <div class="field">
+                  <span class="field-label">多音字发音纠正</span>
+                  <input
+                    type="text"
+                    placeholder="如：长=常 重=众 行=形（用空格分隔）"
+                    :value="config.voice?.overrides || ''"
+                    @change="bindVoice({ overrides: $event.target.value })"
+                  />
+                </div>
+                <p class="insp-note">单字念白直接按字取词典发音，多音字（长/重/行/了…）可能读错；填「原字=同音字」后，预览与导出都改用同音字发音，歌词显示仍是原字。</p>
+              </div>
+
+              <div class="group">
+                <div class="group-head">
+                  <h4>节奏分析</h4>
+                  <button class="mini-btn" type="button" @click="reanalyzeRhythm">
+                    <Icon name="restart" :size="13" />重新分析
+                  </button>
+                </div>
+                <div class="note-card">
+                  <template v-if="rhythmState === 'analyzing'">正在解码音频并提取节拍…</template>
+                  <template v-else-if="rhythmState === 'ok'">
+                    已对齐 <b>{{ config.rhythm?.beats?.length || 0 }}</b> 拍（快段 <b>{{ (config.rhythm?.fast || []).filter(Boolean).length }}</b> 拍），平均拍距 <b>{{ Math.round(config.rhythm?.beatPeriod || 0) }}ms</b>。拨片会按节拍逐字落下。
+                  </template>
+                  <template v-else-if="rhythmState === 'fallback'">未检测到明显节拍，已按歌词时间均分排片（命中时机可能偏差）。可以换一首节奏更清晰的曲目。</template>
+                  <template v-else-if="rhythmState === 'error'">节拍分析失败：暂用已保存的节拍表或按歌词均分。请检查网络后点「重新分析」重试。</template>
+                  <template v-else>尚未分析节拍。</template>
+                </div>
+              </div>
+
+              <div class="group">
+                <div class="group-head"><h4>支持范围</h4></div>
+                <div class="note-card">
+                  曲长 <b>30–180s</b> · 歌词 ≤<b>150</b> 字 · 单句 ≤<b>20</b> 字；慢段相邻字间隔 ≥0.5s（长句 ≥0.7s），快段长句（≥10 字）≥0.8s。超出范围会在顶部拦截并说明原因，不会静默丢字。
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="group">
+                <div class="group-head"><h4>声音</h4></div>
+                <div class="note-card">
+                  单字念白与节拍分析仅用于「弹珠落片 · 霜玻风铃」模板。当前模板「{{ currentTemplateName }}」沿用歌曲原声，没有额外的声音选项。
+                </div>
+              </div>
+            </template>
+          </template>
         </div>
       </div>
     </div>
+
+    <!-- 导出成功礼花 -->
+    <div v-if="confetti.length" class="confetti-layer" aria-hidden="true">
+      <i
+        v-for="c in confetti"
+        :key="c.id"
+        :style="{
+          left: c.left + '%',
+          width: c.size + 'px',
+          height: c.size * 1.6 + 'px',
+          background: c.color,
+          animationDelay: c.delay + 's',
+          animationDuration: c.dur + 's',
+          transform: `rotate(${c.rot}deg)`,
+        }"
+      ></i>
+    </div>
   </template>
+  </div>
 </template>

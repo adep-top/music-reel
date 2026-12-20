@@ -1,7 +1,7 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
-- 版本：v1.12（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.1
-- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；**P1-4 多频段节拍分析 ✅（2026-12-21）**；**P1-9 导出错误帧修复（残留 rAF 循环停机 + 单帧源捕获去重 + `verify:export2`）✅（2026-12-21）**；P1-5 仅余可选 Worker 优化（当前无卡顿反馈，暂不排期）；**后续 TODO：T1–T7/T9 ✅、T3 ✅（7 首 CC0 真实样本 + 内置 2 首硬门槛 9/9 通过，5 PASS + 4 WARN）、T10 快歌时序优化 ☐、T8 暂不排期；开源发布 O1–O4 ✅（GitHub 公开仓 + v0.1.0 Release + Star 入口 + 横竖宣传片/封面/拼图/发布文档）、O5 ☐（Social preview 上传 + 四平台发布，待用户当次授权）（详见 `TODO.md`）**
+- 版本：v1.13（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.2
+- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；**P1-4 多频段节拍分析 ✅（2026-12-21）**；**P1-9 导出错误帧修复（残留 rAF 循环停机 + 单帧源捕获去重 + `verify:export2`）✅（2026-12-21）**；**P2-1 全站界面重构「Aurora Glass」（设计系统重写 + 吉祥物/礼花 + 编排台四标签检查器/节拍时间轴/沉浸预览/快捷键/下载成片 + 音乐台拖拽上传与预设 + 作品库筛选搜索悬停预览 + 响应式）✅（2026-12-21）**；P1-5 仅余可选 Worker 优化（当前无卡顿反馈，暂不排期）；**后续 TODO：T1–T7/T9 ✅、T3 ✅（7 首 CC0 真实样本 + 内置 2 首硬门槛 9/9 通过，5 PASS + 4 WARN）、T10 快歌时序优化 ☐、T8 暂不排期；开源发布 O1–O4 ✅（GitHub 公开仓 + v0.1.0 Release + Star 入口 + 横竖宣传片/封面/拼图/发布文档）、O5 ☐（Social preview 上传 + 四平台发布，待用户当次授权）（详见 `TODO.md`）**
 - 用法：本文件回答「先做什么、做到什么算完、做不动时怎么退」。需求与验收口径以需求文档为准，本文只排优先级、写验收和风险。
 
 ---
@@ -170,6 +170,20 @@
 - **验收结果**：新增 `verify:export2`（`scripts/verify/export-twice.mjs`，接入 `verify:all`）：同页连续导出 WebM 30.9s / 733 帧、MP4 31.1s / 724 帧，ffmpeg 抽帧 `backwards=0 dups=0 injected=0`、console errors none；`bun run verify:all -- --no-browser` 全通过；修复前同页第二次导出实测 911 帧中 398 帧为终帧。
 - **取舍与限制**：`requestFrame` 不可用的内核回退自动捕获（仍保证停机，不保证无重复帧）；`verify:export2` 依赖 ffmpeg/ffprobe 与 dev server，属按需浏览器验证。
 
+### P2-1 全站界面重构「Aurora Glass」（用户新需求）✅ 已完成 2026-12-21
+
+- **需求**（用户反馈）：界面太 demo、太粗糙、没特点没亮点 → 更高级、功能完整、操作丰富、界面精致；加创意实用功能与可爱动画。
+- **约束**：只改前端界面/交互，不触碰 `render/*`（engine/marbleRun/marblePhysics/marbleGlass/marbleFx/voice/exporter）与 `config` 字段；保留验证脚本依赖的 `select[title="导出格式"]`、`导出视频` 按钮文字与 `a[download="reel.webm|mp4"]` visible 语义；导出成功不得弹遮挡模态层（`verify:export2` 同页二次导出）。
+- **实现**：
+  - 设计系统：`web/src/style.css` 全量重写（深空紫底 + 极光柔光球/星点背景、磨砂玻璃面板、樱粉→长春花蓝→天青渐变、宋体衬线展示标题、统一线性 SVG 图标、胶囊导航、页面过渡、响应式 1200/1080/760px、`prefers-reduced-motion`）。
+  - 新组件：`Icon.vue`（40+ 图标）、`ToggleSwitch.vue`（果冻开关）、`ConfirmDialog.vue`（Teleport 确认弹层）、`MarbleMascot.vue`（「小弹珠」：瞳孔跟随鼠标、眨眼、悬浮、mood idle/excited/happy/dizzy、点击随机台词，≤760px 隐藏）；`ui.js` 堆叠 toast（去重/最多 4 条/2.6s 退场）+ mascot 状态；`ToastHost.vue`/`RangeField.vue` 重写（滑杆渐变填充 + 双击恢复推荐值）。
+  - 首页 `Home.vue`：eyebrow 胶囊 + 衬线 hero + 双 CTA + 四项 meta + 纯 CSS 手机舞台（挂片摇曳/弹珠轨迹/浮动 chip）+ 三特性条 + 最近作品。
+  - 音乐台 `Composer.vue`：情绪/风格/时长预设 chip、演唱分段、歌词实时统计、拖拽/点击上传 dropzone（文件卡/波形/大小时长）、歌曲就绪卡、侧栏步骤与贴士。
+  - 编排台 `Editor.vue`：工作条（返回/可编辑标题/保存状态/导出格式/导出进度/下载成片）；歌词面板当前句高亮 + 自动滚动 + 时间芯片卡点；舞台调色盘辉光 + 沉浸预览；带节拍刻度（快拍橙色）的可拖动时间轴；状态胶囊；快捷键（空格/R/F/Esc）；右侧四标签检查器（风格/画面/物理/声音）：9 模板卡 + 推荐角标、4 配色卡 +「换一换」、念白控件、节拍状态卡 +「重新分析」；导出成功礼花 + 吉祥物 happy 台词 + 成功 Toast；播放状态与吉祥物联动、排不下 dizzy 提示。
+  - 作品库 `Gallery.vue`：筛选分段（全部/已导出/草稿 + 数量）、标题搜索、悬停静音预播放、`poster` 封面、下载文件名按扩展名、删除确认弹层、空仓/无结果两套空状态、新建作品入口。
+- **验收结果**：`vite build` ✓；`verify:all -- --no-browser` ✓；`verify:render` ✓；`verify:export` 31.1s ✓；`verify:export2` ✓（`backwards=0 dups=0 injected=0`）；Playwright 交互 QA（快捷键/沉浸/卡点 toast/换一换/增删歌词/时间轴跳转/拖拽上传/删除确认）通过；全站导出流程截图确认礼花、`下载成片` visible、吉祥物气泡、成功 Toast，console errors/warnings none；移动端 390px 顶栏单行、首页/编辑器/作品库无横向溢出；四个页面外层统一 `.page-root` 修复 Vue Transition 多根节点告警。
+- **取舍与限制**：`docs/screenshots/` 6 张静态截图已按新界面重截，`preview.webp` 动画仍为 v3.0 录制（待重录）；QA 临时作品已清理，正式作品数据保持 6 个；UI 只改壳层，成片输出与改动前逐帧一致。
+
 ### P1-5 其他已知项
 
 | 项 | 内容 | 验收 |
@@ -188,7 +202,8 @@
 
 | 项 | 说明 | 前置 |
 | --- | --- | --- |
-| 移动端验收 | iOS Safari / Android Chrome 预览帧率、导出成功率、WebGL 兼容 | P1 完成 |
+| 界面体验升级（P2-1，✅ 已完成 2026-12-21） | 全站「Aurora Glass」界面重构：设计系统、吉祥物与礼花动画、四标签检查器、节拍时间轴、沉浸预览与快捷键、拖拽上传与预设 chip、作品库筛选搜索悬停预览、响应式 | P1 完成 |
+| 移动端验收 | iOS Safari / Android Chrome 预览帧率、导出成功率、WebGL 兼容（v3.2 已做 390px 响应式布局检查，真机导出未验） | P1 完成 |
 | 更多排布与视觉 | 新样式、拨片裂纹/划痕、弹珠拖尾折射 | P1 完成 |
 | 多比例导出 | 16:9 / 1:1 与横屏自适应（布局参数需按画布尺寸泛化） | P1-2 |
 | 云端渲染 | 长视频离屏渲染，不占用户浏览器 | P2 |
