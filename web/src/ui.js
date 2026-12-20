@@ -24,6 +24,14 @@ export function fmtTime(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** 毫秒时间戳 → `YYYY-MM-DD HH:mm`（用于作品更新时间，勿与时长格式化混用）。 */
+export function fmtDate(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 let toastTimer
 export function toast(msg) {
   let bar = $('.toast')

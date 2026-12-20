@@ -1,5 +1,5 @@
-import { api } from '../api.js'
-import { h, fmtTime } from '../ui.js'
+import { api } from '../api.js?v=3'
+import { h, fmtDate } from '../ui.js?v=3'
 
 export async function renderHome(container) {
   container.append(
@@ -41,7 +41,7 @@ function miniCard(v) {
     ]),
     h('div', { class: 'body' }, [
       h('p', { class: 'title' }, [v.title]),
-      h('p', { class: 'meta' }, [`${v.status === 'exported' ? '已导出' : '草稿'} · ${fmtTime(v.updatedAt)}`]),
+      h('p', { class: 'meta' }, [`${v.status === 'exported' ? '已导出' : '草稿'} · ${fmtDate(v.updatedAt)}`]),
     ]),
   ])
 }

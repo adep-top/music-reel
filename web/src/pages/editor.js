@@ -1,8 +1,8 @@
-import { api } from '../api.js'
-import { h, fmtTime, toast } from '../ui.js'
-import { ReelEngine } from '../render/engine.js'
-import { exportVideo } from '../render/exporter.js'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
+import { api } from '../api.js?v=3'
+import { h, fmtTime, toast } from '../ui.js?v=3'
+import { ReelEngine } from '../render/engine.js?v=3'
+import { exportVideo } from '../render/exporter.js?v=3'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=3'
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -47,18 +47,36 @@ export async function renderEditor(container, params = []) {
   const canvas = stage.querySelector('canvas')
   const audio = stage.querySelector('audio')
   if (song?.audioUrl) audio.src = song.audioUrl
+  // 先把舞台插入文档，保证预览循环首帧时 canvas 已连接
+  layout.append(stage)
 
   const engine = new ReelEngine(canvas, { song, config })
   engine.render(0)
 
   // 预览循环（页面切走后自动停止）
+  // 播放中跟随音频进度；未播放/被自动播放策略拦截时，用空闲时钟叠加演示相位，
+  // 避免打开页面就看到一张静止首帧。
+  let idleMs = 0
+  let lastNow = performance.now()
   const loop = () => {
-    if (!canvas.isConnected) return
-    if (!audio.paused && audio.src) engine.render(audio.currentTime * 1000)
+    if (!canvas.isConnected) {
+      // 布局尚未把舞台插入文档：跳过本帧但继续调度，避免循环就此永久退出
+      requestAnimationFrame(loop)
+      return
+    }
+    const now = performance.now()
+    const idleDelta = now - lastNow
+    lastNow = now
+    if (audio.src && !audio.paused) {
+      engine.render(audio.currentTime * 1000)
+    } else {
+      idleMs += idleDelta
+      engine.render(audio.currentTime * 1000 + idleMs)
+    }
     requestAnimationFrame(loop)
   }
   loop()
-  audio.addEventListener('seeked', () => engine.render(audio.currentTime * 1000))
+  audio.addEventListener('seeked', () => { idleMs = 0; engine.render(audio.currentTime * 1000) })
 
   // ---------- 左侧：歌词 ----------
   const left = h('div', { class: 'panel' })
@@ -106,7 +124,7 @@ export async function renderEditor(container, params = []) {
 
   // ---------- 右侧：视觉配置 ----------
   const right = h('div', { class: 'panel' })
-  layout.append(stage, right)
+  layout.append(right)
   renderControls()
 
   function bindConfig(patch) {

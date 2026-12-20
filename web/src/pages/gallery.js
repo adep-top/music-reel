@@ -1,5 +1,5 @@
-import { api } from '../api.js'
-import { h, fmtTime, toast } from '../ui.js'
+import { api } from '../api.js?v=3'
+import { h, fmtDate, toast } from '../ui.js?v=3'
 
 export async function renderGallery(container) {
   container.append(h('h2', { style: 'margin:0 0 18px' }, ['作品库']))
@@ -63,7 +63,7 @@ function card(v, refresh) {
       h('p', { class: 'title' }, [v.title]),
       h('p', { class: 'meta' }, [
         h('span', { class: 'badge' + (v.status === 'exported' ? ' exported' : '') }, [v.status === 'exported' ? '已导出' : '草稿']),
-        ` · ${fmtTime(v.updatedAt)}`,
+        ` · ${fmtDate(v.updatedAt)}`,
       ]),
     ]),
     actions,
