@@ -1,7 +1,7 @@
 # music-reel · 后续 TODO 清单（T1–T10 / O1–O5）
 
-- 版本：v1.3（2026-12-21）｜来源：P1 全清后的下一步建议评审（上线可用性 / 真实素材泛化 / 产出兼容性 / 工程化）+ 开源发布收尾
-- 本轮进展：T1–T7/T9 ✅；T3 ✅（7 首 CC0 真实样本 + 内置 2 首共 9 首跑通，硬门槛 9/9，5 PASS + 4 WARN 见下）；T8 暂不排期；新增 T10（快歌时序优化，跟进 T3 观察）与 O1–O5（开源发布清单）
+- 版本：v1.4（2026-12-21）｜来源：P1 全清后的下一步建议评审（上线可用性 / 真实素材泛化 / 产出兼容性 / 工程化）+ 开源发布收尾
+- 本轮进展：T1–T7/T9 ✅；T3 ✅（7 首 CC0 真实样本 + 内置 2 首共 9 首跑通，硬门槛 9/9，5 PASS + 4 WARN 见下）；T8 暂不排期；O1–O5 全部完成（O5 四平台已发布：B站公开可读、抖音/小红书审核中、视频号已发表）；T10（快歌时序优化，跟进 T3 观察）待排期
 - 关联文档：[`requirements-marbleFrost.md`](requirements-marbleFrost.md)（需求基线）、[`plan-marbleFrost.md`](plan-marbleFrost.md)（路线图，§4 P2 指向本文）、[`../AGENTS.md`](../AGENTS.md)（强制规则：需求变更须同步回写文档）
 - 状态图例：☐ 待做｜◐ 进行中｜✅ 已完成（完成时在这一行写日期、改动文件与实测数字，并同步需求文档 / 路线图 / README）
 
@@ -29,7 +29,7 @@
 | O2 | 开源门面（README + Star 入口） | 需要让访客一键导入、看截图、点 Star | README 徽章/封面图 `preview.webp`/6 张界面截图/一键导入；新增 `web/src/components/RepoStar.vue`（6h localStorage 缓存、失败静默、0 星文案、≤560px 只留图标），顶栏 + 页脚「源码已开」；已发布线上并实测悬停（`docs/evidence/v0.1.0/star-hover-{prod,local}.png`） | ✅ 2026-12-21（`RepoStar.vue`、`App.vue`、`style.css`、`docs/screenshots/*`、`preview.webp`） |
 | O3 | 项目截图与预览图更新 | 旧截图无 Star 入口、无动图预览 | 1440×900@2x 重截 6 张（home/composer/gallery/editor 命中/editor 后段/star-hover）入 `docs/screenshots/`；动画 `preview.webp`（60 帧 640×1136 1.80MB）重制；Star 悬停用 route mock 验证 0 星文案 | ✅ 2026-12-21 |
 | O4 | 宣传物料（横竖视频 + 封面 + 拼图 + 发布文档；v3.2 Aurora Glass 后已重制） | viral-app-pipeline 八阶段交付缺成片与配套文档 | `~/.workbuddy/内容/P10-music-reel/`：`视频/横屏-B站.mp4`（41.7s，wb 5 镜口播+字幕+BGM）、`视频/竖屏-抖音小红书.mp4`（24.4s）、`封面/封面-横-1920x1080.png`、`封面-竖-1080x1920.png`、`拼图/拼图-横/竖屏.png`、`选题卡/状态/发布基线/发布文档.md`；wb qa 无黑场/闪烁/空白、响度 -14 LUFS；**v3.3 按 Aurora Glass 新 UI（`7b70e43`）重录 `hd-home-3`/`hd-editor-3`/`vt-stage-3`、theme 改深空紫配色并重新渲染两版成片（41.7s / 24.4s），横竖封面与拼图同步重制** | ✅ 2026-12-21（待发布：四平台需当次授权） |
-| O5 | GitHub Social preview + 四平台发布 | Social preview 只能网页上传；四平台发布需用户当次明确授权与登录态 | Social preview ✅ 2026-12-21 经 Edge 上传（图存 `docs/social-preview.png`，1280×640），`github.com/adep-top/music-reel` 的 `og:image` 已变为 `https://repository-images.githubusercontent.com/1504771214/f0975425-dc40-4fa1-8cd6-b6c258d875dd`；四平台发布 ☐ 待用户当次授权后按 `adep-video-publish` preflight（0 FAIL）依次发布 B站/抖音/小红书/视频号 | ◐ Social preview ✅ / 四平台 ☐ |
+| O5 | GitHub Social preview + 四平台发布 | Social preview 只能网页上传；四平台发布需用户当次明确授权与登录态 | Social preview ✅ 2026-12-21 经 Edge 上传（图存 `docs/social-preview.png`，1280×640），`github.com/adep-top/music-reel` 的 `og:image` 已变为 `https://repository-images.githubusercontent.com/1504771214/f0975425-dc40-4fa1-8cd6-b6c258d875dd`；四平台发布 ✅ 2026-12-21（preflight FAIL 0 / WARN 1）：**B站** BV1yhUdzuECz 公开可读（42s/1920×1080，标题逐字一致，创作声明含AI生成内容，分区科技数码，8 标签，简介含 `/s/mp_bili`）；**抖音**审核中（标题「弹珠把歌词一颗颗撞出声」，自主声明内容由AI生成，3:4 + 4:3 双封面自定义）；**小红书**审核中（标题 17/20 字，笔记含AI合成内容，默认首帧封面）；**视频号**已发表（视频标注含AI生成内容，短标题「弹珠把歌词一颗颗撞出声」，位置不显示，不勾原创）。记录与证据：`~/.workbuddy/内容/P10-music-reel/{发布文档.md,发布基线.md,状态.md,发布证据/}`；T+48h/+7d 回读播放/赞藏待补 | ✅ 2026-12-21（`发布文档.md`、`发布基线.md`、`状态.md`、`发布证据/*`、本文件） |
 | T7 | 声音可调 | 念白音量固定 0.8、不可关闭、无叮当/念白比例 | `config.voice = { enabled, gain, overrides }`（旧作品缺省开启/0.8/无纠正，gain 夹 0–1.5）；编辑器「单字念白」控件组（开关/音量 0–1.2）；`playHitSounds` 与 `renderMixedTrack` 共用 `normalizeVoicePrefs`，关闭后导出不混念白；`verify:voice` 覆盖归一化 | ✅ 2026-12-21（`voice.js`、`Editor.vue`、`exporter.js`） |
 | T8 | 多比例导出与移动端验收 | 画布固定 1080×1920；P0 只验桌面 Chrome | 16:9 / 1:1 布局参数按画布尺寸泛化；iOS Safari / Android Chrome 预览帧率与导出成功率记录（原路线图 P2，暂不排期） | ☐ |
 | T10 | 快歌命中时序优化（T3 观察衍生） | 300+ 拍密集快歌（bass/clav/horns/outfoxing）时序 max 84–95ms、超过 80ms 观测线（p95 仍 25–55.8ms），硬门槛不受影响 | 针对密集快段调优 `planRunTiming` 吸附/布局落点，使真实样本时序 max ≤80ms 全 PASS；作为 P2 follow-up 不阻塞发布 | ☐ |
@@ -38,7 +38,7 @@
 ## 建议顺序
 
 1. T1 → T2（上线能不能出声）── 已完成并上线
-0. 收尾：O1–O4 已完成；O5 的 Social preview 已完成，仅余四平台发布（待当次授权）；T10（快歌时序）待排期
+0. 收尾：O1–O5 全部完成（Social preview + B站/抖音/小红书/视频号四平台发布）；T10（快歌时序）待排期，后续按 T+48h/+7d 回读数据
 2. T5 → T3（真实素材与长曲稳定性）
 3. T4 → T7（编辑体验与发音正确性）
 4. T6 → T9（产出兼容与工程化）
