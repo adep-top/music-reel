@@ -1,5 +1,5 @@
 # 镜像构建排除（依赖容器内重装；本地态与密钥绝不烤进镜像层）
-# ⚠️ web/（站点）、functions/、database/、data.yml 是容器运行时必需，别加进本文件
+# ⚠️ functions/、database/、data.yml 与前端源码（web/src、public、index.html、vite.config.js）是容器构建/运行必需，别加进本文件
 node_modules/
 .adep/
 site/

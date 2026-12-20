@@ -11,7 +11,7 @@ RUN bun install
 # 应用代码（.dockerignore 已排除 node_modules / .env / 构建产物）
 COPY . .
 
-# 前端为原生静态资源（web/），无需构建；此处仅在声明了 build 脚本时执行
+# 前端为 Vue 3 + Vite 工程（web/src → vite.config.js，产物输出 site/，由 scripts.start 的 --static site 托管）
 RUN if bun -e "process.exit(JSON.parse(require('fs').readFileSync('package.json','utf8')).scripts?.build ? 0 : 1)"; then bun run build; else echo "[docker] 本模板无 build 脚本，跳过前端构建"; fi
 
 EXPOSE 8787
