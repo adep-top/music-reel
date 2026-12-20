@@ -9,7 +9,7 @@
 
 | ID | 事项 | 现状与问题 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- |
-| T1 | 生产单字念白链路 | `/baidutts`、`/dictvoice` 只是 Vite dev 代理，生产构建不存在；平台 env（dev/prod）原为 0 键，`FUNCTIONS_FETCH_ALLOWLIST` 未配置 → 云函数 `cloud.fetch` 被禁，线上念白静默降级 | 平台 dev/prod env 写入 `FUNCTIONS_FETCH_ALLOWLIST=100.64.0.2,fanyi.baidu.com,dict.youdao.com`；`.env`/`.env.example` 同步；本地 `adep serve` 实测 `/api/tts?ch=窗` → `ok:true`（首次 `cached:false`、二次 `cached:true`）。**剩余**：线上 `music-reel.adep.top` 仍是旧版（`/api/tts` → `FN_NOT_FOUND`），需 `adep publish`（仅 functions 或全栈）后实测线上 `ok:true` | ◐ 平台 env ✅ 2026-12-21；待发布线上实测 |
+| T1 | 生产单字念白链路 | `/baidutts`、`/dictvoice` 只是 Vite dev 代理，生产构建不存在；平台 env（dev/prod）原为 0 键，`FUNCTIONS_FETCH_ALLOWLIST` 未配置 → 云函数 `cloud.fetch` 被禁，线上念白静默降级 | 平台 dev/prod env 写入 `FUNCTIONS_FETCH_ALLOWLIST=music-bridge.example.com,fanyi.baidu.com,dict.youdao.com`；`.env`/`.env.example` 同步；本地 `adep serve` 实测 `/api/tts?ch=窗` → `ok:true`（首次 `cached:false`、二次 `cached:true`）。**剩余**：线上 `music-reel.adep.top` 仍是旧版（`/api/tts` → `FN_NOT_FOUND`），需 `adep publish`（仅 functions 或全栈）后实测线上 `ok:true` | ◐ 平台 env ✅ 2026-12-21；待发布线上实测 |
 | T2 | 念白服务端按字缓存 | 每次请求都回源公开词典接口，慢且易触发限流 | `functions/tts.ts` 用 `ctx.cloud.kv` 按字缓存（`tts:v1:<字>`，TTL 30 天），命中不再回源；KV 异常不影响出音；`verify:tts` 13 项（命中/回填/有道兜底/无 KV/KV 抛错/双源失败不缓存/入参校验）。**实测**：本地 `adep serve` 首次 `source:baidu,cached:false`、第二次 `cached:true`；并修复平台 `cloud.fetch` 响应头是普通对象导致取不到音频、百度源需 `Referer` 两个真实运行时问题 | ✅ 2026-12-21（`functions/tts.ts`、`scripts/verify/verify-tts.mjs`） |
 
 ## P1 —— 质量泛化

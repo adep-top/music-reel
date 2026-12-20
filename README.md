@@ -1,12 +1,19 @@
 # Music Reel · 音乐情绪卡片 MV 生成器
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/adep-top/music-reel?display_name=tag&sort=semver)](https://github.com/adep-top/music-reel/releases)
+[![Stars](https://img.shields.io/github/stars/adep-top/music-reel?style=flat)](https://github.com/adep-top/music-reel/stargazers)
+[![Runtime](https://img.shields.io/badge/runtime-Bun%20%2B%20Vue%203%20%2B%20Vite-6bd4ff)](https://github.com/adep-top/music-reel)
+
+![Music Reel 弹珠落片 · 霜玻风铃](docs/screenshots/editor-marbleFrost-hit.png)
+
 把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现；也可以切换到「弹珠落片」模板，让一颗虹彩弹珠在真实 2D 刚体物理（planck.js / Box2D）下受重力飞行、逐片命中绕枢轴铰接的玻璃瓷拨片，边落边弹出清脆的叮当声。最后代码合成导出 1080×1920 成片（默认 WebM VP9，浏览器支持时可直出 MP4 H.264/AAC）。
 
-**在线示例**：https://music-reel.adep.top
+**在线示例**：https://music-reel.adep.top · **源码仓库**：https://github.com/adep-top/music-reel
 
 ## 🚀 一键部署到 adep（推荐）
 
-**[👉 点这里，把这个仓库变成你自己的在线应用](https://adep.top/dashboard?importRepo=https%3A%2F%2Fgit.a.jajabjbj.top%3A6602%2Fa%2Fmusic-reel.git)**
+**[👉 点这里，把这个仓库变成你自己的在线应用](https://adep.top/dashboard?importRepo=https%3A%2F%2Fgithub.com%2Fadep-top%2Fmusic-reel.git)**
 
 没有账号？点上面的链接，系统会引导你注册，注册完成后自动弹出导入窗口——仓库地址已填好，点「创建」即可：函数入库 + 自动建表 + 前端发布，参数表单按 `data.yml` 弹出。
 
@@ -17,6 +24,18 @@
    - **上传音乐**：上传 mp3 / wav / m4a / ogg，粘贴纯文本或 LRC 歌词，也可留空走纯背景片。
 2. **编排台**：左侧按句编辑歌词与时间戳（可覆盖原曲歌词），中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片与文字、气泡球、弹珠物理（弹珠模板专属：重力 / 弹珠弹性 / 拨片回摆速度 / 回摆阻尼）、歌词显示；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
 3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
+
+## 界面截图
+
+| 首页 | 音乐台 |
+| --- | --- |
+| ![首页](docs/screenshots/home.png) | ![音乐台](docs/screenshots/composer.png) |
+
+| 编排台 · 弹珠落片（命中瞬间） | 顶栏「开源 + Star」悬停 |
+| --- | --- |
+| ![编排台](docs/screenshots/editor-marbleFrost-late.png) | ![开源入口](docs/screenshots/star-hover.png) |
+
+> 弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP）。
 
 ## 特性
 
@@ -145,7 +164,7 @@ music-reel/
 | 环境变量 | 说明 | 默认 |
 |---|---|---|
 | `MUSIC_PROVIDER` | 音乐服务商：`none` / `suno-compatible` / `suno` / `custom`（`suno-compatible` 为 Easel / 桥接认的值；上游只接受 `suno`/`custom` 时选 `suno`） | `none` |
-| `MUSIC_API_BASE` | 外部音乐服务 API 地址（含路由前缀，如 `http://100.64.0.2:43140/suno`） | 空 |
+| `MUSIC_API_BASE` | 外部音乐服务 API 地址（含路由前缀，如 `http://music-bridge.example.com:43140/suno`） | 空 |
 | `MUSIC_MODEL` | 桥接实际模型（如 `minimax-music-3`） | `minimax-music-3` |
 | `MUSIC_STYLE_DEFAULT` | 默认风格提示词 | 抒情，钢琴与人声，治愈氛围 |
 

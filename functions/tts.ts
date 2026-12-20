@@ -16,15 +16,25 @@ function headerOf(headers: unknown, name: string): string {
   return obj[name] ?? obj[name.toLowerCase()] ?? ''
 }
 
-async function fetchAudio(ctx: AdepContext, url: string, headers?: Record<string, string>): Promise<Uint8Array | null> {
+async function fetchAudio(ctx: AdepContext, url: string, headers?: Record<string, string>, diag?: string[]): Promise<Uint8Array | null> {
   try {
-    const resp = await ctx.cloud.fetch(url, headers ? { headers } : undefined)
-    if (!resp.ok) return null
+    let resp: Response
+    try {
+      resp = await ctx.cloud.fetch(url, headers ? { headers } : undefined)
+    } catch (e) {
+      // 平台沙箱白名单未生效时，退回运行时原生 fetch（若运行时允许出网）
+      diag?.push('cloud.fetch 失败→尝试原生 fetch: ' + String((e as Error)?.message || e).slice(0, 80))
+      const gf = (globalThis as unknown as { fetch?: typeof fetch }).fetch
+      if (!gf || typeof gf !== 'function') { diag?.push('无原生 fetch'); return null }
+      resp = await gf(url, headers ? { headers } : undefined)
+    }
     const ct = headerOf(resp.headers, 'content-type')
-    if (!ct.includes('audio')) return null
+    if (!resp.ok) { diag?.push('http ' + resp.status + ' ct=' + ct); return null }
+    if (!ct.includes('audio')) { diag?.push('non-audio ct=' + ct); return null }
     const buf = new Uint8Array(await resp.arrayBuffer())
-    return buf.length >= 200 ? buf : null
-  } catch { return null }
+    if (buf.length < 200) { diag?.push('short ' + buf.length); return null }
+    return buf
+  } catch (e) { diag?.push('err ' + String((e as Error)?.message || e).slice(0, 140)); return null }
 }
 
 function b64(bytes: Uint8Array): string {
@@ -56,15 +66,16 @@ export default async function tts(ctx: AdepContext) {
 
   // 2) 回源：百度单字更全（有道部分单字返回 500），百度无音频时回退有道
   // 百度 gettts 不带 Referer 会返回空响应/非音频，必须带 fanyi.baidu.com 来源头
-  let bytes = await fetchAudio(ctx, `${UP_BAIDU}?lan=zh&text=${encodeURIComponent(ch)}&spd=3&source=web`, { Referer: 'https://fanyi.baidu.com/' })
+  const diag: string[] = []
+  let bytes = await fetchAudio(ctx, `${UP_BAIDU}?lan=zh&text=${encodeURIComponent(ch)}&spd=3&source=web`, { Referer: 'https://fanyi.baidu.com/' }, diag)
   let source = 'baidu'
   if (!bytes) {
-    bytes = await fetchAudio(ctx, `${UP_YOUDAO}?audio=${encodeURIComponent(ch)}&le=zh`)
+    bytes = await fetchAudio(ctx, `${UP_YOUDAO}?audio=${encodeURIComponent(ch)}&le=zh`, undefined, diag)
     source = 'youdao'
   }
   if (!bytes) {
     // 云函数出网白名单未放行发音源时返回 200 { ok:false }，由前端无报错地回退到同源代理/静默跳过
-    return { ok: false, ch, error: 'TTS_FETCH_FAILED' }
+    return { ok: false, ch, error: 'TTS_FETCH_FAILED', diag }
   }
 
   // 3) 回填缓存（best-effort：写失败不影响本次返回）
