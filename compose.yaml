@@ -8,9 +8,15 @@ services:
       - "${APP_PORT:-8108}:8787"
     env_file:
       - .env
+    environment:
+      # 存储/成片签名 URL 的对外基址：容器内监听 0.0.0.0，不设则回存链接不可达
+      ADEP_PUBLIC_URL: "http://localhost:${APP_PORT:-8108}"
     volumes:
       # SQLite 库与本地态（.adep/ 下）挂卷——数据活得过容器重建
       - app-data:/app/.adep
+      # serve 沙箱 ctx.env 只从项目根 .env 文件读取（不读进程环境）；
+      # .env 不烤进镜像层，运行时只读挂入，避免密钥进镜像
+      - ./.env:/app/.env:ro
     healthcheck:
       test: ["CMD", "bun", "-e", "await fetch('http://localhost:8787/healthz').then(r => { if (!r.ok) process.exit(1) })"]
       interval: 30s

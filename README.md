@@ -67,7 +67,7 @@ music-reel/
 │       ├── pages/          # home / composer / editor / gallery
 │       └── render/         # 主题、粒子、帧合成引擎、导出器
 ├── Dockerfile              # oven/bun:1 + adep serve
-├── compose.yaml            # 8108:8787 + env_file + app-data 卷 + bun 探针
+├── compose.yaml            # 8108:8787 + env_file + .env 只读挂入 + app-data 卷 + ADEP_PUBLIC_URL + bun 探针
 ├── .env.example            # APP_PORT + 模板参数注释形态默认值
 ├── .dockerignore
 ├── .gitignore
