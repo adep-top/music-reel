@@ -1,8 +1,9 @@
-import { api } from '../api.js?v=4'
-import { h, fmtTime, toast } from '../ui.js?v=4'
-import { ReelEngine } from '../render/engine.js?v=4'
-import { exportVideo } from '../render/exporter.js?v=4'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=4'
+import { api } from '../api.js?v=5'
+import { h, fmtTime, toast } from '../ui.js?v=5'
+import { ReelEngine } from '../render/engine.js?v=5'
+import { exportVideo } from '../render/exporter.js?v=5'
+import { playPluck, resumeAudio } from '../render/pluck.js?v=5'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=5'
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
@@ -42,16 +43,61 @@ export async function renderEditor(container, params = []) {
   // ---------- 中部舞台 ----------
   const stage = h('div', { class: 'stage-wrap' }, [
     h('div', { class: 'stage' }, [h('canvas')]),
-    h('audio', { controls: true, style: 'max-width:320px' }),
   ])
   const canvas = stage.querySelector('canvas')
-  const audio = stage.querySelector('audio')
+  const audio = new Audio()
+  audio.preload = 'auto'
   if (song?.audioUrl) audio.src = song.audioUrl
-  // 先把舞台插入文档，保证预览循环首帧时 canvas 已连接
-  layout.append(stage)
+
+  // 自定义迷你播放条（替代原生 audio 控件，与深色主题一致）
+  const mpBtn = h('button', { class: 'mp-btn' }, ['▶'])
+  const mpTime = h('span', { class: 'mp-time' }, ['0:00 / 0:00'])
+  const mpBar = h('div', { class: 'mp-bar' }, [h('i')])
+  const player = h('div', { class: 'mini-player' }, [mpBtn, mpTime, mpBar])
+  stage.append(player)
+
+  const refreshPlayer = () => {
+    mpBtn.textContent = audio.paused ? '▶' : '⏸'
+    const d = audio.duration || song?.durationMs ? (audio.duration || song?.durationMs / 1000) : 0
+    mpTime.textContent = `${fmtTime((audio.currentTime || 0) * 1000)} / ${fmtTime((d || 0) * 1000)}`
+    mpBar.firstChild.style.width = d ? `${(audio.currentTime / d) * 100}%` : '0%'
+  }
+  mpBtn.addEventListener('click', () => {
+    resumeAudio()
+    if (audio.paused) audio.play().catch(() => {})
+    else audio.pause()
+  })
+  mpBar.addEventListener('click', (e) => {
+    if (!audio.duration) return
+    const rect = mpBar.getBoundingClientRect()
+    audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration
+  })
+  audio.addEventListener('play', refreshPlayer)
+  audio.addEventListener('pause', refreshPlayer)
+  audio.addEventListener('timeupdate', refreshPlayer)
+  audio.addEventListener('loadedmetadata', refreshPlayer)
 
   const engine = new ReelEngine(canvas, { song, config })
   engine.render(0)
+
+  // 碰撞发声：球进入某拨片的时间窗 + 空间半径内，触发一次拨弦音（去抖）
+  const fired = new Set()
+  const PLUCK_RADIUS = 160
+  const checkPluck = () => {
+    if (!audio.src || audio.paused) return
+    const st = engine.lastMarble
+    if (!st || !st.nodes?.length) return
+    const ms = audio.currentTime * 1000
+    st.nodes.forEach((n, i) => {
+      if (fired.has(i)) return
+      const nearTime = Math.abs(ms - n.tMs) < 200
+      const nearSpace = Math.hypot(st.bx - n.wx, st.by - n.wy) < PLUCK_RADIUS
+      if (nearTime && nearSpace) {
+        fired.add(i)
+        playPluck(i, { velocity: 0.55 })
+      }
+    })
+  }
 
   // 预览循环（页面切走后自动停止）
   // 播放中跟随音频进度；未播放/被自动播放策略拦截时，用空闲时钟叠加演示相位，
@@ -69,6 +115,7 @@ export async function renderEditor(container, params = []) {
     lastNow = now
     if (audio.src && !audio.paused) {
       engine.render(audio.currentTime * 1000)
+      checkPluck()
     } else {
       idleMs += idleDelta
       engine.render(audio.currentTime * 1000 + idleMs)
@@ -76,11 +123,15 @@ export async function renderEditor(container, params = []) {
     requestAnimationFrame(loop)
   }
   loop()
-  audio.addEventListener('seeked', () => { idleMs = 0; engine.render(audio.currentTime * 1000) })
+  audio.addEventListener('seeked', () => {
+    idleMs = 0
+    fired.clear()
+    engine.render(audio.currentTime * 1000)
+  })
 
   // ---------- 左侧：歌词 ----------
   const left = h('div', { class: 'panel' })
-  layout.append(left)
+  layout.append(left, stage)
   renderLyrics()
 
   function renderLyrics() {
@@ -139,6 +190,7 @@ export async function renderEditor(container, params = []) {
 
     // 模板
     right.append(group('模板', selectFrom(TEMPLATES, config.template, (v) => bindConfig({ template: v }))))
+
     // 配色
     const dots = h('div', { class: 'palette-dots' })
     Object.entries(PALETTES).forEach(([key, p]) => {
@@ -154,11 +206,12 @@ export async function renderEditor(container, params = []) {
       h('option', { value: 'image' }, ['上传背景图']),
     ])
     bgKind.value = config.background.kind
-    const bgColor = h('input', { type: 'color', value: config.background.color || '#2b2740' })
-    const bgUpload = h('input', { type: 'file', accept: 'image/*' })
-    const mist = range(0, 1, 0.05, config.background.mist, (v) => bindConfig({ background: { ...config.background, mist: v } }))
     bgKind.addEventListener('change', () => bindConfig({ background: { ...config.background, kind: bgKind.value } }))
-    bgColor.addEventListener('input', () => bindConfig({ background: { ...config.background, color: bgColor.value } }))
+    const bgColor = colorField('底色', config.background.color || '#2b2740', (v) => bindConfig({ background: { ...config.background, color: v } }))
+    const bgUpload = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', tabindex: '-1', 'aria-hidden': 'true' })
+    const bgName = h('span', { class: 'file-name' }, [config.background.kind === 'image' ? '已载入图片' : '未选择'])
+    const bgBtn = h('button', { class: 'btn ghost sm' }, ['上传背景图'])
+    bgBtn.addEventListener('click', () => bgUpload.click())
     bgUpload.addEventListener('change', async () => {
       const f = bgUpload.files[0]
       if (!f) return
@@ -166,44 +219,45 @@ export async function renderEditor(container, params = []) {
         const fd = new FormData()
         fd.append('file', f)
         const { asset } = await api.assets.upload(fd)
+        bgName.textContent = f.name
         bindConfig({ background: { ...config.background, kind: 'image', imageUrl: asset.url } })
         toast('背景图已应用')
       } catch (err) { toast(err.message) }
     })
-    right.append(group('背景', [bgKind, bgColor, bgUpload, mist]))
+    const mist = range('雾感', 0, 1, 0.05, config.background.mist, (v) => bindConfig({ background: { ...config.background, mist: v } }))
+    right.append(group('背景', [field('背景类型', bgKind), bgColor, h('div', { class: 'file-row' }, [bgBtn, bgName]), mist]))
 
     // 粒子
-    const pEnabled = checkbox(config.particles.enabled, (v) => bindConfig({ particles: { ...config.particles, enabled: v } }))
-    const pKind = selectFrom(PARTICLE_KINDS, config.particles.kind, (v) => bindConfig({ particles: { ...config.particles, kind: v } }))
-    const pCount = range(0, 40, 1, config.particles.count, (v) => bindConfig({ particles: { ...config.particles, count: v } }))
-    const pSpeed = range(0.3, 2, 0.1, config.particles.speed, (v) => bindConfig({ particles: { ...config.particles, speed: v } }))
+    const pEnabled = checkbox('启用粒子', config.particles.enabled, (v) => bindConfig({ particles: { ...config.particles, enabled: v } }))
+    const pKind = field('粒子类型', selectFrom(PARTICLE_KINDS, config.particles.kind, (v) => bindConfig({ particles: { ...config.particles, kind: v } })))
+    const pCount = range('数量', 0, 40, 1, config.particles.count, (v) => bindConfig({ particles: { ...config.particles, count: v } }))
+    const pSpeed = range('速度', 0.3, 2, 0.1, config.particles.speed, (v) => bindConfig({ particles: { ...config.particles, speed: v } }))
     right.append(group('装饰粒子', [pEnabled, pKind, pCount, pSpeed]))
 
     // 卡片
-    const cRadius = range(0, 40, 1, config.card.radius, (v) => bindConfig({ card: { ...config.card, radius: v } }))
-    const cAlpha = range(0, 0.6, 0.02, config.card.alpha, (v) => bindConfig({ card: { ...config.card, alpha: v } }))
-    const cRotate = range(0, 15, 1, config.card.rotate, (v) => bindConfig({ card: { ...config.card, rotate: v } }))
-    const cSwing = range(0, 15, 1, config.card.swing ?? 5, (v) => bindConfig({ card: { ...config.card, swing: v } }))
+    const cRadius = range('圆角', 0, 40, 1, config.card.radius, (v) => bindConfig({ card: { ...config.card, radius: v } }))
+    const cAlpha = range('不透明度', 0, 0.6, 0.02, config.card.alpha, (v) => bindConfig({ card: { ...config.card, alpha: v } }))
+    const cRotate = range('随机倾角', 0, 15, 1, config.card.rotate, (v) => bindConfig({ card: { ...config.card, rotate: v } }))
+    const cSwing = range('摆动幅度', 0, 15, 1, config.card.swing ?? 5, (v) => bindConfig({ card: { ...config.card, swing: v } }))
     const cLayout = h('select', {}, [
       h('option', { value: 'stagger' }, ['错落旋转']),
       h('option', { value: 'center' }, ['居中横排']),
     ])
     cLayout.value = config.card.layout
     cLayout.addEventListener('change', () => bindConfig({ card: { ...config.card, layout: cLayout.value } }))
-    right.append(group('歌词卡片', [cRadius, cAlpha, cRotate, cSwing, cLayout]))
+    right.append(group('歌词卡片', [cRadius, cAlpha, cRotate, cSwing, field('排布', cLayout)]))
 
     // 文字
-    const tSize = range(28, 64, 1, config.text.size, (v) => bindConfig({ text: { ...config.text, size: v } }))
-    const tColor = h('input', { type: 'color', value: config.text.color || '#ffffff' })
-    tColor.addEventListener('input', () => bindConfig({ text: { ...config.text, color: tColor.value } }))
-    const tStroke = checkbox(config.text.stroke, (v) => bindConfig({ text: { ...config.text, stroke: v } }))
-    const tScatter = checkbox(config.text.scatter ?? true, (v) => bindConfig({ text: { ...config.text, scatter: v } }))
+    const tSize = range('字号', 28, 64, 1, config.text.size, (v) => bindConfig({ text: { ...config.text, size: v } }))
+    const tColor = colorField('文字颜色', config.text.color || '#ffffff', (v) => bindConfig({ text: { ...config.text, color: v } }))
+    const tStroke = checkbox('描边', config.text.stroke, (v) => bindConfig({ text: { ...config.text, stroke: v } }))
+    const tScatter = checkbox('散落单字', config.text.scatter ?? true, (v) => bindConfig({ text: { ...config.text, scatter: v } }))
     right.append(group('文字', [tSize, tColor, tStroke, tScatter]))
 
-    // 气泡球（风铃模板）
+    // 气泡球
     const ball = config.ball || { enabled: true, size: 200 }
-    const bEnabled = checkbox(ball.enabled !== false, (v) => bindConfig({ ball: { ...ball, enabled: v } }))
-    const bSize = range(80, 260, 5, ball.size, (v) => bindConfig({ ball: { ...ball, size: v } }))
+    const bEnabled = checkbox('显示气泡球', ball.enabled !== false, (v) => bindConfig({ ball: { ...ball, enabled: v } }))
+    const bSize = range('球大小', 80, 260, 5, ball.size, (v) => bindConfig({ ball: { ...ball, size: v } }))
     right.append(group('气泡球', [bEnabled, bSize]))
 
     // 歌词模式
@@ -214,7 +268,7 @@ export async function renderEditor(container, params = []) {
     ])
     mode.value = config.lyricMode
     mode.addEventListener('change', () => bindConfig({ lyricMode: mode.value }))
-    right.append(group('歌词显示', [mode]))
+    right.append(group('歌词显示', [field('显示方式', mode)]))
   }
 
   // ---------- 顶部操作 ----------
@@ -284,16 +338,34 @@ export async function renderEditor(container, params = []) {
     ;[].concat(children).forEach((c) => g.append(c))
     return g
   }
-  function range(min, max, step, value, onInput) {
-    const r = h('input', { type: 'range', min, max, step, value })
-    r.addEventListener('input', () => onInput(Number(r.value)))
-    return r
+  function field(label, control) {
+    return h('div', { class: 'field' }, [h('span', { class: 'field-label' }, [label]), control])
   }
-  function checkbox(checked, onChange) {
+  function range(label, min, max, step, value, onInput) {
+    const wrap = h('div', { class: 'range-field' })
+    const head = h('div', { class: 'range-head' }, [h('span', {}, [label]), h('span', { class: 'range-val' }, [String(value)])])
+    const r = h('input', { type: 'range', min, max, step, value })
+    r.addEventListener('input', () => {
+      onInput(Number(r.value))
+      head.querySelector('.range-val').textContent = r.value
+    })
+    wrap.append(head, r)
+    return wrap
+  }
+  function checkbox(label, checked, onChange) {
+    const row = h('label', { class: 'check-row' })
     const c = h('input', { type: 'checkbox' })
     c.checked = !!checked
     c.addEventListener('change', () => onChange(c.checked))
-    return c
+    row.append(c, h('span', {}, [label]))
+    return row
+  }
+  function colorField(label, value, onInput) {
+    const row = h('div', { class: 'color-row' })
+    const c = h('input', { type: 'color', value })
+    c.addEventListener('input', () => onInput(c.value))
+    row.append(h('span', { class: 'field-label' }, [label]), c)
+    return row
   }
   function selectFrom(map, value, onChange) {
     const s = h('select')

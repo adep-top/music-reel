@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=4'
-import { ParticleSystem } from './particles.js?v=4'
+import { PALETTES } from './themes.js?v=5'
+import { ParticleSystem } from './particles.js?v=5'
 
 const W = 1080
 const H = 1920
@@ -294,6 +294,7 @@ export class ReelEngine {
 
     const nodes = this._marbleNodes(lines)
     const st = this._marbleState(nodes, ms)
+    this.lastMarble = st
 
     // 无限墙面：玻璃分格 + 淡枝剪影，随相机平移
     this._drawMarbleWall(st.camX, st.camY)
@@ -344,6 +345,18 @@ export class ReelEngine {
           if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 4; ctx.strokeText(c, 0, ty) }
           ctx.fillText(c, 0, ty)
         })
+      }
+
+      // 命中瞬间外发光环，随命中脉冲衰减
+      if (hit > 0.2) {
+        ctx.save()
+        ctx.strokeStyle = `rgba(255,255,255,${(0.65 * hit).toFixed(3)})`
+        ctx.lineWidth = 2.5
+        ctx.shadowColor = this._mixWhite(color, 0.5)
+        ctx.shadowBlur = 26 * hit
+        roundRect(ctx, -cw / 2 - 5, -5, cw + 10, ch + 10, 18)
+        ctx.stroke()
+        ctx.restore()
       }
       ctx.restore()
     })
