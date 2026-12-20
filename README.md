@@ -39,8 +39,8 @@ bun install
 bun run serve                 # http://127.0.0.1:8787（bun run dev 带热重载）
 
 # ③ Docker 一键运行（与平台同款 serve 运行时）
-cp .env.example .env          # 按需改端口（缺省 8105）
-docker compose up --build     # http://localhost:8105
+cp .env.example .env          # 按需改端口（缺省 8108）
+docker compose up --build     # http://localhost:8108
 ```
 
 ⚠️ **serve 需 Bun 宿主**：`@adep/cli` 的 dist 为 bun build 产物，scripts 已显式 `bun --bun adep serve …`。
@@ -67,7 +67,7 @@ music-reel/
 │       ├── pages/          # home / composer / editor / gallery
 │       └── render/         # 主题、粒子、帧合成引擎、导出器
 ├── Dockerfile              # oven/bun:1 + adep serve
-├── compose.yaml            # 8105:8787 + env_file + app-data 卷 + bun 探针
+├── compose.yaml            # 8108:8787 + env_file + app-data 卷 + bun 探针
 ├── .env.example            # APP_PORT + 模板参数注释形态默认值
 ├── .dockerignore
 ├── .gitignore

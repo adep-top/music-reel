@@ -5,7 +5,7 @@ services:
     container_name: music-reel-app
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8105}:8787"
+      - "${APP_PORT:-8108}:8787"
     env_file:
       - .env
     volumes:
