@@ -1,8 +1,8 @@
 // Hash 路由：#/、#/composer、#/editor/:id、#/gallery
-import { renderHome } from './pages/home.js?v=5'
-import { renderComposer } from './pages/composer.js?v=5'
-import { renderEditor } from './pages/editor.js?v=5'
-import { renderGallery } from './pages/gallery.js?v=5'
+import { renderHome } from './pages/home.js?v=6'
+import { renderComposer } from './pages/composer.js?v=6'
+import { renderEditor } from './pages/editor.js?v=6'
+import { renderGallery } from './pages/gallery.js?v=6'
 
 const routes = [
   { re: /^#\/?$/, page: renderHome },

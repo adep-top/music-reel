@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=5'
-import { h, toast } from '../ui.js?v=5'
+import { api } from '../api.js?v=6'
+import { h, toast } from '../ui.js?v=6'
 
 function hashParams() {
   const [, qs] = location.hash.split('?')

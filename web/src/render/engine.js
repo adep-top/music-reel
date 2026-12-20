@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=5'
-import { ParticleSystem } from './particles.js?v=5'
+import { PALETTES } from './themes.js?v=6'
+import { ParticleSystem } from './particles.js?v=6'
 
 const W = 1080
 const H = 1920
@@ -250,15 +250,33 @@ export class ReelEngine {
       nodes.forEach((n, i) => { n.tMs = (total * i) / nodes.length })
     }
     nodes.sort((a, b) => a.tMs - b.tMs)
-    // 纵向间距按节奏间隔加权：段落密则间距小、疏则间距大，模拟重力落点对应节奏
+    // 纵向间距按节奏间隔加权：段落密则间距小、疏则间距大——拨片距离对应音乐间隔
     let acc = 0
     nodes.forEach((n, i) => {
       const prev = i ? nodes[i - 1].tMs : 0
       const span = Math.max(n.tMs - prev, 1) / total
       acc += Math.max(span * H * 1.7, H * 0.12)
       n.wy = acc
-      n.wx = W / 2 + Math.sin(i * 0.85) * W * 0.2 + (this._prand(i + 3) - 0.5) * W * 0.22
     })
+    // 横向位置：确定性伪随机蜿蜒（prand 编排，看似随机、逐帧可复现）
+    nodes.forEach((n, i) => {
+      const sway = Math.sin(i * 0.85) * W * 0.16
+      const jitter = (this._prand(i + 3) - 0.5) * W * 0.26
+      n.wx = Math.min(Math.max(W / 2 + sway + jitter, W * 0.14), W * 0.86)
+    })
+    // 段方向 → 拨片倾角：挡板朝向下一节点的出射方向倾斜，拨片角度引导球反弹方向
+    for (let i = 0; i < nodes.length; i++) {
+      const cur = nodes[i]
+      const next = nodes[i + 1]
+      if (next) {
+        const dx = next.wx - cur.wx
+        const dy = Math.max(next.wy - cur.wy, 1)
+        const ang = Math.atan2(dx, dy) // 相对竖直向下的偏角
+        cur.tilt = ang * 0.6 + (this._prand(i + 5) - 0.5) * 0.1
+      } else {
+        cur.tilt = (this._prand(i + 5) - 0.5) * 0.2
+      }
+    }
     return nodes
   }
 
@@ -278,6 +296,9 @@ export class ReelEngine {
       p = Math.min(Math.max((ms - cur.tMs) / span, 0), 1)
       bx = cur.wx + (next.wx - cur.wx) * p
       by = cur.wy + (next.wy - cur.wy) * p
+      // 碰撞反弹：到达当前节点瞬间垂直轻弹一下，脉冲随时间衰减
+      const bounce = Math.exp(-Math.abs(ms - cur.tMs) / 150)
+      by -= bounce * 18
     } else if (ms > cur.tMs) {
       // 末节点之后继续沿墙下滑
       by = cur.wy + ((ms - cur.tMs) / 1000) * 300
@@ -311,9 +332,9 @@ export class ReelEngine {
       const hit = Math.exp(-Math.abs(ms - n.tMs) / 170)
       const passed = ms > n.tMs + 260
       const color = colors[i % colors.length]
-      // 命中回弹角：脉冲随时间衰减
+      // 命中回弹角：脉冲随时间衰减；基础倾角由段方向编排
       const kick = hit * (card.swing ?? 5) * Math.PI / 180
-      const tilt = (this._prand(i + 5) - 0.5) * 0.44
+      const tilt = n.tilt ?? 0
 
       const isLand = this._prand(i + 76) > 0.45
       const cw = isLand ? 112 + 30 * this._prand(i + 9) : 62 + 14 * this._prand(i + 9)
