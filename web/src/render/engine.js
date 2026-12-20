@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=6'
-import { ParticleSystem } from './particles.js?v=6'
+import { PALETTES } from './themes.js?v=7'
+import { ParticleSystem } from './particles.js?v=7'
 
 const W = 1080
 const H = 1920
@@ -258,11 +258,11 @@ export class ReelEngine {
       acc += Math.max(span * H * 1.7, H * 0.12)
       n.wy = acc
     })
-    // 横向位置：确定性伪随机蜿蜒（prand 编排，看似随机、逐帧可复现）
+    // 横向游走：波形主导左右交替蜿蜒，窄幅随机扰动；prand 编排，看似随机、逐帧可复现
     nodes.forEach((n, i) => {
-      const sway = Math.sin(i * 0.85) * W * 0.16
-      const jitter = (this._prand(i + 3) - 0.5) * W * 0.26
-      n.wx = Math.min(Math.max(W / 2 + sway + jitter, W * 0.14), W * 0.86)
+      const wave = Math.sin(i * 0.9 + this._prand(3) * Math.PI) * W * 0.24
+      const jitter = (this._prand(i + 11) - 0.5) * W * 0.1
+      n.wx = Math.min(Math.max(W / 2 + wave + jitter, W * 0.14), W * 0.86)
     })
     // 段方向 → 拨片倾角：挡板朝向下一节点的出射方向倾斜，拨片角度引导球反弹方向
     for (let i = 0; i < nodes.length; i++) {

@@ -1,9 +1,9 @@
-import { api } from '../api.js?v=6'
-import { h, fmtTime, toast } from '../ui.js?v=6'
-import { ReelEngine } from '../render/engine.js?v=6'
-import { exportVideo } from '../render/exporter.js?v=6'
-import { playPluck, resumeAudio } from '../render/pluck.js?v=6'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=6'
+import { api } from '../api.js?v=7'
+import { h, fmtTime, toast } from '../ui.js?v=7'
+import { ReelEngine } from '../render/engine.js?v=7'
+import { exportVideo } from '../render/exporter.js?v=7'
+import { playPluck, resumeAudio } from '../render/pluck.js?v=7'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js?v=7'
 
 function dataUrlToBlob(dataUrl) {
   const [head, base64] = dataUrl.split(',')
