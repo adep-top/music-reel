@@ -1,9 +1,17 @@
 // 歌曲：AI 生成 / 上传 / 列表 / 详情
 //   GET  /api/songs            列表（?id= 时取详情；running 条目会向后端续查一次状态）
 //   POST /api/songs/generate   建 AI 生成任务（异步：先落 running，前端轮询续查）
+//   POST /api/songs/status     轮询详情（body: { id, aiConfig? }；带用户自带 AI 配置时用它续查）
+//   POST /api/songs/provider-test  测试用户填写的 AI 服务地址是否可达 / 鉴权是否通过
 //   POST /api/songs/upload     multipart 上传音频
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
-import { genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments } from './_shared/util'
+import { genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout } from './_shared/util'
+import {
+  resolveMusicConfig,
+  friendlyMusicHttpError,
+  type MusicRuntimeConfig,
+  type MusicConfigError,
+} from './_shared/aiConfig'
 
 function rowToSong(r: Record<string, unknown>) {
   return {
@@ -22,6 +30,10 @@ function rowToSong(r: Record<string, unknown>) {
 }
 
 // ---------- 外部音乐服务适配层（Suno 兼容形状 / MiniMax Music3 桥接） ----------
+// 配置来源（优先级从高到低）：
+//   1) 前端「AI 配置」弹窗保存在用户浏览器的配置，随请求体 aiConfig 传入（不落库、不写日志）；
+//   2) 站点项目 env（MUSIC_PROVIDER / MUSIC_API_BASE / MUSIC_API_KEY / MUSIC_MODEL / MUSIC_STYLE_DEFAULT）。
+// 解析规则见 functions/_shared/aiConfig.ts（纯函数，有单测 verify:ai）。
 
 type TaskStatus = 'running' | 'succeeded' | 'failed'
 
@@ -33,51 +45,46 @@ function normalizeStatus(raw: unknown): TaskStatus {
   return 'running' // queued / processing / in_progress / pending 等一律视为进行中
 }
 
-/** 鉴权头：桥接默认不校验；填了真实 token（且不是占位值）才带 Bearer。 */
+/** 鉴权头：未填、或填了占位值时不带 Bearer。 */
 function authHeader(key: string): Record<string, string> {
   if (!key || key === 'not-needed' || key === 'none') return {}
   return { authorization: `Bearer ${key}` }
 }
 
-interface BridgeConfig {
-  enabled: boolean
-  base: string
-  key: string
-  model: string
-}
-
-function readBridgeConfig(env: Readonly<Record<string, string>> | undefined): BridgeConfig {
-  const e = env || {}
-  const provider = (e.MUSIC_PROVIDER || 'none').trim()
-  return {
-    enabled: provider !== '' && provider !== 'none',
-    base: (e.MUSIC_API_BASE || '').replace(/\/+$/, ''),
-    key: e.MUSIC_API_KEY || '',
-    model: e.MUSIC_MODEL || 'minimax-music-3',
-  }
+/** 把“连不上 / 超时”这类网络异常翻译成可读中文（不透出密钥、不糊一长串堆栈）。 */
+function friendlyNetworkError(e: unknown, base: string): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (msg === 'TIMEOUT') return `连接 AI 音乐服务超时：${base} 在 9 秒内没有响应`
+  if (/abort|timeout/i.test(msg)) return `连接 AI 音乐服务超时：${base} 没有响应`
+  return `无法连接 AI 音乐服务（${base}）：请检查 API 地址是否正确、服务是否在线、网络是否可达`
 }
 
 /** 向桥接创建音乐任务，返回外部任务 ID。 */
 async function createMusicTask(
   ctx: AdepContext,
-  cfg: BridgeConfig,
+  cfg: MusicRuntimeConfig,
   opts: { prompt: string; lyrics: string; makeInstrumental: boolean; durationSec?: number },
 ): Promise<string> {
-  const resp = await ctx.cloud.fetch(`${cfg.base}/generate`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...authHeader(cfg.key) },
-    body: JSON.stringify({
-      prompt: opts.prompt,
-      lyrics: opts.lyrics || undefined,
-      make_instrumental: opts.makeInstrumental,
-      duration: opts.durationSec || undefined,
-      model: cfg.model,
-    }),
-  })
-  if (!resp.ok) throw new Error(`音乐服务响应异常：HTTP ${resp.status}`)
+  let resp
+  try {
+    resp = await withTimeout(externalFetch(ctx, `${cfg.base}/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeader(cfg.key) },
+      body: JSON.stringify({
+        prompt: opts.prompt,
+        lyrics: opts.lyrics || undefined,
+        make_instrumental: opts.makeInstrumental,
+        duration: opts.durationSec || undefined,
+        model: cfg.model,
+      }),
+    }), 15000)
+  } catch (e) {
+    throw new Error(friendlyNetworkError(e, `${cfg.base}/generate`))
+  }
+  if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '创建任务'))
   const data = (await resp.json()) as Record<string, unknown>
   const externalId = String(data.id || data.task_id || '')
-  if (!externalId) throw new Error('音乐服务未返回任务 ID')
+  if (!externalId) throw new Error('音乐服务未返回任务 ID：请确认 API 地址指向 Suno 兼容桥接（/generate 返回 id）')
   return externalId
 }
 
@@ -90,11 +97,16 @@ interface MusicTaskInfo {
 }
 
 /** 轮询任务状态；完成后回查原生路径补歌词（feed 形状常不带歌词）。 */
-async function fetchMusicTask(ctx: AdepContext, cfg: BridgeConfig, externalId: string): Promise<MusicTaskInfo> {
-  const resp = await ctx.cloud.fetch(`${cfg.base}/feed/${externalId}`, {
-    headers: authHeader(cfg.key),
-  })
-  if (!resp.ok) throw new Error(`任务状态查询失败：HTTP ${resp.status}`)
+async function fetchMusicTask(ctx: AdepContext, cfg: MusicRuntimeConfig, externalId: string): Promise<MusicTaskInfo> {
+  let resp
+  try {
+    resp = await withTimeout(externalFetch(ctx, `${cfg.base}/feed/${externalId}`, {
+      headers: authHeader(cfg.key),
+    }), 12000)
+  } catch (e) {
+    throw new Error(friendlyNetworkError(e, `${cfg.base}/feed/${externalId}`))
+  }
+  if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '查询任务状态'))
   const feed = (await resp.json()) as Record<string, unknown>
   const status = normalizeStatus(feed.status)
   const audioUrl = (feed.audio_url || feed.audioUrl || feed.url) as string | undefined
@@ -106,9 +118,9 @@ async function fetchMusicTask(ctx: AdepContext, cfg: BridgeConfig, externalId: s
   if (status === 'succeeded' && !lyrics && cfg.base) {
     try {
       const origin = new URL(cfg.base).origin
-      const r2 = await ctx.cloud.fetch(`${origin}/v1/audio/music/${externalId}`, {
+      const r2 = await withTimeout(externalFetch(ctx, `${origin}/v1/audio/music/${externalId}`, {
         headers: authHeader(cfg.key),
-      })
+      }), 8000)
       if (r2.ok) {
         const native = (await r2.json()) as Record<string, unknown>
         lyrics = (native.lyrics as string | undefined) || lyrics
@@ -131,8 +143,13 @@ async function downloadAudioToStorage(
   externalId: string,
   audioUrl: string,
 ): Promise<string> {
-  const resp = await ctx.cloud.fetch(audioUrl)
-  if (!resp.ok) throw new Error(`音频下载失败：HTTP ${resp.status}`)
+  let resp
+  try {
+    resp = await withTimeout(externalFetch(ctx, audioUrl), 30000)
+  } catch (e) {
+    throw new Error(friendlyNetworkError(e, audioUrl))
+  }
+  if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '下载音频'))
   const buf = await resp.arrayBuffer()
   const path = `songs/${externalId}.mp3`
   await ctx.cloud.storage.upload(path, buf, { visibility: 'public', contentType: 'audio/mpeg' })
@@ -147,11 +164,11 @@ async function settleSucceeded(
   externalId: string,
   info: MusicTaskInfo,
 ) {
-  if (!info.audioUrl) throw new Error('音乐服务完成但未返回音频地址')
+  if (!info.audioUrl) throw new Error('音乐服务显示已完成，但未返回音频地址（audio_url）')
   const old = await db.where('id', songId).first()
   const audioUrl = await downloadAudioToStorage(ctx, externalId, info.audioUrl)
   const durationMs = info.durationSec ? Math.round(info.durationSec * 1000) : null
-  const update: Record<string, unknown> = {
+  const update: Record<string, AdepSqlValue> = {
     audio_url: audioUrl,
     duration_ms: durationMs,
     status: 'succeeded',
@@ -164,39 +181,95 @@ async function settleSucceeded(
   await db.where('id', songId).update(update)
 }
 
+/**
+ * 取歌曲详情；若仍是 running 且有外部任务，就向后端续查一次（完成回存 / 失败落 failed）。
+ * 续查用本次请求解析出的音乐服务配置（用户自带配置或站点 env）。
+ */
+async function getSongDetail(
+  ctx: AdepContext,
+  db: AdepCloudDbTable,
+  id: string,
+  cfg: MusicRuntimeConfig,
+) {
+  let row = await db.where('id', id).first()
+  if (!row) return null
+
+  if (row.status === 'running' && row.external_id && cfg.enabled && cfg.base) {
+    try {
+      const info = await fetchMusicTask(ctx, cfg, String(row.external_id))
+      if (info.status === 'succeeded') {
+        await settleSucceeded(ctx, db, id, String(row.external_id), info)
+        row = await db.where('id', id).first()
+      } else if (info.status === 'failed') {
+        await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
+        row = await db.where('id', id).first()
+      }
+    } catch (e) {
+      // 续查容错：保留 running，下一次轮询再试；错误信息写回条目便于前端展示。
+      await db.where('id', id).update({ error: e instanceof Error ? e.message : String(e) })
+      row = await db.where('id', id).first()
+    }
+  }
+  return row
+}
+
+const PROVIDER_NONE_MESSAGE =
+  '还没有配置 AI 音乐服务。请点击「配置 AI 服务」填入你自己的 API 地址与密钥，或直接载入示例作品体验完整流程。'
+
 export default async function songs(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'songs')
   const sub = segs[0] || ''
   const db = ctx.cloud.db.table('songs')
-  const cfg = readBridgeConfig(ctx.env)
 
   // ---------- 列表 / 详情 ----------
   if (ctx.method === 'GET') {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (id) {
-      let row = await db.where('id', id).first()
+      const { config: cfg } = resolveMusicConfig(ctx.env, null)
+      const row = await getSongDetail(ctx, db, id, cfg)
       if (!row) return { __adepHttp: { status: 404, body: { ok: false, error: 'NOT_FOUND' } } }
-
-      // running 且有外部任务：向后端续查一次状态（完成则回存，失败则落 failed）。
-      if (row.status === 'running' && row.external_id && cfg.enabled) {
-        try {
-          const info = await fetchMusicTask(ctx, cfg, String(row.external_id))
-          if (info.status === 'succeeded') {
-            await settleSucceeded(ctx, db, id, String(row.external_id), info)
-            row = await db.where('id', id).first()
-          } else if (info.status === 'failed') {
-            await db.where('id', id).update({ status: 'failed', error: '音乐生成失败' })
-            row = await db.where('id', id).first()
-          }
-        } catch (e) {
-          // 续查容错：保留 running，下一次轮询再试。
-          await db.where('id', id).update({ error: e instanceof Error ? e.message : String(e) })
-        }
-      }
-      return { ok: true, song: rowToSong(row!) }
+      return { ok: true, song: rowToSong(row) }
     }
     const rows = await db.select().orderBy('created_at', 'desc').limit(50).get()
     return { ok: true, songs: rows.map(rowToSong) }
+  }
+
+  // ---------- 轮询详情（带用户自带 AI 配置续查；GET ?id= 仍兼容站点 env 配置） ----------
+  if (ctx.method === 'POST' && sub === 'status') {
+    const body = (ctx.body ?? {}) as { id?: string; aiConfig?: unknown }
+    const id = typeof body.id === 'string' ? body.id : ''
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
+    if (error) return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
+    const row = await getSongDetail(ctx, db, id, cfg)
+    if (!row) return { __adepHttp: { status: 404, body: { ok: false, error: 'NOT_FOUND' } } }
+    return { ok: true, song: rowToSong(row) }
+  }
+
+  // ---------- 测试 AI 服务配置（可达性 + 鉴权初判，不创建生成任务、不扣费） ----------
+  if (ctx.method === 'POST' && sub === 'provider-test') {
+    const body = (ctx.body ?? {}) as { aiConfig?: unknown }
+    const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
+    if (error) return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
+    if (!cfg.enabled || !cfg.base) {
+      return { ok: false, code: 'PROVIDER_NONE', message: '还没有填写 API 地址与服务商' }
+    }
+    try {
+      // 对 base 发一个 GET：Suno 兼容桥接根路径通常返回 404/405，只要拿到 HTTP 响应就说明地址可达。
+      const resp = await withTimeout(externalFetch(ctx, cfg.base, { method: 'GET', headers: authHeader(cfg.key) }), 9000)
+      if (resp.status === 401 || resp.status === 403) {
+        return { ok: false, code: 'AUTH_FAILED', status: resp.status, message: friendlyMusicHttpError(resp.status, '连接测试') }
+      }
+      if (resp.status >= 500) {
+        return { ok: false, code: 'UPSTREAM_ERROR', status: resp.status, message: friendlyMusicHttpError(resp.status, '连接测试') }
+      }
+      const authHint = resp.status === 404 || resp.status === 405 || resp.status === 400
+        ? '地址可达（根路径无 GET 路由属于正常，生成时走 /generate 与 /feed）'
+        : '地址可达'
+      return { ok: true, reachable: true, status: resp.status, message: `${authHint} · HTTP ${resp.status}` }
+    } catch (e) {
+      return { ok: false, code: 'UNREACHABLE', message: friendlyNetworkError(e, cfg.base) }
+    }
   }
 
   // ---------- AI 生成 ----------
@@ -209,21 +282,25 @@ export default async function songs(ctx: AdepContext) {
       vocal?: string
       durationSec?: number
       lyrics?: string
+      aiConfig?: unknown
     }
-    const styleDefault = ctx.env?.MUSIC_STYLE_DEFAULT || ''
+    const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
+    if (error) {
+      return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
+    }
+
+    const styleDefault = cfg.styleDefault || ''
     const prompt = normalizeText(
       [body.prompt, body.mood, body.style, styleDefault].filter(Boolean).join('，'),
     )
-    if (!prompt) return { __adepHttp: { status: 400, body: { ok: false, error: 'PROMPT_REQUIRED' } } }
+    if (!prompt) return { __adepHttp: { status: 400, body: { ok: false, error: '请先填写主题或选择情绪 / 风格' } } }
 
     if (!cfg.enabled) {
-      return {
-        ok: false,
-        code: 'PROVIDER_NONE',
-        message: '未配置 AI 音乐服务商，请切换到「上传音乐」模式，或在项目环境变量中配置 MUSIC_PROVIDER / MUSIC_API_BASE。',
-      }
+      return { ok: false, code: 'PROVIDER_NONE', message: PROVIDER_NONE_MESSAGE }
     }
-    if (!cfg.base) return { __adepHttp: { status: 400, body: { ok: false, error: 'MUSIC_API_BASE 未配置' } } }
+    if (!cfg.base) {
+      return { __adepHttp: { status: 400, body: { ok: false, code: 'AI_CONFIG_INVALID', message: '缺少 API 地址（MUSIC_API_BASE / 前端 AI 配置）' } } }
+    }
 
     const makeInstrumental = body.vocal === 'instrumental'
     const externalLyrics = makeInstrumental ? '' : (body.lyrics || '')
@@ -263,7 +340,7 @@ export default async function songs(ctx: AdepContext) {
           break
         }
         if (info.status === 'failed') {
-          await db.where('id', id).update({ status: 'failed', error: '音乐生成失败' })
+          await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
           break
         }
       }
@@ -351,3 +428,5 @@ export default async function songs(ctx: AdepContext) {
 
   return { __adepHttp: { status: 405, body: { ok: false, error: 'METHOD_NOT_ALLOWED' } } }
 }
+
+export type { MusicConfigError }

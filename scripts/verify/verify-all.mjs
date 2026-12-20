@@ -26,6 +26,7 @@ async function devUp() {
 }
 
 const steps = []
+steps.push(['AI 音乐前端配置 + 云函数解析', 'bun', ['scripts/verify/verify-ai-config.mjs']])
 steps.push(['T2 单字念白云函数 KV 缓存', 'bun', ['scripts/verify/verify-tts.mjs']])
 steps.push(['T4/T7 单字念白偏好', 'bun', ['scripts/verify/verify-voice.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])

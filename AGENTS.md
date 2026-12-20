@@ -29,12 +29,14 @@
 - 单字念白是叠加音层，不替代瓷片叮当声；发音不可用时静默降级，不阻断预览/导出。`config.voice = { enabled, gain, overrides }` 控制念白开关/音量/多音字纠正（`原字=同音字`），预览与导出离线混音共用 `normalizeVoicePrefs`。
 - 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
 - 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
+- **AI 配置必须前端可配**：项目涉及 AI 配置（如 `MUSIC_*`）时，必须支持用户在前端弹窗里配置（存本机浏览器、随请求转发，不落库），每个字段旁带「如何申请 / 获取」跳转链接与 `?` 帮助按钮（悬浮/点按显示教程），字段标题标明对应环境变量名；用户自带 API 地址时绝不混用站点 env 密钥（`functions/_shared/aiConfig.ts` + `web/src/aiConfig.js` + `web/src/components/AiConfigDialog.vue`）。
 
 ## 4. 必跑验证
 
 ```bash
-bun run verify:all -- --no-browser          # 一键：tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
+bun run verify:all -- --no-browser          # 一键：AI 配置 + tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
+bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:tts / verify:voice          # 云函数 KV 缓存单测 / 多音字纠正与念白偏好单测（不联网）
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
 bun run verify:render                      # 需先 bun run dev（127.0.0.1:5173）；WebGL + 2D 回退 + night 抽帧

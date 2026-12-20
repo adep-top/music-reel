@@ -5,6 +5,8 @@ import { api } from '../api.js'
 import { toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
+import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
+import { openDemoProject } from '../demo.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +16,10 @@ const song = ref(null)
 const status = reactive({ text: '', kind: 'hint' })
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
+const demoBusy = ref(false)
+
+const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
+const aiBaseHint = computed(() => shortBase(aiConfigState.config))
 
 const MOODS = ['治愈', '忧伤', '空灵', '激昂', '浪漫', '怀旧']
 const STYLES = ['民谣', '流行', '电子', '古典', '国风', '爵士', 'R&B']
@@ -70,6 +76,8 @@ function setDuration(sec) {
 }
 
 let pollTimer = null
+// 生成时快照一份用户 AI 配置给轮询续查用（避免轮询途中用户改配置导致前后不一致）
+let pendingAiConfig = null
 
 function setStatus(text, kind = 'hint') {
   status.text = text
@@ -116,6 +124,14 @@ function clearFile() {
 }
 
 async function generate() {
+  // 本机配置了 AI 服务但地址不合法（例如手动改坏了 localStorage）：先弹配置窗修正
+  const rawCfg = aiConfigState.config
+  if (rawCfg?.base && String(rawCfg.base).trim() && !hasUserAiConfig(rawCfg)) {
+    setStatus('AI 配置里的 API 地址格式不正确，请在弹窗里修正（需以 http:// 或 https:// 开头）', 'error')
+    openAiConfig()
+    return
+  }
+  pendingAiConfig = toRequestConfig(rawCfg)
   aiBusy.value = true
   setStatus('正在提交生成任务…')
   try {
@@ -127,32 +143,32 @@ async function generate() {
       durationSec: Number(ai.duration) || undefined,
       lyrics: ai.lyrics,
       title: ai.title,
+      aiConfig: pendingAiConfig || undefined,
     })
-    if (res.code === 'PROVIDER_NONE') {
-      setStatus(res.message, 'error')
-      aiBusy.value = false
-      return
-    }
     if (res.song.status === 'running') poll(res.song.id)
     else showSong(res.song)
   } catch (err) {
-    setStatus(err.message, 'error')
     aiBusy.value = false
+    if (err.code === 'PROVIDER_NONE' || err.code === 'AI_CONFIG_INVALID') {
+      setStatus(err.message, 'error')
+      openAiConfig()
+      return
+    }
+    setStatus(err.message, 'error')
   }
 }
 
 async function loadDemo() {
+  if (demoBusy.value) return
+  demoBusy.value = true
+  setStatus('正在载入示例作品…')
   try {
-    setStatus('正在载入示例曲…')
-    const { song: created } = await api.songs.create({
-      title: '示例曲 · 雾感夜色',
-      audioUrl: '/assets/audio/demo.m4a',
-      durationMs: 30000,
-      source: 'upload',
-    })
-    showSong(created)
+    const videoId = await openDemoProject()
+    router.push(`/editor/${videoId}`)
   } catch (err) {
-    setStatus(err.message, 'error')
+    setStatus(`载入示例作品失败：${err.message}`, 'error')
+  } finally {
+    demoBusy.value = false
   }
 }
 
@@ -160,7 +176,7 @@ function poll(id) {
   clearInterval(pollTimer)
   pollTimer = setInterval(async () => {
     try {
-      const { song: current } = await api.songs.get(id)
+      const { song: current } = await api.songs.poll(id, pendingAiConfig || undefined)
       if (current.status === 'succeeded') {
         stopPoll()
         showSong(current)
@@ -242,6 +258,19 @@ onBeforeUnmount(stopPoll)
 
       <!-- AI 生成 -->
       <template v-if="mode === 'ai'">
+        <!-- AI 服务状态条：未配置时直接引导打开配置弹窗；已配置时展示当前指向并允许修改 -->
+        <div class="ai-status-bar" :class="{ on: aiConfigured }">
+          <span class="ai-status-ico"><Icon :name="aiConfigured ? 'check' : 'key'" :size="15" /></span>
+          <div class="ai-status-text">
+            <b>{{ aiConfigured ? `AI 服务已配置 · ${aiConfigState.config.model || '默认模型'}` : '尚未配置 AI 音乐服务' }}</b>
+            <span v-if="aiConfigured">{{ aiBaseHint }} · 配置仅保存在本机浏览器</span>
+            <span v-else>点右侧填入你自己的 AI API 地址与密钥，或直接载入示例作品体验完整流程</span>
+          </div>
+          <button type="button" class="btn sm ai-status-btn" @click="openAiConfig">
+            <Icon name="gear" :size="13" />{{ aiConfigured ? '修改配置' : '配置 AI 服务' }}
+          </button>
+        </div>
+
         <div class="field-block">
           <label class="f-label" for="ai-prompt">主题 / 意象<small v-if="ai.prompt">{{ ai.prompt.length }} 字</small></label>
           <textarea
@@ -335,8 +364,8 @@ onBeforeUnmount(stopPoll)
         </div>
 
         <div class="demo-link">
-          <button class="btn ghost sm" @click="loadDemo">
-            <Icon name="music" :size="15" />没有配置 AI 服务？载入内置示例曲体验
+          <button class="btn ghost sm" :disabled="demoBusy" @click="loadDemo">
+            <Icon :name="demoBusy ? 'loader' : 'play'" :size="14" :class="{ spin: demoBusy }" />{{ demoBusy ? '正在载入示例作品…' : '没有配置 AI 服务？一键载入示例作品，体验完整流程' }}
           </button>
         </div>
       </template>
@@ -458,3 +487,24 @@ onBeforeUnmount(stopPoll)
   </div>
   </div>
 </template>
+
+<style scoped>
+.ai-status-bar {
+  display: flex; align-items: center; gap: 11px; flex-wrap: wrap;
+  padding: 11px 13px; margin-bottom: 18px; border-radius: 16px;
+  background: rgba(255, 208, 138, 0.06); border: 1px solid rgba(255, 208, 138, 0.24);
+}
+.ai-status-bar.on { background: rgba(139, 232, 192, 0.06); border-color: rgba(139, 232, 192, 0.26); }
+.ai-status-ico {
+  width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center;
+  background: rgba(255, 208, 138, 0.14); color: var(--gold);
+}
+.ai-status-bar.on .ai-status-ico { background: rgba(139, 232, 192, 0.14); color: var(--mint); }
+.ai-status-text { flex: 1; min-width: 170px; display: flex; flex-direction: column; gap: 2px; }
+.ai-status-text b { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.ai-status-text span { font-size: 11.5px; line-height: 1.5; color: var(--muted); word-break: break-all; }
+.ai-status-btn { flex: none; }
+@media (max-width: 560px) {
+  .ai-status-btn { width: 100%; justify-content: center; }
+}
+</style>

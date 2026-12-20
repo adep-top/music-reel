@@ -1,8 +1,14 @@
 <script setup>
+import { computed } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import ToastHost from './components/ToastHost.vue'
 import RepoStar from './components/RepoStar.vue'
 import MarbleMascot from './components/MarbleMascot.vue'
+import AiConfigDialog from './components/AiConfigDialog.vue'
+import Icon from './components/Icon.vue'
+import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
+
+const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 </script>
 
 <template>
@@ -51,6 +57,18 @@ import MarbleMascot from './components/MarbleMascot.vue'
           <span class="nav-dot"></span>作品库
         </RouterLink>
       </nav>
+      <button
+        type="button"
+        class="ai-cfg-btn"
+        :class="{ on: aiConfigured }"
+        :aria-label="aiConfigured ? '修改 AI 服务配置' : '配置 AI 服务'"
+        :title="aiConfigured ? 'AI 服务已配置（保存在本机浏览器）· 点击修改' : '在前端配置你自己的 AI API 地址与密钥'"
+        @click="openAiConfig"
+      >
+        <Icon name="gear" :size="15" />
+        <span class="ai-cfg-label">AI 配置</span>
+        <i class="ai-cfg-dot" :class="{ on: aiConfigured }" aria-hidden="true"></i>
+      </button>
       <RepoStar />
     </div>
   </header>
@@ -72,4 +90,26 @@ import MarbleMascot from './components/MarbleMascot.vue'
 
   <ToastHost />
   <MarbleMascot />
+  <AiConfigDialog />
 </template>
+
+<style scoped>
+.ai-cfg-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 11px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055); border: 1px solid var(--line-2);
+  color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: color 0.18s, background 0.18s, border-color 0.18s;
+}
+.ai-cfg-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.28); }
+.ai-cfg-btn.on { color: var(--text); border-color: rgba(139, 232, 192, 0.42); background: rgba(139, 232, 192, 0.08); }
+.ai-cfg-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--gold); box-shadow: 0 0 8px rgba(255, 208, 138, 0.8);
+}
+.ai-cfg-dot.on { background: var(--mint); box-shadow: 0 0 8px rgba(139, 232, 192, 0.85); }
+@media (max-width: 760px) {
+  .ai-cfg-label { display: none; }
+  .ai-cfg-btn { padding: 7px 9px; }
+}
+</style>

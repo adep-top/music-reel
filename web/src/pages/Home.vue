@@ -1,12 +1,29 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { api } from '../api.js'
-import { fmtDate } from '../ui.js'
+import { fmtDate, toast } from '../ui.js'
+import { openDemoProject } from '../demo.js'
 import Icon from '../components/Icon.vue'
 
+const router = useRouter()
 const recent = ref([])
+const demoBusy = ref(false)
 const TILES = ['月', '光', '落', '下', '旧', '窗', '台']
+
+// 一键体验：创建（或复用）内置「弹珠落片 · 霜玻风铃」示例作品，直接进入编排台跑通全流程
+async function tryDemo() {
+  if (demoBusy.value) return
+  demoBusy.value = true
+  try {
+    const id = await openDemoProject()
+    router.push(`/editor/${id}`)
+  } catch (err) {
+    toast(`载入示例作品失败：${err.message}`, 'error')
+  } finally {
+    demoBusy.value = false
+  }
+}
 
 // 卡片跟随鼠标的柔光高光（纯视觉，不触发重排）
 function onCardMove(e) {
@@ -32,7 +49,10 @@ onMounted(async () => {
       <h1>把音乐，变成一支<br /><em>有情绪的</em>卡片 MV</h1>
       <p>上传一首歌，让弹珠逐字撞响墙上的玻璃拨片——每个字都被撞到，每一下都念出声音。或者用提示词生成音乐，再编排成竖屏成片。</p>
       <div class="hero-cta">
-        <RouterLink class="btn primary" :to="{ path: '/composer', query: { mode: 'upload' } }">
+        <button type="button" class="btn primary" :disabled="demoBusy" @click="tryDemo">
+          <Icon :name="demoBusy ? 'loader' : 'play'" :size="17" :class="{ spin: demoBusy }" />{{ demoBusy ? '正在准备示例…' : '一键体验示例作品' }}
+        </button>
+        <RouterLink class="btn ghost" :to="{ path: '/composer', query: { mode: 'upload' } }">
           <Icon name="upload" :size="17" />上传音乐，开始创作
         </RouterLink>
         <RouterLink class="btn ghost" :to="{ path: '/composer', query: { mode: 'ai' } }">

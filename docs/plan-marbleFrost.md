@@ -184,6 +184,15 @@
 - **验收结果**：`vite build` ✓；`verify:all -- --no-browser` ✓；`verify:render` ✓；`verify:export` 31.1s ✓；`verify:export2` ✓（`backwards=0 dups=0 injected=0`）；Playwright 交互 QA（快捷键/沉浸/卡点 toast/换一换/增删歌词/时间轴跳转/拖拽上传/删除确认）通过；全站导出流程截图确认礼花、`下载成片` visible、吉祥物气泡、成功 Toast，console errors/warnings none；移动端 390px 顶栏单行、首页/编辑器/作品库无横向溢出；四个页面外层统一 `.page-root` 修复 Vue Transition 多根节点告警。
 - **取舍与限制**：`docs/screenshots/` 6 张静态截图已按新界面重截，`preview.webp` 动画仍为 v3.0 录制（待重录）；QA 临时作品已清理，正式作品数据保持 6 个；UI 只改壳层，成片输出与改动前逐帧一致。
 
+### P2-2 前端 AI 配置弹窗 + 一键体验示例作品（用户新需求）✅ 已完成 2026-12-21
+
+- **需求**：项目需要 AI 配置时必须支持用户在前端弹窗配置（如 AI API 地址 / Key / 模型等环境变量）；每个配置项旁有「如何申请 / 获取」跳转链接与帮助按钮（悬浮显示教程文案）；同时优化项目并重新更新线上，让用户能测试跑通案例流程（内置示例作品全流程 + 用自备 AI API 跑通生成）。
+- **实现**：
+  - 后端：`functions/_shared/aiConfig.ts`（校验/归一/env 与用户配置优先级/中文错误翻译）、`functions/_shared/util.ts` `externalFetch`（`ctx.cloud.fetch` 受限回退 `globalThis.fetch`）+ `withTimeout`；`functions/songs.ts` 支持 `body.aiConfig` 覆盖站点 env、`POST /api/songs/status` 带用户配置续查、`POST /api/songs/provider-test` 连接测试（GET base：可达 / 401 鉴权失败 / 网络错误，不建任务不扣费）、`PROVIDER_NONE` 友好提示；安全：用户自带 base 时整份以用户为准不混用站点 Key，Key 不落库/不写日志/不回显。
+  - 前端：`web/src/aiConfig.js`（`AI_FIELDS` 5 字段映射 `MUSIC_*` + 帮助文案 + https 申请链接 + localStorage + 响应式状态）、`web/src/components/AiConfigDialog.vue`（Teleport 弹窗：env 徽标、`?` 悬浮/点按教程、申请跳转、密码显隐、测试连接、清空、保存、示例作品入口；移动端不溢出）、`App.vue` 顶栏「AI 配置」按钮（金点未配置/绿点已配置）、`Composer.vue` AI 状态条与未配置自动弹窗、轮询改 `api.songs.poll`、`demo.js` 一键示例作品（`piano-slow-fast.m4a` + 5 句 36 字 + marbleFrost/粉紫/球 160/重力 680）、首页主按钮「一键体验示例作品」、弹窗底部入口；`Icon.vue` 增 gear/help/external/key/eyeOff。
+- **验收结果**：`bun run verify:ai` 41 项 ✓；`BASE_URL=http://127.0.0.1:8791 bun scripts/verify/verify-ai-config-ui.mjs` 33 项 ✓（本地 mock 桥接走通「弹窗配置 → 测试连接 → 保存持久化 → 生成 → 轮询 → 编排台」，示例作品桌面/移动端 `36 / 36` 片就位，移动端弹窗/教程不溢出，console errors 0）；`bun run verify:all -- --no-browser` ✓；发布 functions + frontend 并线上复验（`output/verify-ai/` 截图，线上详情见需求文档 §6.4h）。
+- **取舍与限制**：配置只存本机浏览器（换浏览器/清缓存需重填；Key 为明文 localStorage，可「清空」）；上游需 Suno 兼容桥接形状（`/generate`、`/feed/:id`），其他服务需自行套桥接；本地 `adep serve` 的出网受 `FUNCTIONS_FETCH_ALLOWLIST` 限制（已把 `127.0.0.1,localhost` 加进本地 `.env` 供 mock 验收，平台不推该白名单，平台走 `globalThis.fetch` 原生回退）；`provider-test` 仅 GET base 初判可达性，不代表 `/generate` 必可用；示例作品首次点击会在项目库新建 song + video 各一条，同浏览器复用缓存 id。
+
 ### P1-5 其他已知项
 
 | 项 | 内容 | 验收 |
@@ -202,6 +211,7 @@
 
 | 项 | 说明 | 前置 |
 | --- | --- | --- |
+| AI 配置前端弹窗 + 一键示例作品（P2-2，✅ 已完成 2026-12-21） | 前端弹窗配置用户自己的 AI API（`MUSIC_*` 5 字段，env 徽标 + https 申请链接 + `?` 帮助悬浮/点按教程 + 测试连接 + 持久化）；未配置自动弹窗；首页/音乐台/弹窗一键载入「弹珠落片 · 霜玻风铃」完整示例直达编排台 | P1 完成 |
 | 界面体验升级（P2-1，✅ 已完成 2026-12-21） | 全站「Aurora Glass」界面重构：设计系统、吉祥物与礼花动画、四标签检查器、节拍时间轴、沉浸预览与快捷键、拖拽上传与预设 chip、作品库筛选搜索悬停预览、响应式 | P1 完成 |
 | 移动端验收 | iOS Safari / Android Chrome 预览帧率、导出成功率、WebGL 兼容（v3.2 已做 390px 响应式布局检查，真机导出未验） | P1 完成 |
 | 更多排布与视觉 | 新样式、拨片裂纹/划痕、弹珠拖尾折射 | P1 完成 |

@@ -20,7 +20,7 @@
 ## 玩法
 
 1. **音乐台**：两种方式拿到曲目——
-   - **AI 生成**：填主题 / 意象，点选情绪 / 风格 / 时长预设 chip，选人声或纯音乐；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
+   - **AI 生成**：填主题 / 意象，点选情绪 / 风格 / 时长预设 chip，选人声或纯音乐；点右上角「AI 配置」（或音乐台状态条「配置 AI 服务」）在弹窗里填**你自己的 AI API 地址与 Key**——每个字段都标出对应的环境变量名、带「如何申请 / 获取」跳转链接，帮助按钮 `?` 悬浮（移动端点按）显示配置教程；支持密码显隐、测试连接、清空与保存（配置只保存在本机浏览器 localStorage，生成时随请求转发，不写入数据库）。未配置也能直接点首页「一键体验示例作品」，或弹窗底部「载入示例作品，先体验完整流程」：一键创建「弹珠落片 · 霜玻风铃」完整案例（30s 钢琴曲 + 5 句 36 字 + 粉紫配色）并直接进入编排台跑通预览 → 调参 → 导出。
    - **上传音乐**：把 mp3 / wav / m4a / ogg 拖进上传区（或点击选择），粘贴纯文本或 LRC 歌词（实时统计句数/字数），也可留空走纯背景片。
 2. **编排台**：左侧按句编辑歌词与时间戳（当前播放句高亮 + 节拍条动画，点时间芯片把该句起点卡到当前进度，可增删句子）；中间实时预览竖屏成片，带调色盘辉光与沉浸预览（`F`），下方是带节拍刻度的可拖动时间轴；快捷键 `空格` 播放/暂停、`R` 重播、`Esc` 退出沉浸。右侧检查器分「风格 / 画面 / 物理 / 声音」四个标签：9 套模板卡片、4 套配色（「换一换」随机）、背景/粒子/卡片/文字、气泡球与弹珠物理（球径 / 重力 / 恢复推荐值）、单字念白开关/音量/多音字纠正、节拍分析状态与「重新分析」；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
 3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储。导出完成会撒礼花、弹出「下载成片」按钮（不遮挡再导出），作品库可筛选/搜索/悬停预览 / 下载 / 删除 / 继续编辑。
@@ -47,6 +47,8 @@
 - **需求与实现文档**：`marbleFrost`（弹珠落片 · 霜玻风铃）的总体需求、硬约束、代码地图与验收基线见 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md)；优先级路线图与 P0/P1/P2 行动计划见 [`docs/plan-marbleFrost.md`](docs/plan-marbleFrost.md)。
 - **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
+- **AI 服务前端配置（v3.4）**：站点 env 的 5 个音乐配置（`MUSIC_PROVIDER / MUSIC_API_BASE / MUSIC_API_KEY / MUSIC_MODEL / MUSIC_STYLE_DEFAULT`）全部可在前端弹窗配置：字段旁有环境变量徽标、https 申请/获取链接与 `?` 帮助悬浮教程；支持「测试连接」、密码显隐与清空。云函数优先用请求里的用户配置、否则回落站点 env；**安全口径**：用户自带 API 地址时整份配置以用户提交为准，绝不把站点 env 的 `MUSIC_API_KEY` 发往用户主机，Key 不落库、不写日志、不回显。上游协议为 Suno 兼容桥接形状（`POST {base}/generate`、`GET {base}/feed/{id}`）；平台出网在 `ctx.cloud.fetch` 受限时自动回退 `globalThis.fetch`（本地 `adep serve` 需把目标主机写进 `FUNCTIONS_FETCH_ALLOWLIST`）。
+- **一键体验示例作品（v3.4）**：`web/src/demo.js` 预置完整 `marbleFrost` 示例（`piano-slow-fast.m4a` 30s、5 句 36 字、球 160 / 重力 680 / 念白开），入口在首页主按钮、音乐台「载入示例作品」与未配置自动弹窗底部；同一浏览器复用本机缓存 id，不重复占库。
 - **九套视觉模板**：
   - **风铃挂卡**（wind）：弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片。
   - **弹珠落片**（marble）：虹彩气泡弹珠沿无限墙面逐片下滑，命中绑定歌词的拨片；镜头跟随弹珠平移。
@@ -116,7 +118,8 @@ docker compose up --build     # http://localhost:8108
 ### 验证（marbleFrost）
 
 ```bash
-bun run verify:all       # 一键：verify:tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:all       # 一键：verify:ai + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
 bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
 bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
@@ -129,6 +132,7 @@ bun run dev              # 另开终端起 dev server 后：
 bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围；并自动跑 2D 回退 + night 配色抽帧与方差检查（空帧/误走 WebGL 退出码 1）
 bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
 bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
+bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（33 项，需先 build + serve；BASE_URL 可指线上/本地）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
 ```
 
 口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。
@@ -146,16 +150,16 @@ music-reel/
 ├── docs/                   # 需求与实现文档（requirements-marbleFrost.md）+ 路线图（plan-marbleFrost.md）
 ├── scripts/verify/         # 可入库验收脚本（verify:marble / probe / render / export）与 demo fixture
 ├── functions/              # 云函数（.ts，HTTP 触发，前缀 /api）
-│   ├── songs.ts            # 音乐：AI 生成适配层 / 上传 / 列表 / 详情
+│   ├── songs.ts            # 音乐：AI 生成适配层（用户 aiConfig 覆盖 / 续查 / 连接测试）/ 上传 / 列表 / 详情
 │   ├── videos.ts           # 视频项目：CRUD / 配置 / 成片登记与上传
 │   ├── assets.ts           # 背景图等素材上传与列表
 │   ├── lyrics.ts           # 歌词解析：LRC / 纯文本 → 句子结构
-│   └── _shared/util.ts     # id / 时间戳 / 文本归一 / 歌词解析 / 路径切分
+│   └── _shared/            # util.ts（id/时间/文本/歌词/路径 + externalFetch 出网兜底）、aiConfig.ts（音乐配置校验/优先级/错误翻译）
 ├── public/                 # Vite 原样拷贝的静态资源
 │   └── assets/audio/demo.m4a
 ├── web/src/                # 前端源码（Vue 3 + vue-router）
-│   ├── main.js / App.vue / router.js / api.js / state.js / ui.js（堆叠 toast + 吉祥物状态）
-│   ├── components/         # Icon 图标 / ToggleSwitch 开关 / RangeField 滑杆 / ConfirmDialog 确认弹层 / ToastHost / MarbleMascot 吉祥物 / RepoStar
+│   ├── main.js / App.vue / router.js / api.js / state.js / ui.js / aiConfig.js（AI 配置状态与字段元数据）/ demo.js（内置示例作品）
+│   ├── components/         # Icon 图标 / ToggleSwitch 开关 / RangeField 滑杆 / ConfirmDialog 确认弹层 / ToastHost / MarbleMascot 吉祥物 / RepoStar / AiConfigDialog AI 配置弹窗
 │   ├── pages/              # Home 首页 / Composer 音乐台 / Editor 编排台 / Gallery 作品库
 │   └── render/             # themes 主题 / particles 粒子 / engine 帧合成引擎 / marbleLayout 弹珠布局 / marblePhysics planck 物理 / marbleGlass Three.js 玻璃折射层 / pluck 瓷片叮当声 / exporter 导出器
 ├── site/                   # vite build 产物（git / docker 忽略，发布时生成）
@@ -176,13 +180,15 @@ music-reel/
 
 > `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机；**单字念白（`functions/tts.ts`）还必须在白名单放行 `fanyi.baidu.com`（及可选的 `dict.youdao.com`）**，否则线上云函数取不到发音、会自动静默降级为仅叮当声（本地 dev 由 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底，生产构建不存在）。
 >
+> **用户级前端配置（v3.4）**：以上 5 个环境变量都可以由访客在页面弹窗里临时填写（存本机 localStorage），优先级高于站点 env；请求带了 `aiConfig` 时整份以用户配置为准（不混用站点 `MUSIC_API_KEY`）。站点 env 仍可选作为「默认 AI 服务」兜底，缺省 `MUSIC_PROVIDER=none` 时前端会引导配置或载入示例作品。
+>
 > **异步任务链路**：生成接口先落 `running` 并记录外部任务 ID，前端轮询详情时向后端续查；任务完成后由函数把桥接内网地址的音频下载下来回存项目存储，前端拿到的始终是项目存储直链。
 
 ### 后端接口（前缀 `/api`）
 
 | 函数 | 方法 / 路径 | 职责 |
 |---|---|---|
-| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/upload`、`POST /api/songs`、`DELETE /api/songs?id=` | 歌曲元数据与音频文件 |
+| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/status`、`POST /api/songs/provider-test`、`POST /api/songs/upload`、`POST /api/songs`、`DELETE /api/songs?id=` | 歌曲元数据与音频文件；`generate` 可带 `aiConfig` 覆盖站点配置；`status` 带用户配置续查；`provider-test` 测试用户 AI 地址可达性/鉴权初判 |
 | `videos` | `GET /api/videos`、`GET /api/videos?id=`、`POST /api/videos`、`PUT /api/videos/:id`、`DELETE /api/videos/:id`、`POST /api/videos/:id/result`、`POST /api/videos/:id/upload-result` | 视频项目与配置、成片上传 |
 | `assets` | `GET /api/assets`、`POST /api/assets` | 项目素材 |
 | `lyrics` | `POST /api/lyrics/parse` | 歌词结构化 |

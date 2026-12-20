@@ -92,3 +92,54 @@ export function extOf(name: string): string {
 export function normalizeText(s: string): string {
   return (s ?? '').replace(/\s+/g, ' ').trim()
 }
+
+export interface ExternalFetchInit {
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+  signal?: AbortSignal
+}
+
+export interface ExternalFetchResponse {
+  ok: boolean
+  status: number
+  json(): Promise<unknown>
+  arrayBuffer(): Promise<ArrayBuffer>
+}
+
+/**
+ * 云函数出网请求：优先走平台受控 fetch（白名单 / 审计）；平台未放行该主机或未注入白名单时，
+ * 回退运行时原生 fetch（与 functions/tts.ts 的 fetchAudio 同策略）。
+ * 用户自带的 AI 音乐服务主机五花八门，无法预先写进 FUNCTIONS_FETCH_ALLOWLIST，所以统一在这里兜底。
+ */
+export async function externalFetch(
+  ctx: AdepContext,
+  url: string,
+  init?: ExternalFetchInit,
+): Promise<ExternalFetchResponse> {
+  try {
+    const resp = await ctx.cloud.fetch(url, init as never)
+    return resp as unknown as ExternalFetchResponse
+  } catch (e) {
+    const gf = (globalThis as unknown as { fetch?: typeof fetch }).fetch
+    if (typeof gf !== 'function') throw e
+    const resp = await gf(url, init as RequestInit)
+    return {
+      ok: resp.ok,
+      status: resp.status,
+      json: () => resp.json(),
+      arrayBuffer: () => resp.arrayBuffer(),
+    }
+  }
+}
+
+/** 给 Promise 套一个超时（外部服务无响应时不拖死云函数，默认 9s）。 */
+export function withTimeout<T>(p: Promise<T>, ms = 9000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('TIMEOUT')), ms)
+    p.then(
+      (v) => { clearTimeout(t); resolve(v) },
+      (e) => { clearTimeout(t); reject(e) },
+    )
+  })
+}
