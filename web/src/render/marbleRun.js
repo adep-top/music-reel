@@ -98,9 +98,14 @@ function obbGap(a, b) {
   return gap
 }
 // 点（球心）到旋转矩形的最短距离（在矩形内为 0）
+function obbCS(node) {
+  if (node._c === undefined) { node._c = Math.cos(node.tilt); node._s = Math.sin(node.tilt); node._br = Math.hypot(node.geom.cw / 2, node.geom.ch / 2) }
+  return node
+}
 function distPointOBB(px, py, node) {
+  obbCS(node)
   const dx = px - node.wx, dy = py - node.wy
-  const c = Math.cos(node.tilt), s = Math.sin(node.tilt)
+  const c = node._c, s = node._s
   const lx = dx * c + dy * s
   const ly = -dx * s + dy * c
   const ex = Math.max(Math.abs(lx) - node.geom.cw / 2, 0)
@@ -109,7 +114,8 @@ function distPointOBB(px, py, node) {
 }
 // 线段到旋转矩形的最短距离（穿过/落入为 0）
 function distSegOBB(ax, ay, bx, by, node) {
-  const c = Math.cos(node.tilt), s = Math.sin(node.tilt)
+  obbCS(node)
+  const c = node._c, s = node._s
   const toL = (x, y) => { const dx = x - node.wx, dy = y - node.wy; return [dx * c + dy * s, -dx * s + dy * c] }
   const [x1, y1] = toL(ax, ay)
   const [x2, y2] = toL(bx, by)
@@ -143,14 +149,14 @@ function distSegOBB(ax, ay, bx, by, node) {
  * 拱高 h = g·T²/8（T 为该段飞行时长）。慢段 T≈0.8s、g≈544 时拱高可达 43px，
  * 只看弦线会漏掉「弧顶撞到上方拨片」的穿模，所以必须沿弧线采样校验。
  */
-function arcClear(A, B, h, node, samples = 28) {
+function arcClear(A, B, h, node, samples = 28, stopAt = -Infinity) {
   let best = Infinity
   for (let i = 0; i <= samples; i++) {
     const u = i / samples
     const x = A.x + (B.x - A.x) * u
     const y = A.y + (B.y - A.y) * u - 4 * h * u * (1 - u)
     const d = distPointOBB(x, y, node)
-    if (d < best) best = d
+    if (d < best) { best = d; if (best < stopAt) return best }
   }
   return best
 }
@@ -158,11 +164,19 @@ function arcClear(A, B, h, node, samples = 28) {
 /**
  * 第十一轮：所有钢琴拨片统一成同样大小的长方形（66×28，长边拉长、仍然窄于球径 99px），
  * 长边＝正面，背面长边正中粘黑色钢筋插入墙面；球固定撞在「正面长边正中」（沿长边法线外推一个球半径）。
+ * P1-2：拨片几何随球径比例缩放——cw = 66 × R / R₀，ch = 28 × cw / 66（R₀ 为样板档球 160 的半径 49.6）。
+ * 比例恒定 ⇒ 球径始终 ≈ 1.5 × 片长（片长恒小于球径），「球包住长边两角、撞点恒在正中」的前提对 80–260 全档成立。
  */
 export const CARD_CW = 66
 export const CARD_CH = 28
-function makeGeom(kind, seed) {
-  return { isLand: true, scale: 1, cw: CARD_CW, ch: CARD_CH }
+export const CARD_REF_R = 49.6 // 样板档 ballSize=160 时的弹珠半径 ((160/2)*0.62)
+export function cardGeomFor(R) {
+  const cw = Math.max(16, Math.round((CARD_CW * R) / CARD_REF_R))
+  const ch = Math.max(8, Math.round((cw * CARD_CH) / CARD_CW))
+  return { isLand: true, scale: +(R / CARD_REF_R).toFixed(4), cw, ch }
+}
+function makeGeom(R) {
+  return cardGeomFor(R)
 }
 
 /**
@@ -186,46 +200,54 @@ function topBall(nd, R, pad = 1) {
  */
 export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gEff = 544) {
   const bad = (why) => { dbg && dbg.push(why); return false }
-  for (let i = 0; i < accepted.length; i++) { const gp = obbGap(node, accepted[i]); if (gp < 10) return bad('gap' + i + '=' + gp.toFixed(1)) }
-  const B = topBall(node, R)
+  obbCS(node)
+  for (let i = 0; i < accepted.length; i++) {
+    const j = obbCS(accepted[i])
+    // 圆包盒快筛：两片外接圆都不相交（留 10px）时不可能 gap<10
+    if (Math.hypot(node.wx - j.wx, node.wy - j.wy) - node._br - j._br >= 10) continue
+    const gp = obbGap(node, j); if (gp < 10) return bad('gap' + i + '=' + gp.toFixed(1))
+  }
+  // 与物理弹射的起止接触点完全对齐：起点 = 物理停靠面 (pad 0.5)，落点 = 弹射目标 (pad -2，嵌入 2px 保证触发接触)
+  const B = topBall(node, R, -2)
   node._contact = B
   if (!prev) return true
-  const A = topBall(prev, R)
+  const A = topBall(prev, R, 0.5)
   if (Math.hypot(B.x - A.x, B.y - A.y) < R * 1.5) return bad('short')
   // 3) 落点落差限制：慢段基本是轻弹小弧；快段（拍子很短）允许更陡的弹落，但也不超过上限
   if (B.y - A.y > maxDy + 3) return bad('dy=' + (B.y - A.y).toFixed(1) + '>' + maxDy.toFixed(1))
   if (distPointOBB(A.x, A.y, node) < R + 6) return bad('Anode')
   if (distPointOBB(B.x, B.y, prev) < R + 6) return bad('Bprev')
-  for (let i = 0; i < accepted.length; i++) {
-    const j = accepted[i]
-    if (j !== prev) {
-      if (distPointOBB(A.x, A.y, j) < R + 6) return bad('Aj' + i)
-      if (distPointOBB(B.x, B.y, j) < R + 6) return bad('Bj' + i)
-      if (distSegOBB(A.x, A.y, B.x, B.y, j) < R + 5) return bad('seg' + i + '=' + distSegOBB(A.x, A.y, B.x, B.y, j).toFixed(1))
-    }
-  }
   // 真实弹道（向上拱起的抛物线）全程不能擦到任何其它拨片：拱高按飞行时长算（长停顿最多按 0.9s 算）
   const Tseg = Math.min(0.9, Math.max(0.05, (node.tMs - prev.tMs) / 1000))
   const hSeg = (gEff * Tseg * Tseg) / 8
-  // 头尾两片也按真实弹道校验：长阶梯的落差大、弦线很陡，但球是起跳向上的小弧，
-  // 只要弧线全程离出发片 / 落点片 ≥ R-1.5 就不会压进卡角（弦线校验会误杀合法的阶梯步）
-  const daPrev = arcClear(A, B, hSeg, prev)
-  if (daPrev < R - 0.6) return bad('arcprev=' + daPrev.toFixed(1))
-  const daNode = arcClear(A, B, hSeg, node)
-  if (daNode < R - 0.6) return bad('arcnode=' + daNode.toFixed(1))
+  // 包围盒快筛：A→B 的弦与上拱弹道都落在该盒内，盒外留 R+16 余量的卡片一律跳过（结论与逐片校验完全一致）
+  const mxA = Math.min(A.x, B.x), mxB = Math.max(A.x, B.x), myA = Math.min(A.y, B.y) - hSeg, myB = Math.max(A.y, B.y)
+  const safe = R + 16
   for (let i = 0; i < accepted.length; i++) {
-    const j = accepted[i]
+    const j = obbCS(accepted[i])
     if (j === prev) continue
-    const da = arcClear(A, B, hSeg, j)
+    const r = j._br + safe
+    if (j.wx + r < mxA || j.wx - r > mxB || j.wy + r < myA || j.wy - r > myB) continue
+    if (distPointOBB(A.x, A.y, j) < R + 6) return bad('Aj' + i)
+    if (distPointOBB(B.x, B.y, j) < R + 6) return bad('Bj' + i)
+    const dseg = distSegOBB(A.x, A.y, B.x, B.y, j)
+    if (dseg < R + 5) return bad('seg' + i + '=' + dseg.toFixed(1))
+    // 头尾两片也按真实弹道校验：长阶梯的落差大、弦线很陡，但球是起跳向上的小弧，
+    // 只要弧线全程离出发片 / 落点片 ≥ R-1.5 就不会压进卡角（弦线校验会误杀合法的阶梯步）
+    const da = arcClear(A, B, hSeg, j, 28, R + 5)
     if (da < R + 5) return bad('arc' + i + '=' + da.toFixed(1))
   }
+  const daPrev = arcClear(A, B, hSeg, prev, 28, R + 0.4)
+  if (daPrev < R + 0.4) return bad('arcprev=' + daPrev.toFixed(1))
+  const daNode = arcClear(A, B, hSeg, node, 28, R - 2.6)
+  if (daNode < R - 2.6) return bad('arcnode=' + daNode.toFixed(1))
   // 本片也不能挡在上一段真实弹道（prevPrev 落点 → prev 落点）上
   if (prevPrev) {
     const A0 = topBall(prevPrev, R)
     const T0 = Math.min(0.9, Math.max(0.05, (prev.tMs - prevPrev.tMs) / 1000))
     const h0 = (gEff * T0 * T0) / 8
     if (distSegOBB(A0.x, A0.y, A.x, A.y, node) < R + 8) return bad('segup')
-    const du = arcClear(A0, A, h0, node)
+    const du = arcClear(A0, A, h0, node, 28, R + 8)
     if (du < R + 8) return bad('arcup=' + du.toFixed(1))
   }
   return true
@@ -240,9 +262,12 @@ export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gE
  * @param {{beats?:number[], fast?:number[], beatPeriod?:number}} [rhythm] analyzeRhythm 的结果（缺省时按歌词均分）
  * @param {{ballRadius?:number, gravity?:number}} [opts] ballRadius 用于防穿模间距校验，gravity 参与算低重力弹道
  */
-export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) {
+const numBudget = (v, d) => (typeof v === 'number' && v > 0 ? v : d)
+
+function computeRunNodes(lines, totalMs, rhythm, opts) {
   const R = Math.min(Math.max(opts.ballRadius || 50, 18), 120)
-  const gEff = Math.min(720, Math.max(430, (opts.gravity || 680) * 0.8))
+  // P1-2：真扩重力——gEff = gravity × 0.8（300→240，1400→1120），不再夹在 430–720
+  const gEff = (opts.gravity || 680) * 0.8
   const rawBeats = Array.isArray(rhythm?.beats) ? rhythm.beats : []
   // 快段节拍合并：密集击键（<380ms 一拍）两两合并成 ~0.45–0.5s 一拍，慢段节拍原样保留
   const beats = []
@@ -323,6 +348,13 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
     }
   }
   const maxDyOf = (c) => { const dt = Math.min(c.dtPrev, 0.9); return Math.max(0.5, 0.40 * gEff * dt * dt) }
+  // 弹射起点必须在源拨片表面「先向上离开」：若落点落差 ≥ 0.5·g·T²，初速向下、球会直接穿过脚下这片
+  // （T = min(间隔, 0.9s) 与 marblePhysics._kickRun 的 HOP_T 一致）。据此给最终落差再卡一道顶。
+  const dropCapOf = (c) => {
+    const dt = Math.min(c.dtPrev, 0.9)
+    const x = gEff * dt * dt
+    return Math.max(0.5, Math.min(0.44 * x - 4, 0.48 * x - 3))
+  }
   const rScale = 1 + Math.max(0, R - 50) / 180
   const capOf = (c) => Math.min(185, maxDyOf(c) * 0.94 * rScale)
 
@@ -362,6 +394,19 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
   let prev = null
   let prevPrev = null
   let dbgSink = []
+  // 确定性算力预算（按 validPlacement 调用次数计，不依赖墙钟；同输入恒同结果）：
+  // 第一轮用「小单句预算」快速试排（常见档位几毫秒出结果）；若第一轮因算力不足而未排完，
+  // 再用「大单句预算」补跑一轮，给边缘可行档位一次机会；两轮都失败才进入逐片兜底并交容量守卫拦截。
+  const pass1Budget = numBudget(opts.workBudget, 60000)
+  const pass2Extra = numBudget(opts.retryBudget, 60000)
+  const tinyTry = numBudget(opts.tryBudget, 1500)
+  const bigTry = numBudget(opts.retryTryBudget, 18000)
+  const fallbackBudget = numBudget(opts.fallbackBudget, 40000)
+  let work = 0
+  let passCapNow = pass1Budget
+  let workCap = pass1Budget
+  let tryNow = tinyTry
+  let aborted = false
   const DX_OFFS = [0, 20, -20, 44, -44, 72, -72, 104, -104, 140, -140, 180, -180, 225, -225, 275, -275, 330, -330, 395, -395, 470, -470, 560, -560, 660, -660, 780, -780]
 
   const makeNode = (c, base) => ({
@@ -370,7 +415,7 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
     wy: Math.round(base.wy * 10) / 10,
     tilt: Math.round(base.tilt * 1000) / 1000,
     weight: 0.7, layer: 'mid', mode: c.mode, line: c.li, charIndex: c.k,
-    geom: makeGeom('card', 0), hitAtMs: null, _contact: null,
+    geom: makeGeom(R), hitAtMs: null, _contact: null,
   })
 
   /**
@@ -380,7 +425,7 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
    * 再按比例回退；倾角同理先试理想倾角。片与片之间的间距、落差、角度因此各不相同。
    * 永不返回未校验的位置：找不到就返回 null，由整句试排回滚换下一种样式。
    */
-  const placeChar = (c, ideal, amp, outDir, md, hardStep, tag) => {
+  const placeChar = (c, ideal, amp, outDir, md, hardStep, tag, jit = 1) => {
     const pv = prev, ppv = prevPrev
     const dyCands = []
     const pushDy = (v) => {
@@ -399,9 +444,10 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
           const wx = ideal.x + dxo
           if (wx < 80 || wx > 1000) continue
           // 手工插片感：每片再带 ±6px / ±8px 的确定性微抖动
-          const jx = (prand(c.li * 37 + c.k * 17 + 5) - 0.5) * 12
-          const jy = (prand(c.li * 41 + c.k * 19 + 3) - 0.5) * 16
-          const node = makeNode(c, { wx: wx + jx, wy: pv.wy + dy + jy, tilt: tl })
+          const jx = (prand(c.li * 37 + c.k * 17 + 5) - 0.5) * 12 * jit
+          const jy = (prand(c.li * 41 + c.k * 19 + 3) - 0.5) * 16 * jit
+          if (++work > workCap) { aborted = true; return null }
+          const node = makeNode(c, { wx: wx + jx, wy: pv.wy + Math.min(dy + jy, dropCapOf(c)), tilt: tl })
           const dbg = []
           if (validPlacement(node, pv, ppv, nodes, R, md, dbg, gEff)) {
             if (dxo !== 0) dbgSink.push({ text: c.ch, li: c.li, k: c.k, fallback: true, why: tag + ' dx=' + dxo + ' dy=' + dy.toFixed(0) + ' tilt=' + tl.toFixed(2) + ' | ' + firstWhy })
@@ -426,156 +472,232 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
     // 本句横向终点也随机浮动，不再每句都顶到同一侧边
     const xEndFor = (dir) => (dir > 0 ? (row ? 862 + 18 * rB : 802 + 20 * rB) : (row ? 218 - 18 * rB : 198 - 20 * rB))
     // 句首“探步”：优先顺着上一片的出射方向探到外侧墙角附近（离上一句尾片 148–170px），下一句再从这一侧横跨回对侧；
-    // 若顺着出射方向那一侧场地已经不够宽（上一句收在中路），就改探另一侧，保证整句有足够的横向行程
-    let outSign = startPrev ? (startPrev._out || 1) : 1
-    let farX, travelDir
+    // 若顺着出射方向那一侧场地不够宽，或整句排不下，再换另一侧探步 / 沿墙换起点重排（P1-2 自适应兜底）。
+    const probeOpts = []
     if (startPrev) {
       const probeLen = 148 + 22 * rA
       const cand = (sg) => { const fx = Math.min(978, Math.max(104, startPrev.wx + sg * probeLen)); const td = fx > 540 ? -1 : 1; return { sg, fx, td, room: (xEndFor(td) - fx) * td } }
-      const a1 = cand(outSign), a2 = cand(-outSign)
+      const a1 = cand(startPrev._out || 1), a2 = cand(-(startPrev._out || 1))
       const pick = a1.room >= 360 ? a1 : (a2.room > a1.room ? a2 : a1)
-      outSign = pick.sg; farX = pick.fx; travelDir = pick.td
+      probeOpts.push(pick)
+      const other = pick === a1 ? a2 : a1
+      if (other.fx !== pick.fx) probeOpts.push(other)
     } else {
-      farX = pat === 'stairL' || pat === 'row' ? 945 : 88
-      travelDir = pat === 'stairL' ? -1 : 1
+      probeOpts.push({ sg: 1, fx: pat === 'stairL' || pat === 'row' ? 945 : 88, td: pat === 'stairL' ? -1 : 1 })
     }
-    const xEnd = xEndFor(travelDir)
-    // 横向步距不等距：每级 0.78–1.22 倍随机权重，总和铺满本句横向行程（乱中有序：方向不变、落点不齐）
-    const room = Math.max(120, (xEnd - farX) * travelDir)
-    const baseStep = room / Math.max(n - 1, 1)
-    const rawW = []
-    let wSum = 0
-    for (let k = 1; k < n; k++) { const w = 0.78 + 0.44 * prand(li * 71 + k * 29 + 13); rawW.push(w); wSum += w }
-    // 每级横向步距 = 计划步距 × 随机权重；落点时逐级从「实际上一片位置」累加（偏移不会被后一片放大）
-    const stepK = [0]
-    for (let k = 1; k < n; k++) stepK.push((room * rawW[k - 1]) / (wSum || 1))
-    // 坡度 shaping：二次弯曲 bend（正 = 先缓后陡、负 = 先陡后缓、≈0 = 直梯）
-    const bend = (rB - 0.5) * 1.3
-    // 横排波浪：相位/波长每句不同 → 弧线横排（碗形/拱形/S 形）或近乎平直的横排
-    const wavePhase = rC * Math.PI * 2
-    const waveLen = 0.62 + 0.5 * rA
+    // 放宽档（第二轮）：沿墙扫描其它起点 + 压缩微抖动 / 倾角 / 步距硬限，再排一次整句
+    const relaxOpts = []
+    if (startPrev) {
+      for (const fx of [978, 900, 820, 740, 660, 580, 500, 420, 340, 260, 180, 104]) {
+        const td = fx > 540 ? -1 : 1
+        relaxOpts.push({ sg: fx >= startPrev.wx ? 1 : -1, fx, td })
+      }
+    }
 
-    /** 放第 k 个字（k=0 为句首探步片，可用 sx 指定探步位置）；成功则压入 nodes 并推进 prev/prevPrev。 */
-    const stepOne = (k, sx) => {
-      const c = cs[k]
-      const md = maxDyOf(c)
-      const r3 = prand(c.li * 31 + c.k * 13 + 4)
-      const r2 = prand(c.li * 23 + c.k * 11 + 2)
-      const r5 = prand(c.li * 43 + c.k * 7 + 9)
-      const pv = prev
-      if (!pv) {
-        const node = makeNode(c, { wx: sx != null ? sx : farX, wy: 300, tilt: travelDir * (0.08 + 0.18 * r3) })
-        node._out = Math.sign(node.tilt) || travelDir
-        nodes.push(node); prevPrev = null; prev = node
+    const attempt = (opt, relax) => {
+      const { sg: outSign, fx: farX, td: travelDir } = opt
+      const mark0 = nodes.length, sp0 = prev, spp0 = prevPrev
+      const xEnd = xEndFor(travelDir)
+      // 横向步距不等距：每级 0.78–1.22 倍随机权重，总和铺满本句横向行程（乱中有序：方向不变、落点不齐）
+      const room = Math.max(120, (xEnd - farX) * travelDir)
+      const baseStep = room / Math.max(n - 1, 1)
+      const rawW = []
+      let wSum = 0
+      for (let k = 1; k < n; k++) { const w = 0.78 + 0.44 * prand(li * 71 + k * 29 + 13); rawW.push(w); wSum += w }
+      // 每级横向步距 = 计划步距 × 随机权重；落点时逐级从「实际上一片位置」累加（偏移不会被后一片放大）
+      const stepK = [0]
+      for (let k = 1; k < n; k++) stepK.push((room * rawW[k - 1]) / (wSum || 1))
+      // 坡度 shaping：二次弯曲 bend（正 = 先缓后陡、负 = 先陡后缓、≈0 = 直梯）
+      const bend = (rB - 0.5) * 1.3
+      // 横排波浪：相位/波长每句不同 → 弧线横排（碗形/拱形/S 形）或近乎平直的横排
+      const wavePhase = rC * Math.PI * 2
+      const waveLen = 0.62 + 0.5 * rA
+
+      /** 放第 k 个字（k=0 为句首探步片，可用 sx 指定探步位置）；成功则压入 nodes 并推进 prev/prevPrev。 */
+      const stepOne = (k, sx) => {
+        const c = cs[k]
+        const md = maxDyOf(c)
+        const r3 = prand(c.li * 31 + c.k * 13 + 4)
+        const r2 = prand(c.li * 23 + c.k * 11 + 2)
+        const r5 = prand(c.li * 43 + c.k * 7 + 9)
+        const pv = prev
+        if (!pv) {
+          const node = makeNode(c, { wx: sx != null ? sx : farX, wy: 300, tilt: travelDir * (0.08 + 0.18 * r3) })
+          node._out = Math.sign(node.tilt) || travelDir
+          nodes.push(node); prevPrev = null; prev = node
+          return node
+        }
+        let idealX = k === 0 ? (sx != null ? sx : farX) : pv.wx + travelDir * stepK[k], dyIdeal, outDir = travelDir, amp, tag = pat
+        // 句首片（探步片）同样限横向偏差：落点只能在探步位置附近，偏太远就换探步位置 / 回滚换样式（不再顺着乱漂）
+        let hard = 0.4 * baseStep + 22
+        if (pat === 'stairR' || pat === 'stairL') {
+          // 弧形/直梯下坡：坡度沿走向线性渐变（bend≈0 时就是直梯），叠加逐级抖动
+          amp = 0.22 + 0.12 * rC
+          const dyBase = Math.min(100, Math.max(56, 0.60 * md))
+          if (k === 0) dyIdeal = 0.8 * md
+          else {
+            const u = (k - 1) / Math.max(n - 2, 1)
+            const slope = Math.max(0.32, 1 + bend * (2 * u - 1))
+            dyIdeal = Math.max(22, dyBase * slope * (0.84 + 0.32 * r5))
+            hard = 0.34 * baseStep + 16
+          }
+        } else if (pat === 'row') {
+          // 波浪横排：沿横向一边走一边起伏，每一级落深都不一样
+          amp = 0.18 + 0.1 * rC
+          const dyBase = 30 + 20 * rB
+          if (k === 0) dyIdeal = 0.8 * md
+          else {
+            const u = (k - 1) / Math.max(n - 2, 1)
+            const wv = 0.5 + 0.5 * Math.sin(u * Math.PI * 2 * waveLen + wavePhase)
+            dyIdeal = Math.max(16, dyBase * (0.32 + 1.4 * wv) * (0.84 + 0.32 * r5))
+            hard = 0.34 * baseStep + 16
+          }
+        } else if (pat === 'fast') {
+          // 快板之字：方向不变、步距/落差/角度逐片抖动
+          amp = 0.24 + 0.12 * rC
+          dyIdeal = k === 0 ? 0.8 * md : 0.86 * md * (0.8 + 0.3 * r5)
+          if (k >= 1) hard = 0.4 * baseStep + 14
+        } else {
+          // scatter（含 free）：之后左右两侧边缘来回折返，落点/落差/角度都不固定
+          amp = 0.26 + 0.14 * rC
+          if (k >= 1) idealX = pv.wx > 540 ? 120 + 170 * r5 : 790 + 170 * r5
+          const inDir = Math.sign(idealX - pv.wx) || 1
+          outDir = (k === 0 ? travelDir : -inDir)
+          dyIdeal = k === 0 ? 0.8 * md : 0.84 * md * (0.6 + 0.36 * r5)
+          if (k >= 1) hard = 0
+        }
+        // 探步后的第一级（k=1）统一「深落一级」：把球带离上一句的尾片，再按各自的曲线/波浪走
+        if (k === 1) dyIdeal = Math.min(md, 0.66 * md * (0.9 + 0.2 * r5))
+        if (pat === 'free') { hard = 0; tag = 'free' }
+        if (relax) {
+          // 放宽档：句首多落一点离上句尾片更远、横向更敢偏、微抖动减半
+          if (k === 0) dyIdeal = md
+          hard = hard === 0 ? 0 : hard * 0.8 + 6
+        }
+        // 每片倾角都不一样：沿出射方向、幅值逐片 0.36–1.24 倍（句首片 0.5–0.95 倍）
+        const tiltIdeal = outDir * amp * (k === 0 ? 0.5 + 0.45 * r2 : 0.36 + 0.88 * r2)
+        const node = placeChar(c, { x: idealX, dy: dyIdeal, tilt: tiltIdeal }, amp, outDir, md, hard, tag, relax ? 0.35 : 1)
+        if (!node) return null
+        nodes.push(node)
+        prevPrev = prev
+        prev = node
         return node
       }
-      let idealX = k === 0 ? (sx != null ? sx : farX) : pv.wx + travelDir * stepK[k], dyIdeal, outDir = travelDir, amp, tag = pat
-      // 句首片（探步片）同样限横向偏差：落点只能在探步位置附近，偏太远就换探步位置 / 回滚换样式（不再顺着乱漂）
-      let hard = 0.4 * baseStep + 22
-      if (pat === 'stairR' || pat === 'stairL') {
-        // 弧形/直梯下坡：坡度沿走向线性渐变（bend≈0 时就是直梯），叠加逐级抖动
-        amp = 0.22 + 0.12 * rC
-        const dyBase = Math.min(100, Math.max(56, 0.60 * md))
-        if (k === 0) dyIdeal = 0.8 * md
-        else {
-          const u = (k - 1) / Math.max(n - 2, 1)
-          const slope = Math.max(0.32, 1 + bend * (2 * u - 1))
-          dyIdeal = Math.max(22, dyBase * slope * (0.84 + 0.32 * r5))
-          hard = 0.34 * baseStep + 16
-        }
-      } else if (pat === 'row') {
-        // 波浪横排：沿横向一边走一边起伏，每一级落深都不一样
-        amp = 0.18 + 0.1 * rC
-        const dyBase = 30 + 20 * rB
-        if (k === 0) dyIdeal = 0.8 * md
-        else {
-          const u = (k - 1) / Math.max(n - 2, 1)
-          const wv = 0.5 + 0.5 * Math.sin(u * Math.PI * 2 * waveLen + wavePhase)
-          dyIdeal = Math.max(16, dyBase * (0.32 + 1.4 * wv) * (0.84 + 0.32 * r5))
-          hard = 0.34 * baseStep + 16
-        }
-      } else if (pat === 'fast') {
-        // 快板之字：方向不变、步距/落差/角度逐片抖动
-        amp = 0.24 + 0.12 * rC
-        dyIdeal = k === 0 ? 0.8 * md : 0.86 * md * (0.8 + 0.3 * r5)
-        if (k >= 1) hard = 0.4 * baseStep + 14
-      } else {
-        // scatter（含 free）：之后左右两侧边缘来回折返，落点/落差/角度都不固定
-        amp = 0.26 + 0.14 * rC
-        if (k >= 1) idealX = pv.wx > 540 ? 120 + 170 * r5 : 790 + 170 * r5
-        const inDir = Math.sign(idealX - pv.wx) || 1
-        outDir = (k === 0 ? travelDir : -inDir)
-        dyIdeal = k === 0 ? 0.8 * md : 0.84 * md * (0.6 + 0.36 * r5)
-        if (k >= 1) hard = 0
-      }
-      // 探步后的第一级（k=1）统一「深落一级」：把球带离上一句的尾片，再按各自的曲线/波浪走
-      if (k === 1) dyIdeal = Math.min(md, 0.66 * md * (0.9 + 0.2 * r5))
-      if (pat === 'free') { hard = 0; tag = 'free' }
-      // 每片倾角都不一样：沿出射方向、幅值逐片 0.36–1.24 倍（句首片 0.5–0.95 倍）
-      const tiltIdeal = outDir * amp * (k === 0 ? 0.5 + 0.45 * r2 : 0.36 + 0.88 * r2)
-      const node = placeChar(c, { x: idealX, dy: dyIdeal, tilt: tiltIdeal }, amp, outDir, md, hard, tag)
-      if (!node) return null
-      nodes.push(node)
-      prevPrev = prev
-      prev = node
-      return node
-    }
 
-    if (!startPrev) {
-      if (!stepOne(0)) return false
-      for (let k = 1; k < n; k++) if (!stepOne(k)) return false
+      const rollback = () => { nodes.length = mark0; prev = sp0; prevPrev = spp0 }
+      if (aborted) { rollback(); return false }
+      if (!startPrev) {
+        for (let k = 0; k < n; k++) if (!stepOne(k)) { rollback(); return false }
+        return true
+      }
+      // 句首片做两步前瞻：从外侧墙角向内依次试探步位置，确认下一级也放得下才接受整句
+      let okStart = false
+      const sxStep = relax ? 36 : 24
+      const sxTries = relax ? 8 : 4
+      for (let j = 0; j < sxTries && !okStart; j++) {
+        const sx = Math.min(985, Math.max(92, farX - outSign * sxStep * j))
+        if ((sx > 540 ? -1 : 1) !== travelDir) break
+        const mark = nodes.length, sp = prev, spp = prevPrev, sinkLen = dbgSink.length
+        if (stepOne(0, sx)) {
+          if (n === 1) { okStart = true; break }
+          if (stepOne(1)) { okStart = true; break }
+        }
+        nodes.length = mark; prev = sp; prevPrev = spp; dbgSink.length = sinkLen
+        if (aborted) { rollback(); return false }
+      }
+      if (!okStart) { rollback(); return false }
+      for (let k = 2; k < n; k++) if (!stepOne(k)) { rollback(); return false }
       return true
     }
-    // 句首片做两步前瞻：从外侧墙角向内依次试探步位置，确认下一级也放得下才接受整句
-    let okStart = false
-    for (let j = 0; j < 4 && !okStart; j++) {
-      const sx = Math.min(985, Math.max(92, farX - outSign * 24 * j))
-      if ((sx > 540 ? -1 : 1) !== travelDir) break
-      const mark = nodes.length, sp = prev, spp = prevPrev, sinkLen = dbgSink.length
-      if (stepOne(0, sx)) {
-        if (n === 1) { okStart = true; break }
-        if (stepOne(1)) { okStart = true; break }
-      }
-      nodes.length = mark; prev = sp; prevPrev = spp; dbgSink.length = sinkLen
-    }
-    if (!okStart) return false
-    for (let k = 2; k < n; k++) if (!stepOne(k)) return false
-    return true
+
+    // 第一轮：理想档（首选探步 → 另一侧探步）；第二轮：放宽档（沿墙换起点 + 压缩抖动）
+    for (const opt of probeOpts) { if (attempt(opt, false)) return true; if (aborted) return false }
+    for (const opt of relaxOpts) { if (attempt(opt, true)) return true; if (aborted) return false }
+    return false
   }
 
-  lineGroups.forEach((group, gi) => {
-    const cs = group.cs
-    const base = plan[gi]
-    const queue = patternQueue(base)
-    let placed = false
-    for (const pat of queue) {
-      const mark = nodes.length, sp = prev, spp = prevPrev
-      dbgSink = []
-      const ok = placeLine(pat, cs, group) && nodes.length === mark + cs.length
-      const hardBad = (pat === 'stairR' || pat === 'stairL' || pat === 'row') && dbgSink.some((d) => d.hard)
-      if (ok && !hardBad) {
-        if (opts.debug) opts.debug.push(...dbgSink)
-        for (let q = mark; q < nodes.length; q++) nodes[q]._style = pat
-        placed = true
-        break
-      }
-      if (opts.trialLog) {
-        opts.trialLog.push({ li: gi, text: '', pat, fail: true, why: 'TRIAL ' + pat + ' => ' + nodes.slice(mark).map((n) => n.text + '(' + n.wx.toFixed(0) + ',' + n.wy.toFixed(0) + ',' + n.tilt.toFixed(2) + ')').join(' ') + ' || last: ' + dbgSink.filter((d) => d.fail || d.hard).map((d) => d.text + ' ' + d.why).join(' / ') })
-        opts.trialLog.push(...dbgSink.map((d) => ({ ...d, pat, li: gi })))
-      }
-      nodes.length = mark; prev = sp; prevPrev = spp
+  // 逐句排布：DFS 回溯——某句排不下时先换本句样式，仍不行就回退上一句换样式（上一句尾片位置会卡死下一句起笔）。
+  // 出餐顺序仍是「每句一轮样式队列（理想→放宽）+ 整句 free → 逐片兜底」，只是允许跨句回退；预算封顶防止长歌词爆炸。
+  let dfsBudget = numBudget(opts.dfsBudget, 120)
+  let outOfBudget = false
+  const tryLine = (gi, pat) => {
+    const group = lineGroups[gi], cs = group.cs
+    const mark = nodes.length, sp = prev, spp = prevPrev
+    dbgSink = []
+    aborted = false
+    workCap = Math.min(passCapNow, work + tryNow)
+    const ok = placeLine(pat, cs, group) && !aborted && nodes.length === mark + cs.length
+    workCap = passCapNow
+    if (work >= passCapNow) outOfBudget = true
+    const hardBad = (pat === 'stairR' || pat === 'stairL' || pat === 'row') && dbgSink.some((d) => d.hard)
+    if (ok && !hardBad) {
+      if (opts.debug) opts.debug.push(...dbgSink)
+      for (let q = mark; q < nodes.length; q++) nodes[q]._style = pat
+      return true
     }
-    if (!placed) {
-      const mark = nodes.length
+    if (opts.trialLog) {
+      opts.trialLog.push({ li: gi, text: '', pat, fail: true, why: 'TRIAL ' + pat + ' => ' + nodes.slice(mark).map((n) => n.text + '(' + n.wx.toFixed(0) + ',' + n.wy.toFixed(0) + ',' + n.tilt.toFixed(2) + ')').join(' ') + ' || last: ' + dbgSink.filter((d) => d.fail || d.hard).map((d) => d.text + ' ' + d.why).join(' / ') })
+      opts.trialLog.push(...dbgSink.map((d) => ({ ...d, pat, li: gi })))
+    }
+    nodes.length = mark; prev = sp; prevPrev = spp
+    return false
+  }
+  const dfs = (gi) => {
+    if (gi >= lineGroups.length) return true
+    if (dfsBudget-- <= 0 || work >= passCapNow) { if (work >= passCapNow) outOfBudget = true; return false }
+    const group = lineGroups[gi], cs = group.cs
+    for (const pat of patternQueue(plan[gi])) {
+      const mark0 = nodes.length, sp0 = prev, spp0 = prevPrev
+      if (tryLine(gi, pat)) {
+        if (dfs(gi + 1)) return true
+        nodes.length = mark0; prev = sp0; prevPrev = spp0
+      }
+    }
+    // 样式全不行：整句 free 兜底（仍失败则回退上一句换样式）
+    const mark0 = nodes.length, sp0 = prev, spp0 = prevPrev
+    dbgSink = []
+    aborted = false
+    workCap = Math.min(passCapNow, work + tryNow)
+    const okFree = placeLine('free', cs, group) && !aborted && nodes.length === mark0 + cs.length
+    workCap = passCapNow
+    if (work >= passCapNow) outOfBudget = true
+    if (opts.debug) opts.debug.push(...dbgSink)
+    if (okFree) {
+      for (let q = mark0; q < nodes.length; q++) nodes[q]._style = 'free'
+      if (dfs(gi + 1)) return true
+    }
+    nodes.length = mark0; prev = sp0; prevPrev = spp0
+    return false
+  }
+  let solved = dfs(0)
+  if (!solved && outOfBudget) {
+    // 第二轮：第一轮是被算力上限截断（未必排不下），放宽单句预算重试
+    passCapNow = work + pass2Extra
+    workCap = passCapNow
+    tryNow = bigTry
+    outOfBudget = false
+    aborted = false
+    dfsBudget = numBudget(opts.dfsBudget, 120)
+    nodes.length = 0; prev = null; prevPrev = null
+    solved = dfs(0)
+  }
+  if (!solved) {
+    // 全量兜底：DFS 确实排不下，回到逐句 free → 逐片整屏搜索，尽量多放并交给容量守卫拦截
+    workCap = work + fallbackBudget
+    aborted = false
+    nodes.length = 0; prev = null; prevPrev = null
+    lineGroups.forEach((group) => {
+      const cs = group.cs
+      const mark = nodes.length, sp = prev, spp = prevPrev
       dbgSink = []
       const ok = placeLine('free', cs, group)
       if (opts.debug) opts.debug.push(...dbgSink)
       if (ok) for (let q = mark; q < nodes.length; q++) nodes[q]._style = 'free'
       else {
-        // 极端情况兜底：去掉行约束，逐片在整屏范围内找第一个合法位置
         nodes.length = mark
+        prev = sp; prevPrev = spp
         let guard = 0
-        while (nodes.length < mark + cs.length && guard < cs.length) {
+        while (nodes.length < mark + cs.length && guard < cs.length && !aborted) {
           const c = cs[guard]
           dbgSink = []
           const pv = prev
@@ -588,7 +710,28 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
           guard++
         }
       }
-    }
-  })
+    })
+  }
+  return nodes
+}
+
+// 同输入 → 同结果：布局算法是纯函数（除调试钩子外），用小型 LRU 缓存同一配置的重复构建。
+// 编辑器容量守卫与引擎共享同一进程缓存，改滑杆/改歌词后只算一次；返回节点浅拷贝，避免物理重置命中态时互相影响。
+const RUN_MEMO = new Map()
+const RUN_MEMO_MAX = 6
+export function clearRunMemo() { RUN_MEMO.clear() }
+export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) {
+  if (opts.debug || opts.trialLog) return computeRunNodes(lines, totalMs, rhythm, opts)
+  const key = JSON.stringify([
+    totalMs, opts.ballRadius ?? null, opts.gravity ?? null,
+    opts.workBudget ?? 0, opts.tryBudget ?? 0, opts.retryBudget ?? 0, opts.fallbackBudget ?? 0, opts.dfsBudget ?? 0,
+    rhythm ? [rhythm.beats || null, rhythm.fast || null, rhythm.beatPeriod ?? null, rhythm.sourceUrl ?? null] : null,
+    (lines || []).map((l) => [Number(l.startMs) || 0, String(l.text || '')]),
+  ])
+  const hit = RUN_MEMO.get(key)
+  if (hit) return hit.map((n) => ({ ...n }))
+  const nodes = computeRunNodes(lines, totalMs, rhythm, opts)
+  RUN_MEMO.set(key, nodes.map((n) => ({ ...n })))
+  while (RUN_MEMO.size > RUN_MEMO_MAX) RUN_MEMO.delete(RUN_MEMO.keys().next().value)
   return nodes
 }

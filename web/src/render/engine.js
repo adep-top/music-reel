@@ -3,6 +3,16 @@ import { PALETTES } from './themes.js'
 import { ParticleSystem } from './particles.js'
 import { buildMarbleNodes, nodeGeometry } from './marbleLayout.js'
 import { buildRunNodes } from './marbleRun.js'
+
+// 节拍对象身份编号：分析结果替换对象即视为变化，避免逐帧序列化整张节拍表
+const RHYTHM_IDS = new WeakMap()
+let rhythmIdSeq = 0
+function rhythmId(r) {
+  if (!r || typeof r !== 'object') return 'none'
+  let id = RHYTHM_IDS.get(r)
+  if (id == null) { id = ++rhythmIdSeq; RHYTHM_IDS.set(r, id) }
+  return id
+}
 import { MarbleSimulation, PHYS_DEFAULTS, normalizePhysOptions } from './marblePhysics.js'
 import { MarbleGlassRenderer } from './marbleGlass.js'
 
@@ -280,7 +290,14 @@ export class ReelEngine {
     if (this.config?.template === 'marbleFrost') {
       const ballRadius = ((this.config?.ball?.size || 200) / 2) * 0.62
       const gravity = Number(this.config?.physics?.gravity) || 680
-      return buildRunNodes(lines, total, this.config?.rhythm || null, { ballRadius, gravity })
+      const rhythm = this.config?.rhythm || null
+      // 逐帧渲染时不要重算布局：歌词 / 时长 / 球径 / 重力 / 节拍对象任一变化才重建（内容键见 RUN_MEMO 同款序列化）
+      const key = JSON.stringify([lines.map((l) => [Number(l.startMs) || 0, String(l.text || '')]), total, ballRadius, gravity]) + '|' + rhythmId(rhythm)
+      const c = this._runNodesCache
+      if (c && c.key === key) return c.nodes
+      const nodes = buildRunNodes(lines, total, rhythm, { ballRadius, gravity })
+      this._runNodesCache = { key, nodes }
+      return nodes
     }
     return buildMarbleNodes(lines, total)
   }
@@ -293,10 +310,8 @@ export class ReelEngine {
     // 物理参数：编辑器「弹珠物理」滑杆写入 config.physics，缺省回落到默认值
     const phys = normalizePhysOptions(this.config?.physics || PHYS_DEFAULTS)
     const runStyle = this.config?.template === 'marbleFrost'
-    const sig = JSON.stringify([
-      ballRadius, swing, phys, runStyle ? 1 : 0,
-      nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.geom?.cw || 0), Math.round(n.geom?.ch || 0), n.mode || '']),
-    ])
+    const c = this._runNodesCache
+    const sig = JSON.stringify([ballRadius, swing, phys, runStyle ? 1 : 0, c && c.nodes === nodes ? c.key : nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.geom?.cw || 0), Math.round(n.geom?.ch || 0), n.mode || ''])])
     if (!this._sim || this._simSig !== sig) {
       this._sim = new MarbleSimulation({ nodes, ballRadius, swing, runStyle, ...phys })
       this._simSig = sig
@@ -831,7 +846,7 @@ export class ReelEngine {
     const lit = since < 0 ? 0 : Math.min(1, since / 150)
     const flash = since >= 0 ? Math.exp(-since / 220) : 0
     // 第九轮：字直接刻在钢琴片正面中央（随片旋转，正读方向贴近片身），字高约短边的 0.62
-    const fs = Math.min(Math.max((text.size || 44) * 0.62, ch * 0.6), 40)
+    const fs = Math.min(Math.max((text.size || 44) * 0.62, ch * 0.6) * (ch / 28), 40)
     ctx.save()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -904,7 +919,7 @@ export class ReelEngine {
       if (sx < -220 || sx > W + 220 || sy < -220 || sy > H + 220) continue
       const ramp = Math.min(1, since / 150)
       const steady = ramp * (0.6 + 0.4 * Math.exp(-since / 600))
-      const r = 118 + 30 * Math.exp(-since / 280)
+      const r = (118 + 30 * Math.exp(-since / 280)) * Math.max(0.5, (n.geom?.ch || 28) / 28)
       const color = colors[i % colors.length]
       const glowHex = this._mixHex(color, '#ffffff', 0.2)
       const g = ctx.createRadialGradient(sx, sy - 4, 6, sx, sy - 4, r)
@@ -944,19 +959,20 @@ export class ReelEngine {
       ctx.translate(sx, sy)
       ctx.rotate(pose.angle)
       ctx.scale(1 + 0.05 * flash, 1 + 0.05 * flash)
-      // 背面长边正中粘的黑色钢筋（向下插入墙面，带入墙法兰）
+      // 背面长边正中粘的黑色钢筋（向下插入墙面，带入墙法兰）；所有五金/圆角随片高比例缩放（样板片高 28 → k=1）
+      const k = ch / 28
       ctx.lineCap = 'round'
       ctx.strokeStyle = '#0c0e12'
-      ctx.lineWidth = 7
-      ctx.beginPath(); ctx.moveTo(0, ch / 2 - 4); ctx.lineTo(0, ch / 2 + 30); ctx.stroke()
+      ctx.lineWidth = 7 * k
+      ctx.beginPath(); ctx.moveTo(0, ch / 2 - 4 * k); ctx.lineTo(0, ch / 2 + 30 * k); ctx.stroke()
       ctx.strokeStyle = 'rgba(90,100,112,0.55)'
-      ctx.lineWidth = 1.6
-      ctx.beginPath(); ctx.moveTo(-2.2, ch / 2 - 2); ctx.lineTo(-2.2, ch / 2 + 29); ctx.stroke()
+      ctx.lineWidth = 1.6 * k
+      ctx.beginPath(); ctx.moveTo(-2.2 * k, ch / 2 - 2 * k); ctx.lineTo(-2.2 * k, ch / 2 + 29 * k); ctx.stroke()
       ctx.fillStyle = '#08090c'
-      ctx.beginPath(); ctx.ellipse(0, ch / 2 + 31, 8, 3.4, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.ellipse(0, ch / 2 + 31 * k, 8 * k, 3.4 * k, 0, 0, Math.PI * 2); ctx.fill()
       // 钢琴片本体：未撞＝不发光的玉瓷玻璃，撞后＝配色发光玻璃
       ctx.beginPath()
-      const rr2 = Math.min(9, cw / 2, ch / 2)
+      const rr2 = Math.min(9 * k, cw / 2, ch / 2)
       ctx.roundRect(-cw / 2, -ch / 2, cw, ch, rr2)
       if (lit > 0.02) {
         const g = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
@@ -978,7 +994,7 @@ export class ReelEngine {
         ctx.fill()
       }
       ctx.strokeStyle = lit > 0.02 ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.7)'
-      ctx.lineWidth = 1.4
+      ctx.lineWidth = Math.max(1, 1.4 * k)
       ctx.stroke()
       // 玉瓷高光斜带
       ctx.save()

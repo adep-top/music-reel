@@ -75,9 +75,9 @@ export class MarbleSimulation {
     this.swing = swing
     this.runStyle = !!runStyle
     const phys = normalizePhysOptions(physOpts)
-    // 按字落片模式（霜玻风铃）：拨片固定、低重力弹射——重力只保留 30%（夹在 50~520），
-    // 球主要靠弹射初速度在拨片间「行云流水」地弹出，弱化一直下坠的重力感。
-    this.gravity = this.runStyle ? Math.min(720, Math.max(430, phys.gravity * 0.8)) : phys.gravity
+    // 按字落片模式（霜玻风铃）：拨片固定、按字弹射——重力取 80%（真实范围随编辑器 300–1400 → 240–1120，
+    // P1-2 去掉 430–720 的 clamp；与 marbleRun.buildRunNodes 的 gEff 同一公式）
+    this.gravity = this.runStyle ? phys.gravity * 0.8 : phys.gravity
     this.restitution = phys.restitution
     this.springHz = phys.springHz
     this.springZeta = phys.springZeta

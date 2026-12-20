@@ -175,8 +175,10 @@ export class MarbleGlassRenderer {
     let g = this.geomCache.get(key)
     if (!g) {
       const shape = roundedRectShape(cw, ch, radius)
-      const depth = 17
-      const bevel = 3.5
+      // 厚度/倒角随片高比例缩放：样板片高 28 时保持 17 / 3.5 不变，小球/大球档位立体比例不塌不胖
+      const k = Math.max(0.3, ch / 28)
+      const depth = 17 * k
+      const bevel = 3.5 * k
       g = new THREE.ExtrudeGeometry(shape, {
         depth,
         bevelEnabled: true,
@@ -261,7 +263,8 @@ export class MarbleGlassRenderer {
     const rodMat = this._rodMaterial(style)
     const beadMat = rodMat
     const frost = style === 'frost'
-    const rr = frost ? Math.min(radius, 9) : radius
+    const sampleK = Math.max(28, Math.min(56, (geoms[0]?.ch || 28))) / 28
+    const rr = frost ? Math.min(radius, 9 * sampleK) : radius
     // 共享小几何体（钢筋 / 入墙法兰 / 筋环 / 垫圈），重建拨片时不重复创建
     if (!this._rodGeo) {
       this._rodGeo = new THREE.CylinderGeometry(4.0, 4.0, 1, 16)       // 单位长，按需 scale.y 拉长
@@ -285,26 +288,31 @@ export class MarbleGlassRenderer {
       // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
       if (frost) {
         // 第十一轮：真实立体——拨片背面长边正中粘一根黑色螺纹钢筋，沿法线方向（-z）直插入墙面。
-        const edgeY = -ch / 2 + 6
-        const cardBack = Z_CARD - 9
+        // P1-2：钢筋/法兰/筋环/垫圈的粗细与贴边位置随片高比例缩放（样板片高 28 → k=1 保持原样）
+        const pk = ch / 28
+        const edgeY = -ch / 2 + 6 * pk
+        const cardBack = Z_CARD - 9 * pk
         const rodLen = cardBack + 26 + zj // 从拨片背面一路穿进世界墙面 26px（补偿本片 z 抖动）
         const rod = new THREE.Mesh(this._rodGeo, rodMat)
         rod.rotation.x = Math.PI / 2
-        rod.scale.y = rodLen
+        rod.scale.set(pk, rodLen, pk)
         rod.position.set(0, edgeY, cardBack - rodLen / 2)
         rod.castShadow = true
         // 贴墙的法兰圈（入墙孔）与拨片背面的垫圈
         const collar = new THREE.Mesh(this._collarGeo, this._collarMat)
         collar.rotation.x = Math.PI / 2
+        collar.scale.set(pk, 1, pk)
         collar.position.set(0, edgeY, 1.6 - zj) // 本地墙面在 z=-zj
         collar.castShadow = true
         const washer = new THREE.Mesh(this._washerGeo, this._collarMat)
         washer.rotation.x = Math.PI / 2
-        washer.position.set(0, edgeY, cardBack - 1.1)
+        washer.scale.set(pk, 1, pk)
+        washer.position.set(0, edgeY, cardBack - 1.1 * pk)
         // 钢筋上的两道筋环
         for (let k = 1; k <= 2; k++) {
           const rib = new THREE.Mesh(this._ribGeo, this._ribMat)
           rib.rotation.x = Math.PI / 2
+          rib.scale.set(pk, 1, pk)
           rib.position.set(0, edgeY, cardBack - rodLen * (k / 3.2))
           rib.castShadow = true
           group.add(rib)

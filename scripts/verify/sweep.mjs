@@ -70,7 +70,7 @@ const layoutOnly = (ln, totalMs, rhythm, R, gravity) => {
 
 const report = []
 const lines = []
-lines.push('# marbleFrost 容量热力表（P1-1 自动生成，勿手改数字）')
+lines.push('# marbleFrost 容量热力表（自动生成，勿手改数字）')
 lines.push('')
 lines.push(`- 生成时间：${new Date().toISOString()}`)
 lines.push(`- 网格：球 ${balls[0]}–${balls[balls.length - 1]}（步进 ${num('ball-step', 10)}）× 网格点数 ${balls.length}；重力 ${gravities[0]}–${gravities[gravities.length - 1]}（步进 ${num('g-step', 20)}）× 网格点数 ${gravities.length}；共 ${balls.length * gravities.length} 组/场景`)

@@ -242,6 +242,7 @@ const isFrost = computed(() => config.template === 'marbleFrost')
 const frostGuard = reactive({ checked: false, expected: 0, placed: 0 })
 const frostBlocked = computed(() => isFrost.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
 let guardTimer = 0
+const guardCache = { key: '' }
 function checkFrostLayout() {
   if (config.template !== 'marbleFrost') {
     frostGuard.checked = false
@@ -249,19 +250,24 @@ function checkFrostLayout() {
     frostGuard.placed = 0
     return
   }
+  const key = frostGuardKey.value
+  // 同一组输入只算一次（布局纯函数 + 与引擎共用 buildRunNodes 内部缓存，滑杆连续拖动时不重复构建）
+  if (guardCache.key === key && frostGuard.checked) return
   const ln = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
   const expected = ln.reduce((a, l) => a + Array.from(l.text.replace(/\s/g, '')).length, 0)
   const ballRadius = ((config.ball?.size || 200) / 2) * 0.62
   const gravity = Number(config.physics?.gravity) || 680
   const nodes = buildRunNodes(ln, durMs || song?.durationMs || 30000, config.rhythm || null, { ballRadius, gravity })
+  guardCache.key = key
   frostGuard.expected = expected
   frostGuard.placed = nodes.length
   frostGuard.checked = true
 }
 const frostGuardKey = computed(() => (config.template === 'marbleFrost'
   ? JSON.stringify([
-      config.ball?.size, config.physics?.gravity,
-      config.rhythm?.beats?.length || 0, config.rhythm?.sourceUrl || '',
+      config.ball?.size, config.physics?.gravity, durMs || song?.durationMs || 30000,
+      config.rhythm?.beats?.length || 0, config.rhythm?.beatPeriod || 0, config.rhythm?.sourceUrl || '',
+      (config.rhythm?.beats || []).reduce((h, b) => (h * 31 + Math.round(b)) | 0, 0),
       lines.map((l) => [l.startMs, l.text]),
     ])
   : ''))
@@ -626,20 +632,20 @@ onBeforeUnmount(() => {
           </label>
           <RangeField
             label="球大小"
-            :min="isFrost ? 150 : 80"
-            :max="isFrost ? 160 : 260"
+            :min="80"
+            :max="260"
             :step="5"
             :model-value="config.ball.size"
             @update:model-value="bindBall({ size: $event })"
           />
-          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃当前只开放已验证档位 150–160；P1 将支持 80–260 全范围自动适配。</p>
+          <p v-if="isFrost" class="hint" style="margin:6px 0 0">霜玻风铃已开放球 80–260 全范围：拨片会按球径等比例缩放（球越大越占地方、越难排下）。排不下时下方会拦截并提示，调小「球大小」或调高「重力」通常就能恢复。</p>
         </div>
 
         <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="ctrl-group">
           <h4>弹珠物理</h4>
           <template v-if="isFrost">
-            <RangeField label="重力" :min="680" :max="720" :step="10" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：拨片固定不动，弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度均不适用，已隐藏。当前只开放已验证档位：球 150–160、重力 680–720；P1 将放开 80–260 与 300–1400 全范围自动适配。</p>
+            <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
+            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：拨片固定不动，弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度均不适用，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
           </template>
           <template v-else>
             <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
