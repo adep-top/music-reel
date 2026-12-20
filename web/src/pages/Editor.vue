@@ -1,0 +1,496 @@
+<script setup>
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { api } from '../api.js'
+import { fmtTime, toast } from '../ui.js'
+import { ReelEngine } from '../render/engine.js'
+import { exportVideo } from '../render/exporter.js'
+import { playPluck, resumeAudio } from '../render/pluck.js'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
+import RangeField from '../components/RangeField.vue'
+
+const props = defineProps({
+  id: { type: String, default: '' },
+})
+
+const DEFAULT_NESTED = {
+  background: { kind: 'gradient', color: '#2b2740', mist: 0.55 },
+  particles: { enabled: true, kind: 'leaf', count: 18, speed: 1 },
+  card: { radius: 22, alpha: 0.28, rotate: 6, layout: 'stagger', swing: 5 },
+  text: { size: 44, color: '#ffffff', stroke: true, scatter: true },
+  ball: { enabled: true, size: 200 },
+}
+
+const ready = ref(false)
+const errorText = ref('')
+const title = ref('')
+const config = reactive({})
+const lines = reactive([])
+
+const canvasRef = ref(null)
+const bgFileRef = ref(null)
+const mpBarRef = ref(null)
+const bgFileName = ref('')
+
+const exporting = ref(false)
+const exportProgress = ref(0)
+const downloadUrl = ref('')
+const playing = ref(false)
+const timeLabel = ref('0:00 / 0:00')
+const barPercent = ref(0)
+
+let video = null
+let song = null
+let engine = null
+let audio = null
+let disposed = false
+let saveTimer = 0
+let rafId = 0
+let durMs = 30000
+
+// 碰撞发声去抖 + 空闲演示相位
+const fired = new Set()
+const PLUCK_RADIUS = 160
+let idleMs = 0
+let lastNow = 0
+let lastAudioMs = -1
+
+function dataUrlToBlob(dataUrl) {
+  const [head, base64] = dataUrl.split(',')
+  const mime = /data:(.*?);/.exec(head)?.[1] || 'image/jpeg'
+  const bin = atob(base64)
+  const arr = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+  return new Blob([arr], { type: mime })
+}
+
+// ---------- 播放控制 ----------
+function refreshPlayer() {
+  if (!audio) return
+  playing.value = !audio.paused
+  const d = audio.duration || (song?.durationMs || 0) / 1000 || 0
+  timeLabel.value = `${fmtTime((audio.currentTime || 0) * 1000)} / ${fmtTime(d * 1000)}`
+  barPercent.value = d ? (audio.currentTime / d) * 100 : 0
+}
+
+function togglePlay() {
+  resumeAudio()
+  if (audio.paused) audio.play().catch(() => {})
+  else audio.pause()
+}
+
+function seek(e) {
+  if (!audio?.duration || !mpBarRef.value) return
+  const rect = mpBarRef.value.getBoundingClientRect()
+  audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration
+}
+
+function onSeeked() {
+  idleMs = 0
+  fired.clear()
+  lastAudioMs = -1
+  engine?.render(audio.currentTime * 1000)
+}
+
+// 重头播放：回到开头、清空已发声去抖、重新自动播放
+function restart() {
+  idleMs = 0
+  fired.clear()
+  audio.currentTime = 0
+  lastAudioMs = -1
+  engine?.render(0)
+  audio.play().catch(() => {})
+}
+
+// 自动播放被浏览器策略拦截时，首次交互只解锁 WebAudio 上下文；
+// 不在这里调 audio.play()，避免与随后的按钮 click 切换竞态导致刚播放就被暂停。
+const unlock = () => { resumeAudio() }
+
+// 碰撞发声：球进入某拨片的时间窗 + 空间半径内，触发一次拨弦音（去抖）
+function checkPluck() {
+  if (!audio.src || audio.paused) return
+  const st = engine.lastMarble
+  if (!st || !st.nodes?.length) return
+  const ms = audio.currentTime * 1000
+  st.nodes.forEach((n, i) => {
+    if (fired.has(i)) return
+    const nearTime = Math.abs(ms - n.tMs) < 200
+    const nearSpace = Math.hypot(st.bx - n.wx, st.by - n.wy) < PLUCK_RADIUS
+    if (nearTime && nearSpace) {
+      fired.add(i)
+      playPluck(i, { velocity: 0.55 })
+    }
+  })
+}
+
+function loop() {
+  if (disposed) return
+  const now = performance.now()
+  const idleDelta = now - lastNow
+  lastNow = now
+  // 导出期间由 exporter 独占帧渲染，预览循环让位，避免两路 render 抢画布
+  if (!exporting.value && engine) {
+    if (audio.src && !audio.paused) {
+      const t = audio.currentTime * 1000
+      // 音频循环回绕：清空去抖集合，从头重新依次碰撞发声
+      if (lastAudioMs >= 0 && t < lastAudioMs - 500) { idleMs = 0; fired.clear() }
+      lastAudioMs = t
+      engine.render(t)
+      checkPluck()
+    } else {
+      idleMs = (idleMs + idleDelta) % durMs // 空闲演示相位循环在曲目时长内
+      engine.render(idleMs)
+      timeLabel.value = `${fmtTime(idleMs)} / ${fmtTime(durMs)}`
+      barPercent.value = (idleMs / durMs) * 100
+    }
+  }
+  rafId = requestAnimationFrame(loop)
+}
+
+// ---------- 配置保存 ----------
+function syncOverride() {
+  config.overrideLines = lines
+}
+
+function scheduleSave() {
+  syncOverride()
+  engine?.setConfig(config)
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveNow, 800)
+}
+
+async function saveNow() {
+  try {
+    await api.videos.update(video.id, { title: title.value, config })
+    toast('已保存')
+  } catch (err) {
+    toast(err.message)
+  }
+}
+
+function bindConfig(patch) {
+  Object.assign(config, patch)
+  engine?.setConfig(config)
+  scheduleSave()
+  restart() // 改参数后自动从头重播
+}
+
+const bindBg = (patch) => bindConfig({ background: { ...config.background, ...patch } })
+const bindParticles = (patch) => bindConfig({ particles: { ...config.particles, ...patch } })
+const bindCard = (patch) => bindConfig({ card: { ...config.card, ...patch } })
+const bindText = (patch) => bindConfig({ text: { ...config.text, ...patch } })
+const bindBall = (patch) => bindConfig({ ball: { ...config.ball, ...patch } })
+
+// ---------- 歌词编辑 ----------
+function onLineInput(i, e) {
+  lines[i].text = e.target.value
+  scheduleSave()
+}
+
+function removeLine(i) {
+  lines.splice(i, 1)
+  syncOverride()
+  scheduleSave()
+}
+
+function addLine() {
+  const last = lines[lines.length - 1]
+  lines.push({ startMs: (last?.startMs ?? 0) + 4000, text: '新的一句' })
+  syncOverride()
+  scheduleSave()
+}
+
+// ---------- 背景图上传 ----------
+async function onBgUpload(e) {
+  const f = e.target.files?.[0]
+  if (!f) return
+  try {
+    const fd = new FormData()
+    fd.append('file', f)
+    const { asset } = await api.assets.upload(fd)
+    bgFileName.value = f.name
+    bindBg({ kind: 'image', imageUrl: asset.url })
+    toast('背景图已应用')
+  } catch (err) {
+    toast(err.message)
+  }
+}
+
+// ---------- 导出 ----------
+async function onExport() {
+  if (!song?.audioUrl) {
+    toast('当前作品还没有关联音频')
+    return
+  }
+  exporting.value = true
+  audio.pause()
+  try {
+    const blob = await exportVideo({
+      engine,
+      audioUrl: song.audioUrl,
+      durationMs: song.durationMs,
+      onProgress: (p) => { exportProgress.value = p },
+    })
+    const cover = dataUrlToBlob(engine.snapshot())
+    const fd = new FormData()
+    fd.append('file', blob, 'reel.webm')
+    fd.append('cover', cover, 'cover.jpg')
+    await api.videos.uploadResult(video.id, fd)
+    if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
+    downloadUrl.value = URL.createObjectURL(blob)
+    toast('成片已导出并保存')
+  } catch (err) {
+    toast(`导出失败：${err.message}`)
+  } finally {
+    exporting.value = false
+  }
+}
+
+// ---------- 初始化 / 清理 ----------
+async function init() {
+  durMs = song?.durationMs || 30000
+
+  audio = new Audio()
+  audio.preload = 'auto'
+  audio.loop = true // 循环播放，播完自动回到开头继续碰撞
+  if (song?.audioUrl) audio.src = song.audioUrl
+  audio.addEventListener('play', refreshPlayer)
+  audio.addEventListener('pause', refreshPlayer)
+  audio.addEventListener('timeupdate', refreshPlayer)
+  audio.addEventListener('loadedmetadata', refreshPlayer)
+  audio.addEventListener('seeked', onSeeked)
+
+  await nextTick()
+  engine = new ReelEngine(canvasRef.value, { song, config })
+  engine.render(0)
+
+  window.addEventListener('pointerdown', unlock)
+  window.addEventListener('keydown', unlock)
+
+  lastNow = performance.now()
+  loop()
+  restart() // 首次进入画布即自动从头播放
+}
+
+onMounted(async () => {
+  if (!props.id) {
+    errorText.value = '缺少作品 ID，请从音乐台或作品库进入。'
+    return
+  }
+  try {
+    const res = await api.videos.get(props.id)
+    video = res.video
+    if (video.songId) {
+      try { song = (await api.songs.get(video.songId)).song } catch { /* 歌曲缺失 */ }
+    }
+  } catch (err) {
+    errorText.value = `加载作品失败：${err.message}`
+    return
+  }
+
+  const loaded = JSON.parse(JSON.stringify(video.config || {}))
+  Object.assign(config, loaded)
+  for (const [key, def] of Object.entries(DEFAULT_NESTED)) {
+    config[key] = { ...def, ...(config[key] || {}) }
+  }
+  const srcLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
+  lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
+  title.value = video.title
+  ready.value = true
+
+  await init()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  cancelAnimationFrame(rafId)
+  clearTimeout(saveTimer)
+  window.removeEventListener('pointerdown', unlock)
+  window.removeEventListener('keydown', unlock)
+  if (audio) {
+    audio.removeEventListener('play', refreshPlayer)
+    audio.removeEventListener('pause', refreshPlayer)
+    audio.removeEventListener('timeupdate', refreshPlayer)
+    audio.removeEventListener('loadedmetadata', refreshPlayer)
+    audio.removeEventListener('seeked', onSeeked)
+    audio.pause()
+    audio.src = ''
+    audio = null
+  }
+  if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
+})
+</script>
+
+<template>
+  <div v-if="errorText" class="panel error">{{ errorText }}</div>
+
+  <template v-else-if="ready">
+    <!-- 顶部操作 -->
+    <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <input v-model="title" type="text" style="max-width:240px" @input="scheduleSave" />
+      <button class="btn" @click="saveNow">💾 保存草稿</button>
+      <button class="btn primary" :disabled="exporting" @click="onExport">🎬 导出视频</button>
+      <div class="progress" style="flex:1;max-width:260px">
+        <i :style="{ width: `${exportProgress * 100}%` }"></i>
+      </div>
+      <a
+        class="btn ghost"
+        :href="downloadUrl || undefined"
+        download="reel.webm"
+        :style="{ display: downloadUrl ? 'inline-flex' : 'none' }"
+      >⬇️ 下载成片</a>
+    </div>
+
+    <div class="editor-layout">
+      <!-- 左侧：歌词 -->
+      <div class="panel">
+        <h4 style="margin:0 0 10px">歌词编排</h4>
+        <div class="lyric-list">
+          <div v-for="(line, i) in lines" :key="i" class="lyric-item">
+            <span class="t">{{ fmtTime(line.startMs) }}</span>
+            <input type="text" :value="line.text" @input="onLineInput(i, $event)" />
+            <button class="btn ghost" title="删除" @click="removeLine(i)">✕</button>
+          </div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button class="btn" @click="addLine">＋ 添加一句</button>
+        </div>
+        <p v-if="!lines.length" class="hint">无歌词：成片将只显示背景与粒子。</p>
+      </div>
+
+      <!-- 中部：舞台 -->
+      <div class="stage-wrap">
+        <div class="stage">
+          <canvas ref="canvasRef"></canvas>
+        </div>
+        <div class="mini-player">
+          <button class="mp-btn" @click="togglePlay">{{ playing ? '⏸' : '▶' }}</button>
+          <span class="mp-time">{{ timeLabel }}</span>
+          <div ref="mpBarRef" class="mp-bar" @click="seek"><i :style="{ width: `${barPercent}%` }"></i></div>
+        </div>
+      </div>
+
+      <!-- 右侧：视觉配置 -->
+      <div class="panel">
+        <div class="ctrl-group">
+          <h4>模板</h4>
+          <select :value="config.template" @change="bindConfig({ template: $event.target.value })">
+            <option v-for="(tpl, key) in TEMPLATES" :key="key" :value="key">{{ tpl.name }}</option>
+          </select>
+        </div>
+
+        <div class="ctrl-group">
+          <h4>配色主题</h4>
+          <div class="palette-dots">
+            <div
+              v-for="(p, key) in PALETTES"
+              :key="key"
+              class="dot"
+              :class="{ active: config.palette === key }"
+              :title="p.name"
+              :style="{ background: p.cardColors[0] }"
+              @click="bindConfig({ palette: key })"
+            ></div>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <h4>背景</h4>
+          <div class="field">
+            <span class="field-label">背景类型</span>
+            <select :value="config.background.kind" @change="bindBg({ kind: $event.target.value })">
+              <option value="gradient">渐变底色</option>
+              <option value="image">上传背景图</option>
+            </select>
+          </div>
+          <div class="color-row">
+            <span class="field-label">底色</span>
+            <input type="color" :value="config.background.color || '#2b2740'" @input="bindBg({ color: $event.target.value })" />
+          </div>
+          <div class="file-row">
+            <button class="btn ghost sm" @click="bgFileRef?.click()">上传背景图</button>
+            <span class="file-name">{{ bgFileName || (config.background.kind === 'image' ? '已载入图片' : '未选择') }}</span>
+          </div>
+          <input
+            ref="bgFileRef"
+            type="file"
+            accept="image/*"
+            class="visually-hidden"
+            tabindex="-1"
+            aria-hidden="true"
+            @change="onBgUpload"
+          />
+          <RangeField label="雾感" :min="0" :max="1" :step="0.05" :model-value="config.background.mist" @update:model-value="bindBg({ mist: $event })" />
+        </div>
+
+        <div class="ctrl-group">
+          <h4>装饰粒子</h4>
+          <label class="check-row">
+            <input type="checkbox" :checked="config.particles.enabled" @change="bindParticles({ enabled: $event.target.checked })" />
+            <span>启用粒子</span>
+          </label>
+          <div class="field">
+            <span class="field-label">粒子类型</span>
+            <select :value="config.particles.kind" @change="bindParticles({ kind: $event.target.value })">
+              <option v-for="(p, key) in PARTICLE_KINDS" :key="key" :value="key">{{ p.name }}</option>
+            </select>
+          </div>
+          <RangeField label="数量" :min="0" :max="40" :step="1" :model-value="config.particles.count" @update:model-value="bindParticles({ count: $event })" />
+          <RangeField label="速度" :min="0.3" :max="2" :step="0.1" :model-value="config.particles.speed" @update:model-value="bindParticles({ speed: $event })" />
+        </div>
+
+        <div class="ctrl-group">
+          <h4>歌词卡片</h4>
+          <RangeField label="圆角" :min="0" :max="40" :step="1" :model-value="config.card.radius" @update:model-value="bindCard({ radius: $event })" />
+          <RangeField label="不透明度" :min="0" :max="0.6" :step="0.02" :model-value="config.card.alpha" @update:model-value="bindCard({ alpha: $event })" />
+          <RangeField label="随机倾角" :min="0" :max="15" :step="1" :model-value="config.card.rotate" @update:model-value="bindCard({ rotate: $event })" />
+          <RangeField label="摆动幅度" :min="0" :max="15" :step="1" :model-value="config.card.swing ?? 5" @update:model-value="bindCard({ swing: $event })" />
+          <div class="field">
+            <span class="field-label">排布</span>
+            <select :value="config.card.layout" @change="bindCard({ layout: $event.target.value })">
+              <option value="stagger">错落旋转</option>
+              <option value="center">居中横排</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <h4>文字</h4>
+          <RangeField label="字号" :min="28" :max="64" :step="1" :model-value="config.text.size" @update:model-value="bindText({ size: $event })" />
+          <div class="color-row">
+            <span class="field-label">文字颜色</span>
+            <input type="color" :value="config.text.color || '#ffffff'" @input="bindText({ color: $event.target.value })" />
+          </div>
+          <label class="check-row">
+            <input type="checkbox" :checked="config.text.stroke" @change="bindText({ stroke: $event.target.checked })" />
+            <span>描边</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" :checked="config.text.scatter ?? true" @change="bindText({ scatter: $event.target.checked })" />
+            <span>散落单字</span>
+          </label>
+        </div>
+
+        <div class="ctrl-group">
+          <h4>气泡球</h4>
+          <label class="check-row">
+            <input type="checkbox" :checked="config.ball.enabled !== false" @change="bindBall({ enabled: $event.target.checked })" />
+            <span>显示气泡球</span>
+          </label>
+          <RangeField label="球大小" :min="80" :max="260" :step="5" :model-value="config.ball.size" @update:model-value="bindBall({ size: $event })" />
+        </div>
+
+        <div class="ctrl-group">
+          <h4>歌词显示</h4>
+          <div class="field">
+            <span class="field-label">显示方式</span>
+            <select :value="config.lyricMode" @change="bindConfig({ lyricMode: $event.target.value })">
+              <option value="cards">卡片歌词</option>
+              <option value="plain">纯文字</option>
+              <option value="none">隐藏歌词</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+</template>

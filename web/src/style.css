@@ -43,7 +43,19 @@ a { color: inherit; text-decoration: none; }
 .nav a { color: var(--muted); font-size: 14px; }
 .nav a:hover { color: var(--text); }
 
-#app { max-width: 1280px; margin: 0 auto; padding: 24px 22px 40px; }
+.page { max-width: 1280px; margin: 0 auto; padding: 24px 22px 40px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.8);
+  padding: 10px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+  z-index: 99;
+}
 
 .footer {
   max-width: 1280px;
