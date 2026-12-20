@@ -31,6 +31,7 @@ export const api = {
     generate: (body) => request('songs/generate', { method: 'POST', json: body }),
     upload: (form) => request('songs/upload', { method: 'POST', form }),
     create: (body) => request('songs', { method: 'POST', json: body }),
+    remove: (id) => request('songs', { method: 'DELETE', query: { id } }),
   },
   videos: {
     list: () => request('videos'),

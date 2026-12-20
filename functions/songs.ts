@@ -341,5 +341,13 @@ export default async function songs(ctx: AdepContext) {
     return { ok: true, song: rowToSong(row!) }
   }
 
+  // ---------- 删除 ----------
+  if (ctx.method === 'DELETE') {
+    const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    await db.where('id', id).delete()
+    return { ok: true }
+  }
+
   return { __adepHttp: { status: 405, body: { ok: false, error: 'METHOD_NOT_ALLOWED' } } }
 }

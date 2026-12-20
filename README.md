@@ -92,7 +92,7 @@ music-reel/
 
 | 函数 | 方法 / 路径 | 职责 |
 |---|---|---|
-| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/upload`、`POST /api/songs` | 歌曲元数据与音频文件 |
+| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/upload`、`POST /api/songs`、`DELETE /api/songs?id=` | 歌曲元数据与音频文件 |
 | `videos` | `GET /api/videos`、`GET /api/videos?id=`、`POST /api/videos`、`PUT /api/videos/:id`、`DELETE /api/videos/:id`、`POST /api/videos/:id/result`、`POST /api/videos/:id/upload-result` | 视频项目与配置、成片上传 |
 | `assets` | `GET /api/assets`、`POST /api/assets` | 项目素材 |
 | `lyrics` | `POST /api/lyrics/parse` | 歌词结构化 |
