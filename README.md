@@ -20,11 +20,12 @@
 
 ## 特性
 
-- **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；后端 Bun 云函数 + SQLite。
+- **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
-- **七套视觉模板**：
+- **八套视觉模板**：
   - **风铃挂卡**（wind）：弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片。
   - **弹珠落片**（marble）：虹彩气泡弹珠沿无限墙面逐片下滑，命中绑定歌词的拨片；镜头跟随弹珠平移。
+  - **弹珠落片 · 玻璃折射**（marbleGlass）：同一套 planck 物理与命中时序，拨片与弹珠改由 Three.js WebGL 渲染成带倒角、折射、环境反射与虹彩的厚玻璃；无 WebGL 时自动回退到 marble 的 Canvas 2D 玻璃瓷画法。
   - **雾感毛玻璃**（mist）、**极简卡片**（clean）、**霓虹描边**（neon）、**胶片怀旧**（film，暗角 + 颗粒）、**舞台聚光**（stage，双锥光束 + 居中发光）。
 - **弹珠物理与碰撞**（marble，`web/src/render/marblePhysics.js` + `marbleLayout.js`）：
   - 布局：纵向间距按歌词节奏间隔加权（密近疏远），横向递推小幅蜿蜒、相邻片横向差受限；拨片倾角跟随相邻段方向，段首 / 长句 / 多字更大更近，形成近 / 中 / 远三层；背景空拨片自动避让主拨片；
@@ -35,6 +36,11 @@
 - **玻璃瓷拨片材质**：纯 Canvas 2D 分层合成透明玻璃瓷器质感——半透明彩色瓷胎、底部透光聚光（caustic）、左上釉面柔光、斜向折射光带、菲涅尔渐变亮边 + 外发光、内圈倒角线、顶部釉面高光条与高光点；命中瞬间外发光环加强。歌词拨片用完整效果，背景装饰片用轻量效果省 GPU；命中瞬间在接触点（物理回调给出的真实坐标）放出透过玻璃散射的闪光环与星芒。
 - **碰撞叮当声**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。
 - **弹珠物理可调**：`config.physics` 保存 `gravity`（300–1400 px/s²，默认 680）、`restitution`（弹珠弹性 0–0.9，默认 0.56）、`springHz`（拨片回摆频率 0.6–3 Hz，默认 1.5）、`springZeta`（回摆阻尼 0.03–0.4，默认 0.1）；缺省或越界自动回落/夹紧，改参数后物理世界重建并从头重播，命中时序在全参数范围内实测 ≤ 67ms。
+- **玻璃折射渲染层**（marbleGlass，`web/src/render/marbleGlass.js`）：
+  - 物理与 2D 版完全共用 `MarbleSimulation`，姿态、命中、火花、叮当声逐帧一致，编辑器「弹珠物理」滑杆同样生效；
+  - 拨片：圆角矩形 `ExtrudeGeometry` 带斜切倒角 + `MeshPhysicalMaterial`（`transmission` 0.74 / `ior` 1.5 / `clearcoat` / 按配色 `attenuationColor` 染色），每片独立材质做命中自发光脉冲与已过淡化；
+  - 弹珠：高透折射球 + 虹彩薄膜（`iridescence`）+ 室内环境反射，几何缩放做呼吸与命中脉冲；
+  - 画面分层：先把主画布底图 + 粒子 + 墙面 + 背景空拨片 + 命中火花合成到 2D 背景层，作为 WebGL 场景背景贴图（CanvasTexture）供玻璃真实折射；Three.js 渲染完直接 `drawImage` 回主画布，再叠 2D 歌词文字与命中光环——导出仍走 `canvas.captureStream`，无需改动录屏管线；预览实测 1080×1920 约 60fps。
 - **四套配色**：粉紫 / 薄荷 / 暖橘 / 暗夜，每句卡片从主题色板取柔和色相。
 - **三类装饰粒子**：落叶 / 气泡 / 光斑，数量与速度可调，可开关。
 - **歌词三种显示**：卡片歌词 / 纯文字 / 隐藏；支持 LRC 时间戳解析，纯文本按时长均分时间点。
@@ -84,7 +90,7 @@ music-reel/
 │   ├── main.js / App.vue / router.js / api.js / state.js / ui.js
 │   ├── components/         # RangeField 滑杆控件 / ToastHost 全局轻提示
 │   ├── pages/              # Home 首页 / Composer 音乐台 / Editor 编排台 / Gallery 作品库
-│   └── render/             # themes 主题 / particles 粒子 / engine 帧合成引擎 / marbleLayout 弹珠布局 / marblePhysics planck 物理 / pluck 瓷片叮当声 / exporter 导出器
+│   └── render/             # themes 主题 / particles 粒子 / engine 帧合成引擎 / marbleLayout 弹珠布局 / marblePhysics planck 物理 / marbleGlass Three.js 玻璃折射层 / pluck 瓷片叮当声 / exporter 导出器
 ├── site/                   # vite build 产物（git / docker 忽略，发布时生成）
 ├── Dockerfile              # oven/bun:1，容器内 build 后 adep serve
 ├── compose.yaml            # 8108:8787 + env_file + .env 只读挂入 + app-data 卷 + ADEP_PUBLIC_URL + bun 探针
@@ -127,6 +133,7 @@ music-reel/
 ## 后续可扩展
 
 - 弹珠轨迹独立参数：间距 / 球速 / 跟随高度 / 拱起幅度，暴露为编辑器滑杆。
+- 玻璃折射版继续打磨：色散（dispersion）、拨片按配色染色更强、命中时的玻璃残影 / 细裂特效。
 - 歌词逐字对齐（ASR 打轴）与逐字高亮。
 - 更多模板：水彩、舞台烟火；模板市场。
 - 封面自动生成（取高潮帧 + 标题排版）。

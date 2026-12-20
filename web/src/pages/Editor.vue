@@ -473,7 +473,7 @@ onBeforeUnmount(() => {
           <RangeField label="球大小" :min="80" :max="260" :step="5" :model-value="config.ball.size" @update:model-value="bindBall({ size: $event })" />
         </div>
 
-        <div v-if="config.template === 'marble'" class="ctrl-group">
+        <div v-if="config.template === 'marble' || config.template === 'marbleGlass'" class="ctrl-group">
           <h4>弹珠物理</h4>
           <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
           <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />

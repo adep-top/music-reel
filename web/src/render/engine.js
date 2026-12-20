@@ -3,6 +3,7 @@ import { PALETTES } from './themes.js'
 import { ParticleSystem } from './particles.js'
 import { buildMarbleNodes, nodeGeometry } from './marbleLayout.js'
 import { MarbleSimulation, PHYS_DEFAULTS, normalizePhysOptions } from './marblePhysics.js'
+import { MarbleGlassRenderer } from './marbleGlass.js'
 
 const W = 1080
 const H = 1920
@@ -89,7 +90,7 @@ export class ReelEngine {
     ctx.clearRect(0, 0, W, H)
     if (this.bgImage) {
       ctx.drawImage(this.bgImage, 0, 0, W, H)
-    } else if (tpl === 'wind' || tpl === 'marble') {
+    } else if (tpl === 'wind' || tpl === 'marble' || tpl === 'marbleGlass') {
       // 风铃 / 弹珠模板：灰蓝紫雾感底，比通用底色更亮，衬托 pastel 挂卡
       const g = ctx.createLinearGradient(0, 0, 0, H)
       g.addColorStop(0, '#6b6582')
@@ -105,7 +106,7 @@ export class ReelEngine {
       ctx.fillRect(0, 0, W, H)
     }
     // 雾感蒙层
-    const mist = (cfg.background?.mist ?? 0.55) * ((tpl === 'wind' || tpl === 'marble') ? 0.65 : 1)
+    const mist = (cfg.background?.mist ?? 0.55) * ((tpl === 'wind' || tpl === 'marble' || tpl === 'marbleGlass') ? 0.65 : 1)
     const mistG = ctx.createLinearGradient(0, 0, 0, H)
     mistG.addColorStop(0, `rgba(30,26,48,${0.35 * mist})`)
     mistG.addColorStop(0.5, `rgba(30,26,48,${0.15 * mist})`)
@@ -129,7 +130,7 @@ export class ReelEngine {
     // ---- 歌词 / 拨片 ----
     const mode = cfg.lyricMode || 'cards'
     const lines = this._lines()
-    if (tpl === 'marble') {
+    if (tpl === 'marble' || tpl === 'marbleGlass') {
       this._drawMarble(ms, palette, lines)
     } else if (mode !== 'none') {
       const idx = this._currentIndex(ms)
@@ -328,6 +329,12 @@ export class ReelEngine {
     this.lastMarble = st
     const nodes = sim.nodes
 
+    // 玻璃折射版：物理与 2D 版完全一致，仅把拨片/弹珠换成 Three.js 真折射玻璃渲染
+    if (cfg.template === 'marbleGlass' && this._ensureGlass()) {
+      this._drawMarbleGlass(ms, palette, cfg, sim, st, colors)
+      return
+    }
+
     // 无限墙面：玻璃分格 + 淡枝剪影，随相机平移
     this._drawMarbleWall(st.camX, st.camY)
 
@@ -418,6 +425,124 @@ export class ReelEngine {
     const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
     const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
     this._drawMarbleBall(st, ms, cfg, ballPulse)
+  }
+
+  /** 懒加载 WebGL 玻璃渲染器；环境不支持（无 WebGL）时返回 false，回退 Canvas 2D 玻璃瓷绘制。 */
+  _ensureGlass() {
+    if (this._glass) return true
+    if (this._glassFailed) return false
+    try {
+      this._glass = new MarbleGlassRenderer(W, H)
+      this._glassBg = document.createElement('canvas')
+      this._glassBg.width = W
+      this._glassBg.height = H
+      this._glassBgCtx = this._glassBg.getContext('2d')
+      return true
+    } catch (err) {
+      console.warn('[marble] WebGL 玻璃渲染不可用，回退 2D 玻璃瓷：', err)
+      this._glassFailed = true
+      return false
+    }
+  }
+
+  /**
+   * 玻璃折射版绘制：2D 层先画墙面/背景拨片/火花作为折射环境，Three.js 渲染真玻璃拨片与弹珠，
+   * 合成回主画布后再叠歌词文字与命中光环（与 2D 版同一套排版与物理姿态）。
+   */
+  _drawMarbleGlass(ms, palette, cfg, sim, st, colors) {
+    const ctx = this.ctx
+    const text = cfg.text || {}
+    const nodes = sim.nodes
+    const geoms = sim.geoms
+    const bgCtx = this._glassBgCtx
+
+    // 背景层：拷贝主画布已有底图+粒子，再叠墙面、背景拨片、命中火花
+    bgCtx.drawImage(this.canvas, 0, 0)
+    this.ctx = bgCtx
+    this._drawMarbleWall(st.camX, st.camY)
+    this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
+    this._drawHitSparkles(sim.hits, ms, st.camX, st.camY)
+    this.ctx = ctx
+
+    const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
+    const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
+    const ballRadius = ((cfg.ball?.size || 200) / 2) * 0.62
+    const glass = this._glass
+    glass.syncNodes(nodes, geoms, colors, cfg.card?.radius ?? 22)
+    glass.render({
+      bgCanvas: this._glassBg,
+      camX: st.camX,
+      camY: st.camY,
+      paddles: st.paddles,
+      nodes,
+      ms,
+      ballRadius,
+      ball: { x: st.bx, y: st.by },
+      pulse: ballPulse,
+    })
+    ctx.drawImage(glass.canvas, 0, 0)
+
+    // 叠加层：歌词文字 + 命中泛光环（玻璃本体由 WebGL 画，文字保持 2D 清晰锐利）
+    nodes.forEach((n, i) => {
+      const pose = st.paddles[i] || { x: n.wx, y: n.wy, angle: n.tilt }
+      const sx = pose.x - st.camX
+      const sy = pose.y - st.camY
+      if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) return
+      const since = n.hitAtMs == null ? -1 : ms - n.hitAtMs
+      const hit = since >= 0 ? Math.exp(-since / 170) : 0
+      const color = colors[i % colors.length]
+      const { isLand, cw, ch } = geoms[i]
+      ctx.save()
+      ctx.translate(sx, sy)
+      ctx.rotate(pose.angle)
+      this._drawMarbleLabel(n, color, { isLand, cw, ch }, hit, text)
+      ctx.restore()
+    })
+  }
+
+  /** 拨片上的歌词文字与命中泛光环（2D / 玻璃折射两版共用，调用前 ctx 已平移到拨片原点并旋转）。 */
+  _drawMarbleLabel(n, color, { isLand, cw, ch }, hit, text) {
+    const ctx = this.ctx
+    if (text.scatter !== false && n.text) {
+      const chs = Array.from(n.text.replace(/\s/g, ''))
+      ctx.fillStyle = text.color || '#ffffff'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.shadowColor = 'rgba(18,12,40,0.55)'
+      ctx.shadowBlur = 8
+      ctx.shadowOffsetY = 1.5
+      const font = (fs) => `${Math.round(fs)}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
+      if (isLand) {
+        const shown = chs.slice(0, 4)
+        const fs = Math.min((text.size || 44) * 0.8, ch / 1.15, cw / (shown.length * 1.05))
+        ctx.font = font(fs)
+        const str = shown.join('')
+        if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(str, 0, 0) }
+        ctx.fillText(str, 0, 0)
+      } else {
+        const shown = chs.slice(0, 3)
+        const fs = Math.min((text.size || 44) * 0.86, cw * 0.6)
+        ctx.font = font(fs)
+        shown.forEach((c, k) => {
+          const ty = (k - (shown.length - 1) / 2) * fs * 1.1
+          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(c, 0, ty) }
+          ctx.fillText(c, 0, ty)
+        })
+      }
+      ctx.shadowColor = 'transparent'
+      ctx.shadowBlur = 0
+      ctx.shadowOffsetY = 0
+    }
+    if (hit > 0.2) {
+      ctx.save()
+      ctx.strokeStyle = `rgba(255,255,255,${(0.65 * hit).toFixed(3)})`
+      ctx.lineWidth = 2.5
+      ctx.shadowColor = this._mixWhite(color, 0.5)
+      ctx.shadowBlur = 26 * hit
+      roundRect(ctx, -cw / 2 - 5, -ch / 2 - 5, cw + 10, ch + 10, 18)
+      ctx.stroke()
+      ctx.restore()
+    }
   }
 
   /** 命中火花：最近一次命中在接触点处放出一圈闪光 + 6 道星芒，约 320ms 衰减完。 */
