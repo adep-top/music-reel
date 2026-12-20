@@ -275,10 +275,12 @@ export class ReelEngine {
   /** 由歌词构建拨片节点（布局算法见 marbleLayout.js，渲染与物理共用）。 */
   _marbleNodes(lines) {
     const total = this.song?.durationMs || 30000
-    // 霜玻风铃：按字落片——每个歌词字一片拨片，时刻吸附到曲目节拍（慢段轻弹、快段台阶连击）
+    // 霜玻风铃：按字落片——每个歌词字一片固定拨片，时刻吸附到节拍；
+    // 拨片样式/角度/排布按句轮换（横排阵 / 斜向阶梯 / 自由散落 / 拱形弧线 / 快段台阶）
     if (this.config?.template === 'marbleFrost') {
-      const phys = normalizePhysOptions(this.config?.physics || PHYS_DEFAULTS)
-      return buildRunNodes(lines, total, this.config?.rhythm || null, { gravity: phys.gravity })
+      const ballRadius = ((this.config?.ball?.size || 200) / 2) * 0.62
+      const gravity = Number(this.config?.physics?.gravity) || 680
+      return buildRunNodes(lines, total, this.config?.rhythm || null, { ballRadius, gravity })
     }
     return buildMarbleNodes(lines, total)
   }
@@ -293,7 +295,7 @@ export class ReelEngine {
     const runStyle = this.config?.template === 'marbleFrost'
     const sig = JSON.stringify([
       ballRadius, swing, phys, runStyle ? 1 : 0,
-      nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.weight * 1000), n.mode || '']),
+      nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.geom?.cw || 0), Math.round(n.geom?.ch || 0), n.mode || '']),
     ])
     if (!this._sim || this._simSig !== sig) {
       this._sim = new MarbleSimulation({ nodes, ballRadius, swing, runStyle, ...phys })
@@ -850,7 +852,10 @@ export class ReelEngine {
     ctx.restore()
   }
 
-  /** 按字落片：每个拨片中央一个字。未命中是偏暗的冷白字；命中后随玻璃拨片一起亮起、放大并带配色柔光。 */
+  /**
+   * 按字落片：一个拨片配一个字，字悬在卡片正上方外侧（沿卡片自身「上」方向偏移），
+   * 像参考图那样单字浮在玻璃片旁；字始终屏幕正向。未命中是偏暗的冷字，命中后随拨片一起亮起、放大并带配色柔光。
+   */
   _drawFrostChars(n, i, color, { isLand, cw, ch }, hit, text, ms, sx, sy) {
     if (text.scatter === false || !n.text) return
     const glyph = Array.from(n.text.replace(/\s/g, ''))[0]
@@ -860,18 +865,22 @@ export class ReelEngine {
     const since = litAt == null ? -1 : ms - litAt
     const lit = since < 0 ? 0 : Math.min(1, since / 150)
     const flash = since >= 0 ? Math.exp(-since / 220) : 0
-    const fs = Math.min(Math.max(((text.size || 44) * 0.9), ch * 0.64), 48)
+    // 字号随卡片短边自适应：竖卡/方卡略小、长横卡略大
+    const fs = Math.min(Math.max((text.size || 44) * 0.86, Math.min(cw, ch) * 0.56), 46)
+    const tilt = n.tilt || 0
+    const upX = Math.sin(tilt), upY = -Math.cos(tilt)
+    const gap = ch / 2 + 26 + fs * 0.46
     ctx.save()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.font = `600 ${Math.round(fs)}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif`
-    ctx.translate(sx, sy - 2 - flash * 5)
-    const sc = 1 + 0.16 * flash
+    ctx.translate(sx + upX * gap, sy + upY * gap - flash * 3)
+    const sc = 1 + 0.15 * flash
     ctx.scale(sc, sc)
-    ctx.globalAlpha = 0.5 + 0.5 * lit
-    ctx.shadowColor = lit > 0.05 ? this._mixHex(color, '#ffffff', 0.35) : 'rgba(8,12,20,0.6)'
-    ctx.shadowBlur = 6 + 16 * lit + 10 * flash
-    ctx.fillStyle = text.color || '#ffffff'
+    ctx.globalAlpha = 0.44 + 0.56 * lit
+    ctx.shadowColor = lit > 0.05 ? this._mixHex(color, '#ffffff', 0.35) : 'rgba(8,12,20,0.65)'
+    ctx.shadowBlur = 5 + 16 * lit + 10 * flash
+    ctx.fillStyle = lit > 0.05 ? (text.color || '#ffffff') : '#c3ccd9'
     ctx.fillText(glyph, 0, 0)
     ctx.restore()
   }
@@ -1060,8 +1069,8 @@ export class ReelEngine {
       ctx.translate(sx, sy)
       ctx.rotate(pose.angle)
 
-      // 1) 回摆玻璃残影（朝角冲量方向拖影）
-      const ghost = Math.max(0, 1 - age / 320)
+      // 1) 回摆玻璃残影（朝角冲量方向拖影）；按字落片模式拨片固定不摆，不画残影
+      const ghost = h.fixed ? 0 : Math.max(0, 1 - age / 320)
       if (ghost > 0) {
         const dir = h.omega ? Math.sign(h.omega) : 1
         for (let gi = 1; gi <= 2; gi++) {

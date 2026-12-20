@@ -75,7 +75,9 @@ export class MarbleSimulation {
     this.swing = swing
     this.runStyle = !!runStyle
     const phys = normalizePhysOptions(physOpts)
-    this.gravity = phys.gravity
+    // 按字落片模式（霜玻风铃）：拨片固定、低重力弹射——重力只保留 30%（夹在 50~520），
+    // 球主要靠弹射初速度在拨片间「行云流水」地弹出，弱化一直下坠的重力感。
+    this.gravity = this.runStyle ? Math.min(720, Math.max(430, phys.gravity * 0.8)) : phys.gravity
     this.restitution = phys.restitution
     this.springHz = phys.springHz
     this.springZeta = phys.springZeta
@@ -92,9 +94,12 @@ export class MarbleSimulation {
     this.targetIndex = nodes.length ? 0 : -1
     this.pendingHit = null
     this.pendingKick = null
+    this.runWait = null
     this.paceImpulse = null
     this.paceSpec = null
     this.parked = null
+    this.runRest = null
+    this.runWait = null
     this.paddles = []
     this.ball = null
     this.world = null
@@ -106,9 +111,19 @@ export class MarbleSimulation {
     this.world = world
     this.ground = world.createBody({ type: 'static' })
 
-    // 逐片创建：铰接在顶部黑珠（枢轴）上的动态刚体拨片
+    // 逐片创建：普通模板为铰接在顶部黑珠（枢轴）上的动态刚体拨片；
+    // 按字落片模式为固定不动的静态拨片（碰一下就弹走，不左右摇摆）
     nodes.forEach((n, i) => {
       const g = this.geoms[i]
+      if (this.runStyle) {
+        const body = world.createBody({ type: 'static', position: new Vec2(n.wx, n.wy), angle: n.tilt })
+        const fixture = body.createFixture(new Box(g.cw / 2, g.ch / 2), {
+          filterCategoryBits: CAT_PADDLE,
+          filterMaskBits: 0,
+        })
+        this.paddles.push({ body, fixture, geom: g, tilt: n.tilt })
+        return
+      }
       const body = world.createDynamicBody({ position: new Vec2(n.wx, n.wy), angle: n.tilt })
       const fixture = body.createFixture(new Box(g.cw / 2, g.ch / 2), {
         density: PHYS.PADDLE_DENSITY,
@@ -147,8 +162,15 @@ export class MarbleSimulation {
     // 弹珠：从第一片拨片上沿静止待发
     const r = this.ballRadius
     const first = this.paddles[0]
-    const restLocal = new Vec2(0, -(this.geoms[0].ch / 2 + r))
-    const restPos = first.body.getWorldPoint(restLocal)
+    let restPos
+    if (this.runStyle) {
+      // 固定拨片：球静止在首片最高棱上方一个半径处（倾斜托卡也不会压进卡面）
+      restPos = this._topCenter(nodes[0], this.geoms[0], 0.6)
+    } else {
+      const restLocal = new Vec2(0, -(this.geoms[0].ch / 2 + r))
+      const rp = first.body.getWorldPoint(restLocal)
+      restPos = { x: rp.x, y: rp.y }
+    }
     this.restPos = { x: restPos.x, y: restPos.y }
     const ball = world.createDynamicBody({
       position: new Vec2(restPos.x, restPos.y),
@@ -213,27 +235,34 @@ export class MarbleSimulation {
   _step() {
     const world = this.world
     const ball = this.ball
-    // 逐片施加回正弹簧阻尼力矩（绕枢轴等效惯量折算）
-    for (const p of this.paddles) {
-      const angle = p.body.getAngle() - p.tilt
-      const omega = p.body.getAngularVelocity()
-      p.body.applyTorque(-p.springK * angle - p.springC * omega, true)
+    // 按字落片模式：全部拨片被敲完，球静静停在最后一片表面
+    if (this.runStyle && this.runRest) {
+      ball.setPosition(new Vec2(this.runRest.x, this.runRest.y))
+      ball.setLinearVelocity(new Vec2(0, 0))
+      this.pendingHit = null
+      return
     }
-    // 按字落片：停留等待 → 到点以设定好的轻弹初速度出发（停在拨片上时每步回写位置、清零速度）
-    if (this.runStyle && this.parked) {
-      const pk = this.parked
-      if (this.simMs >= pk.launchAt - 1e-6) {
-        this.parked = null
-        ball.setPosition(new Vec2(pk.x, pk.y))
-        ball.setLinearVelocity(new Vec2(pk.vx, pk.vy))
-        ball.setAwake(true)
-        if (pk.index >= 0 && this.paddles[pk.index]) {
-          this.paddles[pk.index].fixture.setFilterData(paddleFilter(CAT_BALL))
-          this.targetIndex = pk.index
-        }
-      } else {
-        ball.setPosition(new Vec2(pk.x, pk.y))
-        ball.setLinearVelocity(new Vec2(0, 0))
+    // 按字落片模式：歌词停顿期间球先静静停在当前拨片最高棱上，到点前再轻弹去下一片
+    if (this.runStyle && this.runWait) {
+      ball.setPosition(new Vec2(this.runWait.x, this.runWait.y))
+      ball.setLinearVelocity(new Vec2(0, 0))
+      this.pendingHit = null
+      if (this.pendingKick && this.simMs >= this.pendingKick.atMs - 1e-6) {
+        const pk = this.pendingKick
+        this.pendingKick = null
+        this.runWait = null
+        this.paddles[pk.index].fixture.setFilterData(paddleFilter(CAT_BALL))
+        this.targetIndex = pk.index
+        this._kickRun(pk.index, this.simMs)
+      }
+      return
+    }
+    // 逐片施加回正弹簧阻尼力矩（绕枢轴等效惯量折算）；按字落片模式拨片固定，没有弹簧
+    if (!this.runStyle) {
+      for (const p of this.paddles) {
+        const angle = p.body.getAngle() - p.tilt
+        const omega = p.body.getAngularVelocity()
+        p.body.applyTorque(-p.springK * angle - p.springC * omega, true)
       }
     }
     // 飞行中段节奏脉冲：给球一次「冲刺加速」或「空气托慢」，让速度时快时慢（仍按原时刻命中）
@@ -265,6 +294,28 @@ export class MarbleSimulation {
     const tMs = this.simMs
     const speed = Math.hypot(preVel.x, preVel.y)
     node.hitAtMs = tMs
+    if (this.runStyle) {
+      // 碰拨片就弹走：拨片固定不动，球被弹向下一片（时刻按节拍解算）
+      this.hits.push({
+        tMs, index, speed, x: point.x, y: point.y, omega: 0, fixed: true,
+        pan: Math.max(-0.65, Math.min(0.65, ((node.wx - 540) / 540) * 0.65)),
+      })
+      paddle.fixture.setFilterData(paddleFilter(0))
+      this.paceImpulse = null
+      this.paceSpec = null
+      const nextIndex = index + 1
+      // 防穿模：先把球心推回本片最高棱上方一个半径处（球从卡棱被弹起），再从这里弹射
+      const surf = this._topCenter(node, this.geoms[index])
+      this.ball.setPosition(new Vec2(surf.x, surf.y))
+      this.ball.setLinearVelocity(new Vec2(0, 0))
+      if (nextIndex < this.nodes.length) {
+        this._kickRun(nextIndex, tMs)
+      } else {
+        this.targetIndex = -1
+        this.runRest = { x: surf.x, y: surf.y }
+      }
+      return
+    }
     // 拨片摆动：真实角冲量（绕质心惯量 × 角速度增量），方向取来球水平方向/奇偶交替
     const swingDeg = Math.max(0, this.swing)
     const dir = Math.abs(preVel.x) > 40 ? Math.sign(preVel.x) : (index % 2 ? 1 : -1)
@@ -286,14 +337,6 @@ export class MarbleSimulation {
     this.paceImpulse = null
     this.paceSpec = null
     const nextIndex = index + 1
-    if (this.runStyle) {
-      // 按字落片：一字一片。慢段轻弹（先停在拨片上，到点再弹），快段俯冲滚落台阶
-      // 用球心（而不是接触点）作为出发位置：停在拨片上时球应悬浮在拨片表面上方一个半径处
-      const center = this.ball ? this.ball.getPosition() : point
-      if (nextIndex < this.nodes.length) this._planRunKick(nextIndex, center, tMs)
-      else this.targetIndex = -1
-      return
-    }
     if (nextIndex < this.nodes.length) {
       const next = this.nodes[nextIndex]
       const gapMs = next.tMs - tMs
@@ -338,61 +381,53 @@ export class MarbleSimulation {
   }
 
   /**
-   * 按字落片模式的出发规划：
-   * - 慢段：先停在当前拨片上等待，到点以「刚好弹起 hMax（26–48px）」的初速度出发；
-   * - 快段（台阶）：时间不够慢慢飘，直接解算俯冲初速度，贴着台阶按时刻落到下一片。
+   * 拨片上的接触球心：取拨片的最高点（旋转矩形在水平方向的上支撑角）+ 垂直上方一个球半径。
+   * 球像落在倾斜坡道的最高棱上，从角上弹起、划小弧落到下一片的最高棱，永远在拨片外侧。
    */
-  _planRunKick(nextIndex, cur, fromMs) {
+  _topCenter(node, g, pad = 0.5) {
+    const c = Math.cos(node.tilt), s = Math.sin(node.tilt)
+    const su = -Math.sign(s || 0) * (g.cw / 2)
+    const sx = node.wx + su * c + s * (g.ch / 2)
+    const sy = node.wy + su * s - c * (g.ch / 2)
+    return { x: sx, y: sy - this.ballRadius - pad }
+  }
+
+  /**
+   * 按字落片模式的弹射：从球当前所在的拨片表面出发，在低重力下走一条微弧抛物线，
+   * 于下一拍的 tMs 恰好贴到下一片拨片的表面（目标点是沿来向的接触点，而非圆心），
+   * 这样既不会有冲刺/停顿，也不会把球送进拨片内部。
+   */
+  _kickRun(nextIndex, fromMs) {
     const next = this.nodes[nextIndex]
-    const g = this.geoms[nextIndex] || { cw: 102, ch: 54 }
-    const gAcc = this.gravity
-    const dx = next.wx - cur.x
-    const dy = next.wy - cur.y
+    const g = this.geoms[nextIndex]
+    const ball = this.ball
+    const c = ball.getPosition()
     const gapS = Math.max(next.tMs - fromMs, 30) / 1000
-    const r = prand(nextIndex * 17 + 5)
-    const fast = next.mode === 'fast'
-    // 提前量：球心沿来向到拨片表面的距离（圆 + 矩形支撑函数），比粗估的"半径+短边"更贴合接触时刻
-    const gapAlong = (ux, uy) => this.ballRadius + (g.cw / 2) * Math.abs(ux) + (g.ch / 2) * Math.abs(uy) + 3
-    // 低弹起：慢段轻弹 26–48px；快段几乎贴着台阶滚落（≤6px）
-    const hMax = fast ? 6 * r : 26 + 22 * r
-    const v0 = Math.sqrt(2 * gAcc * Math.max(hMax, 0))
-    const dyPos = Math.max(dy, 40)
-    const vEndSlow = Math.sqrt(v0 * v0 + 2 * gAcc * dyPos)
-    // vy = -v0 上抛：0.5·g·T² − v0·T − dy = 0 的正根
-    const tSlow = (v0 + vEndSlow) / gAcc
-    const distSlow = Math.hypot(dx, dyPos) || 1
-    const leadSlow = gapAlong(dx / distSlow, dyPos / distSlow) / Math.max(vEndSlow, 250)
-    const needS = tSlow - leadSlow
-    if (gapS > needS + 0.05) {
-      // 时间充裕：先在拨片上停一会儿，到点再轻弹出发（弹起高度恒定不超过 hMax）
-      const launchAt = next.tMs - needS * 1000
-      this.parked = { x: cur.x, y: cur.y, launchAt, vx: dx / tSlow, vy: -v0, index: nextIndex }
+    // 单次弹跳最长时间：句间停顿很长时，球先在当前拨片棱上歇一会儿，到点前 0.9s 再轻弹出去，
+    // 这样每段弧线都保持同样的轻盈高度（不会因为长时间下落而划出巨大的抛物线穿过下面的拨片）
+    const HOP_T = 0.9
+    if (gapS > HOP_T + 0.02) {
+      this.runWait = { x: c.x, y: c.y }
+      this.pendingKick = { index: nextIndex, atMs: next.tMs - HOP_T * 1000 }
+      this.paddles[nextIndex].fixture.setFilterData(paddleFilter(0))
       this.targetIndex = -1
-      if (this.ball) {
-        this.ball.setPosition(new Vec2(cur.x, cur.y))
-        this.ball.setLinearVelocity(new Vec2(0, 0))
-      }
-    } else {
-      // 时间紧（快段台阶）：直接解算俯冲初速度，按时贴到下一片
-      let T = gapS
-      let vx = dx / T
-      let vy = 0
-      for (let iter = 0; iter < 6; iter++) {
-        vx = dx / T
-        vy = (dy - 0.5 * gAcc * T * T) / T
-        const vyEnd = vy + gAcc * T
-        const vEnd = Math.hypot(vx, vyEnd) || 1
-        T = gapS + gapAlong(vx / vEnd, vyEnd / vEnd) / Math.max(vEnd, 250)
-      }
-      this.parked = null
-      this.targetIndex = nextIndex
-      this.paddles[nextIndex].fixture.setFilterData(paddleFilter(CAT_BALL))
-      if (this.ball) {
-        this.ball.setPosition(new Vec2(cur.x, cur.y))
-        this.ball.setLinearVelocity(new Vec2(vx, vy))
-        this.ball.setAwake(true)
-      }
+      return
     }
+    // 目标：下一片最高棱上方一点点「嵌进去」的球心（比刚贴上表面再低 2px），保证离散积分误差下也必定触发碰撞
+    const target = this._topCenter(next, g, -2)
+    const dx = target.x - c.x, dy = target.y - c.y
+    const gAcc = this.gravity
+    // 离散碰撞在球心刚贴上表面的那一步触发，留半步提前量让 begin-contact 落在拍点上
+    const T = Math.max(Math.min(gapS, HOP_T) - 0.5 * PHYS.DT, 0.03)
+    let vx = dx / T
+    let vy = (dy - 0.5 * gAcc * T * T) / T
+    // 安全上限：单步位移远小于卡宽，杜绝高速穿透
+    const vEnd = Math.hypot(vx, vy + gAcc * T)
+    if (vEnd > 5200) { const k = 5200 / vEnd; vx *= k; vy *= k }
+    ball.setLinearVelocity(new Vec2(vx, vy))
+    ball.setAwake(true)
+    this.paddles[nextIndex].fixture.setFilterData(paddleFilter(CAT_BALL))
+    this.targetIndex = nextIndex
   }
 
   /** 解算抛体初速度：球在 gravity 下从当前位置出发，于 (targetMs + 提前量) 到达下一片拨片中心。 */
@@ -442,10 +477,12 @@ export class MarbleSimulation {
     out.by = b.y
     out.vx = v.x
     out.vy = v.y
-    out.paddles = this.paddles.map((p) => {
-      const pos = p.body.getPosition()
-      return { x: pos.x, y: pos.y, angle: p.body.getAngle(), omega: p.body.getAngularVelocity() }
-    })
+    out.paddles = this.runStyle
+      ? this.nodes.map((n) => ({ x: n.wx, y: n.wy, angle: n.tilt, omega: 0 }))
+      : this.paddles.map((p) => {
+        const pos = p.body.getPosition()
+        return { x: pos.x, y: pos.y, angle: p.body.getAngle(), omega: p.body.getAngularVelocity() }
+      })
     return out
   }
 }
