@@ -721,7 +721,138 @@ function computeRunNodes(lines, totalMs, rhythm, opts) {
       }
     })
   }
+  // P1-7：拨片布局完成后，在部分飞行段中插入固定「金属轨道支架」（不改拨片位置/样式，不参与容量计数）
+  attachRunRails(nodes, R, gEff)
   return nodes
+}
+
+/** 金属轨道支架（霜玻风铃 P1-7）：几何随球径等比例缩放，尺寸约为 96×13（样板档）。 */
+export const RAIL_GEOM = { REF_R: 49.6, CW: 50, CH: 9, MIN_GAP_MS: 560, MAX_GAP_MS: 915, MIN_CLEAR: 4 }
+export function railGeomFor(R) {
+  const k = Math.max(0.4, R / RAIL_GEOM.REF_R)
+  return { cw: Math.max(24, Math.round(RAIL_GEOM.CW * k)), ch: Math.max(6, Math.round(RAIL_GEOM.CH * k)) }
+}
+
+/**
+ * 在相邻两片拨片之间尝试放一块静态金属轨道支架（蓝白斜纹弧形金属条，固定墙上、不受击退/不回弹）：
+ * 球从上一片弹到轨道正面（接触后立即折向下一片）——轨道法线取「入射单位方向 − 出射单位方向」的角平分线，
+ * 所以物理折返方向与真实反射一致；轨道自身与拨片/其它轨道 ≥10px，且两段弧线全程不穿孔。
+ * 只在「立即弹射、无需等待」的飞行段（560–915ms）里稀疏插入，保证不影响既有节拍与等待逻辑。
+ */
+function attachRunRails(nodes, R, gEff) {
+  if (!nodes || nodes.length < 3) return
+  const rg = railGeomFor(R)
+  const rails = []
+  for (let i = 1; i < nodes.length; i++) {
+    const prev = nodes[i - 1], node = nodes[i]
+    const gapMs = node.tMs - prev.tMs
+    if (!(gapMs >= RAIL_GEOM.MIN_GAP_MS)) continue
+    // 稀疏：相邻轨道至少隔 4 段，避免扎堆
+    if (rails.some((r) => i - r.nodeIndex < 4)) continue
+    const rail = tryPlaceRail(prev, node, i, nodes, rails, R, gEff, rg)
+    if (rail) { node.rail = rail; rails.push(rail) }
+  }
+}
+
+function tryPlaceRail(prev, node, nodeIndex, nodes, rails, R, gEff, rg) {
+  const gapMs = node.tMs - prev.tMs
+  const A0 = topBall(prev, R, 0.5)
+  const Bt = topBall(node, R, -2)
+  // 长停顿段（>922ms）：球先在上一片等，到点前 0.9s 才起跳；轨道段把这段 0.9s 航程拆成两段弧线
+  const waitSeg = gapMs > 922
+  const Ttot = waitSeg ? 0.9 : gapMs / 1000
+  const departT = waitSeg ? node.tMs - 900 : prev.tMs
+  const dx = Bt.x - A0.x, dy = Bt.y - A0.y
+  const dist = Math.hypot(dx, dy)
+  if (dist < R * 2.2) return null
+  const ux = dx / dist, uy = dy / dist
+  const px = -uy, py = ux
+  const fList = [0.5, 0.42, 0.58, 0.34, 0.66, 0.28, 0.72, 0.22, 0.78, 0.18, 0.82]
+  const offList = [0, 0.2, -0.2, 0.35, -0.35, 0.5, -0.5, 0.7, -0.7, 0.9, -0.9, 1.15, -1.15, 1.4, -1.4]
+  const hBase = Math.max(R * 0.95, 28)
+  for (const f of fList) {
+    const T1 = Ttot * f
+    const T2 = Ttot * (1 - f)
+    if (T1 < 0.16 || T2 < 0.16) continue
+    const h1 = (gEff * T1 * T1) / 8
+    const h2 = (gEff * T2 * T2) / 8
+    const cap1 = 0.49 * gEff * T1 * T1 - 1
+    const cap2 = 0.49 * gEff * T2 * T2 - 1
+    if (cap1 <= 0 || cap2 <= 0) continue
+    for (const off of offList) {
+      const hOff = hBase * off
+      const Qx = A0.x + dx * f + px * hOff
+      const Qy = A0.y + dy * f + py * hOff
+      // 两段都必须能向上起跳（与 dropCap 同源）：落点不能比起点低太多
+      if (Qy - A0.y > cap1) continue
+      if (Bt.y - Qy > cap2) continue
+      // 入射/出射速度（重力弹道近似）→ 反射法线 n = 出射单位方向 − 入射单位方向（指向来球一侧）
+      const vinx = (Qx - A0.x) / T1, viny = (Qy - A0.y) / T1 + 0.5 * gEff * T1
+      const voutx = (Bt.x - Qx) / T2, vouty = (Bt.y - Qy) / T2 - 0.5 * gEff * T2
+      const s1 = Math.hypot(vinx, viny), s2 = Math.hypot(voutx, vouty)
+      if (s1 < 80 || s2 < 80) continue
+      // 末段必须正面撞向目标拨片正面（不能擦着边/沿切线贴近），否则 begin-contact 会大幅提前、打乱命中时刻
+      const ncx = Math.sin(node.tilt), ncy = -Math.cos(node.tilt)
+      const vlx = voutx, vly = vouty + gEff * T2
+      const vl = Math.hypot(vlx, vly) || 1
+      if (-(vlx * ncx + vly * ncy) / vl < 0.6) continue
+      let nx = voutx / s2 - vinx / s1, ny = vouty / s2 - viny / s1
+      const nl = Math.hypot(nx, ny)
+      if (nl < 0.25) continue // 夹角太小（近似直线），不值得放轨道
+      nx /= nl; ny /= nl
+      const tilt = Math.atan2(nx, -ny) // 正面（朝来球）法线 n = (sin tilt, -cos tilt)
+      // 拨片质心惯例：球心落点 Q = 轨道中心 + n·(ch/2 + R − 2)
+      const Px = Qx - nx * (rg.ch / 2 + R - 2)
+      const Py = Qy - ny * (rg.ch / 2 + R - 2)
+      if (Px < rg.cw * 0.4 || Px > 1080 - rg.cw * 0.4) continue
+      const rail = {
+        wx: Px, wy: Py, tilt, geom: { cw: rg.cw, ch: rg.ch }, tMs: departT + T1 * 1000, frac: f, nodeIndex, waitSeg,
+      }
+      // 停靠球心（命中轨道后真实弹射起点）：比落点再沿法线外推 2.5px
+      const Qr = { x: Qx + nx * 2.5, y: Qy + ny * 2.5 }
+      let ok = true
+      for (const nd of nodes) if (obbGap(rail, nd) < RAIL_GEOM.MIN_CLEAR) { ok = false; break }
+      if (!ok) continue
+      for (const r0 of rails) if (obbGap(rail, r0) < RAIL_GEOM.MIN_CLEAR) { ok = false; break }
+      if (!ok) continue
+      if (distPointOBB(A0.x, A0.y, rail) < R + 6 || distPointOBB(Bt.x, Bt.y, rail) < R + 6) continue
+      if (distPointOBB(Qx, Qy, prev) < R + 6 || distPointOBB(Qx, Qy, node) < R + 6) continue
+      // leg1：A0 → Q（落到轨道正面），除出发片外所有拨片都按 R+5 严禁擦碰
+      for (const nd of nodes) {
+        const lim = nd === prev ? R + 0.4 : R + 5
+        if (arcClear(A0, { x: Qx, y: Qy }, h1, nd, 28, lim) < lim) { ok = false; break }
+      }
+      if (!ok) continue
+      if (arcClear(A0, { x: Qx, y: Qy }, h1, rail, 28, R - 2.6) < R - 2.6) continue
+      // leg2：Qr → Bt（落到下一片），出发轨道按 R+0.4、目标片按 R−2.6、其它片 R+5
+      for (const nd of nodes) {
+        const lim = nd === node ? R - 2.6 : R + 5
+        if (arcClear(Qr, { x: Bt.x, y: Bt.y }, h2, nd, 28, lim) < lim) { ok = false; break }
+      }
+      if (!ok) continue
+      if (arcClear(Qr, { x: Bt.x, y: Bt.y }, h2, rail, 28, R + 0.4) < R + 0.4) continue
+      // 轨道也不能挡上一段 / 下一段飞行弧线（与 segup 同口径 R+8）
+      if (nodeIndex >= 2) {
+        const pp = nodes[nodeIndex - 2]
+        const A00 = topBall(pp, R)
+        const T0 = Math.min(0.9, Math.max(0.05, (prev.tMs - pp.tMs) / 1000))
+        const h0 = (gEff * T0 * T0) / 8
+        if (distSegOBB(A00.x, A00.y, A0.x, A0.y, rail) < R + 8) continue
+        if (arcClear(A00, A0, h0, rail, 28, R + 8) < R + 8) continue
+      }
+      if (nodeIndex + 1 < nodes.length) {
+        const nxt = nodes[nodeIndex + 1]
+        const Bn = topBall(nxt, R, -2)
+        const Tn = Math.min(0.9, Math.max(0.05, (nxt.tMs - node.tMs) / 1000))
+        const hn = (gEff * Tn * Tn) / 8
+        if (distSegOBB(Bt.x, Bt.y, Bn.x, Bn.y, rail) < R + 8) continue
+        if (arcClear(Bt, Bn, hn, rail, 28, R + 8) < R + 8) continue
+      }
+      rail.qx = Qx; rail.qy = Qy; rail.qr = Qr
+      return rail
+    }
+  }
+  return null
 }
 
 // 同输入 → 同结果：布局算法是纯函数（除调试钩子外），用小型 LRU 缓存同一配置的重复构建。

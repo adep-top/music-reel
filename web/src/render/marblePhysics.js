@@ -118,6 +118,11 @@ export class MarbleSimulation {
   reset() {
     const nodes = this.nodes
     this.hits = []
+    this.railHits = []
+    this.rails = []
+    this.railTarget = null
+    this.trail = []
+    this._trailTick = 0
     this.started = false
     this.simMs = 0
     this.targetIndex = nodes.length ? 0 : -1
@@ -190,6 +195,20 @@ export class MarbleSimulation {
       })
     })
 
+    // P1-7：金属轨道支架（固定静态 OBB，受击不退、不回弹）——按 nodes[i].rail 建静态刚体，初始不参与碰撞
+    if (this.runStyle) {
+      nodes.forEach((n, i) => {
+        if (!n.rail) return
+        const rl = n.rail
+        const body = world.createBody({ type: 'static', position: new Vec2(rl.wx, rl.wy), angle: rl.tilt })
+        const fixture = body.createFixture(new Box(rl.geom.cw / 2, rl.geom.ch / 2), {
+          filterCategoryBits: CAT_PADDLE,
+          filterMaskBits: 0,
+        })
+        this.rails.push({ body, fixture, idx: this.rails.length, nodeIndex: i, wx: rl.wx, wy: rl.wy, tilt: rl.tilt, geom: rl.geom })
+      })
+    }
+
     // 弹珠：从第一片拨片上沿静止待发
     const r = this.ballRadius
     const first = this.paddles[0]
@@ -229,7 +248,6 @@ export class MarbleSimulation {
       const idx = this.targetIndex
       if (idx < 0 || this.pendingHit) return
       const other = isA ? fb : fa
-      if (other !== this.paddles[idx].fixture) return
       let px = ball.getPosition().x
       let py = ball.getPosition().y
       try {
@@ -239,6 +257,12 @@ export class MarbleSimulation {
           py = wm.points[0].y
         }
       } catch { /* 退化为球心坐标 */ }
+      // 轨道支架接触：球先撞上轨道，再由轨道折向下一片拨片
+      if (this.railTarget && other === this.rails[this.railTarget.railIndex].fixture) {
+        this.pendingHit = { rail: true, index: idx, x: px, y: py }
+        return
+      }
+      if (other !== this.paddles[idx].fixture) return
       this.pendingHit = { index: idx, x: px, y: py }
     })
   }
@@ -260,7 +284,19 @@ export class MarbleSimulation {
     while (this.simMs + dtMs <= ms + 1e-6) {
       this._step()
       this.simMs += dtMs
+      if (this.runStyle) this._recordTrail()
     }
+  }
+
+  /** 记录球飞行轨迹采样（每 4 个物理步 ≈ 16.7ms 一点），供烟雾尾迹做确定性渲染。 */
+  _recordTrail() {
+    if (this.runWait || this.runRest) return
+    if (++this._trailTick % 4 !== 0) return
+    const p = this.ball.getPosition()
+    const last = this.trail[this.trail.length - 1]
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 0.6) return
+    this.trail.push({ t: this.simMs, x: p.x, y: p.y })
+    if (this.trail.length > 700) this.trail.splice(0, 1)
   }
 
   _step() {
@@ -307,7 +343,10 @@ export class MarbleSimulation {
     this._preVel = { x: preVel.x, y: preVel.y }
     this.pendingHit = null
     world.step(PHYS.DT, PHYS.VEL_ITER, PHYS.POS_ITER)
-    if (this.pendingHit) this._onHit(this.pendingHit.index, this.pendingHit, this._preVel)
+    if (this.pendingHit) {
+      if (this.pendingHit.rail) this._onRailHit(this.pendingHit)
+      else this._onHit(this.pendingHit.index, this.pendingHit, this._preVel)
+    }
     this.pendingHit = null
     // 停留弹跳结束：此刻再把球弹射向下一片（下一片的碰撞掩码在弹射时点亮）
     if (this.pendingKick && this.simMs >= this.pendingKick.atMs - 1e-6) {
@@ -413,6 +452,34 @@ export class MarbleSimulation {
     }
   }
 
+  /** 轨道支架上的接触球心：正面（朝来球一侧）长边中点沿法线 n=(sin tilt, -cos tilt) 外推球半径。 */
+  _railCenter(rail, pad = 0.5) {
+    const c = Math.cos(rail.tilt), s = Math.sin(rail.tilt)
+    const d = rail.geom.ch / 2 + this.ballRadius + pad
+    return { x: rail.wx + s * d, y: rail.wy - c * d }
+  }
+
+  /** 球撞上金属轨道支架：轨道固定不动（不退、不回弹），球在轨道正面落点停靠一瞬后折向下一片拨片。 */
+  _onRailHit(p) {
+    const idx = p.index
+    const tMs = this.simMs
+    const rt = this.railTarget
+    this.railTarget = null
+    if (rt) {
+      const rail = this.rails[rt.railIndex]
+      rail.fixture.setFilterData(paddleFilter(0))
+      const v = this._preVel || { x: 0, y: 0 }
+      this.railHits.push({
+        tMs, index: idx, railIndex: rail.idx, x: p.x, y: p.y, speed: Math.hypot(v.x, v.y),
+        pan: Math.max(-0.65, Math.min(0.65, ((rail.wx - 540) / 540) * 0.65)),
+      })
+      const surf = this._railCenter(rail, 0.5)
+      this.ball.setPosition(new Vec2(surf.x, surf.y))
+      this.ball.setLinearVelocity(new Vec2(0, 0))
+    }
+    if (idx >= 0 && idx < this.nodes.length) this._kickRun(idx, tMs, { skipRail: true })
+  }
+
   /**
    * 拨片上的接触球心：正面长边（局部上长边）中点沿法线外推一个球半径。
    * 片窄于球，球心永远落在长边正中，球体从两侧包过去，不会压进片角。
@@ -428,7 +495,7 @@ export class MarbleSimulation {
    * 于下一拍的 tMs 恰好贴到下一片拨片的表面（目标点是沿来向的接触点，而非圆心），
    * 这样既不会有冲刺/停顿，也不会把球送进拨片内部。
    */
-  _kickRun(nextIndex, fromMs) {
+  _kickRun(nextIndex, fromMs, opts = {}) {
     const next = this.nodes[nextIndex]
     const g = this.geoms[nextIndex]
     const ball = this.ball
@@ -437,6 +504,10 @@ export class MarbleSimulation {
     // 单次弹跳最长时间：句间停顿很长时，球先在当前拨片棱上歇一会儿，到点前 0.9s 再轻弹出去，
     // 这样每段弧线都保持同样的轻盈高度（不会因为长时间下落而划出巨大的抛物线穿过下面的拨片）
     const HOP_T = 0.9
+    if (!opts.skipRail && next.rail && (next.rail.tMs - fromMs) > 50) {
+      this._kickToRail(nextIndex, fromMs)
+      return
+    }
     if (gapS > HOP_T + 0.02) {
       this.runWait = { x: c.x, y: c.y }
       this.runWaitIndex = nextIndex - 1
@@ -459,6 +530,32 @@ export class MarbleSimulation {
     ball.setLinearVelocity(new Vec2(vx, vy))
     ball.setAwake(true)
     this.paddles[nextIndex].fixture.setFilterData(paddleFilter(CAT_BALL))
+    this.targetIndex = nextIndex
+  }
+
+  /** 经金属轨道支架的一级弹射：从当前位置飞向轨道正面（按轨道时刻 tMs 到达），随后在 _onRailHit 里折向下一片。 */
+  _kickToRail(nextIndex, fromMs) {
+    const next = this.nodes[nextIndex]
+    const rail = this.rails.find((r) => r.nodeIndex === nextIndex)
+    if (!rail) return this._kickRun(nextIndex, fromMs, { skipRail: true })
+    const ball = this.ball
+    const c = ball.getPosition()
+    // 对准轨道正面内侧 2px：即便在顶棚式（法线朝下）轨道上，重力也不会让球擦边漏接
+    const target = this._railCenter(rail, -2)
+    const gapS = Math.max((next.rail.tMs - fromMs) / 1000, 0.03)
+    const HOP_T = 0.9
+    const dx = target.x - c.x, dy = target.y - c.y
+    const gAcc = this.gravity
+    const T = Math.max(Math.min(gapS, HOP_T) - 0.5 * PHYS.DT, 0.02)
+    let vx = dx / T
+    let vy = (dy - 0.5 * gAcc * T * T) / T
+    const vEnd = Math.hypot(vx, vy + gAcc * T)
+    if (vEnd > 5200) { const k = 5200 / vEnd; vx *= k; vy *= k }
+    ball.setLinearVelocity(new Vec2(vx, vy))
+    ball.setAwake(true)
+    this.paddles[nextIndex].fixture.setFilterData(paddleFilter(0))
+    rail.fixture.setFilterData(paddleFilter(CAT_BALL))
+    this.railTarget = { nodeIndex: nextIndex, railIndex: rail.idx }
     this.targetIndex = nextIndex
   }
 
@@ -519,6 +616,8 @@ export class MarbleSimulation {
         return { x: n.wx, y: n.wy, angle: n.tilt, omega: 0, recoil: r }
       })
       out.ballRecoil = { dx: 0, dy: 0 }
+      out.railHits = this.railHits
+      out.trail = this.trail
       const restIdx = this.runRest ? this.runRestIndex : this.runWait ? this.runWaitIndex : -1
       if (restIdx >= 0 && out.paddles[restIdx]) {
         const n = this.nodes[restIdx]

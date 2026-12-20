@@ -1,7 +1,7 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
-- 版本：v1.4（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v2.4
-- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；**P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（2026-12-21）**；P1-4 剩节拍算法；P1-5 余项待做
+- 版本：v1.5（2026-12-21）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v2.5
+- 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；**P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（2026-12-21）**；P1-4 剩节拍算法；P1-5 余项待做
 - 用法：本文件回答「先做什么、做到什么算完、做不动时怎么退」。需求与验收口径以需求文档为准，本文只排优先级、写验收和风险。
 
 ---
@@ -123,6 +123,17 @@
   - 建立 3–5 条节拍 fixture（demo 慢快慢、纯钢琴、人声清唱、无明显节拍的氛围曲），分析结果入库。
 - **验收（剩余）**：夹具中纯钢琴/人声清唱能提取到 ≥ 有效拍数阈值（或明确走兜底且不丢字）；默认档时序不退化。
 - **依赖**：P1-1（✅）；**风险**：调阈值可能让快段合并/拍距变化，需每次对比 demo 36 字时间表与 `verify:marble`。
+
+### P1-7 固定金属轨道支架 + 烟雾尾迹 + 拨片背面火花（用户新需求）✅ 已完成 2026-12-21
+
+- **需求**（演示视频 + 标注图）：①墙面除弹簧拨片外还有插入墙面的**固定金属轨道支架**（视频蓝色带弧度斜纹长条），用于改变球轨迹，碰撞后**不会被击退、不回弹**；②球移动时有**烟雾尾迹**（视频青蓝烟雾）；③撞到钢琴拨片时从拨片**背面迸发粒子→火花**四散、随重力下落、落地前慢慢淡出（视频紫粉发光点）。
+- **实现**：
+  - `marbleRun.js`：`RAIL_GEOM`（REF_R 49.6 / CW 50 / CH 9 / MIN_GAP_MS 560 / MIN_CLEAR 4）+ `railGeomFor(R)`；`computeRunNodes` 末尾 `attachRunRails` 在 gap ≥560ms、相邻至少隔 4 段的段上用 `tryPlaceRail` 网格搜索（f/off），以 `n=normalize(vout_unit−vin_unit)` 求轨道倾角（允许 ±π 顶棚式），并校验净空 ≥4px、前后段弧线、末段对目标拨片正面入射 `−v_land·n_node ≥ 0.6`；只给节点挂 `.rail`，不改拨片坐标/字数。
+  - `marblePhysics.js`：轨道为静态 OBB（初始 mask=0），球到达前 `_kickToRail` 点亮轨道、熄灭目标片；`begin-contact` 先判轨道命中 → `_onRailHit` 记 `railHits`、关闭轨道 fixture、球停靠轨道正面后 `_kickRun(idx, tMs, {skipRail:true})` 两段弹射折向目标片；`advanceTo` 每步后 `_recordTrail()`（每 4 步采样、上限 700 点）；`state()` 追加 `railHits`/`trail`。
+  - `marbleFx.js`（新建）：`FROST_FX` 常量、`spawnSparkBurst(hit, pose, geom, R)`（18 颗、背缘背面法线外喷、紫粉为主+少量青蓝、寿命 0.6–1.45s）、`sparkPoint(p, ageSec, gravity)`（解析位移+重力下落、闪烁、寿命前淡出）。
+  - `engine.js`：`_drawFrostRails`（浅蓝斜纹微弧胶囊 + 深色钢托边 + 两端铆钉，静态）、`_drawFrostSmokeTrail`（`sim.trail` age ≤950ms 青蓝烟团+星屑）、`_drawFrostSparks`（`sim.hits` age ≤1450ms 紫粉/青蓝火花：拖尾+光晕+白芯）；WebGL 路径轨道/烟雾在 `_drawFrostRacks` 后、火花在 `_drawGlassHitFx` 后；2D 回退 `_drawMarbleRun2D` 对应位置接入；`_ensureMarbleSim` sig 纳入 rail 列表。
+- **验收**：`verify:marble` 第八段 16/16 通过（demo 2 个轨道；轨道几何/净空/固定零位移；轨道 2/2 被命中且位于前后拨片之间；36/36 命中、max 21.7ms；trail 700 点单调；火花确定性/背面外喷/四散/重力加速/寿命前淡出/紫粉 15/18）；原有七段与 `verify:long -- --export=0`、`vite build` 全通过；浏览器 WebGL 与 2D 回退截图 `output/verify-frames/p15-*.png` 确认可见且无 console 报错。
+- **取舍与限制**：轨道尺寸压到 50×9/净空 4px 才在 demo 放得下 2 个，放大到 ≥56×10 会降为 0–1 个；轨道为「先撞轨道再折向拨片」的两段航点式弹射，不改拨片位置/不改时序门槛；颜色按演示视频画浅蓝斜纹胶囊 + 深色钢托边（用户文字称黑色金属支架），可再按反馈调；烟雾/火花纯渲染、不参与物理，轨道命中不产生火花；均无编辑器可调参数。
 
 ### P1-6 拨片弹簧击退回弹 + F 形金属架（用户新需求）✅ 已完成 2026-12-21
 

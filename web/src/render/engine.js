@@ -15,6 +15,7 @@ function rhythmId(r) {
 }
 import { MarbleSimulation, PHYS_DEFAULTS, normalizePhysOptions } from './marblePhysics.js'
 import { MarbleGlassRenderer } from './marbleGlass.js'
+import { FROST_FX, spawnSparkBurst, sparkPoint } from './marbleFx.js'
 
 const W = 1080
 const H = 1920
@@ -329,7 +330,7 @@ export class ReelEngine {
     const phys = normalizePhysOptions(this.config?.physics || PHYS_DEFAULTS)
     const runStyle = this.config?.template === 'marbleFrost'
     const c = this._runNodesCache
-    const sig = JSON.stringify([ballRadius, swing, phys, runStyle ? 1 : 0, c && c.nodes === nodes ? c.key : nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.geom?.cw || 0), Math.round(n.geom?.ch || 0), n.mode || ''])])
+    const sig = JSON.stringify([ballRadius, swing, phys, runStyle ? 1 : 0, c && c.nodes === nodes ? c.key : nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.geom?.cw || 0), Math.round(n.geom?.ch || 0), n.mode || '']), nodes.filter((n) => n.rail).map((n) => [n.rail.nodeIndex, Math.round(n.rail.wx * 10), Math.round(n.rail.wy * 10), Math.round(n.rail.tilt * 1000), Math.round(n.rail.tMs), n.rail.geom.cw, n.rail.geom.ch])])
     if (!this._sim || this._simSig !== sig) {
       this._sim = new MarbleSimulation({ nodes, ballRadius, swing, runStyle, ...phys })
       this._simSig = sig
@@ -662,6 +663,8 @@ export class ReelEngine {
       // 霜玻璃墙（分格缝 + 冷光）→ 弧形金属挂轨 → 已点亮拨片的柔光晕（不再有背景空白拨片）
       this._drawFrostWall(st.camX, st.camY)
       this._drawFrostRacks(st.camX, st.camY, nodes)
+      this._drawFrostRails(nodes, st.camX, st.camY)
+      this._drawFrostSmokeTrail(sim, ms, st)
       this._drawFrostLitGlow(nodes, ms, colors, st.camX, st.camY)
     } else {
       this._drawMarbleWall(st.camX, st.camY)
@@ -698,6 +701,7 @@ export class ReelEngine {
 
     // 玻璃命中特效先画（位于歌词文字下层，不遮字）
     this._drawGlassHitFx(sim.hits, ms, st, geoms)
+    if (frost) this._drawFrostSparks(sim, ms, st, geoms)
 
     // 叠加层：歌词文字 + 命中泛光环（玻璃本体由 WebGL 画，文字保持 2D 清晰锐利）
     nodes.forEach((n, i) => {
@@ -797,6 +801,166 @@ export class ReelEngine {
       ctx.lineCap = 'round'
       ctx.beginPath(); ctx.arc(0, 0, R, Math.PI - 1.22, Math.PI + 1.22); ctx.stroke()
       ctx.restore()
+    }
+    ctx.restore()
+  }
+
+  /**
+   * P1-7 金属轨道支架：固定在墙面上的蓝色斜纹微弧胶囊长条（与演示视频一致），只改球轨迹；
+   * 静态绘制、无弹簧/无位移/无回弹（球撞上它不会被它「击退」）。
+   */
+  _drawFrostRails(nodes, camX, camY) {
+    const ctx = this.ctx
+    for (const n of nodes) {
+      const rl = n.rail
+      if (!rl) continue
+      const sx = rl.wx - camX
+      const sy = rl.wy - camY
+      if (sx < -140 || sx > W + 140 || sy < -140 || sy > H + 140) continue
+      const cw = rl.geom.cw, ch = rl.geom.ch
+      const k = Math.max(0.6, ch / 9)
+      const rad = ch / 2
+      ctx.save()
+      ctx.translate(sx, sy)
+      ctx.rotate(rl.tilt)
+      // 贴墙阴影 + 深色钢托边（黑色金属轨道支架的底托）
+      ctx.save()
+      ctx.translate(1.5 * k, 3.5 * k)
+      ctx.fillStyle = 'rgba(4,8,14,0.28)'
+      roundRect(ctx, -cw / 2, -ch / 2, cw, ch, rad)
+      ctx.fill()
+      ctx.restore()
+      ctx.fillStyle = '#0e131b'
+      roundRect(ctx, -cw / 2 - 1.4 * k, -ch / 2 - 1.4 * k, cw + 2.8 * k, ch + 2.8 * k, rad + 1.4 * k)
+      ctx.fill()
+      // 浅蓝胶囊主体 + 蓝白斜条纹
+      ctx.save()
+      roundRect(ctx, -cw / 2, -ch / 2, cw, ch, rad)
+      ctx.clip()
+      const g = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
+      g.addColorStop(0, '#eaf6ff')
+      g.addColorStop(0.45, '#b9dcfa')
+      g.addColorStop(1, '#7fb4e6')
+      ctx.fillStyle = g
+      ctx.fillRect(-cw / 2, -ch / 2, cw, ch)
+      ctx.strokeStyle = 'rgba(44,110,214,0.62)'
+      ctx.lineWidth = 3.0 * k
+      const step = 7.2 * k
+      for (let x = -cw / 2 - ch; x < cw / 2 + ch; x += step) {
+        ctx.beginPath()
+        ctx.moveTo(x, ch / 2 + 1)
+        ctx.lineTo(x + ch, -ch / 2 - 1)
+        ctx.stroke()
+      }
+      // 弧形暗面（微弯香蕉形观感）
+      const bow = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
+      bow.addColorStop(0, 'rgba(255,255,255,0.34)')
+      bow.addColorStop(0.55, 'rgba(255,255,255,0)')
+      bow.addColorStop(1, 'rgba(10,30,70,0.24)')
+      ctx.fillStyle = bow
+      ctx.fillRect(-cw / 2, -ch / 2, cw, ch)
+      ctx.restore()
+      // 内高光描边
+      ctx.strokeStyle = 'rgba(255,255,255,0.72)'
+      ctx.lineWidth = 1.2 * k
+      roundRect(ctx, -cw / 2 + 0.9 * k, -ch / 2 + 0.9 * k, cw - 1.8 * k, ch - 1.8 * k, Math.max(1, rad - 0.9 * k))
+      ctx.stroke()
+      // 两端螺丝/铆钉（固定件，锁死在墙上）
+      for (const ex of [-cw / 2 + rad * 0.75, cw / 2 - rad * 0.75]) {
+        ctx.fillStyle = '#243244'
+        ctx.beginPath(); ctx.arc(ex, 0, Math.max(1.2, 1.55 * k), 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = 'rgba(235,246,255,0.85)'
+        ctx.beginPath(); ctx.arc(ex - 0.35 * k, -0.35 * k, Math.max(0.5, 0.55 * k), 0, Math.PI * 2); ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+
+  /** P1-7 弹珠烟雾尾迹：球飞行路径上的淡青蓝柔和烟团（约 0.95s 淡出），叠加少量亮点。 */
+  _drawFrostSmokeTrail(sim, ms, st) {
+    const trail = sim.trail
+    if (!trail || !trail.length) return
+    const ctx = this.ctx
+    const R = sim.ballRadius || 49.6
+    const LIFE = FROST_FX.SMOKE_LIFE
+    ctx.save()
+    ctx.globalCompositeOperation = 'screen'
+    let cnt = 0
+    for (let i = trail.length - 1; i >= 0; i -= 2) {
+      const p = trail[i]
+      const age = ms - p.t
+      if (age < 0) continue
+      if (age > LIFE) break
+      const u = age / LIFE
+      const sx = p.x - st.camX
+      const sy = p.y - st.camY
+      if (sx < -120 || sx > W + 120 || sy < -120 || sy > H + 120) continue
+      const seed = Math.round(p.t * 3) + i * 7
+      const jx = (this._prand(seed) - 0.5) * R * 0.55
+      const jy = (this._prand(seed + 3) - 0.5) * R * 0.55
+      const rad = R * (0.55 + 1.05 * u)
+      const a = (1 - u) * (1 - u) * 0.27
+      const g = ctx.createRadialGradient(sx + jx, sy + jy, rad * 0.08, sx + jx, sy + jy, rad)
+      g.addColorStop(0, `rgba(188,238,255,${a.toFixed(3)})`)
+      g.addColorStop(0.42, `rgba(108,198,255,${(a * 0.55).toFixed(3)})`)
+      g.addColorStop(1, 'rgba(80,160,255,0)')
+      ctx.fillStyle = g
+      ctx.beginPath(); ctx.arc(sx + jx, sy + jy, rad, 0, Math.PI * 2); ctx.fill()
+      // 少量提亮亮点（烟中星屑）
+      if (++cnt % 3 === 0) {
+        const sa = (1 - u) * 0.7
+        ctx.fillStyle = `rgba(225,248,255,${(sa * 0.75).toFixed(3)})`
+        ctx.beginPath(); ctx.arc(sx + (this._prand(seed + 5) - 0.5) * R, sy + (this._prand(seed + 9) - 0.5) * R, Math.max(1, R * 0.055), 0, Math.PI * 2); ctx.fill()
+      }
+    }
+    ctx.restore()
+  }
+
+  /**
+   * P1-7 拨片碰撞火花：撞到钢琴拨片后从拨片背缘迸出紫粉发光粒子，四散、随重力下落，
+   * 在落地前随寿命淡出（不落到地面弹跳）。纯确定性：同一时刻重绘结果一致。
+   */
+  _drawFrostSparks(sim, ms, st, geoms) {
+    const hits = sim.hits
+    if (!hits || !hits.length) return
+    const ctx = this.ctx
+    const R = sim.ballRadius || 49.6
+    const gSp = sim.gravity || FROST_FX.SPARK_GRAVITY
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.lineCap = 'round'
+    for (let k = hits.length - 1; k >= 0; k--) {
+      const h = hits[k]
+      const ageMs = ms - h.tMs
+      if (ageMs < 0) continue
+      if (ageMs > FROST_FX.SPARK_LIFE_MAX) break
+      const pose = st.paddles?.[h.index]
+      const geom = geoms?.[h.index]
+      if (!pose || !geom) continue
+      const parts = spawnSparkBurst(h, pose, geom, R)
+      const age = ageMs / 1000
+      for (const p of parts) {
+        const sp = sparkPoint(p, age, gSp)
+        if (sp.dead || sp.alpha < 0.02) continue
+        const x = sp.x - st.camX, y = sp.y - st.camY
+        if (x < -40 || x > W + 40 || y < -40 || y > H + 40) continue
+        const hue = p.hue.toFixed(0)
+        // 短拖尾
+        ctx.strokeStyle = `hsla(${hue},100%,72%,${(sp.alpha * 0.5).toFixed(3)})`
+        ctx.lineWidth = Math.max(0.8, sp.size * 0.9)
+        ctx.beginPath(); ctx.moveTo(x - sp.streakX, y - sp.streakY); ctx.lineTo(x, y); ctx.stroke()
+        // 光晕
+        const hr = sp.size * 4.4
+        const gr = ctx.createRadialGradient(x, y, 0, x, y, hr)
+        gr.addColorStop(0, `hsla(${hue},100%,90%,${(sp.alpha * 0.55).toFixed(3)})`)
+        gr.addColorStop(0.4, `hsla(${hue},100%,66%,${(sp.alpha * 0.26).toFixed(3)})`)
+        gr.addColorStop(1, `hsla(${hue},100%,60%,0)`)
+        ctx.fillStyle = gr
+        ctx.beginPath(); ctx.arc(x, y, hr, 0, Math.PI * 2); ctx.fill()
+        // 白芯
+        ctx.fillStyle = `rgba(255,255,255,${(sp.alpha * p.white).toFixed(3)})`
+        ctx.beginPath(); ctx.arc(x, y, sp.size * 0.7, 0, Math.PI * 2); ctx.fill()
+      }
     }
     ctx.restore()
   }
@@ -975,6 +1139,8 @@ export class ReelEngine {
     const camY = st.camY
     this._drawFrostWall(camX, camY)
     this._drawFrostRacks(camX, camY, nodes)
+    this._drawFrostRails(nodes, camX, camY)
+    this._drawFrostSmokeTrail(sim, ms, st)
     this._drawFrostLitGlow(nodes, ms, colors, camX, camY)
     this._drawHitSparkles(sim.hits, ms, camX, camY)
     nodes.forEach((n, i) => {
@@ -1090,6 +1256,7 @@ export class ReelEngine {
       ctx.restore()
       this._drawFrostChars(n, i, color, { isLand: true, cw, ch }, 0, text, ms, sx, sy)
     })
+    this._drawFrostSparks(sim, ms, st, sim.geoms)
     const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
     const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
     this._drawFrostBubbles(ms)

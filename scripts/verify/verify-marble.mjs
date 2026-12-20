@@ -9,9 +9,10 @@ import {
   runCase, layoutGate, physicsGate, timingGateDefault, timingGateExtended, compactSparse150,
   DEMO_BALL_SIZE, DEMO_GRAVITY, DEMO_LINES, DEMO_PHYSICS, DEMO_RHYTHM, DEMO_TOTAL_MS, countChars, PEN_MAX_PX,
 } from './lib.mjs'
-import { buildRunNodes, clearRunMemo } from '../../web/src/render/marbleRun.js'
+import { buildRunNodes, clearRunMemo, RAIL_GEOM } from '../../web/src/render/marbleRun.js'
 import { validateMarbleInput } from '../../web/src/render/marbleLimits.js'
 import { MarbleSimulation, frostRecoilOffset, FROST_RECOIL } from '../../web/src/render/marblePhysics.js'
+import { FROST_FX, spawnSparkBurst, sparkPoint } from '../../web/src/render/marbleFx.js'
 
 const BASELINE_STYLES = ['stairR', 'row', 'scatter', 'fast', 'stairL']
 let failed = 0
@@ -335,6 +336,90 @@ console.log('\n[P1-3 上传歌曲验收矩阵] 通过 = 扩展档全部门槛；
     chk('球停在拨片上时 ballRecoil 跟随击退位移', sim2.runWait && Math.abs(along - exp) < 1e-6 && Math.abs(exp) > 5,
       `ballRecoil=(${br.dx.toFixed(2)}, ${br.dy.toFixed(2)}) 对应 recoil ${exp.toFixed(2)}px`)
   }
+  console.log(`  ${ok}/${total} 项通过`)
+}
+
+// ---------- 8. P1-7 金属轨道支架 + 烟雾尾迹 + 拨片碰撞火花 ----------
+{
+  console.log('\n[P1-7 轨道支架 / 烟雾尾迹 / 火花粒子]')
+  let ok = 0, total = 0
+  const chk = (name, cond, detail = '') => {
+    total++
+    if (cond) { ok++; console.log(`  ✓ ${name}${detail ? '：' + detail : ''}`) } else { failed++; console.log(`  ✗ ${name}${detail ? '：' + detail : ''}`) }
+  }
+  clearRunMemo()
+  const R = (DEMO_BALL_SIZE / 2) * 0.62
+  const nodes = buildRunNodes(DEMO_LINES, DEMO_TOTAL_MS, DEMO_RHYTHM, { ballRadius: R, gravity: DEMO_GRAVITY })
+  const railNodes = nodes.filter((n) => n.rail)
+  chk('demo 生成固定轨道支架（不改变拨片/字数）', railNodes.length >= 1 && nodes.length === countChars(DEMO_LINES), `${railNodes.length} 个轨道，节点 ${nodes.map((n, i) => (n.rail ? i : -1)).filter((i) => i >= 0).join('/')}`)
+  chk('轨道几何遵守 RAIL_GEOM 尺寸与最小净空', railNodes.every((n) => {
+    const rg = n.rail.geom
+    return rg.cw >= 24 && rg.ch >= 6 && rg.cw === Math.max(24, Math.round(RAIL_GEOM.CW * R / RAIL_GEOM.REF_R)) && rg.ch === Math.max(6, Math.round(RAIL_GEOM.CH * R / RAIL_GEOM.REF_R))
+  }), `cw×ch = ${railNodes[0]?.rail.geom.cw}×${railNodes[0]?.rail.geom.ch}，MIN_CLEAR ${RAIL_GEOM.MIN_CLEAR}px`)
+  // 轨道与所有拨片中心（按半径+半片高近似）保持净空：至少不压在拨片中心上、且位于画面内
+  const railClearOk = railNodes.every((n) => {
+    const rl = n.rail
+    return rl.wx > 20 && rl.wx < 1060 && rl.wy > 100 && rl.wy < 3200
+      && nodes.every((m, j) => j === rl.nodeIndex || Math.hypot(rl.wx - m.wx, rl.wy - m.wy) > (m.geom?.ch || 28) * 0.5 + rl.geom.ch * 0.5 + RAIL_GEOM.MIN_CLEAR - 2)
+  })
+  chk('轨道在墙面画幅内且不压住拨片', railClearOk)
+  chk('轨道固定在墙面（无 recoil 字段、tilt 允许顶棚式 ±π）', railNodes.every((n) => n.rail.recoil === undefined && Math.abs(n.rail.tilt) <= Math.PI + 1e-6))
+
+  // 物理：所有轨道都被球撞到，球撞轨道后折向下一片拨片，拨片仍 36/36 命中并按节拍
+  const sim = new MarbleSimulation({ nodes, ballRadius: R, swing: 4, runStyle: true, ...DEMO_PHYSICS })
+  sim.advanceTo(DEMO_TOTAL_MS + 300)
+  const railHits = sim.railHits || []
+  chk('每个轨道在一次模拟中都被命中', railHits.length === railNodes.length && railNodes.every((n) => railHits.some((h) => h.index === n.rail.nodeIndex)),
+    `${railHits.length}/${railNodes.length}：${railHits.map((h) => `${h.index}@${Math.round(h.tMs)}ms`).join(' ')}`)
+  const hitTimingOk = nodes.every((n, i) => sim.hits[i] && Math.abs(sim.hits[i].tMs - n.tMs) <= 40)
+  chk('加入轨道后全部拨片仍命中且时序 ≤40ms', sim.hits.length === nodes.length && hitTimingOk,
+    `命中 ${sim.hits.length}/${nodes.length}，max ${Math.max(...nodes.map((n, i) => Math.abs((sim.hits[i]?.tMs ?? 9e9) - n.tMs))).toFixed(1)}ms`)
+  const orderOk = railHits.every((h) => {
+    const prevHit = sim.hits[h.index - 1]
+    const nodeHit = sim.hits[h.index]
+    return !prevHit || !nodeHit || (h.tMs > prevHit.tMs && h.tMs < nodeHit.tMs)
+  })
+  chk('轨道命中时刻位于上一片与目标片之间（先撞轨道再落到拨片）', orderOk)
+  const fixedOk = sim.rails.every((r, i) => {
+    const p = r.body.getPosition()
+    const rl = railNodes.find((n) => n.rail.nodeIndex === r.nodeIndex).rail
+    return Math.abs(p.x - rl.wx) < 1e-6 && Math.abs(p.y - rl.wy) < 1e-6 && Math.abs(r.body.getAngle() - rl.tilt) < 1e-9
+  })
+  chk('轨道物理体受击后零位移（不退、不回弹）', fixedOk && sim.rails.length === railNodes.length)
+
+  // 烟雾尾迹采样：确定性记录、时间单调、覆盖飞行段
+  const trail = sim.trail || []
+  let mono = trail.length > 2
+  for (let i = 1; i < trail.length; i++) if (trail[i].t < trail[i - 1].t - 1e-6) mono = false
+  chk('烟雾尾迹采样非空、时间单调、覆盖球飞行', trail.length > 80 && mono && trail.some((p) => p.t > DEMO_TOTAL_MS * 0.5),
+    `${trail.length} 点，t ${Math.round(trail[0]?.t)}–${Math.round(trail[trail.length - 1]?.t)}ms`)
+  chk('尾迹寿命常量 < 1.2s 且采样有界', FROST_FX.SMOKE_LIFE > 500 && FROST_FX.SMOKE_LIFE < 1200 && trail.length <= FROST_FX.TRAIL_KEEP)
+
+  // 火花：确定性、从背面（局部 +y）迸发、四散、随重力下落、落地前淡出
+  const h0 = sim.hits[5]
+  const pose0 = sim.state().paddles[5]
+  const geom0 = sim.geoms[5]
+  const b1 = spawnSparkBurst(h0, pose0, geom0, R)
+  const b2 = spawnSparkBurst(h0, pose0, geom0, R)
+  chk('火花爆发确定性（同命中同参数逐粒子一致）', JSON.stringify(b1) === JSON.stringify(b2) && b1.length === FROST_FX.SPARK_COUNT)
+  const nx = -Math.sin(pose0.angle), ny = Math.cos(pose0.angle), tx = Math.cos(pose0.angle), ty = Math.sin(pose0.angle)
+  const originOk = b1.every((p) => ((p.x0 - pose0.x) * nx + (p.y0 - pose0.y) * ny) >= (geom0.ch || 28) / 2 + 0.4)
+  const backDot = b1.map((p) => p.vx * nx + p.vy * ny)
+  const backVelOk = backDot.every((v) => v > 0) && backDot.reduce((a, v) => a + v, 0) / backDot.length > 90
+  chk('火花从拨片背面迸发并朝背面外喷', originOk && backVelOk)
+  const spreadOk = b1.some((p) => p.vx > 0) && b1.some((p) => p.vx < 0) && b1.every((p) => p.life > 400 && p.life <= FROST_FX.SPARK_LIFE_MAX)
+  chk('火花四散（左右方向都有）且寿命在 (0, 1.45s]', spreadOk, `life ${Math.min(...b1.map((p) => p.life)).toFixed(0)}–${Math.max(...b1.map((p) => p.life)).toFixed(0)}ms`)
+  // 重力下落：同一粒子末段 y 低于初段（取竖屏平放姿态，背面法线朝下，vy 向下 + 重力）
+  const pG = b1[0]
+  const a1 = sparkPoint(pG, 0.15, FROST_FX.SPARK_GRAVITY)
+  const a2 = sparkPoint(pG, 0.45, FROST_FX.SPARK_GRAVITY)
+  const vy1 = (a2.y - a1.y) / 0.3, vy0 = pG.vy + FROST_FX.SPARK_GRAVITY * 0.15
+  chk('火花随重力加速下落', !a1.dead && !a2.dead && vy1 > vy0 + 50, `vy(0.15s)=${vy0.toFixed(0)} → 平均 ${vy1.toFixed(0)}px/s`)
+  const aEnd = sparkPoint(pG, pG.life / 1000 - 0.001, FROST_FX.SPARK_GRAVITY)
+  const aDead = sparkPoint(pG, pG.life / 1000 + 0.001, FROST_FX.SPARK_GRAVITY)
+  chk('火花在寿命结束前淡出、不会落到地面后继续存在', aEnd.alpha < 0.12 && aDead.dead && aDead.alpha === 0, `末段 alpha ${aEnd.alpha.toFixed(3)} → 0`)
+  const purple = b1.filter((p) => p.hue > 260 && p.hue < 310).length
+  chk('主色为紫粉（少量青蓝点缀）', purple >= b1.length * 0.7, `紫粉 ${purple}/${b1.length}`)
   console.log(`  ${ok}/${total} 项通过`)
 }
 
