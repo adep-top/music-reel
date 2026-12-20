@@ -1,6 +1,6 @@
 # Music Reel · 音乐情绪卡片 MV 生成器
 
-把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现，最后代码合成导出 1080×1920 WebM 成片。
+把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现；也可以切换到「弹珠落片」模板，让一颗虹彩弹珠沿墙面逐片弹射命中绑定歌词的拨片、边落边弹出拨弦音。最后代码合成导出 1080×1920 WebM 成片。
 
 **在线示例**：https://music-reel.adep.top
 
@@ -15,64 +15,77 @@
 1. **音乐台**：两种方式拿到曲目——
    - **AI 生成**：填主题 / 意象、情绪、风格、人声或纯音乐、时长；未配置外部音乐服务时，可一键载入内置示例纯音乐先跑通整条链路。
    - **上传音乐**：上传 mp3 / wav / m4a / ogg，粘贴纯文本或 LRC 歌词，也可留空走纯背景片。
-2. **编排台**：左侧改歌词与时间，中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片、文字、歌词模式；草稿自动保存。
-3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成 WebM（VP9 + Opus，30fps），成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
+2. **编排台**：左侧按句编辑歌词与时间戳（可覆盖原曲歌词），中间实时预览竖屏成片，右侧调视觉——模板、配色、背景、粒子、卡片与文字、气泡球、歌词显示；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
+3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成 WebM（VP9 / VP8 + 音频轨，30fps），成片与封面帧存入项目存储，作品库可在线预览 / 下载 / 继续编辑。
 
 ## 特性
 
+- **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
-- **六套视觉模板**：风铃挂卡（弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片）、雾感毛玻璃、极简卡片、霓虹描边、胶片怀旧（暗角 + 颗粒）、舞台聚光（双锥光束 + 居中发光）。
+- **七套视觉模板**：
+  - **风铃挂卡**（wind）：弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片。
+  - **弹珠落片**（marble）：虹彩气泡弹珠沿无限墙面逐片下滑，命中绑定歌词的拨片；镜头跟随弹珠平移。
+  - **雾感毛玻璃**（mist）、**极简卡片**（clean）、**霓虹描边**（neon）、**胶片怀旧**（film，暗角 + 颗粒）、**舞台聚光**（stage，双锥光束 + 居中发光）。
+- **弹珠轨迹自动编排**（marble）：
+  - 纵向间距按歌词节奏间隔加权（密近疏远），横向递推小幅蜿蜒、相邻片横向差受限，保证球能逐片接住；
+  - 拨片倾角跟随相邻段方向；段首 / 长句 / 多字拨片更大更近，短句更小更远，形成由远及近的近 / 中 / 远三层；
+  - 相邻片之间走上凸抛物线弹射，两端严格落在下一片拨片几何中心，逐片完美命中；背景空拨片自动避让主拨片。
+- **碰撞拨弦音**：命中拨片时用 WebAudio 合成五声音阶短促拨弦音（三角波 + 正弦泛音、快速衰减包络），按节点序号循环取音阶；时间窗 + 空间半径双重判定，逐句去抖。
 - **四套配色**：粉紫 / 薄荷 / 暖橘 / 暗夜，每句卡片从主题色板取柔和色相。
 - **三类装饰粒子**：落叶 / 气泡 / 光斑，数量与速度可调，可开关。
-- **歌词三种显示**：卡片歌词 / 纯文字 / 隐藏；LRC 时间戳与纯文本均分两种解析。
+- **歌词三种显示**：卡片歌词 / 纯文字 / 隐藏；支持 LRC 时间戳解析，纯文本按时长均分时间点。
+- **预览循环**：音频循环回绕后从头重新依次碰撞；空闲演示相位在曲目时长内循环，不脱轨直坠；改参数自动重头重播。
 - **全程代码合成视频**：不调用任何文生视频模型，帧全部由浏览器 Canvas 渲染；AI 仅用于可选的音乐生成。
-- **内置示例曲**：`web/assets/audio/demo.m4a`（30s 治愈纯音乐），零外部依赖即可演示闭环。
+- **内置示例曲**：`public/assets/audio/demo.m4a`（30s 治愈纯音乐），零外部依赖即可演示闭环。
 
 ## 本地运行
 
 ```bash
-# ① 纯静态（云函数与数据库走降级路径，预览与卡片渲染不受影响）
-cd web && python3 -m http.server 8080
-
-# ② 完整版（函数 + 静态 + SQLite，需 Bun 宿主）
+# ① 安装依赖（Vue 3 / vue-router / Vite，云函数宿主为 Bun）
 bun install
-bun run serve                 # http://127.0.0.1:8787（bun run dev 带热重载）
 
-# ③ Docker 一键运行（与平台同款 serve 运行时）
+# ② 开发模式：Vite dev server，/api/* 自动代理到云函数，带热重载
+bun run dev                   # http://127.0.0.1:5173
+
+# ③ 生产构建 + 完整版 serve（函数 + 静态 site/ + SQLite，需 Bun 宿主）
+bun run build                 # 产物输出到 site/（index.html + 资源 + 示例音频）
+bun run serve                 # http://127.0.0.1:8787
+
+# ④ Docker 一键运行（容器内先 build 出 site/，再由 adep serve 托管）
 cp .env.example .env          # 按需改端口（缺省 8108）
 docker compose up --build     # http://localhost:8108
 ```
 
-⚠️ **serve 需 Bun 宿主**：`@adep/cli` 的 dist 为 bun build 产物，scripts 已显式 `bun --bun adep serve …`。
+⚠️ **serve 需 Bun 宿主**：`@adep/cli` 的 dist 为 bun build 产物，scripts 已显式 `bun --bun adep serve …`。前端发布前需先 `bun run build` 生成 `site/`。
 
 ## 目录结构（@adep/cli canonical）
 
 ```
 music-reel/
 ├── adep.config.ts          # 结构声明：name / template / functionsDir / functions_prefix
-├── package.json            # 本地服务 + 容器入口（adep serve 口径）
+├── package.json            # dev / build / preview + 容器入口（adep serve 口径）
+├── vite.config.js          # Vue 3 插件 + adep() 云函数代理；构建产物输出到 site/
+├── index.html              # SPA 入口（挂载 #app，加载 /web/src/main.js）
 ├── database/schema.sql     # 项目库结构（gitsync 与 serve --schema 同吃，幂等）
 ├── data.yml                # 模板参数声明（一键导入时弹参数表单）
-├── functions/              # 云函数（.ts，HTTP 触发）
+├── functions/              # 云函数（.ts，HTTP 触发，前缀 /api）
 │   ├── songs.ts            # 音乐：AI 生成适配层 / 上传 / 列表 / 详情
 │   ├── videos.ts           # 视频项目：CRUD / 配置 / 成片登记与上传
 │   ├── assets.ts           # 背景图等素材上传与列表
 │   ├── lyrics.ts           # 歌词解析：LRC / 纯文本 → 句子结构
 │   └── _shared/util.ts     # id / 时间戳 / 文本归一 / 歌词解析 / 路径切分
-├── web/                    # 静态前端（原生 ES Module，无构建链；gitsync 只收 web/**）
-│   ├── index.html
-│   ├── assets/audio/demo.m4a
-│   └── src/
-│       ├── main.js / router.js / api.js / state.js / ui.js
-│       ├── pages/          # home / composer / editor / gallery
-│       └── render/         # 主题、粒子、帧合成引擎、导出器
-├── Dockerfile              # oven/bun:1 + adep serve
+├── public/                 # Vite 原样拷贝的静态资源
+│   └── assets/audio/demo.m4a
+├── web/src/                # 前端源码（Vue 3 + vue-router）
+│   ├── main.js / App.vue / router.js / api.js / state.js / ui.js
+│   ├── components/         # RangeField 滑杆控件 / ToastHost 全局轻提示
+│   ├── pages/              # Home 首页 / Composer 音乐台 / Editor 编排台 / Gallery 作品库
+│   └── render/             # themes 主题 / particles 粒子 / engine 帧合成引擎 / pluck 拨弦音 / exporter 导出器
+├── site/                   # vite build 产物（git / docker 忽略，发布时生成）
+├── Dockerfile              # oven/bun:1，容器内 build 后 adep serve
 ├── compose.yaml            # 8108:8787 + env_file + .env 只读挂入 + app-data 卷 + ADEP_PUBLIC_URL + bun 探针
 ├── .env.example            # APP_PORT + 模板参数注释形态默认值
-├── .dockerignore
-├── .gitignore
-├── LICENSE
-└── preview.webp            # 画廊展示图
+├── .dockerignore / .gitignore / LICENSE / preview.webp
 ```
 
 ## 模板参数（data.yml）
@@ -100,7 +113,7 @@ music-reel/
 ### 数据模型（SQLite，见 `database/schema.sql`）
 
 - **songs**：id / title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / duration_ms / lyrics_json / status / error / created_at。
-- **videos**：id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。
+- **videos**：id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。`config_json` 存视觉配置（模板 / 配色 / 背景 / 粒子 / 卡片 / 文字 / 气泡球 / 歌词模式）与 `overrideLines`（覆盖原曲的时间戳歌词 `[{ startMs, text }]`）。
 - **assets**：id / kind / name / url / created_at。
 
 ## 数据与鉴权说明
@@ -109,6 +122,8 @@ music-reel/
 
 ## 后续可扩展
 
+- 拨片合成音混入导出成片音轨（当前拨弦音仅在编辑器预览命中时触发，导出成片仍只混背景曲）。
+- 弹珠轨迹独立参数：间距 / 球速 / 跟随高度 / 拱起幅度，暴露为编辑器滑杆。
 - 歌词逐字对齐（ASR 打轴）与逐字高亮。
 - 更多模板：水彩、舞台烟火；模板市场。
 - 封面自动生成（取高潮帧 + 标题排版）。
