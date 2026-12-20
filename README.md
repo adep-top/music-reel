@@ -91,6 +91,7 @@ docker compose up --build     # http://localhost:8108
 ```bash
 bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
 bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与回退原因
+bun run verify:sweep     # P1-1 容量扫描：球 80–260 × 重力 300–1400 网格，5 个场景（约 10 分钟；可 -- --only=demo 单跑）
 bun run dev              # 另开终端起 dev server 后：
 bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围
 bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
