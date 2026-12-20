@@ -84,8 +84,8 @@ export class ReelEngine {
     } else if (tpl === 'wind') {
       // 风铃模板：灰蓝紫雾感底，比通用底色更亮，衬托 pastel 挂卡
       const g = ctx.createLinearGradient(0, 0, 0, H)
-      g.addColorStop(0, '#5a5570')
-      g.addColorStop(1, '#383449')
+      g.addColorStop(0, '#6b6582')
+      g.addColorStop(1, '#46415e')
       ctx.fillStyle = g
       ctx.fillRect(0, 0, W, H)
     } else {
@@ -107,7 +107,10 @@ export class ReelEngine {
 
     // ---- 模板氛围光效（粒子之前） ----
     this._drawBackdrop(tpl, ms)
-    if (tpl === 'wind') this._drawBranchSilhouette(ms)
+    if (tpl === 'wind') {
+      this._drawBranchSilhouette(ms)
+      this._drawGlassGrid()
+    }
 
     // ---- 粒子 ----
     if (this.particles) {
@@ -232,7 +235,7 @@ export class ReelEngine {
 
   /** 弧形挂杆在归一化位置 x(0..1) 处的 y 坐标：中部略下垂。 */
   _rodY(xN) {
-    const y0 = H * 0.27
+    const y0 = H * 0.24
     const drop = H * 0.035
     return y0 + drop * (1 - Math.pow(2 * xN - 1, 2))
   }
@@ -242,33 +245,54 @@ export class ReelEngine {
     const cfg = this.config || {}
     const card = cfg.card || {}
     const text = cfg.text || {}
-    const colors = palette.cardColors.concat(['#c6f7e3', '#ffffff'])
+    const colors = palette.cardColors.concat(['#c6f7e3', '#fdeef4', '#ffffff'])
 
     const line = idx >= 0 ? lines[idx] : null
     const chars = line ? Array.from(line.text.replace(/\s/g, '')) : []
-    const n = Math.min(chars.length, 9)
 
     // 弧形挂杆
     this._drawHangerRod(ms)
 
-    // 挂卡 + 悬浮单字
+    // 主排：弧杆悬挂的歌词卡
+    const mainN = Math.min(Math.max(chars.length, 5), 8)
+    this._drawMainHangCards(ms, chars, mainN, colors, card, text)
+
+    // 上缘横排装饰卡
+    this._drawTopRowCards(ms, colors, card)
+
+    // 环绕散卡群（绕球 + 下半部）+ 游离单字
+    this._drawLooseCards(ms, colors, card, text, chars)
+
+    // 中部虹彩气泡球
+    if (cfg.ball?.enabled !== false) this._drawBubbleBall(ms)
+
+    // 顶部垂挂橙黄叶簇（前景层）
+    this._drawLeafClusters(ms)
+  }
+
+  /** 主排：沿弧杆悬挂的竖长歌词卡，带吊杆、顶珠、底珠与摇摆。 */
+  _drawMainHangCards(ms, chars, n, colors, card, text) {
+    const ctx = this.ctx
+    const swingBase = (card.swing ?? 5) * Math.PI / 180
+    const scatter = text.scatter !== false
     for (let i = 0; i < n; i++) {
-      const xN = n === 1 ? 0.5 : 0.14 + 0.72 * (i / (n - 1))
+      const xN = n === 1 ? 0.5 : 0.13 + 0.74 * (i / (n - 1))
       const hx = xN * W
       const hy = this._rodY(xN)
       const phase = i * 0.7
-      const swing = (card.swing ?? 5) * Math.sin(ms / 600 + phase) * (Math.PI / 180)
+      const swing = swingBase * Math.sin(ms / 600 + phase)
+      const tilt = (this._prand(i + 31) - 0.5) * 0.18
       const floatY = 10 * Math.sin(ms / 800 + i * 1.1)
 
-      const len = 46 + 10 * this._prand(i + 1)
-      const cw = 66 + 16 * this._prand(i + 9)
-      const ch = 120 + 85 * this._prand(i + 3)
+      const len = 50 + 26 * this._prand(i + 1)
+      const cw = 68 + 20 * this._prand(i + 9)
+      const ch = 150 + 70 * this._prand(i + 3)
       const topY = hy + len + floatY
       const color = colors[i % colors.length]
 
-      // 吊杆 + 挂点黑珠
       ctx.save()
-      ctx.strokeStyle = 'rgba(20,18,30,0.55)'
+      // 吊杆 + 挂点黑珠
+      ctx.strokeStyle = 'rgba(20,18,30,0.5)'
       ctx.lineWidth = 2.5
       ctx.beginPath()
       ctx.moveTo(hx, hy)
@@ -279,14 +303,14 @@ export class ReelEngine {
 
       // 卡片（绕挂点摇摆）
       ctx.translate(hx, topY)
-      ctx.rotate(swing)
+      ctx.rotate(tilt + swing)
       this._drawWindCard(-cw / 2, 0, cw, ch, color, Math.max(card.alpha ?? 0.3, 0.55))
       // 卡底黑珠
       ctx.fillStyle = 'rgba(20,18,30,0.7)'
       ctx.beginPath(); ctx.arc(0, ch, 5, 0, Math.PI * 2); ctx.fill()
 
-      // 单字（散字开关关闭时只留装饰挂卡）
-      if (text.scatter !== false) {
+      const ch2 = chars[i]
+      if (scatter && ch2) {
         const fontSize = Math.min((text.size || 44) * 0.92, cw * 0.62)
         ctx.fillStyle = text.color || '#ffffff'
         ctx.textAlign = 'center'
@@ -295,18 +319,39 @@ export class ReelEngine {
         if (text.stroke) {
           ctx.strokeStyle = 'rgba(0,0,0,0.3)'
           ctx.lineWidth = 4
-          ctx.strokeText(chars[i], 0, ch / 2)
+          ctx.strokeText(ch2, 0, ch / 2)
         }
-        ctx.fillText(chars[i], 0, ch / 2)
+        ctx.fillText(ch2, 0, ch / 2)
       }
       ctx.restore()
     }
+  }
 
-    // 下半部散落装饰卡（空白渐变窄条）
-    this._drawLooseCards(ms, colors)
-
-    // 中部虹彩气泡球
-    if (cfg.ball?.enabled !== false) this._drawBubbleBall(ms)
+  /** 上缘：紧贴画面顶部的扁宽横排装饰卡。 */
+  _drawTopRowCards(ms, colors, card) {
+    const ctx = this.ctx
+    const n = 4
+    for (let i = 0; i < n; i++) {
+      const xN = 0.12 + 0.76 * (i / (n - 1))
+      const hx = xN * W
+      const len = 34 + 22 * this._prand(i + 51)
+      const cw = 118 + 40 * this._prand(i + 52)
+      const ch = 64 + 26 * this._prand(i + 53)
+      const phase = i * 1.3
+      const swing = 0.06 * Math.sin(ms / 700 + phase)
+      const color = colors[(i + 1) % colors.length]
+      const hy = H * 0.05
+      ctx.save()
+      ctx.strokeStyle = 'rgba(20,18,30,0.45)'
+      ctx.lineWidth = 2
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx, hy + len); ctx.stroke()
+      ctx.fillStyle = 'rgba(20,18,30,0.7)'
+      ctx.beginPath(); ctx.arc(hx, hy, 5, 0, Math.PI * 2); ctx.fill()
+      ctx.translate(hx, hy + len)
+      ctx.rotate(swing + (this._prand(i + 54) - 0.5) * 0.16)
+      this._drawWindCard(-cw / 2, 0, cw, ch, color, 0.4)
+      ctx.restore()
+    }
   }
 
   /** 弧形挂杆 + 等距黑珠。 */
@@ -348,9 +393,13 @@ export class ReelEngine {
     ctx.closePath()
     ctx.fillStyle = g
     ctx.fill()
+    // 磨砂白罩层，轻微提亮不压掉色相
+    ctx.fillStyle = 'rgba(255,255,255,0.06)'
+    roundRect(ctx, x, y, w, h, r)
+    ctx.fill()
     // 顶部窄条白色高光（不洗掉色相）
     const hl = ctx.createLinearGradient(0, y, 0, y + h * 0.25)
-    hl.addColorStop(0, 'rgba(255,255,255,0.18)')
+    hl.addColorStop(0, 'rgba(255,255,255,0.22)')
     hl.addColorStop(1, 'rgba(255,255,255,0)')
     ctx.fillStyle = hl
     ctx.fill()
@@ -359,98 +408,194 @@ export class ReelEngine {
     ctx.stroke()
   }
 
-  /** 画面下半部缓慢漂移的空白装饰卡。 */
-  _drawLooseCards(ms, colors) {
+  /** 环绕散卡群：绕气泡球一圈 + 下半部锚点，竖横混排、大倾角漂浮；附游离单字。 */
+  _drawLooseCards(ms, colors, card, text, chars) {
     const ctx = this.ctx
-    const count = 4
-    for (let i = 0; i < count; i++) {
-      const xN = 0.18 + 0.64 * this._prand(i + 21)
-      const yN = 0.56 + 0.3 * this._prand(i + 33)
+    const R = (this.config?.ball?.size || 200) / 2
+    const bcx = W * 0.5 + 30 * Math.sin(ms / 1600)
+    const bcy = H * 0.52 + 20 * Math.cos(ms / 1300)
+    const n = 14
+    for (let i = 0; i < n; i++) {
+      let xN, yN
+      if (i < 6) {
+        // 绕球环带
+        const ang = (i / 6) * Math.PI * 2 + this._prand(i + 72) * 0.6
+        const rr = R + 95 + 60 * this._prand(i + 73)
+        xN = (bcx + Math.cos(ang) * rr) / W
+        yN = (bcy + Math.sin(ang) * rr * 1.15) / H
+      } else {
+        // 下半部锚点（覆盖中腰到底部）
+        xN = 0.1 + 0.8 * this._prand(i + 74)
+        yN = 0.55 + 0.35 * this._prand(i + 75)
+      }
+      xN = Math.min(Math.max(xN, 0.06), 0.94)
+      yN = Math.min(Math.max(yN, 0.16), 0.9)
       const dx = 14 * Math.sin(ms / 1000 + i * 1.3)
       const dy = 12 * Math.cos(ms / 900 + i * 0.9)
-      const rot = (this._prand(i + 5) - 0.5) * 0.7 + 0.05 * Math.sin(ms / 1200 + i)
-      const cw = 58 + 18 * this._prand(i + 7)
-      const ch = 100 + 50 * this._prand(i + 11)
+      const isLand = this._prand(i + 76) > 0.5
+      const cw = isLand ? 110 + 40 * this._prand(i + 77) : 58 + 18 * this._prand(i + 7)
+      const ch = isLand ? 62 + 22 * this._prand(i + 78) : 100 + 50 * this._prand(i + 11)
+      const rot = (this._prand(i + 5) - 0.5) * 0.9 + 0.05 * Math.sin(ms / 1200 + i)
       const color = colors[(i + 2) % colors.length]
       ctx.save()
       ctx.translate(xN * W + dx, yN * H + dy)
       ctx.rotate(rot)
       ctx.globalAlpha = 0.85
-      this._drawWindCard(-cw / 2, -ch / 2, cw, ch, color, 0.36)
+      this._drawWindCard(-cw / 2, -ch / 2, cw, ch, color, 0.44)
+      ctx.restore()
+    }
+
+    // 游离单字：主排没放下的字符，散落在散卡旁（不压卡）
+    if (text.scatter !== false && chars.length > 8) {
+      ctx.save()
+      ctx.fillStyle = text.color || '#ffffff'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const fontSize = Math.round((text.size || 44) * 0.8)
+      ctx.font = `${fontSize}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`
+      const rest = chars.slice(8)
+      rest.forEach((ch2, k) => {
+        const xN = 0.18 + 0.64 * this._prand(91 + k)
+        const yN = 0.3 + 0.5 * this._prand(92 + k)
+        ctx.globalAlpha = 0.85
+        if (text.stroke) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.3)'
+          ctx.lineWidth = 4
+          ctx.strokeText(ch2, xN * W, yN * H)
+        }
+        ctx.fillText(ch2, xN * W, yN * H)
+      })
       ctx.restore()
     }
   }
 
-  /** 中部虹彩透明气泡球：径向渐变 + 高光 + 虹彩边缘。 */
+  /** 中部虹彩透明气泡球：径向渐变 + 高光 + 虹彩边缘，缓慢漂移呼吸。 */
   _drawBubbleBall(ms) {
     const ctx = this.ctx
     const cfg = this.config || {}
     const r = (cfg.ball?.size || 200) / 2
-    const cx = W * 0.36
-    const cy = H * 0.52
+    const cx = W * 0.5 + 30 * Math.sin(ms / 1600)
+    const cy = H * 0.52 + 20 * Math.cos(ms / 1300)
     const breathe = 1 + 0.04 * Math.sin(ms / 1400)
     const R = r * breathe
 
     ctx.save()
-    // 球体体积（带粉蓝紫虹彩）
+    // 球体体积（带粉蓝紫虹彩，整体更通透）
     const g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R)
-    g.addColorStop(0, 'rgba(255,255,255,0.4)')
-    g.addColorStop(0.38, 'rgba(247,198,221,0.2)')
-    g.addColorStop(0.7, 'rgba(198,220,247,0.2)')
-    g.addColorStop(1, 'rgba(170,150,230,0.32)')
+    g.addColorStop(0, 'rgba(255,255,255,0.32)')
+    g.addColorStop(0.38, 'rgba(247,198,221,0.13)')
+    g.addColorStop(0.7, 'rgba(198,220,247,0.13)')
+    g.addColorStop(1, 'rgba(170,150,230,0.22)')
     ctx.fillStyle = g
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill()
 
     // 虹彩边缘环
     const rim = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R)
-    rim.addColorStop(0, 'rgba(247,158,199,0.95)')
-    rim.addColorStop(0.5, 'rgba(158,200,247,0.95)')
-    rim.addColorStop(1, 'rgba(200,168,247,0.95)')
+    rim.addColorStop(0, 'rgba(247,158,199,0.85)')
+    rim.addColorStop(0.5, 'rgba(158,200,247,0.85)')
+    rim.addColorStop(1, 'rgba(200,168,247,0.85)')
     ctx.strokeStyle = rim
-    ctx.lineWidth = 3.5
+    ctx.lineWidth = 3
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke()
 
     // 左上高光
     ctx.save()
     ctx.translate(cx - R * 0.32, cy - R * 0.36)
     ctx.rotate(-0.5)
-    ctx.fillStyle = 'rgba(255,255,255,0.85)'
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'
     ctx.beginPath(); ctx.ellipse(0, 0, R * 0.24, R * 0.12, 0, 0, Math.PI * 2); ctx.fill()
     ctx.restore()
     // 右侧反光小弧
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'
     ctx.lineWidth = 2.5
     ctx.beginPath(); ctx.arc(cx + R * 0.3, cy + R * 0.2, R * 0.35, -0.4, 0.7); ctx.stroke()
     ctx.restore()
   }
 
-  /** 淡灰树枝剪影（背景层），确定性伪随机避免每帧跳动。 */
+  /** 背景玻璃分格细线：竖三横二，极淡白。 */
+  _drawGlassGrid() {
+    const ctx = this.ctx
+    ctx.save()
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+    ctx.lineWidth = 2
+    for (const x of [0.25, 0.5, 0.75]) {
+      ctx.beginPath(); ctx.moveTo(x * W, 0); ctx.lineTo(x * W, H); ctx.stroke()
+    }
+    for (const y of [0.33, 0.66]) {
+      ctx.beginPath(); ctx.moveTo(0, y * H); ctx.lineTo(W, y * H); ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  /** 顶部垂挂橙黄叶簇：一排成串下垂，两侧缘补长串，轻微摆动。 */
+  _drawLeafClusters(ms) {
+    const topN = 8
+    for (let i = 0; i < topN; i++) {
+      const x = (0.04 + 0.92 * (i / (topN - 1))) * W
+      const drop = 150 + 70 * this._prand(i + 102)
+      const leaves = 3 + Math.floor(2 * this._prand(i + 103))
+      this._leafString(x, -10, drop, leaves, i, ms)
+    }
+    // 左右缘垂落的长串
+    this._leafString(0.05 * W, H * 0.06, 200, 4, 21, ms)
+    this._leafString(0.95 * W, H * 0.08, 180, 4, 22, ms)
+  }
+
+  /** 画一串垂挂叶：挂线 + 交替椭圆小叶。 */
+  _leafString(x, y, drop, leaves, seed, ms) {
+    const ctx = this.ctx
+    const sway = 0.08 * Math.sin(ms / 900 + seed)
+    const palette = ['#e8863a', '#d96b2f', '#f0a24a']
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(sway)
+    ctx.strokeStyle = 'rgba(60,50,40,0.3)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, drop); ctx.stroke()
+    for (let k = 0; k < leaves; k++) {
+      const ly = (drop / leaves) * k
+      const lx = k % 2 ? 9 : -9
+      ctx.save()
+      ctx.translate(lx, ly)
+      ctx.rotate(0.6 * (k % 2 ? 1 : -1) + this._prand(seed * 10 + k) * 0.4)
+      ctx.fillStyle = palette[(seed + k) % palette.length]
+      ctx.globalAlpha = 0.85
+      ctx.beginPath(); ctx.ellipse(0, 0, 15, 7, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.restore()
+    }
+    ctx.restore()
+  }
+
+  /** 灰紫树枝剪影（背景层）：从顶/两侧伸入的粗干与分叉，确定性伪随机。 */
   _drawBranchSilhouette(ms) {
     const ctx = this.ctx
     ctx.save()
-    ctx.strokeStyle = 'rgba(58,52,72,0.24)'
-    ctx.lineWidth = 3
     ctx.lineCap = 'round'
-    for (let b = 0; b < 4; b++) {
-      const sx = W * (0.15 + 0.7 * this._prand(b + 40))
-      const sy = -20
-      const ex = sx + (this._prand(b + 41) - 0.5) * W * 0.4
-      const ey = H * (0.35 + 0.3 * this._prand(b + 42))
+    const branches = [
+      { sx: -20, sy: 0.2, ex: 0.42, ey: 0.36, w: 11 },
+      { sx: W + 20, sy: 0.18, ex: 0.6, ey: 0.32, w: 10 },
+      { sx: -20, sy: 0.5, ex: 0.34, ey: 0.62, w: 8 },
+      { sx: W + 20, sy: 0.52, ex: 0.68, ey: 0.6, w: 8 },
+    ]
+    branches.forEach((b, bi) => {
+      ctx.strokeStyle = 'rgba(228,222,240,0.12)'
+      ctx.lineWidth = b.w
       ctx.beginPath()
-      ctx.moveTo(sx, sy)
-      ctx.quadraticCurveTo((sx + ex) / 2, (sy + ey) / 2, ex, ey)
+      ctx.moveTo(b.sx, b.sy * H)
+      ctx.quadraticCurveTo(((b.sx + b.ex * W) / 2), H * 0.24, b.ex * W, b.ey * H)
       ctx.stroke()
       // 分叉小枝
+      ctx.lineWidth = b.w * 0.5
       for (let k = 0; k < 2; k++) {
-        const t = 0.4 + 0.3 * k
-        const bx = sx + (ex - sx) * t
-        const by = sy + (ey - sy) * t
+        const t = 0.45 + 0.3 * k
+        const bx = b.sx + (b.ex * W - b.sx) * t
+        const by = b.sy * H + (b.ey * H - b.sy * H) * t
         ctx.beginPath()
         ctx.moveTo(bx, by)
-        ctx.lineTo(bx + (this._prand(b * 5 + k) - 0.5) * 120, by + 60)
+        ctx.lineTo(bx + (this._prand(bi * 5 + k) - 0.5) * 160, by - 60 - 60 * this._prand(bi + k))
         ctx.stroke()
       }
-    }
+    })
     ctx.restore()
   }
 
