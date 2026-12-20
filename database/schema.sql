@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS songs (
   title        TEXT NOT NULL,
   source       TEXT NOT NULL DEFAULT 'upload',      -- ai | upload
   prompt       TEXT,                                 -- AI 生成提示词
+  external_id  TEXT,                                 -- 外部音乐服务任务 ID（异步轮询续查用）
   audio_url    TEXT,                                 -- 音频存储路径 / URL
   duration_ms  INTEGER,                              -- 时长（毫秒，可空）
   lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }

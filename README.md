@@ -79,11 +79,14 @@ music-reel/
 
 | 环境变量 | 说明 | 默认 |
 |---|---|---|
-| `MUSIC_PROVIDER` | 音乐服务商：`none` / `suno` / `custom` | `none` |
-| `MUSIC_API_BASE` | 外部音乐服务 API 地址（custom/suno 时填） | 空 |
+| `MUSIC_PROVIDER` | 音乐服务商：`none` / `suno-compatible` / `suno` / `custom`（`suno-compatible` 为 Easel / 桥接认的值；上游只接受 `suno`/`custom` 时选 `suno`） | `none` |
+| `MUSIC_API_BASE` | 外部音乐服务 API 地址（含路由前缀，如 `http://100.64.0.2:43140/suno`） | 空 |
+| `MUSIC_MODEL` | 桥接实际模型（如 `minimax-music-3`） | `minimax-music-3` |
 | `MUSIC_STYLE_DEFAULT` | 默认风格提示词 | 抒情，钢琴与人声，治愈氛围 |
 
-> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内。
+> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机。
+>
+> **异步任务链路**：生成接口先落 `running` 并记录外部任务 ID，前端轮询详情时向后端续查；任务完成后由函数把桥接内网地址的音频下载下来回存项目存储，前端拿到的始终是项目存储直链。
 
 ### 后端接口（前缀 `/api`）
 
@@ -96,7 +99,7 @@ music-reel/
 
 ### 数据模型（SQLite，见 `database/schema.sql`）
 
-- **songs**：id / title / source(`ai`|`upload`) / prompt / audio_url / duration_ms / lyrics_json / status / error / created_at。
+- **songs**：id / title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / duration_ms / lyrics_json / status / error / created_at。
 - **videos**：id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。
 - **assets**：id / kind / name / url / created_at。
 

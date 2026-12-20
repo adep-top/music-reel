@@ -3,12 +3,17 @@ additionalProperties:
     - envKey: MUSIC_PROVIDER
       label: AI 音乐服务商
       type: select
-      options: [none, suno, custom]
+      # suno-compatible：Easel / 桥接认的值；若上游只接受 suno|custom，选 suno
+      options: [none, suno-compatible, suno, custom]
       default: none
     - envKey: MUSIC_API_BASE
-      label: 音乐服务 API 地址（custom/suno 时填写）
+      label: 音乐服务 API 地址（含路由前缀，如 http://100.64.0.2:43140/suno）
       type: text
       default: ""
+    - envKey: MUSIC_MODEL
+      label: 音乐模型（桥接实际模型，如 minimax-music-3）
+      type: text
+      default: "minimax-music-3"
     - envKey: MUSIC_STYLE_DEFAULT
       label: 默认风格提示词
       type: text
