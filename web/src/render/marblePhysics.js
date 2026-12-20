@@ -90,6 +90,9 @@ export class MarbleSimulation {
     this.simMs = 0
     this.targetIndex = nodes.length ? 0 : -1
     this.pendingHit = null
+    this.pendingKick = null
+    this.paceImpulse = null
+    this.paceSpec = null
     this.paddles = []
     this.ball = null
     this.world = null
@@ -214,12 +217,26 @@ export class MarbleSimulation {
       const omega = p.body.getAngularVelocity()
       p.body.applyTorque(-p.springK * angle - p.springC * omega, true)
     }
+    // 飞行中段节奏脉冲：给球一次「冲刺加速」或「空气托慢」，让速度时快时慢（仍按原时刻命中）
+    if (this.paceImpulse && this.simMs >= this.paceImpulse.atMs - 1e-6) {
+      const v = ball.getLinearVelocity()
+      ball.setLinearVelocity(new Vec2(v.x + this.paceImpulse.dvx, v.y + this.paceImpulse.dvy))
+      this.paceImpulse = null
+    }
     const preVel = ball.getLinearVelocity()
     this._preVel = { x: preVel.x, y: preVel.y }
     this.pendingHit = null
     world.step(PHYS.DT, PHYS.VEL_ITER, PHYS.POS_ITER)
     if (this.pendingHit) this._onHit(this.pendingHit.index, this.pendingHit, this._preVel)
     this.pendingHit = null
+    // 停留弹跳结束：此刻再把球弹射向下一片（下一片的碰撞掩码在弹射时点亮）
+    if (this.pendingKick && this.simMs >= this.pendingKick.atMs - 1e-6) {
+      const pk = this.pendingKick
+      this.pendingKick = null
+      this.paddles[pk.index].fixture.setFilterData(paddleFilter(CAT_BALL))
+      this.targetIndex = pk.index
+      this._kickToward(this.nodes[pk.index], pk.atMs)
+    }
   }
 
   /** 命中处理：记录事件、拨片获得角冲量真实摆动、并弹射球飞向下一片。 */
@@ -247,13 +264,47 @@ export class MarbleSimulation {
 
     // 关闭当前拨片的碰撞，准备点亮下一片
     paddle.fixture.setFilterData(paddleFilter(0))
+    this.paceImpulse = null
+    this.paceSpec = null
     const nextIndex = index + 1
     if (nextIndex < this.nodes.length) {
       const next = this.nodes[nextIndex]
-      const nextPaddle = this.paddles[nextIndex]
-      nextPaddle.fixture.setFilterData(paddleFilter(CAT_BALL))
-      this.targetIndex = nextIndex
-      this._kickToward(next, tMs)
+      const gapMs = next.tMs - tMs
+      // 节奏编排：按段索引确定性决定这一段是「冲刺（快）」「托慢（慢）」还是「弹停（慢）」
+      // 黄金比低差异序列让三种节奏均匀交替出现（不扎堆），参数再用确定性伪随机微调
+      const gr = (index * 0.6180339887 + 0.17) % 1
+      const r2 = prand(index * 47 + 11)
+      const r3 = prand(index * 29 + 5)
+      const sgn = index % 2 ? 1 : -1
+      if (gapMs > 800 && gr >= 0.66) {
+        // 弹停：球先在拨片上轻轻弹起、悬停片刻再折返落回，随后重新弹射出发
+        const dwellMs = Math.min(gapMs * (0.09 + 0.11 * r2), 1000)
+        const dwellS = dwellMs / 1000
+        const pop = 0.5 * this.gravity * dwellS // 弹起再落回恰好用 dwellS
+        const popVx = (r3 - 0.5) * 70
+        this.ball.setLinearVelocity(new Vec2(popVx, -pop))
+        this.targetIndex = -1
+        this.pendingKick = { index: nextIndex, atMs: tMs + dwellMs }
+      } else {
+        if (gapMs > 800 && gr < 0.33) {
+          // 冲刺（快）：起步慢悠悠飘出，飞行中段一次加速下冲，横向带一个反向甩尾
+          this.paceSpec = {
+            tau: 0.30 + 0.16 * r2,
+            ky: 0.16 + 0.14 * r3,
+            dvx: sgn * (120 + 140 * r2),
+          }
+        } else if (gapMs > 800) {
+          // 托慢（慢）：先快弹出去，后半程像被空气托住一样缓缓飘落，横向同样甩尾
+          this.paceSpec = {
+            tau: 0.56 + 0.16 * r2,
+            ky: -(0.16 + 0.14 * r3),
+            dvx: -sgn * (120 + 120 * r2),
+          }
+        }
+        this.paddles[nextIndex].fixture.setFilterData(paddleFilter(CAT_BALL))
+        this.targetIndex = nextIndex
+        this._kickToward(next, tMs)
+      }
     } else {
       this.targetIndex = -1
     }
@@ -272,17 +323,25 @@ export class MarbleSimulation {
     // 提前量：接触发生在球心到达拨片中心之前（球半径 + 拨片沿来向半厚），
     // 按"到达中心时的落速"迭代折算，使 begin-contact 时刻贴合歌词时间点。
     const gap = (this.ballRadius + Math.min(g.cw, g.ch) / 2) * PHYS.HIT_LEAD_FACTOR
+    // 节奏脉冲：在飞行进度 tau 处追加 (dvx, dvy)，既改变速度曲线也改变横向轨迹（S 形甩尾），
+    // 解初速度时按脉冲后的剩余时间把脉冲位移从目标位移里扣除，保证仍按时落到同一片拨片上。
+    const spec = this.paceSpec
+    const tau = spec ? spec.tau : 0.5
+    const dvx = spec ? spec.dvx : 0
+    const dvy = spec ? spec.ky * this.gravity * dt : 0
     let T = dt
     let vx = dx / T
     let vy = 0
-    for (let iter = 0; iter < 4; iter++) {
-      vx = dx / T
-      vy = (dy - 0.5 * this.gravity * T * T) / T
-      const vEnd = Math.hypot(vx, vy + this.gravity * T)
+    for (let iter = 0; iter < 5; iter++) {
+      const rem = (1 - tau) * T
+      vx = (dx - dvx * rem) / T
+      vy = (dy - 0.5 * this.gravity * T * T - dvy * rem) / T
+      const vEnd = Math.hypot(vx + dvx, vy + dvy + this.gravity * T)
       T = dt + gap / Math.max(vEnd, 200)
     }
     ball.setLinearVelocity(new Vec2(vx, vy))
     ball.setAwake(true)
+    this.paceImpulse = spec ? { atMs: fromMs + tau * T * 1000, dvx, dvy } : null
   }
 
   /** 当前状态快照：弹珠世界坐标 + 每片拨片姿态（供渲染）。 */
@@ -293,8 +352,11 @@ export class MarbleSimulation {
     }
     if (!n || !this.ball) return out
     const b = this.ball.getPosition()
+    const v = this.ball.getLinearVelocity()
     out.bx = b.x
     out.by = b.y
+    out.vx = v.x
+    out.vy = v.y
     out.paddles = this.paddles.map((p) => {
       const pos = p.body.getPosition()
       return { x: pos.x, y: pos.y, angle: p.body.getAngle(), omega: p.body.getAngularVelocity() }

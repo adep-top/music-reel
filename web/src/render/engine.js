@@ -293,6 +293,7 @@ export class ReelEngine {
       this._hitCursor = 0
       this._pendingHits = []
       this._lastRenderMs = null
+      this._cam = null
     }
     return this._sim
   }
@@ -335,8 +336,111 @@ export class ReelEngine {
     this._hitCursor = 0
     this._pendingHits = []
     this._lastRenderMs = null
+    this._cam = null
     this.lastMarble = null
     return hits
+  }
+
+  /**
+   * 拟人镜头跟随（替代原来的刚性钉死机位）：
+   * - 相机位姿是带速度的弹簧-阻尼云台（二阶系统），球加速时镜头被甩在后面，球慢下来／折返时追上并略微过冲；
+   * - 先对球速做低通（模拟人眼/云台的感知延迟），再按平滑速度做前视预判，往球运动方向多看一点；
+   * - 叠加低频手持微晃（摇得越快手越不稳），命中瞬间加一点"被吓到"的轻抖；
+   * - 安全框软弹簧：球快贴到画面边缘时镜头会慌忙加速追上去，保证球始终留在画面内；
+   * - 固定 1/120s 子步积分 + 基于时间戳的确定性推进，预览 60fps / 导出 30fps / 重播都一致可复现。
+   */
+  _updateMarbleCamera(st, ms, sim) {
+    const ANCHOR_Y = 0.36 // 弹珠纵向锚点（画面上三分之一处，符合人眼构图习惯）
+    const STEP = 1 / 120
+    const bx = st.bx
+    const by = st.by
+    const bvx = st.vx || 0
+    const bvy = st.vy || 0
+    let cam = this._cam
+    const jumped = !cam || ms < cam.lastMs - 1e-6 || ms - cam.lastMs > 400
+    if (jumped) {
+      cam = this._cam = {
+        x: bx - W * 0.5,
+        y: by - H * ANCHOR_Y,
+        vx: bvx * 0.45,
+        vy: bvy * 0.45,
+        svx: bvx * 0.45,
+        svy: bvy * 0.45,
+        lastMs: ms,
+        t: 0,
+        hitSeen: sim ? sim.hits.length : 0,
+      }
+      return { camX: cam.x, camY: cam.y }
+    }
+    const dtRaw = (ms - cam.lastMs) / 1000
+    cam.lastMs = ms
+    if (dtRaw <= 0) return { camX: cam.x, camY: cam.y }
+    const dt = Math.min(dtRaw, 0.25)
+    // 命中瞬间：云台操作员被"吓"一下的小抖动（确定性地加一点随机速度）
+    if (sim) {
+      while (cam.hitSeen < sim.hits.length) {
+        const h = sim.hits[cam.hitSeen++]
+        const r1 = this._prand(h.index * 7 + 1) - 0.5
+        const r2 = this._prand(h.index * 11 + 3) - 0.5
+        cam.vx += r1 * 110
+        cam.vy += r2 * 70 + 26
+      }
+    }
+    // 帧内球位置按匀速近似插值（当前 st 是帧末状态，回推到帧首逐子步推进）
+    let el = 0
+    let remain = dt
+    while (remain > 1e-6) {
+      const h = Math.min(STEP, remain)
+      remain -= h
+      el += h
+      cam.t += h
+      const tx0 = el - dt // ≤ 0：相对于帧末时刻的偏移
+      const px = bx + bvx * tx0
+      const py = by + bvy * tx0
+      // 1) 感知延迟：对球速做一阶低通（τ≈150ms）
+      const sm = 1 - Math.exp(-h / 0.15)
+      cam.svx += (bvx - cam.svx) * sm
+      cam.svy += (bvy - cam.svy) * sm
+      // 2) 机位目标 = 球位置 + 前视预判 + 手持微晃（摇得越快手越不稳）
+      const lookX = Math.max(-150, Math.min(150, cam.svx * 0.11))
+      const lookY = Math.max(-110, Math.min(110, cam.svy * 0.075))
+      const sp = Math.hypot(cam.vx, cam.vy)
+      const wob = 1 + Math.min(1.15, sp / 620)
+      const t = cam.t
+      const handX = (8.5 * Math.sin(t * 1.7 + 0.4) + 5.2 * Math.sin(t * 3.1 + 1.3) + 3.0 * Math.sin(t * 5.7 + 2.2)) * wob
+      const handY = (6.5 * Math.sin(t * 1.3 + 1.9) + 4.2 * Math.sin(t * 2.6 + 0.2) + 2.6 * Math.sin(t * 4.9 + 2.8)) * wob
+      const cx = cam.x + W * 0.5
+      const cy = cam.y + H * ANCHOR_Y
+      const aimX = px + lookX + handX
+      const aimY = py + lookY + handY
+      // 3) 弹簧-阻尼云台：略微欠阻尼（0.9Hz / ζ≈0.6）→ 追球时有滞后、有追赶、停住时有一点回弹过冲
+      const wn = 2 * Math.PI * 0.9
+      const zeta = 0.6
+      let ax = wn * wn * (aimX - cx) - 2 * zeta * wn * cam.vx
+      let ay = wn * wn * (aimY - cy) - 2 * zeta * wn * cam.vy
+      // 4) 安全框：球快贴边时相机慌忙加速追回（软弹簧，不是硬钳制）
+      const sx = px - cam.x
+      const sy = py - cam.y
+      const MX = 125
+      const MY_TOP = 125
+      const MY_BOT = H * 0.54
+      if (sx < MX) ax -= (MX - sx) * 24
+      else if (sx > W - MX) ax += (sx - (W - MX)) * 24
+      if (sy < MY_TOP) ay -= (MY_TOP - sy) * 28
+      else if (sy > MY_BOT) ay += (sy - MY_BOT) * 28
+      cam.vx += ax * h
+      cam.vy += ay * h
+      // 人手摇镜头的速度上限（球越快上限越高；尾段自由落体时也保证镜头追得上、球不出画）
+      const bSp = Math.hypot(bvx, bvy)
+      const MAXV = Math.max(2100, bSp * 1.35 + 300)
+      if (cam.vx > MAXV) cam.vx = MAXV
+      else if (cam.vx < -MAXV) cam.vx = -MAXV
+      if (cam.vy > MAXV) cam.vy = MAXV
+      else if (cam.vy < -MAXV) cam.vy = -MAXV
+      cam.x += cam.vx * h
+      cam.y += cam.vy * h
+    }
+    return { camX: cam.x, camY: cam.y }
   }
 
   _drawMarble(ms, palette, lines) {
@@ -350,9 +454,10 @@ export class ReelEngine {
     const sim = this._ensureMarbleSim(lines)
     this._advanceSim(sim, ms)
     const st = sim.state()
-    // 相机跟随弹珠：弹珠始终位于画面横向中心、纵向 34% 处
-    st.camX = st.bx - W / 2
-    st.camY = st.by - H * 0.34
+    // 人拍跟随：弹簧阻尼云台 + 预判前视 + 手持微晃 + 安全框，球快时镜头被甩开、球慢时追上去
+    const cam = this._updateMarbleCamera(st, ms, sim)
+    st.camX = cam.camX
+    st.camY = cam.camY
     this.lastMarble = st
     const nodes = sim.nodes
 
