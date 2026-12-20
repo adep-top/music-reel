@@ -156,10 +156,10 @@ function arcClear(A, B, h, node, samples = 28) {
 }
 
 /**
- * 第十轮：所有钢琴拨片统一成同样大小的窄长方形（长边 48px 明显窄于球径 99px），
- * 长边＝正面，短边（背面）粘黑色钢筋；球固定撞在「正面长边正中」（沿长边法线外推一个球半径）。
+ * 第十一轮：所有钢琴拨片统一成同样大小的长方形（66×28，长边拉长、仍然窄于球径 99px），
+ * 长边＝正面，背面长边正中粘黑色钢筋插入墙面；球固定撞在「正面长边正中」（沿长边法线外推一个球半径）。
  */
-export const CARD_CW = 48
+export const CARD_CW = 66
 export const CARD_CH = 28
 function makeGeom(kind, seed) {
   return { isLand: true, scale: 1, cw: CARD_CW, ch: CARD_CH }
@@ -390,10 +390,10 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
           const dbg = []
           if (validPlacement(node, pv, ppv, nodes, R, md, dbg, gEff)) {
             if (hardStep && Math.abs(dxo) > hardStep) {
-              dbgSink.push({ text: c.ch, li: c.li, k: c.k, hard: true, why: tag + ' dx=' + dxo + '>' + hardStep.toFixed(0) })
+              dbgSink.push({ text: c.ch, li: c.li, k: c.k, hard: true, why: tag + ' dx=' + dxo + '>' + hardStep.toFixed(0) + ' | ' + firstWhy })
               return null
             }
-            if (dxo !== 0) dbgSink.push({ text: c.ch, li: c.li, k: c.k, fallback: true, why: tag + ' dx=' + dxo + ' dy=' + dy.toFixed(0) + ' tilt=' + tl.toFixed(2) })
+            if (dxo !== 0) dbgSink.push({ text: c.ch, li: c.li, k: c.k, fallback: true, why: tag + ' dx=' + dxo + ' dy=' + dy.toFixed(0) + ' tilt=' + tl.toFixed(2) + ' | ' + firstWhy })
             node._out = Math.sign(tl) || outDir
             return node
           }
@@ -413,12 +413,13 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
     // 把球带到下一层自由区；整句再从这一侧横跨到对侧（哪边场地大往哪边走）
     const xStart = startPrev ? Math.min(985, Math.max(90, startPrev.wx + (startPrev._out || 1) * 104)) : (pat === 'stairL' || pat === 'row' ? 965 : 88)
     const travelDir = startPrev ? (xStart > 540 ? -1 : 1) : (pat === 'stairL' ? -1 : 1)
-    const xEnd = travelDir > 0 ? 820 : 240
+    const row = pat === 'row'
+    const xEnd = travelDir > 0 ? (row ? 880 : 820) : (row ? 180 : 240)
     let stepX = 112
     if (pat === 'stairR' || pat === 'stairL' || pat === 'row') {
       const room = (xEnd - xStart) * travelDir
-      const lo = pat === 'row' ? 76 : 94
-      stepX = Math.min(pat === 'row' ? 108 : 124, Math.max(lo, n > 1 ? room / (n - 1) : 100))
+      const lo = row ? 90 : 94
+      stepX = Math.min(row ? 112 : 124, Math.max(lo, n > 1 ? room / (n - 1) : 100))
     } else if (pat === 'fast') {
       const room = ((travelDir > 0 ? 820 : 240) - xStart) * travelDir
       stepX = Math.min(112, Math.max(82, room / Math.max(n - 1, 1)))
@@ -446,7 +447,7 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
         amp = 0.14 + 0.1 * r3
         idealX = k === 0 ? xStart : pv.wx + travelDir * stepX * (0.97 + 0.06 * r2)
         if (k >= 1) hard = 0.45 * stepX + 12
-        dyIdeal = k === 0 ? 0.86 * md : 18 + 12 * r3
+        dyIdeal = k === 0 ? 0.86 * md : k === 1 ? 56 + 10 * r3 : 32 + 14 * r3
         outDir = travelDir
       } else if (pat === 'fast') {
         amp = 0.22 + 0.08 * r3

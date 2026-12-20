@@ -5,9 +5,15 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 
-const Z_CARD = 0
-const Z_BG = -600
+// 第十一轮：真实三维分层——墙面在 z=0，拨片连同钢筋悬在墙前 Z_CARD，弹珠在最前 Z_BALL；
+// 透视相机架在 z=D，用 k=(D-z)/D 补偿让每层投影后与 2D 物理平面（1 世界单位 = 1 画布像素）严格对齐，
+// 但保留真实的遮挡/视差/阴影偏移。
+const Z_WALL = 0
+const Z_CARD = 46
 const Z_BALL = 120
+const CAM_D = 1500
+// 主光方向（从场景指向光源）：左上前方的斜射冷白光，阴影落向右下，让「离墙悬着」一眼可读
+const KEY_DIR = { x: -0.52, y: 0.82, z: 1.05 }
 
 function lighten(hex, t) {
   const c = new THREE.Color(hex)
@@ -48,41 +54,65 @@ export class MarbleGlassRenderer {
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.08
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.VSMShadowMap
     this.renderer = renderer
     this.canvas = renderer.domElement
 
     const scene = new THREE.Scene()
     this.scene = scene
-    // 正交相机：1 世界单位 = 1 画布像素，中心为原点，+x 向右、+y 向上
-    const camera = new THREE.OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 1, 4000)
-    camera.position.set(0, 0, 1500)
+    // 透视相机：架在 z=CAM_D，在 z=0 墙面上 1 世界单位 = 1 画布像素（fov 按 H/2/D 反算）
+    const fov = (2 * Math.atan(H / 2 / CAM_D) * 180) / Math.PI
+    const camera = new THREE.PerspectiveCamera(fov, W / H, 20, 8000)
+    camera.position.set(0, 0, CAM_D)
     camera.lookAt(0, 0, 0)
     this.camera = camera
+    this.kCard = (CAM_D - Z_CARD) / CAM_D
+    this.kBall = (CAM_D - Z_BALL) / CAM_D
 
-    // 室内环境反射：给玻璃边缘和倒角提供柔和的高光与折射底色
+    // 室内环境反射：给玻璃边缘、倒角、金属钢筋提供柔和的高光与折射底色
     const pmrem = new THREE.PMREMGenerator(renderer)
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
     scene.environment = envRT.texture
-    scene.environmentIntensity = 0.85
+    scene.environmentIntensity = 0.78
     pmrem.dispose()
 
-    // 灯光：左上主光 + 右下暖色轮廓光 + 左侧冷色补光
-    const key = new THREE.DirectionalLight(0xffffff, 2.3)
-    key.position.set(-0.55, 1, 1.1)
-    const rim = new THREE.DirectionalLight(0xffd9f2, 1.3)
+    // 灯光：左上主光（唯一投影光）+ 右下暖色轮廓光 + 左侧冷色补光
+    const key = new THREE.DirectionalLight(0xfff6ec, 2.5)
+    key.position.set(KEY_DIR.x * 1500, KEY_DIR.y * 1500, KEY_DIR.z * 1500)
+    key.castShadow = true
+    key.shadow.mapSize.set(2048, 2048)
+    const sc = key.shadow.camera
+    sc.left = -W * 0.78; sc.right = W * 0.78; sc.top = H * 0.66; sc.bottom = -H * 0.66
+    sc.near = 200; sc.far = 4200
+    key.shadow.bias = -0.0002
+    key.shadow.normalBias = 2.4
+    key.shadow.radius = 7
+    key.shadow.blurSamples = 14
+    const rim = new THREE.DirectionalLight(0xffd9f2, 1.1)
     rim.position.set(0.8, -0.7, 0.6)
-    const fill = new THREE.DirectionalLight(0xcfe2ff, 0.8)
+    const fill = new THREE.DirectionalLight(0xcfe2ff, 0.55)
     fill.position.set(-1, -0.2, 0.5)
     scene.add(key, rim, fill)
+    this.keyLight = key
 
-    // 背景平面：承载 2D 层（墙面 + 背景拨片 + 火花 + 粒子），玻璃的 transmission 折射的就是它
+    // 墙面：2D 层画好的霜玻璃墙照片贴在 z=0 的实体墙板上（不参与色调映射，保持原有画面）
     this.bgTex = null
     this.bgMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(W, H),
-      new THREE.MeshBasicMaterial({ toneMapped: false, depthWrite: true }),
+      new THREE.MeshBasicMaterial({ toneMapped: false }),
     )
-    this.bgMesh.position.z = Z_BG
+    this.bgMesh.position.z = Z_WALL
     scene.add(this.bgMesh)
+
+    // 阴影接收层：贴在墙面前 0.6px 的 ShadowMaterial 平面，只叠世界上真实投下的影子
+    this.shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(W, H),
+      new THREE.ShadowMaterial({ color: 0x070b16, opacity: 0.44 }),
+    )
+    this.shadowPlane.position.z = Z_WALL + 0.6
+    this.shadowPlane.receiveShadow = true
+    scene.add(this.shadowPlane)
 
     // 拨片与弹珠挂在 root 下
     this.root = new THREE.Group()
@@ -91,7 +121,25 @@ export class MarbleGlassRenderer {
     this.geomCache = new Map()
     this.matCache = new Map()
 
-    // 弹珠：高透折射球
+    // 霜玻璃微纹理：细密噪声同时当 bumpMap 与 roughnessMap，让玉片表面有真实的磨砂颗粒与高光破碎
+    const nc = document.createElement('canvas')
+    nc.width = nc.height = 256
+    const nctx = nc.getContext('2d')
+    const nimg = nctx.createImageData(256, 256)
+    let seed = 20261220
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    for (let i = 0; i < 256 * 256; i++) {
+      const v = 150 + Math.round((rnd() - 0.5) * 70 + (rnd() - 0.5) * 30)
+      nimg.data[i * 4] = nimg.data[i * 4 + 1] = nimg.data[i * 4 + 2] = v
+      nimg.data[i * 4 + 3] = 255
+    }
+    nctx.putImageData(nimg, 0, 0)
+    const noiseTex = new THREE.CanvasTexture(nc)
+    noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping
+    noiseTex.repeat.set(3, 1.4)
+    this.frostNoise = noiseTex
+
+    // 弹珠：高透折射球（肥皂泡材质在 render() 里切换）
     this.ball = new THREE.Mesh(
       new THREE.SphereGeometry(1, 56, 36),
       new THREE.MeshPhysicalMaterial({
@@ -116,6 +164,7 @@ export class MarbleGlassRenderer {
         emissiveIntensity: 0.09,
       }),
     )
+    this.ball.castShadow = true
     this.ball.visible = false
     this.root.add(this.ball)
   }
@@ -125,7 +174,7 @@ export class MarbleGlassRenderer {
     let g = this.geomCache.get(key)
     if (!g) {
       const shape = roundedRectShape(cw, ch, radius)
-      const depth = 14
+      const depth = 17
       const bevel = 3.5
       g = new THREE.ExtrudeGeometry(shape, {
         depth,
@@ -168,6 +217,12 @@ export class MarbleGlassRenderer {
         emissiveIntensity: frost ? 0.0 : 0.18,
         transparent: true,
       })
+      if (frost && this.frostNoise) {
+        // 玉片/霜玻璃的磨砂颗粒：法线扰动 + 粗糙度扰动（真实材质的高光破碎感）
+        m.bumpMap = this.frostNoise
+        m.bumpScale = 0.9
+        m.roughnessMap = this.frostNoise
+      }
       this.matCache.set(key, m)
     }
     return m
@@ -177,7 +232,7 @@ export class MarbleGlassRenderer {
     if (style === 'frost') {
       // 第九轮：黑色螺纹钢筋——粘在钢琴片背面长边，向下插入墙面
       if (!this._pinMat) {
-        this._pinMat = new THREE.MeshStandardMaterial({ color: 0x121418, metalness: 0.82, roughness: 0.46, envMapIntensity: 0.55 })
+        this._pinMat = new THREE.MeshStandardMaterial({ color: 0x15171c, metalness: 0.9, roughness: 0.34, envMapIntensity: 0.9 })
       }
       return this._pinMat
     }
@@ -204,37 +259,59 @@ export class MarbleGlassRenderer {
     const beadMat = rodMat
     const frost = style === 'frost'
     const rr = frost ? Math.min(radius, 9) : radius
+    // 共享小几何体（钢筋 / 入墙法兰 / 筋环 / 垫圈），重建拨片时不重复创建
+    if (!this._rodGeo) {
+      this._rodGeo = new THREE.CylinderGeometry(4.0, 4.0, 1, 16)       // 单位长，按需 scale.y 拉长
+      this._collarGeo = new THREE.CylinderGeometry(9.5, 9.5, 3.2, 24)
+      this._ribGeo = new THREE.CylinderGeometry(5.0, 5.0, 2.4, 18)
+      this._washerGeo = new THREE.CylinderGeometry(8.2, 7.2, 2.2, 20)
+      this._collarMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, metalness: 0.75, roughness: 0.42, envMapIntensity: 0.7 })
+      this._ribMat = new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.95, roughness: 0.3, envMapIntensity: 1.0 })
+    }
     nodes.forEach((n, i) => {
       const { cw, ch } = geoms[i]
       const group = new THREE.Group()
       // 每片独立材质实例：命中脉冲 / 已过淡化需要逐片改 opacity 与自发光
       const card = new THREE.Mesh(this._cardGeometry(cw, ch, rr), this._cardMaterial(colors[i % colors.length] || '#f7c6dd', style).clone())
       card.position.z = Z_CARD
+      card.castShadow = true
       group.add(card)
       // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
       if (frost) {
-        // 第九轮：钢琴片正面（长边朝上）朝向镜头；背面长边（下长边）正中粘一根黑色钢筋，向下插入墙面。
-        const rodLen = 46
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, rodLen, 12), rodMat)
-        rod.position.set(0, -ch / 2 + 5 - rodLen / 2, Z_CARD - 8)
-        // 墙面入孔处的黑色法兰圈（贴墙、与钢筋同轴）
-        const collar = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 8.6, 2.6, 18), new THREE.MeshStandardMaterial({ color: 0x0b0d10, metalness: 0.6, roughness: 0.6 }))
+        // 第十一轮：真实立体——拨片背面长边正中粘一根黑色螺纹钢筋，沿法线方向（-z）直插入墙面。
+        const edgeY = -ch / 2 + 6
+        const cardBack = Z_CARD - 9
+        const rodLen = cardBack + 26 // 从拨片背面一路穿进墙里 26px
+        const rod = new THREE.Mesh(this._rodGeo, rodMat)
+        rod.rotation.x = Math.PI / 2
+        rod.scale.y = rodLen
+        rod.position.set(0, edgeY, cardBack - rodLen / 2)
+        rod.castShadow = true
+        // 贴墙的法兰圈（入墙孔）与拨片背面的垫圈
+        const collar = new THREE.Mesh(this._collarGeo, this._collarMat)
         collar.rotation.x = Math.PI / 2
-        collar.position.set(0, -ch / 2 + 5 - rodLen, Z_CARD - 9)
-        // 钢筋表面的两道细环（螺纹筋的暗示）
-        const ribMat = new THREE.MeshStandardMaterial({ color: 0x23272e, metalness: 0.9, roughness: 0.4 })
+        collar.position.set(0, edgeY, 1.6)
+        collar.castShadow = true
+        const washer = new THREE.Mesh(this._washerGeo, this._collarMat)
+        washer.rotation.x = Math.PI / 2
+        washer.position.set(0, edgeY, cardBack - 1.1)
+        // 钢筋上的两道筋环
         for (let k = 1; k <= 2; k++) {
-          const rib = new THREE.Mesh(new THREE.CylinderGeometry(4.9, 4.9, 2.4, 12), ribMat)
-          rib.position.set(0, -ch / 2 + 5 - rodLen * (k / 3), Z_CARD - 8)
+          const rib = new THREE.Mesh(this._ribGeo, this._ribMat)
+          rib.rotation.x = Math.PI / 2
+          rib.position.set(0, edgeY, cardBack - rodLen * (k / 3.2))
+          rib.castShadow = true
           group.add(rib)
         }
-        group.add(rod, collar)
+        group.add(rod, collar, washer)
       } else {
         const rodLen = 26
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, rodLen, 8), rodMat)
+        const rod = new THREE.Mesh(this._rodGeo, rodMat)
+        rod.scale.set(0.55, rodLen, 0.55)
         rod.position.set(0, ch / 2 + rodLen / 2, Z_CARD)
         const bead = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), beadMat)
         bead.position.set(0, ch / 2 + rodLen, Z_CARD + 8)
+        rod.castShadow = true
         group.add(rod, bead)
       }
       group.userData = { card, cw, ch, baseHex: colors[i % colors.length] || '#f7c6dd' }
@@ -330,7 +407,9 @@ export class MarbleGlassRenderer {
       const { cw, ch } = group.userData
       if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) { group.visible = false; continue }
       group.visible = true
-      group.position.set(sx - W / 2, H / 2 - sy, 0)
+      // 透视补偿：把 z=Z_CARD 的拨片按 k=(D-Z)/D 缩放并向画面中心收拢，使它的投影与 2D 物理平面逐像素重合
+      group.position.set((sx - W / 2) * this.kCard, (H / 2 - sy) * this.kCard, 0)
+      group.scale.setScalar(this.kCard)
       group.rotation.z = -pose.angle
       const hitAt = nodes[i]?.hitAtMs
       const since = hitAt == null ? -1 : ms - hitAt
@@ -380,8 +459,9 @@ export class MarbleGlassRenderer {
       const sy = ball.y - camY
       const breathe = 1 + 0.04 * Math.sin(ms / 500) + 0.08 * pulse
       this.ball.visible = true
-      this.ball.position.set(sx - W / 2, H / 2 - sy, Z_BALL)
-      this.ball.scale.setScalar(ballRadius * breathe)
+      // 透视补偿：球心按 kBall 收拢 + 半径按 kBall 缩放，投影半径才与物理半径一致（仍保留真实球面透视与近大远小）
+      this.ball.position.set((sx - W / 2) * this.kBall, (H / 2 - sy) * this.kBall, Z_BALL)
+      this.ball.scale.setScalar(ballRadius * breathe * this.kBall)
     } else {
       this.ball.visible = false
     }
