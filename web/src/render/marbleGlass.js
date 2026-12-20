@@ -150,22 +150,22 @@ export class MarbleGlassRenderer {
       // frost：霜玻风铃样式——奶白磨砂半透玻璃 + 内部粉彩辉光，像视频里的背光磨砂拨片
       const frost = style === 'frost'
       m = new THREE.MeshPhysicalMaterial({
-        color: lighten(hex, frost ? 0.8 : 0.58),
-        transmission: frost ? 0.62 : 0.72,
-        thickness: frost ? 18 : 13,
-        roughness: frost ? 0.3 : 0.08,
+        color: lighten(hex, frost ? 0.62 : 0.58),
+        transmission: frost ? 0.7 : 0.72,
+        thickness: frost ? 16 : 13,
+        roughness: frost ? 0.12 : 0.08,
         metalness: 0,
-        ior: frost ? 1.46 : 1.5,
+        ior: frost ? 1.52 : 1.5,
         attenuationColor: base,
-        attenuationDistance: frost ? 34 : 42,
-        clearcoat: frost ? 0.65 : 1,
-        clearcoatRoughness: frost ? 0.12 : 0.04,
-        envMapIntensity: frost ? 1.25 : 1.4,
-        specularIntensity: frost ? 0.9 : 1,
-        dispersion: frost ? 0.35 : 0.7,
-        iridescence: frost ? 0.3 : 0,
+        attenuationDistance: frost ? 40 : 42,
+        clearcoat: frost ? 1 : 1,
+        clearcoatRoughness: frost ? 0.05 : 0.04,
+        envMapIntensity: frost ? 1.35 : 1.4,
+        specularIntensity: frost ? 1 : 1,
+        dispersion: frost ? 0.5 : 0.7,
+        iridescence: frost ? 0.12 : 0,
         emissive: lighten(hex, frost ? 0.72 : 0.45),
-        emissiveIntensity: frost ? 0.44 : 0.18,
+        emissiveIntensity: frost ? 0.0 : 0.18,
         transparent: true,
       })
       this.matCache.set(key, m)
@@ -175,9 +175,9 @@ export class MarbleGlassRenderer {
 
   _rodMaterial(style = 'glass') {
     if (style === 'frost') {
-      // 镀铬金属销钉：像视频里穿过磨砂拨片的亮银钉子
+      // 第九轮：黑色螺纹钢筋——粘在钢琴片背面长边，向下插入墙面
       if (!this._pinMat) {
-        this._pinMat = new THREE.MeshStandardMaterial({ color: 0xaab3bf, metalness: 1, roughness: 0.2, envMapIntensity: 1.9 })
+        this._pinMat = new THREE.MeshStandardMaterial({ color: 0x121418, metalness: 0.82, roughness: 0.46, envMapIntensity: 0.55 })
       }
       return this._pinMat
     }
@@ -203,27 +203,32 @@ export class MarbleGlassRenderer {
     const rodMat = this._rodMaterial(style)
     const beadMat = rodMat
     const frost = style === 'frost'
+    const rr = frost ? Math.min(radius, 9) : radius
     nodes.forEach((n, i) => {
       const { cw, ch } = geoms[i]
       const group = new THREE.Group()
       // 每片独立材质实例：命中脉冲 / 已过淡化需要逐片改 opacity 与自发光
-      const card = new THREE.Mesh(this._cardGeometry(cw, ch, radius), this._cardMaterial(colors[i % colors.length] || '#f7c6dd', style).clone())
+      const card = new THREE.Mesh(this._cardGeometry(cw, ch, rr), this._cardMaterial(colors[i % colors.length] || '#f7c6dd', style).clone())
       card.position.z = Z_CARD
       group.add(card)
       // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
       if (frost) {
-        // 镀铬长钉从拨片上部穿出，圆头朝向镜头（像视频里的银色挂钉）
-        const rodLen = 34
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, rodLen, 12), rodMat)
-        rod.position.set(0, ch / 2 - 6 + rodLen / 2, Z_CARD + 6)
-        const socket = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 3, 14), new THREE.MeshStandardMaterial({ color: 0x39414c, metalness: 0.8, roughness: 0.35 }))
-        socket.rotation.x = Math.PI / 2
-        socket.position.set(0, ch / 2 - 6, Z_CARD + 9)
-        const bead = new THREE.Mesh(new THREE.SphereGeometry(9, 20, 14), beadMat)
-        bead.position.set(0, ch / 2 - 6 + rodLen, Z_CARD + 14)
-        // 钉杆略向镜头前倾：顶端比根端更靠近相机，看起来像凸出的金属销
-        rod.rotation.x = 0.28
-        group.add(rod, socket, bead)
+        // 第九轮：钢琴片正面（长边朝上）朝向镜头；背面长边（下长边）正中粘一根黑色钢筋，向下插入墙面。
+        const rodLen = 46
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, rodLen, 12), rodMat)
+        rod.position.set(0, -ch / 2 + 5 - rodLen / 2, Z_CARD - 8)
+        // 墙面入孔处的黑色法兰圈（贴墙、与钢筋同轴）
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 8.6, 2.6, 18), new THREE.MeshStandardMaterial({ color: 0x0b0d10, metalness: 0.6, roughness: 0.6 }))
+        collar.rotation.x = Math.PI / 2
+        collar.position.set(0, -ch / 2 + 5 - rodLen, Z_CARD - 9)
+        // 钢筋表面的两道细环（螺纹筋的暗示）
+        const ribMat = new THREE.MeshStandardMaterial({ color: 0x23272e, metalness: 0.9, roughness: 0.4 })
+        for (let k = 1; k <= 2; k++) {
+          const rib = new THREE.Mesh(new THREE.CylinderGeometry(4.9, 4.9, 2.4, 12), ribMat)
+          rib.position.set(0, -ch / 2 + 5 - rodLen * (k / 3), Z_CARD - 8)
+          group.add(rib)
+        }
+        group.add(rod, collar)
       } else {
         const rodLen = 26
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, rodLen, 8), rodMat)
@@ -341,22 +346,23 @@ export class MarbleGlassRenderer {
         if (!u.palette) {
           const base = new THREE.Color(u.baseHex)
           u.palette = {
-            litColor: lighten(u.baseHex, 0.34),
-            litEmissive: lighten(u.baseHex, 0.22),
+            litColor: lighten(u.baseHex, 0.12),
+            litEmissive: lighten(u.baseHex, 0.06),
             litAtten: base.clone(),
-            darkColor: new THREE.Color('#333d4c'),
-            darkEmissive: new THREE.Color('#0e1622'),
-            darkAtten: new THREE.Color('#18202e'),
+            // 未撞：不发光的玉片/白瓷玻璃——淡青玉色、高透半透明、无自发光
+            darkColor: new THREE.Color('#dcebe4'),
+            darkEmissive: new THREE.Color('#10161a'),
+            darkAtten: new THREE.Color('#cfe0d6'),
           }
         }
         const pal = u.palette
         mat.color.copy(pal.darkColor).lerp(pal.litColor, lit)
         mat.emissive.copy(pal.darkEmissive).lerp(pal.litEmissive, lit)
         mat.attenuationColor.copy(pal.darkAtten).lerp(pal.litAtten, lit)
-        mat.transmission = 0.24 + 0.38 * lit
-        mat.roughness = 0.48 - 0.18 * lit
-        mat.opacity = 0.88 + 0.12 * lit
-        mat.emissiveIntensity = 0.02 + lit * (0.66 + 0.9 * flash)
+        mat.transmission = 0.82 - 0.42 * lit
+        mat.roughness = 0.1 + 0.12 * lit
+        mat.opacity = 1
+        mat.emissiveIntensity = lit > 0 ? 0.72 * lit + 0.95 * flash : 0
         card.scale.setScalar(1 + 0.055 * flash)
       } else {
         // 命中脉冲：釉面提亮泛光 + 轻微放大

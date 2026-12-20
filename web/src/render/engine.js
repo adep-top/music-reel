@@ -724,7 +724,10 @@ export class ReelEngine {
 
   /** 弧形不锈钢挂轨：沿歌词段间交替分布，轨上带一排圆头挂钩，衬托霜玻璃窗的工业感。 */
   _drawFrostRacks(camX, camY, nodes) {
+    // 第九轮：场景里只保留必被撞的钢琴片，撤掉原先挂在弧轨上的镀铬挂钩/圆头（避免「多余拨片」误读）；
+    // 仅留若隐若现的暗色弧线做墙面工业纹理。
     const ctx = this.ctx
+    ctx.save()
     for (let i = 0; i < nodes.length - 1; i++) {
       const a = nodes[i]
       const b = nodes[i + 1]
@@ -739,53 +742,13 @@ export class ReelEngine {
       ctx.save()
       ctx.translate(sx, sy)
       ctx.rotate(rot)
-      const aStart = Math.PI - 1.22
-      const aEnd = Math.PI + 1.22
-      // 轨道投影
-      ctx.strokeStyle = 'rgba(8,12,20,0.3)'
-      ctx.lineWidth = 11
+      ctx.strokeStyle = 'rgba(16,22,34,0.16)'
+      ctx.lineWidth = 3
       ctx.lineCap = 'round'
-      ctx.beginPath(); ctx.arc(4, 8, R, aStart, aEnd); ctx.stroke()
-      // 钢轨主体（渐变金属）
-      const mg = ctx.createLinearGradient(-R, -R, R, R)
-      mg.addColorStop(0, '#2a303a')
-      mg.addColorStop(0.45, '#7c8694')
-      mg.addColorStop(0.62, '#d7dee8')
-      mg.addColorStop(1, '#353c47')
-      ctx.strokeStyle = mg
-      ctx.lineWidth = 8
-      ctx.beginPath(); ctx.arc(0, 0, R, aStart, aEnd); ctx.stroke()
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)'
-      ctx.lineWidth = 1.6
-      ctx.beginPath(); ctx.arc(0, 0, R + 3.2, aStart + 0.08, aEnd - 0.08); ctx.stroke()
-      // 轨上挂钩：沿弧均匀 7 个，径向内外交替
-      const PEGS = 9
-      for (let k = 0; k < PEGS; k++) {
-        const ang = aStart + 0.14 + ((aEnd - aStart - 0.28) * k) / (PEGS - 1)
-        const dir = k % 2 ? 1 : -1
-        const r0 = R + dir * 2
-        const r1 = R + dir * 24
-        const p0x = Math.cos(ang) * r0, p0y = Math.sin(ang) * r0
-        const p1x = Math.cos(ang) * r1, p1y = Math.sin(ang) * r1
-        ctx.strokeStyle = 'rgba(10,14,22,0.55)'
-        ctx.lineWidth = 8
-        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke()
-        ctx.strokeStyle = '#3a414c'
-        ctx.lineWidth = 5.5
-        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke()
-        ctx.strokeStyle = 'rgba(220,228,238,0.75)'
-        ctx.lineWidth = 1.6
-        ctx.beginPath(); ctx.moveTo(p0x - 1, p0y - 1); ctx.lineTo(p1x - 1, p1y - 1); ctx.stroke()
-        // 圆头
-        const bg = ctx.createRadialGradient(p1x - 2.6, p1y - 2.8, 1, p1x, p1y, 8.5)
-        bg.addColorStop(0, '#f2f6fb')
-        bg.addColorStop(0.42, '#8f99a7')
-        bg.addColorStop(1, '#252b34')
-        ctx.fillStyle = bg
-        ctx.beginPath(); ctx.arc(p1x, p1y, 8, 0, Math.PI * 2); ctx.fill()
-      }
+      ctx.beginPath(); ctx.arc(0, 0, R, Math.PI - 1.22, Math.PI + 1.22); ctx.stroke()
       ctx.restore()
     }
+    ctx.restore()
   }
 
   /** 背景挂着的空白磨砂拨片：按网格确定性分布，带粉彩辉光与镀铬挂钉，衬托主拨片。 */
@@ -865,22 +828,28 @@ export class ReelEngine {
     const since = litAt == null ? -1 : ms - litAt
     const lit = since < 0 ? 0 : Math.min(1, since / 150)
     const flash = since >= 0 ? Math.exp(-since / 220) : 0
-    // 字号随卡片短边自适应：竖卡/方卡略小、长横卡略大
-    const fs = Math.min(Math.max((text.size || 44) * 0.86, Math.min(cw, ch) * 0.56), 46)
-    const tilt = n.tilt || 0
-    const upX = Math.sin(tilt), upY = -Math.cos(tilt)
-    const gap = ch / 2 + 26 + fs * 0.46
+    // 第九轮：字直接刻在钢琴片正面中央（随片旋转，正读方向贴近片身），字高约短边的 0.62
+    const fs = Math.min(Math.max((text.size || 44) * 0.62, ch * 0.6), 40)
     ctx.save()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.font = `600 ${Math.round(fs)}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif`
-    ctx.translate(sx + upX * gap, sy + upY * gap - flash * 3)
-    const sc = 1 + 0.15 * flash
+    ctx.translate(sx, sy - flash * 2)
+    ctx.rotate(n.tilt || 0)
+    const sc = 1 + 0.12 * flash
     ctx.scale(sc, sc)
-    ctx.globalAlpha = 0.44 + 0.56 * lit
-    ctx.shadowColor = lit > 0.05 ? this._mixHex(color, '#ffffff', 0.35) : 'rgba(8,12,20,0.65)'
-    ctx.shadowBlur = 5 + 16 * lit + 10 * flash
-    ctx.fillStyle = lit > 0.05 ? (text.color || '#ffffff') : '#c3ccd9'
+    if (lit > 0.05) {
+      ctx.globalAlpha = 0.55 + 0.45 * lit
+      ctx.shadowColor = this._mixHex(color, '#ffffff', 0.25)
+      ctx.shadowBlur = 8 + 18 * lit + 10 * flash
+      ctx.fillStyle = text.color || '#ffffff'
+    } else {
+      // 未撞：玉片上的阴刻字——墨青色半透，不发光
+      ctx.globalAlpha = 0.72
+      ctx.shadowColor = 'rgba(255,255,255,0.55)'
+      ctx.shadowBlur = 2
+      ctx.fillStyle = 'rgba(62,84,86,0.9)'
+    }
     ctx.fillText(glyph, 0, 0)
     ctx.restore()
   }
@@ -938,12 +907,54 @@ export class ReelEngine {
       ctx.translate(sx, sy)
       ctx.rotate(pose.angle)
       ctx.scale(1 + 0.05 * flash, 1 + 0.05 * flash)
+      // 背面长边正中粘的黑色钢筋（向下插入墙面，带入墙法兰）
+      ctx.lineCap = 'round'
+      ctx.strokeStyle = '#0c0e12'
+      ctx.lineWidth = 7
+      ctx.beginPath(); ctx.moveTo(0, ch / 2 - 4); ctx.lineTo(0, ch / 2 + 30); ctx.stroke()
+      ctx.strokeStyle = 'rgba(90,100,112,0.55)'
+      ctx.lineWidth = 1.6
+      ctx.beginPath(); ctx.moveTo(-2.2, ch / 2 - 2); ctx.lineTo(-2.2, ch / 2 + 29); ctx.stroke()
+      ctx.fillStyle = '#08090c'
+      ctx.beginPath(); ctx.ellipse(0, ch / 2 + 31, 8, 3.4, 0, 0, Math.PI * 2); ctx.fill()
+      // 钢琴片本体：未撞＝不发光的玉瓷玻璃，撞后＝配色发光玻璃
+      ctx.beginPath()
+      const rr2 = Math.min(9, cw / 2, ch / 2)
+      ctx.roundRect(-cw / 2, -ch / 2, cw, ch, rr2)
       if (lit > 0.02) {
-        this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, this._mixHex(color, '#ffffff', 0.35 * lit), 0.86 + 0.14 * lit, true)
+        const g = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
+        const c1 = this._mixHex(color, '#ffffff', 0.3)
+        g.addColorStop(0, this._hexA(this._mixHex(color, '#ffffff', 0.62), 0.92))
+        g.addColorStop(0.5, this._hexA(c1, 0.9 + 0.1 * lit))
+        g.addColorStop(1, this._hexA(this._mixHex(color, '#ffffff', 0.55), 0.9))
+        ctx.fillStyle = g
+        ctx.shadowColor = this._hexA(this._mixHex(color, '#ffffff', 0.3), 0.55 + 0.35 * flash)
+        ctx.shadowBlur = 26 + 26 * flash
+        ctx.fill()
+        ctx.shadowBlur = 0
       } else {
-        // 未命中：暗色烟玻璃，不发光
-        this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, '#3a4354', 0.86, false)
+        const g = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
+        g.addColorStop(0, 'rgba(236,244,240,0.62)')
+        g.addColorStop(0.5, 'rgba(214,228,222,0.52)')
+        g.addColorStop(1, 'rgba(190,210,202,0.6)')
+        ctx.fillStyle = g
+        ctx.fill()
       }
+      ctx.strokeStyle = lit > 0.02 ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.7)'
+      ctx.lineWidth = 1.4
+      ctx.stroke()
+      // 玉瓷高光斜带
+      ctx.save()
+      ctx.clip()
+      const hl = ctx.createLinearGradient(-cw / 2, -ch / 2, cw / 2, ch / 2)
+      hl.addColorStop(0, 'rgba(255,255,255,0)')
+      hl.addColorStop(0.38, 'rgba(255,255,255,0)')
+      hl.addColorStop(0.46, 'rgba(255,255,255,0.5)')
+      hl.addColorStop(0.56, 'rgba(255,255,255,0)')
+      hl.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = hl
+      ctx.fillRect(-cw / 2, -ch / 2, cw, ch)
+      ctx.restore()
       ctx.restore()
       this._drawFrostChars(n, i, color, { isLand: true, cw, ch }, 0, text, ms, sx, sy)
     })

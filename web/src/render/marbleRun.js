@@ -156,13 +156,11 @@ function arcClear(A, B, h, node, samples = 28) {
 }
 
 /** 拨片形状多样：vert 竖卡 / land 横卡 / square 方卡 / wide 长横卡（尺寸带确定性随机抖动）。 */
+export const CARD_CW = 88
+export const CARD_CH = 44
 function makeGeom(kind, seed) {
-  const r1 = prand(seed * 3.1 + 0.7), r2 = prand(seed * 7.3 + 1.9)
-  if (kind === 'vert') return { isLand: false, scale: 1, cw: 54 + 10 * r1, ch: 88 + 24 * r2 }
-  if (kind === 'square') return { isLand: true, scale: 1, cw: 66 + 14 * r1, ch: 62 + 12 * r2 }
-  if (kind === 'wide') return { isLand: true, scale: 1, cw: 100 + 14 * r1, ch: 44 + 8 * r2 }
-  if (kind === 'key') return { isLand: false, scale: 1, cw: 44 + 8 * r1, ch: 62 + 10 * r2 }
-  return { isLand: true, scale: 1, cw: 94 + 18 * r1, ch: 48 + 8 * r2 }
+  // 第九轮：所有钢琴拨片统一成同样大小的长方形（长边水平＝正面，短边＝背面粘黑色钢筋侧）
+  return { isLand: true, scale: 1, cw: CARD_CW, ch: CARD_CH }
 }
 
 /**
