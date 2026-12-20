@@ -1,6 +1,6 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）需求与实现文档
 
-- 文档版本：v2.3（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排 + P1-3 上传歌曲输入校验与长时间轴验收（本次提交）；v1.0 基线为 `9cd7f7b` 第十二轮打磨
+- 文档版本：v2.4（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排 + P1-3 上传歌曲输入校验与长时间轴验收 + P1-6 拨片弹簧击退回弹与 F 形金属架（本次提交）；v1.0 基线为 `9cd7f7b` 第十二轮打磨
 - 适用范围：`music-reel` 项目 template `marbleFrost`，样板作品 `id_demo_frost`（30s、1080×1920）
 - 素材来源：本会话第 1–12 轮需求沟通记录、第 13 轮（P0）审查决策与实测、第 14 轮（P1-1）容量扫描实测、第 15 轮（P1-2）实现与复扫实测、历次提交信息、`README.md` 与当前代码
 - 用法：本文是「需求基线 + 实现地图」。后续改动的原则、约束、验收数字以本文为准；**优先级路线图与 P0/P1/P2 行动计划见 `docs/plan-marbleFrost.md`**；逐轮细节见文末变更记录
@@ -9,6 +9,8 @@
 - v2.2 变更摘要：**P1-2 落地回写**——重力去掉 clamp（`gEff = gravity × 0.8`，300–1400 真扩）；拨片按球径等比例缩放（H6 改比例约束）；布局与物理接触点对齐（默认档穿透 1.85px → 0px）；逐句 DFS 回溯 + 换侧探步 + 放宽档 + 确定性算力预算 + LRU 缓存（守卫 150 字冷启动 1–8ms，最坏排不下档位约 150ms）；`fast` 长句穿模与小球穿模修复（dense150 通过组合 0 → 139）；无节拍兜底默认档 36/36 合格；编辑器开放球 80–260 / 重力 300–1400；§6.6 换为去 clamp 后的全网格复扫结果
 
 - v2.3 变更摘要：**P1-3 上传歌曲支持验收回写**——新增 `marbleLimits.js` 输入校验（曲长 30–180s、总字数 ≤150、单句 ≤20 字、按 `planRunTiming` 行内实际字距判定慢段 ≥0.5s/长句 ≥0.7s、快段长句 ≥0.8s）；编辑器拦截“不进入排布”并由引擎 `setMarbleBlocked` 跳过布局与物理，上传页增加范围说明与预估提示；`planRunTiming` 从 `computeRunNodes` 抽出供布局与校验共用；`verify:marble` 新增 P1-3 验收矩阵（慢歌/快歌/弱节拍/清唱/无歌词/单句 20 字/慢段密集/0.8s 快段/150 字满额）；新增 `verify:long`（180s/150 字实测：布局 4.8ms、物理全程 86.1ms、抽帧 6.57ms/帧、导出 192.1s ≤270s、JS 堆 9.9→21MB）
+
+- v2.4 变更摘要：**P1-6 拨片弹簧击退回弹 + F 形金属架（用户新需求）**——修订 H5：拨片不再用单根螺纹钢筋，改为墙上「F 形金属架」（竖脊底端入墙带法兰、上/中两道横臂外套螺旋弹簧、横臂末端内六角螺丝锁进拨片正面）；被弹珠撞到后沿背面法线击退（欠阻尼弹簧解析响应 `frostRecoilOffset`：峰值 7.5px×片高/28、封顶 8.5px < 净空 10px、63ms 达峰、反向过冲 −3.0px、1400ms 内复位），只作用于渲染姿态（`state().paddles[].recoil`、`ballRecoil`），物理静态 OBB / 弹道 / 穿透 / 时序口径不变；弹珠停在拨片上（runWait/runRest）时随片位移；WebGL 与 2D 回退同步实现；`verify:marble` 新增第七段 13 项校验
 
 ---
 
@@ -35,8 +37,8 @@
 | H3a | **布局零重叠（硬性）**：拨片之间至少留 10px 净空；`validPlacement` 与物理起止接触点对齐——起点 `topBall(prev, R, 0.5)`、落点 `topBall(node, R, −2)`（2px 嵌入保证触发接触）；阈值：两端点到其它片 ≥ R+6、轨迹弦线/弧线距其它片 ≥ R+5、本片不挡上一段弧线 ≥ R+8、头尾两片沿真实弹道距自身片 ≥ R+0.4（出发）/ ≥ R−2.6（落点，与 2px 嵌入一致）；外接圆/包围盒快筛与弧线早停只改变计算量，不改变判定结果 |
 | H3b | **物理穿透容差**：240Hz 每个子步计算「球心到各拨片 OBB 距离 − R」的穿透深度，**单步最大 ≤2px，且 >2px 的子步帧数必须为 0**；贴面停靠（如长停顿在片上等待）允许连续多帧 ≤2px（默认实测最大 1.85px、连续 46 帧 ≈0.19s）。不再使用「任何时刻不重叠」这种不可判定的表述 |
 | H4 | **一字一片、片片必被撞、绝不静默丢字**：每个歌词字对应一片拨片，场景中出现的每片拨片都会真实碰撞；不允许放「不参与碰撞的装饰拨片」。**任何配置/歌词下节点数 < 字数时，编辑器守卫必须拦截预览与导出并明确提示**（遮挡舞台 + 暂停播放 + 禁用导出 + 顶部横幅 + 「恢复推荐值」），不得输出缺字成片 |
-| H5 | **拨片固定不动**：拨片不摆动、不旋转、不左右摇摆；球一碰就弹走的是球，不是片。因此 run 模式下弹珠弹性、回摆速度、回摆阻尼、摆动幅度均不生效，编辑器对 marbleFrost 隐藏这些控件 |
-| H6 | **比例规格（P1-2）**：球 160（R=49.6）时拨片为 66×28（与 P0 完全一致），其它档位按 `cw = max(16, round(66·R/49.6))`、`ch = max(8, round(cw·28/66))` 等比例缩放（球 80→33×14、球 260→107×45）；`cw/2 = 0.665R < R`，**球恒包住片长**，「球从两侧包过去只压长边正中」的前提对所有档位恒成立；圆角 `min(card.radius, 9·ch/28)`、立体厚度 `17·ch/28`、倒角 `3.5·ch/28`、刻字字号 `×ch/28`、钢筋/法兰/筋环/垫圈粗细 `·ch/28` 同步缩放 |
+| H5 | **拨片静止基准 + 受击弹簧击退回弹（P1-6 修订）**：每片拨片由墙上 **F 形金属架**固定（竖脊底端插入墙面并带法兰；上/中两道横臂外套螺旋弹簧；横臂末端以内六角螺丝锁进拨片正面）。静止时拨片不摆动、不旋转；被弹珠命中瞬间沿**背面法线**（局部 +y）被击退一下，再由弹簧回弹复位（欠阻尼解析响应：样板片高峰值 7.5px、随片高比例缩放并封顶 8.5px < 布局最小净空 10px，命中后约 63ms 达峰，反向过冲约 −3.0px，1400ms 内归零）。击退只作用于**渲染姿态**（`state().paddles[].recoil`；`state().bx/by` 与物理 OBB 保持静态），由真实命中时刻 `hitAtMs` 驱动、确定性可复现，因此弹道解算、穿透 ≤2px 与时序门槛口径不变；弹珠停在拨片上（runWait/runRest）时渲染层 `ballRecoil` 让球随片一起位移。弹珠弹性、回摆速度、回摆阻尼、摆动幅度等刚体摆动参数仍不适用于 marbleFrost，编辑器继续隐藏 |
+| H6 | **比例规格（P1-2）**：球 160（R=49.6）时拨片为 66×28（与 P0 完全一致），其它档位按 `cw = max(16, round(66·R/49.6))`、`ch = max(8, round(cw·28/66))` 等比例缩放（球 80→33×14、球 260→107×45）；`cw/2 = 0.665R < R`，**球恒包住片长**，「球从两侧包过去只压长边正中」的前提对所有档位恒成立；圆角 `min(card.radius, 9·ch/28)`、立体厚度 `17·ch/28`、倒角 `3.5·ch/28`、刻字字号 `×ch/28`、F 形金属架/横臂/弹簧/螺丝/入墙法兰尺寸 `·ch/28` 同步缩放 |
 
 ### 2.2 视觉与交互需求
 
@@ -45,9 +47,9 @@
 | V1 | 拨片是**玻璃质感、晶莹剔透**的钢琴片 | MeshPhysicalMaterial：transmission 0.86、thickness 22、roughness 0.05、attenuationDistance 22、clearcoat 1、envMapIntensity 1.55、dispersion 1.1、iridescence 0.3 |
 | V2 | **每片拨片颜色都不一样** | `_frostRunColors`：主题主色取色相，按黄金角 137.5° 步进，饱和度 62–80%、明度 70–78% 微差；按拨片数生成（至少 48 个候选），36 片 = 36 色 |
 | V3 | **没撞时是不发光的玻璃，像玉片/瓷器** | 暗态：淡玉色 `#dcebe4` 掺 45% 本色、transmission 0.80、roughness 0.16、bumpScale 0.9、thickness 18、attenuationDistance 60、emissive 0；字为墨青阴刻 |
-| V4 | **被撞之后发光**（点亮成自己的颜色并常亮） | 亮态 150ms 内过渡：`lighten(hex,0.30)` + 自发光 `lighten(hex,0.12)`、transmission 0.9、roughness 0.04、bumpScale 0.35、thickness 24、attenuationDistance 22、iridescence 0.37、`emissiveIntensity 0.62 + 0.85·flash`；命中瞬间尺寸脉冲 1+0.055·flash + 背景柔光晕 `_drawFrostLitGlow` + 玻璃裂纹 `_drawGlassHitFx` |
+| V4 | **被撞之后发光**（点亮成自己的颜色并常亮） | 亮态 150ms 内过渡：`lighten(hex,0.30)` + 自发光 `lighten(hex,0.12)`、transmission 0.9、roughness 0.04、bumpScale 0.35、thickness 24、attenuationDistance 22、iridescence 0.37、`emissiveIntensity 0.62 + 0.85·flash`；命中瞬间尺寸脉冲 1+0.055·flash + 背景柔光晕 `_drawFrostLitGlow` + 玻璃裂纹 `_drawGlassHitFx`；同时拨片被击退→弹簧回弹（见 H5 / V6；`state().paddles[i].recoil` 经 `_marbleVisualState` 叠加到渲染坐标，拨片字/螺丝/光环同步跟随） |
 | V5 | **立体感 + 真实投影** | 透视相机（焦距 1500px 反算 fov）三层：墙 z=0、拨片 z=46、弹珠 z=120；`k=(D−z)/D` 透视补偿使投影与 2D 物理平面逐像素对齐；左上斜射主光 + VSM 软阴影投在墙面 ShadowMaterial 接收层 |
-| V6 | 拨片背面长边正中粘**黑色螺纹钢筋垂直插进墙里** | 钢筋沿法线 −z 入墙 26px（`rodLen = cardBack + 26 + zj`），贴墙法兰圈 + 两道筋环 + 背面垫圈；每片插深有 ±4.5px 确定性微差（`zj`），看起来像人工一片片按进去的 |
+| V6 | 每片拨片由墙上 **F 形金属架**固定：竖脊底端插入墙面，上/中两道横臂带螺旋弹簧，横臂末端螺丝接口锁进拨片（P1-6 替换旧单根钢筋） | WebGL（`marbleGlass.syncNodes`）：深枪灰钢架 `spineX = -(cw/2 + 16·pk)`，竖脊从 `-ch/2 - 4·pk` 到 `ch/2 + 34·pk`，底端弯折沿 −z 穿入墙面（带贴墙法兰 `collar`）；两道横臂位于 `y = -0.32·ch / +0.22·ch`，末端伸到 `x = +0.18·cw`；每道横臂外段套 4.5 圈螺旋弹簧（`springX0 = spineX + 4·pk`，长 15·pk，半径 6·pk），随击退位移压缩（长度 −36%）/回弹；拨片正面两颗内六角螺丝（深色垫圈 r=5.2·pk + 亮钢螺丝头 r=4·pk + 内六角孔 r=1.9·pk）锁进横臂末端。全部五金按 `pk = ch/28` 缩放，F 架固定在墙上不随拨片位移（独立 `bracketGroups`），每片插深 ±4.5px 确定性微差（`zj`）保留。2D 回退（`_drawMarbleRun2D`）同几何比例画竖脊/法兰/横臂/螺旋弹簧/螺丝垫圈。旧钢筋/筋环/垫圈在霜玻风铃模式移除（普通玻璃弹珠模板保留原吊杆/黑珠） |
 | V7 | 字**刻在片正面中央**，随片旋转 | `_drawFrostChars`：字号 `min(max(text.size·0.62, ch·0.6), 40)`；未撞墨青阴刻 `rgba(62,84,86,0.9)`，亮态白色 + 配色柔光（`text.color` 只影响亮态字色） |
 | V8 | 场景氛围：霜玻璃窗墙、枫叶雨、气泡 | 写实底图 `public/assets/bg/frost-glass.jpg`；`_drawFrostWall`、`_drawFrostRacks`（墙面暗弧纹）、`_drawFrostLeaves`（7 列×5 片五裂橙枫叶）、`_drawFrostBubbles`（12 个上升小气泡）、`_drawFrostBallRing`（泡泡弹珠彩虹膜环 + 高光） |
 
@@ -114,6 +116,12 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
                               │  一字一片节点：{tMs, text, wx, wy, tilt, _out, geom{cw,ch} 按球径比例缩放，球160→66×28}
                               │  ▲ Editor 容量守卫：同函数试算（按键缓存），节点数 < 字数 → frostBlocked 拦截预览/导出
                               │  ▲ Engine._marbleNodes：按内容键缓存，逐帧渲染不重算布局
+                              │
+                              ▼  命中时刻 hitAtMs（240Hz 物理回填）→ MarbleSimulation.state()
+                              │     paddles[i].recoil = frostRecoilOffset(simMs - hitAtMs, ch/28)（击退→欠阻尼回弹）
+                              │     ballRecoil（球停在片上时随片位移）；物理 OBB / 弹道 / 穿透时序口径不变
+                              ▼  Engine._marbleVisualState → WebGL MarbleGlass（F 架固定墙上、弹簧压缩；拨片/螺丝/字随 recoil 位移）
+                                 + 2D 回退 _drawMarbleRun2D（同比例绘制 F 架、弹簧、螺丝）
                               ▼
           MarbleSimulation（planck.js，runStyle=true，240Hz）
              静态拨片 bodies；球从 topBall(prev) 解抛体初速度到 topBall(next, −2)
@@ -143,7 +151,7 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | 文字 · 散落单字 | 等价于「显示片心刻字」开关 | 改名为「显示片心刻字」 |
 | 球大小 | 生效（P1-2 比例缩放：拨片尺寸/圆角/厚度/刻字/五金随球径变化） | 开放 80–260（步进 5）；排不下由容量守卫拦截 |
 | 弹珠物理 · 重力 | 生效（P1-2 真扩 `gEff = gravity × 0.8`，300→240、1400→1120，无 clamp） | 开放 300–1400（步进 20）；排不下由容量守卫拦截 |
-| 弹珠物理 · 弹珠弹性 / 拨片回摆速度 / 回摆阻尼 | **不生效**（run 模式 `_onHit` 直接重置球速、拨片为静态刚体） | 隐藏 |
+| 弹珠物理 · 弹珠弹性 / 拨片回摆速度 / 回摆阻尼 | **不生效**（run 模式 `_onHit` 直接重置球速；拨片物理为静态刚体，受击后走 P1-6 弹簧击退解析位移，不接入这些参数） | 隐藏 |
 
 ---
 
@@ -153,9 +161,9 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | --- | --- | --- | --- |
 | `web/src/render/marbleRun.js` | 746 | 节拍分析 + 逐字时刻 + 逐字布局 + 防穿模校验 + 自适应重排 + LRU 缓存 | `analyzeRhythm` L18；`obbCS` L101；`distPointOBB` L105；`arcClear`（含 `stopAt` 早停）L152；常量 `CARD_CW=66` / `CARD_CH=28` / `CARD_REF_R=49.6` L170–172；`cardGeomFor(R)` L173；`topBall` L186；`validPlacement` L201；**`planRunTiming` L272（逐字时刻规划，布局与输入校验共用）**；`computeRunNodes` L345（`dropCapOf`、两轮算力预算、`tryLine`/`dfs`/全量兜底）；`clearRunMemo` L731；`buildRunNodes`（LRU 缓存包装）L732 |
 | `web/src/render/marbleLimits.js` | 171 | **P1-3 输入范围校验（新增）** | `MARBLE_LIMITS`（30–180s / 150 字 / 单句 20 / 慢 500ms·长句 700ms / 快 800ms·短句 450ms）；`countLineChars`；`validateMarbleInput` L48（错误码 `E_DURATION_UNKNOWN/OUT`、`E_TOTAL_CHARS`、`E_LINE_CHARS`、`E_FAST_LONG_DENSE`、`E_FAST_SHORT_DENSE`、`E_SLOW_DENSE`、`E_SLOW_LONG_DENSE`；返回 `stats.lines[]` 含每句实际字距/快慢）；`parseLyricLines`（上传页预估，与云函数 `parseLyrics` 同规则）；`formatInputErrors` |
-| `web/src/render/marblePhysics.js` | 485 | planck.js 物理（runStyle 模式） | 构造 L80（`gravity = runStyle ? phys.gravity * 0.8 : phys.gravity`，去 clamp）；runStyle 拨片为 static 刚体；`_step`；`_onHit`；`_topCenter`；`_kickRun` L398；`_kickToward`；`state` |
-| `web/src/render/marbleGlass.js` | 501 | Three.js 玻璃渲染层 | `_cardGeometry` L173（厚 `17·ch/28`、倒角 `3.5·ch/28`）；`_cardMaterial`；`_rodMaterial`；`syncNodes` L249 起（圆角 `min(radius, 9·ch/28)`；钢筋/法兰/筋环/垫圈按 `pk=ch/28` 缩放，L292 起）；`render`（透视补偿、暗→亮状态机、弹珠泡泡材质） |
-| `web/src/render/engine.js` | 2068 | 主渲染引擎（2D 合成 + 调度） | `rhythmId` L10（节拍对象身份号）；`setMarbleBlocked` L62（输入拦截时不建节点/不跑物理）；`_marbleNodes` L303（内容键缓存 + 拦截早退）；`_ensureMarbleSim` L325；`_drawMarble`；`_drawMarbleGlass`；`_drawFrostChars` L839（字号 `×ch/28`）；`_drawFrostLitGlow` L910（光晕半径随 `ch/28`）；`_drawMarbleRun2D` L937（2D 回退：圆角/钢筋/线宽随 `k=ch/28` 缩放） |
+| `web/src/render/marblePhysics.js` | 534 | planck.js 物理（runStyle 模式）+ **P1-6 弹簧击退回弹模型** | `FROST_RECOIL` L36（PEAK 7.5 / PEAK_MAX 8.5 / HZ 3.4 / ZETA 0.28 / SETTLE_MS 1400）；`frostRecoilOffset(tMs, pk)` L53（欠阻尼解析响应）；构造 L100 起（`gravity = runStyle ? phys.gravity * 0.8 : phys.gravity`，去 clamp）；runStyle 拨片为 static 刚体；`runRestIndex`/`runWaitIndex`；`_step`；`_onHit`；`_topCenter`；`_kickRun`；`_kickToward`；`state()` L500 起（runStyle 输出 `paddles[].recoil` + `ballRecoil`，物理 x/y 不偏移） |
+| `web/src/render/marbleGlass.js` | 587 | Three.js 玻璃渲染层（含 **P1-6 F 形金属架 / 螺旋弹簧 / 螺丝接口**） | `_cardGeometry` L173（厚 `17·ch/28`、倒角 `3.5·ch/28`）；`_cardMaterial`；`_rodMaterial`；共享几何 L271 起（`_unitCyl`、单位螺旋弹簧 `_springGeo`、`_bracketMat`/`_springMat`/`_screwMat`）；`syncNodes` L251 起（霜玻风铃分支 L304 起：独立 `bracketGroups` F 架 + `group.userData.springs`；圆角 `min(radius, 9·ch/28)`）；`render` L469 起（拨片透视补偿 + 固定墙上的 `bracketGroups` + 弹簧按 `recoil` 压缩/回弹；暗→亮状态机；弹珠泡泡材质） |
+| `web/src/render/engine.js` | 2129 | 主渲染引擎（2D 合成 + 调度） | `rhythmId` L10（节拍对象身份号）；`setMarbleBlocked` L62（输入拦截时不建节点/不跑物理）；`_marbleNodes` L303（内容键缓存 + 拦截早退）；`_ensureMarbleSim` L325；`_drawMarble` L489；**`_marbleVisualState` L617（把 `recoil`/`ballRecoil` 叠加为渲染坐标，物理 state 不变）**；`_drawMarbleGlass` L651；`_drawFrostChars` L875 起（字号 `×ch/28`）；`_drawFrostLitGlow`；`_drawMarbleRun2D` L992 起（2D 回退：F 形金属架/弹簧/螺丝/圆角随 `k=ch/28` 缩放，弹簧随 `pose.recoil` 压缩） |
 | `web/src/render/marbleLayout.js` | 90 | 确定性伪随机 + 通用布局几何 | `prand(n)` L6；`nodeGeometry` L84 |
 | `web/src/render/themes.js` | 41 | 配色 / 模板 / 粒子表 | `PALETTES.pink/mint/sunset/night`；`TEMPLATES.marbleFrost = { name:'弹珠落片 · 霜玻风铃', marble:true, glass:true, frost:true }` |
 | `web/src/pages/Editor.vue` | 726 | 编辑器：节拍分析 + 输入校验 + 容量守卫 + 控件矩阵 | `rhythmState`；`rhythmMatchesSong`/`ensureRhythm`；**`frostInput` / `frostInputBlocked` L248–255（输入校验）**；`guardCache` / `checkFrostLayout`（输入不通过直接跳过）；`frostGuardKey`（含球径/重力/时长/节拍指纹含 fast/歌词）；`watch(frostInputBlocked)` → `engine.setMarbleBlocked`；`resetFrostDefaults`；`onExport` 双守卫；滑杆：球 80–260 / 重力 300–1400 |
@@ -171,10 +179,10 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | 类别 | 参数 | 值 |
 | --- | --- | --- |
 | 拨片几何（P1-2 比例） | 拨片尺寸 / 圆角 | `cw=max(16,round(66·R/49.6))`、`ch=max(8,round(cw·28/66))`（球 160→66×28、球 80→33×14、球 260→107×45）；圆角 `min(card.radius, 9·ch/28)` |
-| 立体缩放 | 厚度 / 倒角 / 钢筋五金 | `17·ch/28` / `3.5·ch/28` / 钢筋长度不变、粗细 `·ch/28`，`edgeY=-ch/2+6·ch/28`，`cardBack=Z_CARD-9·ch/28` |
+| 立体缩放 | 厚度 / 倒角 / F 形架五金 | `17·ch/28` / `3.5·ch/28` / F 架、横臂、弹簧、螺丝与入墙法兰全部按 `pk=ch/28` 缩放（见 V6） |
 | 三维分层 | `Z_WALL / Z_CARD / Z_BALL / CAM_D` | 0 / 46 / 120 / 1500 |
 | 主光 | `KEY_DIR` | {x:−0.52, y:0.82, z:1.05}（左上斜射），VSM 阴影 radius 7 / blurSamples 14 / 2048 |
-| 钢筋 | 半径 / 入墙深度 / 插深抖动 | 4.0px·(ch/28) / 26px / `zj ∈ ±4.5px` |
+| F 形金属架（P1-6） | 竖脊 / 横臂 / 弹簧 / 螺丝 / 插深抖动 | 竖脊半径 3.0·pk、外移 `cw/2+16·pk`，底端沿 −z 入墙并带贴墙法兰；横臂半径 2.4·pk，位于 `y=-0.32ch / +0.22ch` 伸到 `x=+0.18cw`；弹簧 4.5 圈、长 15·pk、半径 6·pk、线径 0.25R，击退时长度 −36%；螺丝垫圈 r=5.2·pk + 螺丝头 r=4·pk + 内六角孔 r=1.9·pk；`zj ∈ ±4.5px` |
 | 布局硬约束 | 片间净空 / 端点到其它片 / 弦线与弧线到其它片 / 本片不挡上段弧线 / 头尾自身片弧线 | ≥10px / ≥R+6（起点 pad 0.5、落点 pad −2）/ ≥R+5 / ≥R+8 / 出发 ≥R+0.4、落点 ≥R−2.6 |
 | 布局落差 | `maxDy` / `dropCap` | `maxDyOf=0.40·gEff·min(dt,0.9)²`（≥0.5）；`dropCapOf=max(0.5,min(0.44x−4,0.48x−3))`，`x=gEff·min(dt,0.9)²` |
 | 物理 | 子步 / 有效重力 / 初速截断 | 240Hz / `gEff = gravity × 0.8`（300–1400 → 240–1120，无 clamp；demo 544）/ >5200 |
@@ -183,6 +191,7 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | 物理穿透容差 | 单步最大 / 超容差帧数 | ≤2px / 必须为 0（贴面停靠可连续多帧） |
 | 时序门槛 | 默认档 max / p95；扩展档 max / p95 | ≤40ms / ≤33ms；≤80ms / ≤50ms |
 | 编辑器 P1-2 开放档位 | 球大小 / 重力 | 80–260（步进 5）/ 300–1400（步进 20）；推荐 160 / 680 |
+| 弹簧击退回弹（P1-6） | 峰值 / 上限 / 频率 / 阻尼比 / 复位时长 | 7.5px（样板片高 28）× `ch/28`，封顶 8.5px；3.4Hz；ζ=0.28（约 63ms 达峰、反向过冲约 −3.0px）；1400ms 后归零 |
 | 输入支持范围（P1-3） | 曲长 / 总字数 / 单句 / 节奏字距 | 30–180s / ≤150 字 / ≤20 字；慢段相邻 ≥0.5s 且长句（≥10 字）≥0.7s；快段长句（≥10 字）≥0.8s、快段短句（6–9 字）≥0.45s；短句 ≤5 字不套长句阈值 |
 | 颜色 | 步进 / 饱和度 / 明度 | 黄金角 137.508°，62–80%，70–78% |
 | 状态机 | 亮起时间 / 脉冲衰减 | 150ms / `exp(−since/220)` |
@@ -202,7 +211,8 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | 第 12 轮 | `9cd7f7b` | 每片色彩可以不一样、有晶莹剔透感；下楼梯太规矩不自然，要看起来乱但乱中有序、节奏对得上；楼梯可有弧度也可直；间距角度不要每片一样；像人工插到墙上；不改既有规矩 | 每片专属色（`_frostRunColors`）+ 晶莹剔透彩玻材质 + 暗玉瓷/亮彩玻；有机排布（非量化落差、逐片倾角/拍距/微抖动、弧形长阶梯 / 波浪横排 / 两侧散落 / 快段之字、句首按行程选侧 + 两步前瞻）；zj ±4.5px 插深微差 |
 | 第 13 轮（P0） | `0826c79` | 文档审查：验收口径矛盾、验收不可复现、控件与承诺冲突、场景/异常缺失、事实漂移、计划缺失 | v2.0 文档：分层容差口径（H3a/H3b）、支持范围（§2.5）、异常与降级（§2.6）、控件矩阵（§3.1）、可执行验收（§6）；代码：容量守卫（排不下拦截 + 恢复推荐值）、节拍 `sourceUrl` 重算与失败重试、marbleFrost 隐藏无效控件并只开放已验证档位（球 150–160 / 重力 680–720）、`scripts/verify/` 入库；新增 `docs/plan-marbleFrost.md` |
 | 第 14 轮（P1-1） | `7b4f480` | 目标范围「相邻 ≥0.25s」是否可行、可行域形状、兜底默认档是否可用 | 新增 `verify:sweep` + §6.6：回调为慢段 ≥0.5s / 快段 ≥0.8s；确认 30–180s / 150 字 / 单句 20 字成立；发现 `fast` 长句穿模、小球穿模、兜底默认档不可行、守卫 150 字最慢 898ms 四项 P1-2/P1-4 前置 |
-| 第 16 轮（P1-3） | 本次提交 | 「继续」推进 P1-3：上传歌曲输入校验 + 长时长验收矩阵 + 180s 实测 | 抽出 `planRunTiming` 供布局与校验共用；新增 `marbleLimits.js`（曲长/字数/单句/行内实际字距规则 + 支持域错误码）；编辑器校验不通过不进入排布（引擎 `setMarbleBlocked` 空节点，不跑物理），上传页范围说明 + 预估提示；`verify:marble` 新增 P1-3 验收矩阵（9 类场景 + 静态上限）；新增 `verify:long`：180s/150 字冷布局 4.8ms、物理全程 86.1ms、721 帧抽帧均值 6.57ms/p95 11.1ms、弹珠屏幕范围 x 362–722 / y 651–775、JS 堆 9.9→21MB、导出 192.1s ≤270s |
+| 第 17 轮（P1-6） | 本次提交 | 用户新需求：弹珠撞到钢琴拨片后，拨片被击退一下、由弹簧回弹复位；连杆上是 F 形金属架（底端插墙、两道横线装弹簧、末端螺丝插入拨片锁紧） | 修订 H5（拨片固定不动 → 静止基准 + 受击弹簧击退回弹）与 V6（钢筋 → F 形金属架）；`marblePhysics` 新增 `FROST_RECOIL` / `frostRecoilOffset`（解析欠阻尼响应，峰值 7.5px 封顶 8.5px，63ms 达峰、过冲 −3.0px、1400ms 复位），`state()` 输出 `paddles[].recoil` 与 `ballRecoil`（物理 x/y 与 OBB 不变）；`engine._marbleVisualState` 把偏移叠加到渲染坐标；`marbleGlass` 加 F 架（竖脊底端入墙法兰、两道横臂 + 4.5 圈螺旋弹簧 + 正面内六角螺丝垫圈，固定在墙上、弹簧随击退压缩）与 2D 回退同比例绘制，旧钢筋移除；编辑器提示同步；`verify:marble` 第七段 13 项全过（峰值 7.50px@63ms、过冲 −3.00px、复位 0、命中+66.7ms 首片 7.47px、OBB 不偏移、runWait 球随片位移）；浏览器截图确认 WebGL 与 2D 回退均渲染 F 架/弹簧/螺丝且无 console 报错；原有 5 段硬门槛与 `verify:long` 不退化 |
+| 第 16 轮（P1-3） | 本次提交（`43005f4`） | 「继续」推进 P1-3：上传歌曲输入校验 + 长时长验收矩阵 + 180s 实测 | 抽出 `planRunTiming` 供布局与校验共用；新增 `marbleLimits.js`（曲长/字数/单句/行内实际字距规则 + 支持域错误码）；编辑器校验不通过不进入排布（引擎 `setMarbleBlocked` 空节点，不跑物理），上传页范围说明 + 预估提示；`verify:marble` 新增 P1-3 验收矩阵（9 类场景 + 静态上限）；新增 `verify:long`：180s/150 字冷布局 4.8ms、物理全程 86.1ms、721 帧抽帧均值 6.57ms/p95 11.1ms、弹珠屏幕范围 x 362–722 / y 651–775、JS 堆 9.9→21MB、导出 192.1s ≤270s |
 | 第 15 轮（P1-2） | 「继续」推进 P1-2：物理真扩 + 球径比例缩放 + 自适应重排 + 修 P1-1 四项问题 | 去 `gEff` clamp（300–1400 真扩）；`cardGeomFor(R)` 比例几何（球 160 仍 66×28），2D/WebGL/五金/刻字/光晕随 `ch/28` 缩放；`validPlacement` 与物理起止接触点对齐（默认档穿透 1.85px→0px）；`dropCapOf` 防起跳向下穿片；修 `placeLine` 失败未回滚孤儿片；逐句 DFS 回溯 + 换侧探步 + 12 档放宽 + 两轮确定性预算；LRU 缓存 + 引擎逐帧缓存 + 守卫键缓存；编辑器放开球 80–260 / 重力 300–1400；`verify:marble` 重写档位矩阵（P0 回归 7 组 + P1-2 扩展域 11 组 + 必修回归 + 性能断言）；去 clamp 全网格复扫（§6.6） |
 
 ---
@@ -302,6 +312,11 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - marbleFrost 控件实测（P0 记录）：右侧只剩生效控件（圆角 0–9、字号 28–64、球大小、重力等），弹性 / 回摆 / 不透明度 / 随机倾角 / 摆动幅度 / 排布 / 描边均不显示
 - P1-2 浏览器冒烟（headless Chrome，引擎级，未改用户作品数据）：球 160/680、80/1400、120/900、260/1400、200/680、140/600 六档均无 console 报错、WebGL 玻璃层正常、逐帧渲染 ~1.0–1.1ms/帧；球 80/1400 与 260/1400 截图可见拨片/字/五金随球径等比例缩放、排不下的档位节点数不足由守卫逻辑拦截；编辑器页面滑杆 min/max 与提示文案由代码审查 + `vite build` 通过确认（编辑器交互未在真实作品数据上复测，避免触发草稿自动保存）
 
+- P1-6 浏览器实测（headless Chrome，demo 球 160 / 重力 680 / 36 字）：
+  - 引擎级关键帧（直接 `ReelEngine.render`）：首片命中前 `recoil=0`；命中 +40ms `recoil=6.32px`；+70ms（实际步进 66.7ms）`recoil=7.47px`；+160ms `−0.46px`（过零）；+1500ms 复位到 0（另一片残余 0.14px 属前一拍）；第 3 片（t≈1997.5ms）与第 11 片（t≈8397.5ms）命中 +70ms 同样达 7.47px；无 console 报错
+  - 截图 `output/verify-frames/p14-rest.png`、`p14-hit0-40.png`、`p14-hit0-70.png`、`p14-hit0-160.png`、`p14-hit0-1500.png`、`p14-hit2-70.png`、`p14-hit10-70.png`：可见 F 形金属架竖脊（左侧+底端入墙法兰）、两道横臂上的螺旋弹簧、拨片正面两颗带深色垫圈的内六角螺丝；受击帧拨片相对固定墙架沿法线后移
+  - 2D 回退（强制 `engine._glassFailed=true`）：`p14-2d-rest.png` / `p14-2d-hit70.png` / `p14-2d-hit1500.png`，`recoil` 0 / 7.47 / 0，F 架/弹簧/螺丝按 `k=ch/28` 同比例绘制
+  - 编辑器提示实测：`#/editor/id_demo_frost` 显示「每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）」；无 console 报错
 - P1-3 浏览器实测（headless Chrome）：
   - 编辑器输入校验（`id_demo_frost`，`page.route` 拦截 PUT 不改库）：初始无拦截、导出可用；把第 1 句改为 21 字 → 横幅列出「单句不能超过 20 字」「快段字间隔 0.28s < 0.8s（≥10 字）」、舞台遮罩「输入超出支持范围」、导出按钮禁用；恢复原句 → 横幅消失、导出恢复可用；无 console 报错。截图 `output/verify-frames/p13-editor-input-blocked.png` / `p13-editor-input-ok.png`
   - 上传页（`#/composer?mode=upload`）：静态说明含 30–180s / ≤150 字 / 单句 ≤20 字；选择 30.0s 示例音频并贴 21 字句 → 预估提示「若使用霜玻风铃模板：单句不能超过 20 字…」；截图 `output/verify-frames/p13-composer-hint.png`
@@ -343,6 +358,9 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - **慢段长句密度**：慢段相邻 <0.5s 直接不支持；慢段长句（≥10 字）行内实际字距 <0.7s 不支持（20 字占 12s、约 0.6s/字 → 校验拦截，实测 10/30 字丢字）；短句（≤9 字）0.55s 左右可过。校验按 `planRunTiming` 的**行内实际字距**判定（与布局同口径），不再拿节拍步长当字距。
 - **输入校验阈值是保守边界**：由合成夹具实测边界得出；真实歌曲的节拍表由 `analyzeRhythm` 分析，字距落点可能因吸附抖动在阈值附近波动；校验放行后仍由容量守卫按实际球径/重力试算兜底，排不下同样拦截。**纯钢琴/人声清唱的验收矩阵用的是合成节拍夹具，不代表真实音频分析质量**——多频段 onset 改进仍在 P1-4。
 - **长时间轴已验收（引擎级）**：180s / 150 字 / 0.6s 慢拍实测冷布局 4.8ms、物理全程 86.1ms、抽帧均值 6.57ms/帧（p95 11.1ms，预热后最大 98.1ms）、弹珠全程在画内、JS 堆 21MB、导出 192.1s（≤270s）。180s 导出用 8kHz 静音 WAV 提供音轨（画面与 150 次叮当混音走真实导出链路），真实 180s 歌曲的音频解码内存未单测；`verify:long` 需先开 dev server 与 Chrome，属按需验证。
+- **拨片击退回弹是渲染层解析响应，不是动态刚体（设计取舍）**：拨片在物理世界仍是静态 OBB，受击时 `_onHit` 立即关闭该片碰撞并把球弹向下一片，击退只改变渲染姿态（`recoil`），因此不会产生「拨片回弹二次撞球」或改变弹道/时序/穿透判定；代价是拨片不会因球的推力连续摆动，也无法在编辑器里调弹簧参数（本次需求未要求）。上限 8.5px 小于布局最小净空 10px，后移后不会与相邻拨片 OBB 重叠；F 架为纯金属件（不参与碰撞），外伸约 `16·pk`（样板 16px），在极限密排时会被相邻拨片玻璃遮挡但不穿模。
+- **F 架与弹簧细节尺寸较小**：1080×1920 下样板拨片仅 66×28，螺丝直径约 8px、弹簧线圈 12px，需放大/近看才能辨认；已把竖脊外移 16px、弹簧与螺丝加粗并加垫圈提高可读性，实拍放大截图可确认，若需更醒目可整体放大 F 架（会进一步外扩金属件轮廓）。
+- **2D 回退与 WebGL 的 F 架位置略有差异**：WebGL 的 F 架固定在墙上（不随拨片位移，弹簧压缩）；2D 回退为了简化把 F 架画在拨片局部坐标系内（随拨片一起位移，弹簧长度仍随 `recoil` 变化），落点/尺寸比例一致。
 - **节拍算法仍单一**：多频段（低频鼓点 + 中高频钢琴/人声起音）onset 融合与真实样本 fixture 仍在 P1-4；无节拍兜底已达标（默认档 36/36），节拍分析失败仍走兜底。
 - **`scatter` 句**：个别字可能因回退落到路中，视觉上呈紧凑折返而非典型左右跨边，P1-5 可再调。
 - **字色对比**：`night` 暗夜配色下未撞拨片的淡玉底 + 墨青字可读性未复核（P1-5）。
@@ -355,7 +373,8 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 ## 8. 交付物
 
 - 验收脚本：`scripts/verify/`（`verify:marble` 硬门槛 + `verify:probe` / `verify:sweep` / `verify:long` / `verify:render` / `verify:export` 按需）+ fixture `scripts/verify/fixtures/`
+- P1-6 新增/更新代码：`marblePhysics.js`（`FROST_RECOIL` / `frostRecoilOffset`、`state()` 输出 `recoil`/`ballRecoil`）；`marbleGlass.js`（F 形金属架 / 螺旋弹簧 / 螺丝垫圈、固定墙上 + 弹簧压缩）；`engine.js`（`_marbleVisualState`、2D 回退 F 架）；`Editor.vue` 提示；`verify-marble.mjs` 第七段（13 项）
 - P1-3 新增/更新代码：`web/src/render/marbleLimits.js`（输入校验规则，编辑器/上传页/验收共用）；`web/src/render/marbleRun.js` 抽出 `planRunTiming`；`Editor.vue` 输入拦截横幅与 `engine.setMarbleBlocked`；`Composer.vue` 范围说明与预估提示；`scripts/verify/verify-long.mjs`
 - 文档：`README.md`（功能与验收）、`docs/requirements-marbleFrost.md`（本文，需求基线 + 实现地图）、`docs/plan-marbleFrost.md`（决策记录 + P0/P1/P2 路线图）
-- 成片：`output/marbleFrost-sample.mp4`（30s，H.264 + AAC 160k，faststart；由 webm 转码）与 `output/marbleFrost-sample.webm`（VP9，`verify:export` 最近一次产物）；`output/verify-frames/` 为抽帧/界面截图（验证产物，含 P1-2 球 80/160/260 档位截图 `p12-b*.png`、P1-3 输入拦截/恢复/上传页提示截图 `p13-editor-input-blocked.png`、`p13-editor-input-ok.png`、`p13-composer-hint.png`）
+- 成片：`output/marbleFrost-sample.mp4`（30s，H.264 + AAC 160k，faststart；由 webm 转码）与 `output/marbleFrost-sample.webm`（VP9，`verify:export` 最近一次产物）；`output/verify-frames/` 为抽帧/界面截图（验证产物，含 P1-2 球 80/160/260 档位截图 `p12-b*.png`、P1-3 输入拦截/恢复/上传页提示截图 `p13-editor-input-blocked.png`、`p13-editor-input-ok.png`、`p13-composer-hint.png`、P1-6 `p14-*.png`（F 架/击退回弹关键帧与 2D 回退））
 - P1-2 容量复扫报告：`output/verify-sweep/report-p12.md`（未进 git，可用 `bun run verify:sweep -- --out=report-p12.md` 重现）

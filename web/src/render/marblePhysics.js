@@ -29,6 +29,35 @@ export const PHYS = {
   HIT_LEAD_FACTOR: 1.4, // 命中提前量补偿系数：按球半径+拨片半厚估算接触提前量，再按实测接触偏差标定（见 README 时序误差）
 }
 
+// 霜玻风铃：拨片不是刚体摆动，而是「被击退一下 → 弹簧回弹复位」。
+// F 形金属架把拨片锁在墙上，受击瞬间拨片沿背面法线（局部 +y，朝墙/下方）被推开，随后欠阻尼弹簧把它拉回，
+// 带一点反向过冲后收敛。位移只作用在渲染姿态上（弹道解算与静态 OBB 防穿模/时序门槛不受影响），
+// 由真实命中时刻 hitAtMs 解析求解，保证预览、重播、导出逐帧一致。
+export const FROST_RECOIL = {
+  PEAK: 7.5, // 样板片高 28 时的最大击退位移 px（随片高 pk=ch/28 等比，封顶 PEAK_MAX）
+  PEAK_MAX: 8.5, // 上限 < 布局最小净空 10px，拨片后移也不会与相邻拨片重叠
+  HZ: 3.4, // 弹簧固有频率 Hz
+  ZETA: 0.28, // 阻尼比（<1 欠阻尼：回弹时有一次轻微反向过冲）
+  SETTLE_MS: 1400, // 超过此时长位移归零（指数衰减后 <0.03px）
+}
+const _RC_W = 2 * Math.PI * FROST_RECOIL.HZ
+const _RC_WD = _RC_W * Math.sqrt(1 - FROST_RECOIL.ZETA * FROST_RECOIL.ZETA)
+const _RC_TPK = Math.atan(_RC_WD / (FROST_RECOIL.ZETA * _RC_W)) / _RC_WD
+// 单位初速度下的峰值位移，用来把冲量标定到指定 PEAK
+const _RC_UNIT_PEAK = (Math.exp(-FROST_RECOIL.ZETA * _RC_W * _RC_TPK) * Math.sin(_RC_WD * _RC_TPK)) / _RC_WD
+
+/**
+ * 拨片受击后的击退位移（px）。正值 = 沿背面法线被击退（局部 +y，世界方向 (-sin tilt, cos tilt)），
+ * 负值 = 回弹过冲。tMs 为距命中时刻的毫秒数（<0 或超时返回 0）；pk 为片高比例（样板 28 → 1）。
+ */
+export function frostRecoilOffset(tMs, pk = 1) {
+  if (!(tMs >= 0) || tMs >= FROST_RECOIL.SETTLE_MS) return 0
+  const amp = Math.min(FROST_RECOIL.PEAK_MAX, FROST_RECOIL.PEAK * pk)
+  const t = tMs / 1000
+  const x = (amp * (Math.exp(-FROST_RECOIL.ZETA * _RC_W * t) * Math.sin(_RC_WD * t)) / _RC_WD) / _RC_UNIT_PEAK
+  return Math.abs(x) < 0.005 ? 0 : x
+}
+
 // planck 默认单步最大位移 2（米/步），在 px 坐标系 + 1/240s 步长下会变成 480px/s 的速度钳制；
 // 放宽到单步 200px，覆盖弹珠最高 ~5000px/s 的飞行速度，同时仍保留引擎的防穿透上限。
 Settings.maxTranslation = 200
@@ -99,7 +128,9 @@ export class MarbleSimulation {
     this.paceSpec = null
     this.parked = null
     this.runRest = null
+    this.runRestIndex = -1
     this.runWait = null
+    this.runWaitIndex = -1
     this.paddles = []
     this.ball = null
     this.world = null
@@ -251,6 +282,7 @@ export class MarbleSimulation {
         const pk = this.pendingKick
         this.pendingKick = null
         this.runWait = null
+        this.runWaitIndex = -1
         this.paddles[pk.index].fixture.setFilterData(paddleFilter(CAT_BALL))
         this.targetIndex = pk.index
         this._kickRun(pk.index, this.simMs)
@@ -313,6 +345,7 @@ export class MarbleSimulation {
       } else {
         this.targetIndex = -1
         this.runRest = { x: surf.x, y: surf.y }
+        this.runRestIndex = index
       }
       return
     }
@@ -406,6 +439,7 @@ export class MarbleSimulation {
     const HOP_T = 0.9
     if (gapS > HOP_T + 0.02) {
       this.runWait = { x: c.x, y: c.y }
+      this.runWaitIndex = nextIndex - 1
       this.pendingKick = { index: nextIndex, atMs: next.tMs - HOP_T * 1000 }
       this.paddles[nextIndex].fixture.setFilterData(paddleFilter(0))
       this.targetIndex = -1
@@ -475,9 +509,24 @@ export class MarbleSimulation {
     out.by = b.y
     out.vx = v.x
     out.vy = v.y
-    out.paddles = this.runStyle
-      ? this.nodes.map((n) => ({ x: n.wx, y: n.wy, angle: n.tilt, omega: 0 }))
-      : this.paddles.map((p) => {
+    if (this.runStyle) {
+      // 霜玻风铃：state() 只给物理姿态（静态 OBB，供穿透/时序验收），击退回弹作为渲染偏移单独给出：
+      // recoil > 0 = 沿背面法线（局部 +y，世界 (-sin tilt, cos tilt)）被击退；< 0 = 回弹过冲。
+      // 弹珠停在拨片上时（runWait/runRest）渲染层让球随拨片一起位移（ballRecoil）。
+      out.paddles = this.nodes.map((n, i) => {
+        const pk = (this.geoms[i]?.ch || 28) / 28
+        const r = frostRecoilOffset(n.hitAtMs == null ? -1 : this.simMs - n.hitAtMs, pk)
+        return { x: n.wx, y: n.wy, angle: n.tilt, omega: 0, recoil: r }
+      })
+      out.ballRecoil = { dx: 0, dy: 0 }
+      const restIdx = this.runRest ? this.runRestIndex : this.runWait ? this.runWaitIndex : -1
+      if (restIdx >= 0 && out.paddles[restIdx]) {
+        const n = this.nodes[restIdx]
+        const r = out.paddles[restIdx].recoil
+        out.ballRecoil.dx = -Math.sin(n.tilt) * r
+        out.ballRecoil.dy = Math.cos(n.tilt) * r
+      }
+    } else out.paddles = this.paddles.map((p) => {
         const pos = p.body.getPosition()
         return { x: pos.x, y: pos.y, angle: p.body.getAngle(), omega: p.body.getAngularVelocity() }
       })

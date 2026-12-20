@@ -699,7 +699,7 @@ onBeforeUnmount(() => {
           <h4>弹珠物理</h4>
           <template v-if="isFrost">
             <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
-            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：拨片固定不动，弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度均不适用，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
+            <p class="hint" style="margin:6px 0 0">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
           </template>
           <template v-else>
             <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />

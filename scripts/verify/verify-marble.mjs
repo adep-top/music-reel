@@ -6,11 +6,12 @@
 //   物理层（容差）：任意 240Hz 子步最大穿透 ≤2px（贴面停靠可连续多帧）；超过 2px 的帧数必须为 0
 //   时序层：默认档 p100 ≤40ms、p95 ≤33ms；扩展档 p100 ≤80ms、p95 ≤50ms
 import {
-  runCase, layoutGate, physicsGate, timingGateDefault, timingGateExtended,
+  runCase, layoutGate, physicsGate, timingGateDefault, timingGateExtended, compactSparse150,
   DEMO_BALL_SIZE, DEMO_GRAVITY, DEMO_LINES, DEMO_PHYSICS, DEMO_RHYTHM, DEMO_TOTAL_MS, countChars, PEN_MAX_PX,
 } from './lib.mjs'
 import { buildRunNodes, clearRunMemo } from '../../web/src/render/marbleRun.js'
 import { validateMarbleInput } from '../../web/src/render/marbleLimits.js'
+import { MarbleSimulation, frostRecoilOffset, FROST_RECOIL } from '../../web/src/render/marblePhysics.js'
 
 const BASELINE_STYLES = ['stairR', 'row', 'scatter', 'fast', 'stairL']
 let failed = 0
@@ -275,6 +276,66 @@ console.log('\n[P1-3 上传歌曲验收矩阵] 通过 = 扩展档全部门槛；
     console.log(`  ${ok ? '✓' : '✗'} 静态上限: 200s→${tooLong.errors.map((e) => e.code).join(',')} / 151 字→${tooManyChars.errors.map((e) => e.code).join(',')} / 单句 21 字→${tooLongLine.errors.map((e) => e.code).join(',')}`)
     if (!ok) failed++
   }
+}
+
+// ---------- 7. P1-4 拨片弹簧击退回弹（解析模型 + 物理状态输出；F 形金属架见 WebGL/2D 渲染层） ----------
+{
+  console.log('\n[P1-4 拨片弹簧击退回弹]')
+  let ok = 0, total = 0
+  const chk = (name, cond, detail = '') => {
+    total++
+    if (cond) { ok++; console.log(`  ✓ ${name}${detail ? '：' + detail : ''}`) } else { failed++; console.log(`  ✗ ${name}${detail ? '：' + detail : ''}`) }
+  }
+  // 1) 解析响应：0 时刻为 0，峰值≈PEAK，随后反向过冲（<0），1400ms 后归零，确定性可复现
+  let peak = 0, peakT = 0, minV = 0, det = true
+  for (let t = 0; t <= FROST_RECOIL.SETTLE_MS; t += 1) {
+    const v = frostRecoilOffset(t, 1)
+    if (v > peak) { peak = v; peakT = t }
+    if (v < minV) minV = v
+    if (t > 0 && v !== frostRecoilOffset(t, 1)) det = false
+  }
+  chk('击退峰值 = PEAK（样板 7.5px）', Math.abs(peak - FROST_RECOIL.PEAK) < 0.03, `${peak.toFixed(2)}px @ ${peakT}ms`)
+  chk('峰值落在命中后 40–100ms', peakT >= 40 && peakT <= 100, `${peakT}ms`)
+  chk('弹簧回弹有反向过冲（欠阻尼）', minV < -1.2, `最小 ${minV.toFixed(2)}px`)
+  chk('t=0 / 超过 SETTLE_MS 归零', frostRecoilOffset(0, 1) === 0 && frostRecoilOffset(FROST_RECOIL.SETTLE_MS, 1) === 0 && frostRecoilOffset(-5, 1) === 0)
+  chk('确定性（同输入逐毫秒一致）', det)
+  chk('位移随片高比例缩放并封顶', Math.abs(frostRecoilOffset(peakT, 0.5) - peak * 0.5) < 0.03 && Math.abs(frostRecoilOffset(peakT, 5) - FROST_RECOIL.PEAK_MAX) < 0.03,
+    `pk0.5=${frostRecoilOffset(peakT, 0.5).toFixed(2)}px，pk5=${frostRecoilOffset(peakT, 5).toFixed(2)}px（上限 ${FROST_RECOIL.PEAK_MAX}px < 布局净空 10px）`)
+  chk('最大击退位移 < 布局最小净空 10px', FROST_RECOIL.PEAK_MAX < 10 && frostRecoilOffset(peakT, 5) < 10)
+
+  // 2) 物理状态：state() 保持静态 OBB（x/y 不偏移，穿透/时序口径不变），recoil 单独给出；命中 70ms 达峰、1500ms 复位
+  clearRunMemo()
+  const nodes = buildRunNodes(DEMO_LINES, DEMO_TOTAL_MS, DEMO_RHYTHM, { ballRadius: (DEMO_BALL_SIZE / 2) * 0.62, gravity: DEMO_GRAVITY })
+  const sim = new MarbleSimulation({ nodes, ballRadius: (DEMO_BALL_SIZE / 2) * 0.62, runStyle: true, ...DEMO_PHYSICS })
+  const t0 = nodes[0].tMs
+  sim.advanceTo(t0)
+  sim.advanceTo(t0 + 70)
+  const stPeak = sim.state()
+  const p0 = stPeak.paddles[0]
+  chk('命中 +70ms 首片沿背面法线击退', p0.recoil > 6.5 && p0.recoil <= FROST_RECOIL.PEAK_MAX, `recoil ${p0.recoil.toFixed(2)}px`)
+  chk('物理姿态不偏移（静态 OBB 验收口径不变）', p0.x === nodes[0].wx && p0.y === nodes[0].wy && p0.angle === nodes[0].tilt)
+  chk('state.recoil 与解析模型一致', Math.abs(p0.recoil - frostRecoilOffset(sim.simMs - nodes[0].hitAtMs, 1)) < 1e-9, `simMs-hitAt=${(sim.simMs - nodes[0].hitAtMs).toFixed(2)}ms` )
+  sim.advanceTo(t0 + FROST_RECOIL.SETTLE_MS + 100)
+  chk('SETTLE 后回弹复位为 0', sim.state().paddles[0].recoil === 0)
+  chk('所有拨片击退位移始终 ≤ 上限', sim.state().paddles.every((p) => Math.abs(p.recoil || 0) <= FROST_RECOIL.PEAK_MAX + 1e-9))
+
+  // 3) 球停在拨片上（长句间停顿 runWait）时渲染偏移随片一起动，避免视觉穿插
+  {
+    const sp = compactSparse150()
+    clearRunMemo()
+    const n2 = buildRunNodes(sp.lines, sp.totalMs, sp.rhythm, { ballRadius: (DEMO_BALL_SIZE / 2) * 0.62, gravity: DEMO_GRAVITY })
+    const sim2 = new MarbleSimulation({ nodes: n2, ballRadius: (DEMO_BALL_SIZE / 2) * 0.62, runStyle: true, ...DEMO_PHYSICS })
+    const s0 = n2[0].tMs
+    sim2.advanceTo(s0)
+    sim2.advanceTo(s0 + 70)
+    const st2 = sim2.state()
+    const br = st2.ballRecoil || { dx: 0, dy: 0 }
+    const exp = st2.paddles[0].recoil
+    const along = br.dx * (-Math.sin(n2[0].tilt)) + br.dy * Math.cos(n2[0].tilt)
+    chk('球停在拨片上时 ballRecoil 跟随击退位移', sim2.runWait && Math.abs(along - exp) < 1e-6 && Math.abs(exp) > 5,
+      `ballRecoil=(${br.dx.toFixed(2)}, ${br.dy.toFixed(2)}) 对应 recoil ${exp.toFixed(2)}px`)
+  }
+  console.log(`  ${ok}/${total} 项通过`)
 }
 
 console.log(`\n基线 fixture: ${countChars(DEMO_LINES)} 字 / ${DEMO_TOTAL_MS / 1000}s / 球 ${DEMO_BALL_SIZE} / 重力 ${DEMO_GRAVITY} / 原始节拍 ${DEMO_RHYTHM.beats.length} 拍 / 物理 ${JSON.stringify(DEMO_PHYSICS)}`)

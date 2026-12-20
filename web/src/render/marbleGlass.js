@@ -119,6 +119,7 @@ export class MarbleGlassRenderer {
     this.root = new THREE.Group()
     scene.add(this.root)
     this.paddleGroups = []
+    this.bracketGroups = []
     this.geomCache = new Map()
     this.matCache = new Map()
 
@@ -260,19 +261,34 @@ export class MarbleGlassRenderer {
       g.userData.card.material.dispose()
     }
     this.paddleGroups = []
+    for (const bg of this.bracketGroups) if (bg) this.root.remove(bg)
+    this.bracketGroups = []
     const rodMat = this._rodMaterial(style)
     const beadMat = rodMat
     const frost = style === 'frost'
     const sampleK = Math.max(28, Math.min(56, (geoms[0]?.ch || 28))) / 28
     const rr = frost ? Math.min(radius, 9 * sampleK) : radius
-    // 共享小几何体（钢筋 / 入墙法兰 / 筋环 / 垫圈），重建拨片时不重复创建
+    // 共享小几何体（钢筋 / 入墙法兰 / 筋环 / 垫圈 / F 形金属架 / 螺旋弹簧），重建拨片时不重复创建
     if (!this._rodGeo) {
       this._rodGeo = new THREE.CylinderGeometry(4.0, 4.0, 1, 16)       // 单位长，按需 scale.y 拉长
+      this._unitCyl = new THREE.CylinderGeometry(1, 1, 1, 12)          // 半径 1、长度 1 的单位圆柱（F 架/横臂/螺丝）
       this._collarGeo = new THREE.CylinderGeometry(9.5, 9.5, 3.2, 24)
       this._ribGeo = new THREE.CylinderGeometry(5.0, 5.0, 2.4, 18)
       this._washerGeo = new THREE.CylinderGeometry(8.2, 7.2, 2.2, 20)
       this._collarMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, metalness: 0.75, roughness: 0.42, envMapIntensity: 0.7 })
       this._ribMat = new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.95, roughness: 0.3, envMapIntensity: 1.0 })
+      // F 形金属架：深枪灰钢架 + 深钢色弹簧（比架体略亮，线圈可读）+ 亮钢螺丝头
+      this._bracketMat = new THREE.MeshStandardMaterial({ color: 0x171b22, metalness: 0.94, roughness: 0.32, envMapIntensity: 1.0 })
+      this._springMat = new THREE.MeshStandardMaterial({ color: 0x46505c, metalness: 0.95, roughness: 0.26, envMapIntensity: 1.35 })
+      this._screwMat = new THREE.MeshStandardMaterial({ color: 0xbcc5cf, metalness: 0.97, roughness: 0.2, envMapIntensity: 1.5 })
+      // 单位螺旋弹簧：绕局部 y 轴，半径 1、长度 1；4.5 圈
+      const pts = []
+      const seg = 108, turns = 4.5
+      for (let q = 0; q <= seg; q++) {
+        const t = q / seg, a = t * Math.PI * 2 * turns
+        pts.push(new THREE.Vector3(Math.cos(a), t - 0.5, Math.sin(a)))
+      }
+      this._springGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), seg, 0.25, 6, false)
     }
     nodes.forEach((n, i) => {
       const { cw, ch } = geoms[i]
@@ -285,40 +301,83 @@ export class MarbleGlassRenderer {
       // 第十二轮：每片“插进墙里的深浅”确定性微差（±4.5px，人工一片片插进去的手感）；非霜玻模式为 0
       const zj = frost ? (prand(i * 23 + 11) * 2 - 1) * 4.5 : 0
       group.position.z = zj
-      // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
+      // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕下方（背面法线）
       if (frost) {
-        // 第十一轮：真实立体——拨片背面长边正中粘一根黑色螺纹钢筋，沿法线方向（-z）直插入墙面。
-        // P1-2：钢筋/法兰/筋环/垫圈的粗细与贴边位置随片高比例缩放（样板片高 28 → k=1 保持原样）
+        // 霜玻风铃：每片拨片由一套「F 形金属架」挂在墙上（替代旧的单根钢筋）——
+        //   竖脊在拨片左后方，底端弯折插入墙面（带法兰圈）；竖脊上、中两道横臂横穿拨片背后，
+        //   每道横臂外段套一只螺旋弹簧（靠拨片左缘露出，透过霜玻璃也能看到），横臂末端以螺丝锁进拨片正面。
+        // 拨片受击时由弹簧回弹（marblePhysics.frostRecoilOffset）；F 架固定在墙上，弹簧随击退位移压缩/回弹。
         const pk = ch / 28
-        const edgeY = -ch / 2 + 6 * pk
-        const cardBack = Z_CARD - 9 * pk
-        const rodLen = cardBack + 26 + zj // 从拨片背面一路穿进世界墙面 26px（补偿本片 z 抖动）
-        const rod = new THREE.Mesh(this._rodGeo, rodMat)
-        rod.rotation.x = Math.PI / 2
-        rod.scale.set(pk, rodLen, pk)
-        rod.position.set(0, edgeY, cardBack - rodLen / 2)
-        rod.castShadow = true
-        // 贴墙的法兰圈（入墙孔）与拨片背面的垫圈
-        const collar = new THREE.Mesh(this._collarGeo, this._collarMat)
-        collar.rotation.x = Math.PI / 2
-        collar.scale.set(pk, 1, pk)
-        collar.position.set(0, edgeY, 1.6 - zj) // 本地墙面在 z=-zj
-        collar.castShadow = true
-        const washer = new THREE.Mesh(this._washerGeo, this._collarMat)
-        washer.rotation.x = Math.PI / 2
-        washer.scale.set(pk, 1, pk)
-        washer.position.set(0, edgeY, cardBack - 1.1 * pk)
-        // 钢筋上的两道筋环
-        for (let k = 1; k <= 2; k++) {
-          const rib = new THREE.Mesh(this._ribGeo, this._ribMat)
-          rib.rotation.x = Math.PI / 2
-          rib.scale.set(pk, 1, pk)
-          rib.position.set(0, edgeY, cardBack - rodLen * (k / 3.2))
-          rib.castShadow = true
-          group.add(rib)
+        const bracket = new THREE.Group()
+        const spineX = -(cw / 2 + 16 * pk)
+        const spineZ = Z_CARD - 11.5 * pk
+        const yTop = -ch / 2 - 4 * pk
+        const yBot = ch / 2 + 34 * pk
+        const spineLen = yBot - yTop
+        const spine = new THREE.Mesh(this._unitCyl, this._bracketMat)
+        spine.scale.set(3.0 * pk, spineLen, 3.0 * pk)
+        spine.position.set(spineX, (yTop + yBot) / 2, spineZ)
+        spine.castShadow = true
+        bracket.add(spine)
+        // F 底端：沿 -z 弯进墙面的一小段插脚 + 贴墙法兰
+        const legLen = spineZ + 10 + zj
+        const leg = new THREE.Mesh(this._unitCyl, this._bracketMat)
+        leg.rotation.x = Math.PI / 2
+        leg.scale.set(3.0 * pk, legLen, 3.0 * pk)
+        leg.position.set(spineX, yBot, spineZ - legLen / 2)
+        leg.castShadow = true
+        const flange = new THREE.Mesh(this._collarGeo, this._collarMat)
+        flange.rotation.x = Math.PI / 2
+        flange.scale.set(1.0 * pk, 1, 1.0 * pk)
+        flange.position.set(spineX, yBot, 1.6 - zj)
+        flange.castShadow = true
+        bracket.add(leg, flange)
+        // 两道横臂 + 螺旋弹簧；横臂末端螺丝锁进拨片正面（随拨片移动）
+        const armEndX = cw * 0.18
+        const armYs = [-ch * 0.32, ch * 0.22]
+        const armLen = armEndX - spineX
+        const springLen = Math.min(15 * pk, armLen * 0.4)
+        const springX0 = spineX + 4 * pk
+        const springR = 6 * pk
+        const springs = []
+        for (const ay of armYs) {
+          const arm = new THREE.Mesh(this._unitCyl, this._bracketMat)
+          arm.rotation.z = Math.PI / 2
+          arm.scale.set(2.4 * pk, armLen, 2.4 * pk)
+          arm.position.set((spineX + armEndX) / 2, ay, spineZ)
+          arm.castShadow = true
+          bracket.add(arm)
+          const coil = new THREE.Mesh(this._springGeo, this._springMat)
+          coil.rotation.z = Math.PI / 2
+          coil.scale.set(springR, springLen, springR)
+          coil.position.set(springX0 + springLen / 2, ay, spineZ)
+          coil.castShadow = true
+          coil.userData.baseSpringR = springR
+          bracket.add(coil)
+          springs.push({ mesh: coil, x0: springX0, len0: springLen, r0: springR })
+          // 螺丝接口（拨片正面两颗内六角金属螺丝：深色垫圈 + 亮钢螺丝头 + 内六角孔）
+          const washer = new THREE.Mesh(this._unitCyl, this._collarMat)
+          washer.rotation.x = Math.PI / 2
+          washer.scale.set(5.2 * pk, 1.2 * pk, 5.2 * pk)
+          washer.position.set(armEndX, ay, Z_CARD + 12.6 * pk)
+          const screw = new THREE.Mesh(this._unitCyl, this._screwMat)
+          screw.rotation.x = Math.PI / 2
+          screw.scale.set(4.0 * pk, 2.2 * pk, 4.0 * pk)
+          screw.position.set(armEndX, ay, Z_CARD + 13.4 * pk)
+          screw.castShadow = true
+          const socket = new THREE.Mesh(this._unitCyl, this._collarMat)
+          socket.rotation.x = Math.PI / 2
+          socket.scale.set(1.9 * pk, 0.7 * pk, 1.9 * pk)
+          socket.position.set(armEndX, ay, Z_CARD + 14.6 * pk)
+          group.add(washer, screw, socket)
         }
-        group.add(rod, collar, washer)
+        bracket.visible = false
+        this.root.add(bracket)
+        this.bracketGroups.push(bracket)
+        group.userData.springs = springs
+        group.userData.pk = pk
       } else {
+        this.bracketGroups.push(null)
         const rodLen = 26
         const rod = new THREE.Mesh(this._rodGeo, rodMat)
         rod.scale.set(0.55, rodLen, 0.55)
@@ -414,12 +473,17 @@ export class MarbleGlassRenderer {
     // 拨片：世界坐标 → 屏幕坐标 → GL 坐标（中心原点、y 向上）
     for (let i = 0; i < this.paddleGroups.length; i++) {
       const group = this.paddleGroups[i]
+      const bgroup = this.bracketGroups[i]
       const pose = paddles[i]
-      if (!pose) { group.visible = false; continue }
+      if (!pose) { group.visible = false; if (bgroup) bgroup.visible = false; continue }
       const sx = pose.x - camX
       const sy = pose.y - camY
       const { cw, ch } = group.userData
-      if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) { group.visible = false; continue }
+      if (sy < -260 || sy > H + 260 || sx < -260 || sx > W + 260) {
+        group.visible = false
+        if (bgroup) bgroup.visible = false
+        continue
+      }
       group.visible = true
       // 透视补偿：把 z=Z_CARD+zj 的拨片按 k=(D-Z-zj)/D 缩放并向画面中心收拢，使它的投影与 2D 物理平面逐像素重合
       const zj = group.userData.zj || 0
@@ -427,6 +491,28 @@ export class MarbleGlassRenderer {
       group.position.set((sx - W / 2) * kc, (H / 2 - sy) * kc, zj)
       group.scale.setScalar(kc)
       group.rotation.z = -pose.angle
+      // F 形金属架固定在墙上（用节点基准位置，不随拨片击退移动）；弹簧随击退位移压缩、回弹时舒展
+      if (bgroup && nodes[i]) {
+        const n = nodes[i]
+        const nsx = n.wx - camX
+        const nsy = n.wy - camY
+        bgroup.visible = true
+        bgroup.position.set((nsx - W / 2) * kc, (H / 2 - nsy) * kc, zj)
+        bgroup.scale.setScalar(kc)
+        bgroup.rotation.z = -pose.angle
+        const springs = group.userData.springs
+        if (springs?.length) {
+          // 沿背面法线（局部 +y）的有符号击退位移；负值为回弹过冲（弹簧反向微微拉伸）
+          const rSigned = (pose.x - n.wx) * (-Math.sin(n.tilt)) + (pose.y - n.wy) * Math.cos(n.tilt)
+          const u = Math.max(-0.5, Math.min(1, rSigned / 7.5))
+          const lenK = 1 - 0.36 * u
+          const bulgeK = 1 + 0.16 * Math.max(0, u)
+          for (const sp of springs) {
+            sp.mesh.scale.set(sp.r0 * bulgeK, sp.len0 * lenK, sp.r0 * bulgeK)
+            sp.mesh.position.x = sp.x0 + (sp.len0 * lenK) / 2
+          }
+        }
+      }
       const hitAt = nodes[i]?.hitAtMs
       const since = hitAt == null ? -1 : ms - hitAt
       const card = group.userData.card

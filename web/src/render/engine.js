@@ -508,13 +508,13 @@ export class ReelEngine {
 
     // 玻璃折射 / 霜玻风铃：物理与 2D 版完全一致，仅把拨片/弹珠换成 Three.js 真折射玻璃渲染
     if ((cfg.template === 'marbleGlass' || cfg.template === 'marbleFrost') && this._ensureGlass()) {
-      this._drawMarbleGlass(ms, palette, cfg, sim, st, runColors)
+      this._drawMarbleGlass(ms, palette, cfg, sim, this._marbleVisualState(st), runColors)
       return
     }
 
     // 霜玻风铃（无 WebGL 回退）：专属 2D 画法，同样按暗/亮状态绘制
     if (cfg.template === 'marbleFrost') {
-      this._drawMarbleRun2D(ms, palette, cfg, sim, st, runColors)
+      this._drawMarbleRun2D(ms, palette, cfg, sim, this._marbleVisualState(st), runColors)
       return
     }
 
@@ -608,6 +608,21 @@ export class ReelEngine {
     const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
     const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
     this._drawMarbleBall(st, ms, cfg, ballPulse)
+  }
+
+  /**
+   * 渲染用姿态：物理 state() 保持静态 OBB（穿透/时序验收口径不变），
+   * 这里把霜玻风铃拨片的弹簧击退回弹偏移（pose.recoil）与停在片上的弹珠偏移叠到画面坐标上。
+   */
+  _marbleVisualState(st) {
+    if (!st?.paddles?.some((p) => p.recoil)) return st
+    const paddles = st.paddles.map((p) => {
+      const r = p.recoil || 0
+      if (!r) return p
+      return { ...p, x: p.x - Math.sin(p.angle) * r, y: p.y + Math.cos(p.angle) * r }
+    })
+    const br = st.ballRecoil || { dx: 0, dy: 0 }
+    return { ...st, paddles, bx: st.bx + br.dx, by: st.by + br.dy }
   }
 
   /** 懒加载 WebGL 玻璃渲染器；环境不支持（无 WebGL）时返回 false，回退 Canvas 2D 玻璃瓷绘制。 */
@@ -977,17 +992,51 @@ export class ReelEngine {
       ctx.translate(sx, sy)
       ctx.rotate(pose.angle)
       ctx.scale(1 + 0.05 * flash, 1 + 0.05 * flash)
-      // 背面长边正中粘的黑色钢筋（向下插入墙面，带入墙法兰）；所有五金/圆角随片高比例缩放（样板片高 28 → k=1）
+      // F 形金属架（2D 回退，与 WebGL 层同一套几何比例）：竖脊在拨片左后方、底端插墙带法兰；
+      // 上/中两道横臂上套螺旋弹簧，末端以螺丝锁进拨片正面。弹簧随击退位移（pose.recoil）压缩/回弹。
       const k = ch / 28
+      const spineX = -(cw / 2 + 16 * k)
+      const yTop = -ch / 2 - 4 * k
+      const yBot = ch / 2 + 34 * k
+      const armEndX = cw * 0.18
+      const armYs = [-ch * 0.32, ch * 0.22]
+      const rec = Math.max(-3.75, Math.min(7.5, pose.recoil || 0))
+      const u = rec / 7.5
+      const springR = 6 * k
       ctx.lineCap = 'round'
-      ctx.strokeStyle = '#0c0e12'
-      ctx.lineWidth = 7 * k
-      ctx.beginPath(); ctx.moveTo(0, ch / 2 - 4 * k); ctx.lineTo(0, ch / 2 + 30 * k); ctx.stroke()
-      ctx.strokeStyle = 'rgba(90,100,112,0.55)'
-      ctx.lineWidth = 1.6 * k
-      ctx.beginPath(); ctx.moveTo(-2.2 * k, ch / 2 - 2 * k); ctx.lineTo(-2.2 * k, ch / 2 + 29 * k); ctx.stroke()
-      ctx.fillStyle = '#08090c'
-      ctx.beginPath(); ctx.ellipse(0, ch / 2 + 31 * k, 8 * k, 3.4 * k, 0, 0, Math.PI * 2); ctx.fill()
+      // 贴墙法兰（F 底端入墙锚点）
+      ctx.fillStyle = '#080a0e'
+      ctx.beginPath(); ctx.ellipse(spineX, yBot, 8.2 * k, 3.6 * k, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = 'rgba(150,165,185,0.35)'
+      ctx.beginPath(); ctx.ellipse(spineX, yBot - 0.8 * k, 3.2 * k, 1.3 * k, 0, 0, Math.PI * 2); ctx.fill()
+      // 竖脊
+      ctx.strokeStyle = '#0f1319'
+      ctx.lineWidth = 6.0 * k
+      ctx.beginPath(); ctx.moveTo(spineX, yTop); ctx.lineTo(spineX, yBot); ctx.stroke()
+      ctx.strokeStyle = 'rgba(150,165,185,0.32)'
+      ctx.lineWidth = 1.3 * k
+      ctx.beginPath(); ctx.moveTo(spineX - 1.2 * k, yTop + 2 * k); ctx.lineTo(spineX - 1.2 * k, yBot - 3 * k); ctx.stroke()
+      // 两道横臂 + 螺旋弹簧
+      const springX0 = spineX + 4 * k
+      const springLen0 = Math.min(15 * k, (armEndX - spineX) * 0.4)
+      const springLen = springLen0 * (1 - 0.36 * u)
+      const bulge = 1 + 0.16 * Math.max(0, u)
+      for (const ay of armYs) {
+        ctx.strokeStyle = '#12161d'
+        ctx.lineWidth = 4.6 * k
+        ctx.beginPath(); ctx.moveTo(spineX, ay); ctx.lineTo(armEndX, ay); ctx.stroke()
+        ctx.strokeStyle = '#93a0b0'
+        ctx.lineWidth = 1.45 * k
+        ctx.beginPath()
+        const seg = 36, loops = 3.2
+        for (let q = 0; q <= seg; q++) {
+          const t = q / seg
+          const px = springX0 + t * springLen
+          const py = ay + Math.sin(t * Math.PI * 2 * loops) * springR * bulge
+          if (q === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py)
+        }
+        ctx.stroke()
+      }
       // 钢琴片本体：未撞＝不发光的玉瓷玻璃，撞后＝配色发光玻璃
       ctx.beginPath()
       const rr2 = Math.min(9 * k, cw / 2, ch / 2)
@@ -1026,6 +1075,18 @@ export class ReelEngine {
       ctx.fillStyle = hl
       ctx.fillRect(-cw / 2, -ch / 2, cw, ch)
       ctx.restore()
+      // 螺丝接口：横臂末端两颗内六角金属螺丝（压在拨片正面，锁紧拨片）
+      for (const ay of armYs) {
+        // 深色垫圈 + 亮钢螺丝头 + 内六角孔
+        ctx.fillStyle = '#0d1015'
+        ctx.beginPath(); ctx.arc(armEndX, ay, 5.2 * k, 0, Math.PI * 2); ctx.fill()
+        const sg = ctx.createRadialGradient(armEndX - 1.4 * k, ay - 1.4 * k, 0.3 * k, armEndX, ay, 4.4 * k)
+        sg.addColorStop(0, '#f2f6fb'); sg.addColorStop(0.55, '#9fa9b6'); sg.addColorStop(1, '#4c545e')
+        ctx.fillStyle = sg
+        ctx.beginPath(); ctx.arc(armEndX, ay, 4.0 * k, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = '#14181e'
+        ctx.beginPath(); ctx.arc(armEndX, ay, 1.9 * k, 0, Math.PI * 2); ctx.fill()
+      }
       ctx.restore()
       this._drawFrostChars(n, i, color, { isLand: true, cw, ch }, 0, text, ms, sx, sy)
     })
