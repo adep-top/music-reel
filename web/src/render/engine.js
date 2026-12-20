@@ -479,8 +479,12 @@ export class ReelEngine {
       ballRadius,
       ball: { x: st.bx, y: st.by },
       pulse: ballPulse,
+      ballTint: palette.cardColors[0],
     })
     ctx.drawImage(glass.canvas, 0, 0)
+
+    // 玻璃命中特效先画（位于歌词文字下层，不遮字）
+    this._drawGlassHitFx(sim.hits, ms, st, geoms)
 
     // 叠加层：歌词文字 + 命中泛光环（玻璃本体由 WebGL 画，文字保持 2D 清晰锐利）
     nodes.forEach((n, i) => {
@@ -498,6 +502,143 @@ export class ReelEngine {
       this._drawMarbleLabel(n, color, { isLand, cw, ch }, hit, text)
       ctx.restore()
     })
+  }
+
+  /**
+   * 玻璃折射版命中特效（约 680ms 生命周期）：
+   * - 回摆残影：被打拨片朝摆动方向拖出两道玻璃轮廓重影（前 320ms）；
+   * - 细裂：从物理接触点以确定性折线向四周扩展 9 道裂纹 + 两道弧形裂环，深色折射边垫底再叠白亮丝；
+   * - 折射波纹：接触点向外的扩散细环 + 中心闪光。
+   */
+  _drawGlassHitFx(hits, ms, st, geoms) {
+    if (!hits?.length) return
+    const ctx = this.ctx
+    const LIFE = 680
+    for (let k = hits.length - 1; k >= 0; k--) {
+      const h = hits[k]
+      const age = ms - h.tMs
+      if (age < 0) continue
+      if (age > LIFE) break // 命中按时间升序，更早的只会更旧
+      const pose = st.paddles[h.index]
+      const g = geoms[h.index]
+      if (!pose || !g) continue
+      const sx = pose.x - st.camX
+      const sy = pose.y - st.camY
+      if (sx < -280 || sx > W + 280 || sy < -280 || sy > H + 280) continue
+      const { cw, ch } = g
+      const t = age / LIFE
+      const fade = Math.pow(1 - t, 1.5)
+      const grow = 1 - Math.pow(1 - Math.min(1, age / 120), 2)
+
+      // 接触点 → 拨片本地坐标
+      const dx = h.x - pose.x
+      const dy = h.y - pose.y
+      const c = Math.cos(-pose.angle)
+      const s = Math.sin(-pose.angle)
+      const lx = Math.max(-cw / 2 + 12, Math.min(cw / 2 - 12, dx * c - dy * s))
+      const ly = Math.max(-ch / 2 + 12, Math.min(ch / 2 - 12, dx * s + dy * c))
+
+      ctx.save()
+      ctx.translate(sx, sy)
+      ctx.rotate(pose.angle)
+
+      // 1) 回摆玻璃残影（朝角冲量方向拖影）
+      const ghost = Math.max(0, 1 - age / 320)
+      if (ghost > 0) {
+        const dir = h.omega ? Math.sign(h.omega) : 1
+        for (let gi = 1; gi <= 2; gi++) {
+          ctx.save()
+          ctx.rotate(dir * 0.07 * gi * Math.min(1, age / 90))
+          ctx.scale(1 + 0.012 * gi, 1 + 0.012 * gi)
+          ctx.strokeStyle = `rgba(255,255,255,${(0.26 * ghost * (gi === 1 ? 1 : 0.55)).toFixed(3)})`
+          ctx.lineWidth = gi === 1 ? 2.4 : 1.6
+          roundRect(ctx, -cw / 2, -ch / 2, cw, ch, 14)
+          ctx.stroke()
+          ctx.restore()
+        }
+      }
+
+      // 2) 拨片表面裂纹 + 波纹：裁剪在圆角玻璃片内
+      ctx.save()
+      roundRect(ctx, -cw / 2 + 2, -ch / 2 + 2, cw - 4, ch - 4, 13)
+      ctx.clip()
+
+      // 中心闪光
+      const flashA = Math.max(0, 1 - age / 260)
+      if (flashA > 0) {
+        const fr = 16 + 34 * grow
+        const fg = ctx.createRadialGradient(lx, ly, 0, lx, ly, fr)
+        fg.addColorStop(0, `rgba(255,255,255,${(0.95 * flashA).toFixed(3)})`)
+        fg.addColorStop(0.4, `rgba(245,235,255,${(0.45 * flashA).toFixed(3)})`)
+        fg.addColorStop(1, 'rgba(255,255,255,0)')
+        ctx.fillStyle = fg
+        ctx.beginPath(); ctx.arc(lx, ly, fr, 0, Math.PI * 2); ctx.fill()
+      }
+
+      // 折射波纹细环
+      const ripple = Math.min(1, age / 420)
+      if (ripple < 1) {
+        ctx.strokeStyle = `rgba(255,255,255,${(0.5 * (1 - ripple)).toFixed(3)})`
+        ctx.lineWidth = 1.8
+        ctx.beginPath()
+        ctx.arc(lx, ly, 10 + 56 * (1 - Math.pow(1 - ripple, 2)), 0, Math.PI * 2)
+        ctx.stroke()
+      }
+
+      // 裂纹折线：确定性伪随机
+      const seed = (h.index * 7919 + Math.round(h.tMs) * 31) >>> 0
+      const rnd = (n) => {
+        const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453
+        return x - Math.floor(x)
+      }
+      const Rmax = (Math.max(cw, ch) * 0.62 + 26) * grow
+      const rays = []
+      const N = 9
+      for (let r = 0; r < N; r++) {
+        const ang = (r / N) * Math.PI * 2 + (rnd(r) - 0.5) * 0.5
+        const len = Rmax * (0.58 + 0.62 * rnd(r + 20)) * (r % 3 === 0 ? 1.15 : 1)
+        const segs = 4
+        const pts = [[lx, ly]]
+        let px = lx, py = ly
+        for (let si = 1; si <= segs; si++) {
+          const step = (len / segs) * (si / segs) // 越往外每段越短——和现实裂纹一样先疏后密
+          const zig = (rnd(r * 11 + si) - 0.5) * 13
+          const nx = px + Math.cos(ang) * step - Math.sin(ang) * zig
+          const ny = py + Math.sin(ang) * step + Math.cos(ang) * zig
+          pts.push([nx, ny])
+          px = nx; py = ny
+        }
+        rays.push(pts)
+      }
+      // 弧形裂环
+      const arcs = [
+        { rr: Rmax * 0.3, a0: rnd(40) * Math.PI * 2, span: 1.1 + rnd(41) * 0.5 },
+        { rr: Rmax * 0.46, a0: rnd(42) * Math.PI * 2, span: 0.7 + rnd(43) * 0.5 },
+      ]
+      // 两遍描边：深色折射边垫底 → 白亮裂丝在上
+      const passes = [
+        { color: `rgba(30,22,52,${(0.42 * fade).toFixed(3)})`, lw: 3.4, ox: 1.2, oy: 1.2 },
+        { color: `rgba(255,255,255,${(0.86 * fade).toFixed(3)})`, lw: 1.4, ox: 0, oy: 0 },
+      ]
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      for (const p of passes) {
+        ctx.strokeStyle = p.color
+        ctx.lineWidth = p.lw
+        for (const pts of rays) {
+          ctx.beginPath()
+          pts.forEach(([x, y], i) => (i ? ctx.lineTo(x + p.ox, y + p.oy) : ctx.moveTo(x + p.ox, y + p.oy)))
+          ctx.stroke()
+        }
+        for (const a of arcs) {
+          ctx.beginPath()
+          ctx.arc(lx + p.ox, ly + p.oy, a.rr, a.a0, a.a0 + a.span)
+          ctx.stroke()
+        }
+      }
+      ctx.restore() // 结束裁剪
+      ctx.restore()
+    }
   }
 
   /** 拨片上的歌词文字与命中泛光环（2D / 玻璃折射两版共用，调用前 ctx 已平移到拨片原点并旋转）。 */

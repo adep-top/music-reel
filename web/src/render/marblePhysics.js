@@ -229,20 +229,20 @@ export class MarbleSimulation {
     const tMs = this.simMs
     const speed = Math.hypot(preVel.x, preVel.y)
     node.hitAtMs = tMs
+    // 拨片摆动：真实角冲量（绕质心惯量 × 角速度增量），方向取来球水平方向/奇偶交替
+    const swingDeg = Math.max(0, this.swing)
+    const dir = Math.abs(preVel.x) > 40 ? Math.sign(preVel.x) : (index % 2 ? 1 : -1)
+    const jitter = 0.78 + 0.44 * prand(index * 13 + 7)
+    const omega = dir * swingDeg * PHYS.SWING_OMEGA_PER_DEG * jitter
     this.hits.push({
       tMs,
       index,
       speed,
       x: point.x,
       y: point.y,
+      omega,
       pan: Math.max(-0.65, Math.min(0.65, ((node.wx - 540) / 540) * 0.65)),
     })
-
-    // 拨片摆动：真实角冲量（绕质心惯量 × 角速度增量），方向取来球水平方向/奇偶交替
-    const swingDeg = Math.max(0, this.swing)
-    const dir = Math.abs(preVel.x) > 40 ? Math.sign(preVel.x) : (index % 2 ? 1 : -1)
-    const jitter = 0.78 + 0.44 * prand(index * 13 + 7)
-    const omega = dir * swingDeg * PHYS.SWING_OMEGA_PER_DEG * jitter
     paddle.body.applyAngularImpulse(paddle.inertia * omega, true)
 
     // 关闭当前拨片的碰撞，准备点亮下一片

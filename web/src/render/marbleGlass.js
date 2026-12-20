@@ -102,17 +102,18 @@ export class MarbleGlassRenderer {
         metalness: 0,
         ior: 1.45,
         attenuationColor: new THREE.Color('#e6d6ff'),
-        attenuationDistance: 220,
+        attenuationDistance: 170,
         clearcoat: 1,
         clearcoatRoughness: 0.03,
         envMapIntensity: 1.6,
         specularIntensity: 1,
-        iridescence: 1,
+        iridescence: 0.75,
         iridescenceIOR: 1.35,
         iridescenceThicknessMinimum: 120,
         iridescenceThicknessMaximum: 520,
+        dispersion: 3.2,
         emissive: new THREE.Color('#b9a8ff'),
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.09,
       }),
     )
     this.ball.visible = false
@@ -146,20 +147,21 @@ export class MarbleGlassRenderer {
     if (!m) {
       const base = new THREE.Color(hex)
       m = new THREE.MeshPhysicalMaterial({
-        color: lighten(hex, 0.66),
-        transmission: 0.74,
-        thickness: 12,
-        roughness: 0.09,
+        color: lighten(hex, 0.58),
+        transmission: 0.72,
+        thickness: 13,
+        roughness: 0.08,
         metalness: 0,
         ior: 1.5,
         attenuationColor: base,
-        attenuationDistance: 70,
+        attenuationDistance: 42,
         clearcoat: 1,
         clearcoatRoughness: 0.04,
-        envMapIntensity: 1.35,
+        envMapIntensity: 1.4,
         specularIntensity: 1,
-        emissive: lighten(hex, 0.5),
-        emissiveIntensity: 0.16,
+        dispersion: 0.7,
+        emissive: lighten(hex, 0.45),
+        emissiveIntensity: 0.18,
         transparent: true,
       })
       this.matCache.set(hex, m)
@@ -220,8 +222,16 @@ export class MarbleGlassRenderer {
    * @param {number} o.ballRadius 弹珠半径
    * @param {{x:number,y:number}} o.ball 弹珠世界坐标
    * @param {number} o.pulse 弹珠命中脉冲 0~1
+   * @param {string} [o.ballTint] 主题色（配色第一主色），给弹珠玻璃染色
    */
-  render({ bgCanvas, camX, camY, paddles, nodes, ms, ballRadius, ball, pulse = 0 }) {
+  render({ bgCanvas, camX, camY, paddles, nodes, ms, ballRadius, ball, pulse = 0, ballTint = null }) {
+    // 弹珠按配色染色：衰减色 / 自发光都随主题色走
+    if (ballTint && ballTint !== this._ballTint) {
+      this._ballTint = ballTint
+      const bm = this.ball.material
+      bm.attenuationColor.copy(lighten(ballTint, 0.22))
+      bm.emissive.copy(lighten(ballTint, 0.35))
+    }
     const { W, H } = this
     // 背景贴图每帧更新（玻璃折射需要看到最新画面）
     if (!this.bgTex) {
@@ -254,7 +264,7 @@ export class MarbleGlassRenderer {
       const passed = since > 260
       const card = group.userData.card
       const mat = card.material
-      mat.emissiveIntensity = 0.16 + 0.55 * hit
+      mat.emissiveIntensity = 0.18 + 0.55 * hit
       mat.opacity = passed ? 0.62 : hit > 0.25 ? 1 : 0.9
       card.scale.setScalar(1 + 0.035 * hit)
     }
