@@ -7,10 +7,58 @@
 // - 路径完全确定性（同样输入 → 同样节点），预览 / 重播 / 导出逐帧一致。
 import { prand } from './marbleLayout.js'
 
+// ---------- P1-4 多频段节拍分析 ----------
+// RBJ biquad 系数：'lp' 低通 / 'hp' 高通 / 'bp' 带通（Q 默认 Butterworth 0.707）
+function biquadCoeffs(type, f0, sr, Q = 0.707) {
+  const w0 = 2 * Math.PI * f0 / sr, c = Math.cos(w0), alpha = Math.sin(w0) / (2 * Q)
+  let b0, b1, b2, a0, a1, a2
+  if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha }
+  else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha }
+  else { b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+function filterSignal(src, coef) {
+  const [b0, b1, b2, a1, a2] = coef
+  const out = new Float32Array(src.length)
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0
+  for (let i = 0; i < src.length; i++) {
+    const x = src[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+    x2 = x1; x1 = x; y2 = y1; y1 = y; out[i] = y
+  }
+  return out
+}
+/** 逐帧对数能量包络（dB），30ms 窗 / 10ms 帧移。 */
+function bandEnvelope(sig, hop, win, frames) {
+  const env = new Float32Array(frames)
+  for (let f = 0; f < frames; f++) {
+    const o = f * hop
+    let s = 0
+    for (let i = 0; i < win; i++) { const v = sig[o + i]; s += v * v }
+    env[f] = 10 * Math.log10(s / win + 1e-9)
+  }
+  return env
+}
+/** 正向差分 onset 强度：当前帧相对前 look 帧最低点的 dB 跃升（<0 记 0）。 */
+function onsetJump(env, look) {
+  const n = env.length
+  const out = new Float32Array(n)
+  for (let f = 0; f < n; f++) {
+    let mn = 1e9
+    for (let j = Math.max(0, f - look); j < f; j++) if (env[j] < mn) mn = env[j]
+    out[f] = f ? Math.max(0, env[f] - mn) : 0
+  }
+  return out
+}
+
 /**
  * 从单声道 PCM 提取节拍（onset）与快慢标记。
- * 纯 JS、无依赖：10ms 帧移的 log 能量包络 → 正向差分 onset 强度 → 局部均值阈值峰值拾取；
- * 再按局部 IOI（相邻击键间隔）中位数判断快慢：< 420ms 记为快段（1），否则慢段（0），并做中值平滑。
+ * P1-4：保留原全频带包络拾取（legacy，保证 demo/钢琴/综合编曲的既有节拍表与排布基线不漂移），
+ * 再用低/中/高三频段 onset 融合做「稀疏区补漏」：
+ * - 低频 35–180Hz（底鼓/鼓点），中频 500–2200Hz（钢琴中音区/人声基频），高频 2.2–8kHz（齿音/起音瞬态）；
+ * - 各轨算「相对前 look 帧最低点的 dB 跃升」onset 强度，加权融合 score = 0.75·low + 0.55·mid + 0.45·high；
+ * - 只在全频带相邻两拍间隔 > 650ms 的稀疏区，补入 score ≥ 3.0dB 的局部峰（±2 帧），且与既有拍/已补拍保持 ≥130ms；
+ * - 最后按局部 IOI（相邻击键间隔）中位数判断快慢：< 420ms 记为快段（1），否则慢段（0），并做 3 点中值平滑。
+ * 纯 JS、确定性、无依赖；无明显节拍的平稳氛围曲返回空 beats（由调用方走歌词均分兜底）。
  * @param {Float32Array|Float64Array} mono 单声道采样
  * @param {number} sampleRate 采样率
  * @returns {{beats:number[], fast:number[], beatPeriod:number}}
@@ -21,35 +69,57 @@ export function analyzeRhythm(mono, sampleRate) {
   const win = Math.max(hop * 2, Math.round(sr * 0.03)) // 30ms 能量窗
   const frames = Math.floor((mono.length - win) / hop) + 1
   if (frames < 40) return { beats: [], fast: [], beatPeriod: 650 }
-  // 对数能量包络（dB）
-  const env = new Float32Array(frames)
-  for (let f = 0; f < frames; f++) {
-    const o = f * hop
-    let s = 0
-    for (let i = 0; i < win; i++) {
-      const v = mono[o + i]
-      s += v * v
-    }
-    env[f] = 10 * Math.log10(s / win + 1e-9)
-  }
-  // 击键拾取：相对前 140ms 最低点的能量跃升 ≥ 1.3dB，且为 ±1 帧局部峰值，最小间隔 120ms
-  const LOOK = 14
-  const MIN_JUMP_DB = 1.3
-  const MIN_GAP_MS = 120
+  const s = mono instanceof Float32Array ? mono : Float32Array.from(mono)
+
+  // 1) 全频带包络 + 原有拾取（相对前 140ms 最低点跃升 ≥1.3dB、±1 帧局部峰、最小间隔 120ms）
+  const eAll = bandEnvelope(s, hop, win, frames)
   const beats = []
   let lastMs = -1e9
+  const LOOK = 14
+  const MIN_JUMP_DB = 1.3
   for (let f = 4; f < frames - 4; f++) {
     let mn = 1e9
-    const lo = Math.max(0, f - LOOK)
-    for (let j = lo; j < f; j++) if (env[j] < mn) mn = env[j]
-    const jump = env[f] - mn
+    for (let j = Math.max(0, f - LOOK); j < f; j++) if (eAll[j] < mn) mn = eAll[j]
+    const jump = eAll[f] - mn
     const t = f * 10
-    if (jump >= MIN_JUMP_DB && env[f] >= env[f - 1] && env[f] >= env[f + 1] && t - lastMs > MIN_GAP_MS) {
+    if (jump >= MIN_JUMP_DB && eAll[f] >= eAll[f - 1] && eAll[f] >= eAll[f + 1] && t - lastMs > 120) {
       beats.push(t)
       lastMs = t
     }
   }
-  // 局部 IOI（前后间隔均值）→ 快慢标记（< 420ms 为快段），再做 3 点中值平滑去掉孤立抖动
+
+  // 2) 三频段 onset 融合，在稀疏区补漏（全频带被稳态低频铺底掩盖时，中/高频起音仍能被拾到）
+  const low = filterSignal(filterSignal(s, biquadCoeffs('lp', 180, sr)), biquadCoeffs('hp', 35, sr))
+  const jLow = onsetJump(bandEnvelope(low, hop, win, frames), 12)
+  const mid = filterSignal(filterSignal(s, biquadCoeffs('bp', 500, sr, 0.8)), biquadCoeffs('lp', 2200, sr))
+  const jMid = onsetJump(bandEnvelope(mid, hop, win, frames), 12)
+  const high = filterSignal(filterSignal(s, biquadCoeffs('hp', 2200, sr)), biquadCoeffs('lp', 8000, sr))
+  const jHigh = onsetJump(bandEnvelope(high, hop, win, frames), 8)
+  const score = new Float32Array(frames)
+  for (let f = 0; f < frames; f++) score[f] = 0.75 * jLow[f] + 0.55 * jMid[f] + 0.45 * jHigh[f]
+  const cands = []
+  for (let f = 4; f < frames - 4; f++) {
+    const v = score[f]
+    if (v < 3.0) continue
+    let peak = true
+    for (let k = -2; k <= 2 && peak; k++) if (k && score[f + k] > v) peak = false
+    if (peak) cands.push({ t: f * 10, s: v })
+  }
+  cands.sort((a, b) => b.s - a.s)
+  const added = []
+  for (const c of cands) {
+    let prev = -1e9, next = 1e9
+    for (const t of beats) { if (t <= c.t) prev = Math.max(prev, t); else next = Math.min(next, t) }
+    if (next - prev < 650) continue // 只在既有拍稀疏处补漏，不搅动密集段
+    // 距任意既有拍 <130ms 的候选不补（同一击键的多频段残响），补拍彼此也保持 ≥130ms
+    if (beats.some((t) => Math.abs(t - c.t) <= 130)) continue
+    if (added.some((a) => Math.abs(a.t - c.t) <= 130)) continue
+    added.push(c)
+  }
+  for (const a of added) beats.push(a.t)
+  beats.sort((a, b) => a - b)
+
+  // 3) 局部 IOI（前后间隔均值）→ 快慢标记（< 420ms 为快段），再做 3 点中值平滑去掉孤立抖动
   const m = beats.length
   const fast = new Array(m).fill(0)
   if (m >= 3) {

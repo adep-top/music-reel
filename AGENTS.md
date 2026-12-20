@@ -1,0 +1,43 @@
+# music-reel — AI 协作者指南
+
+## 1. 项目速览
+
+- 音乐情绪卡片 MV 生成器：Vue 3 + Vite 前端（`web/src/`），ADEP 云函数（`functions/`，前缀 `/api`），`adep.config.ts`、`vite.config.js`。
+- 视觉模板：`engine.js` 的 2D 合成 + `marbleGlass.js` 的 Three.js 玻璃渲染；`marbleFrost`（弹珠落片 · 霜玻风铃）是当前主力模板，核心文件：
+  - `web/src/render/marbleRun.js`：`analyzeRhythm` 节拍分析、`buildRunNodes` 逐字布局、`attachRunRails` 固定轨道支架
+  - `web/src/render/marblePhysics.js`：planck.js 物理、命中事件、弹簧击退回弹、轨道与尾迹采样
+  - `web/src/render/marbleFx.js`：确定性火花特效；`web/src/render/voice.js` + `functions/tts.ts`：单字念白
+  - `web/src/render/engine.js`：渲染（WebGL 与 2D 回退）、`_drawFrostChars` 旁字、轨道/烟雾/火花绘制
+  - `web/src/render/exporter.js`：离线音轨混音 + WebM 导出；`web/src/pages/Editor.vue`：预览、守卫与导出入口
+- 文档唯一真相源：`docs/requirements-marbleFrost.md`（需求基线 + 实现地图 + 实测）、`docs/plan-marbleFrost.md`（路线图与行动计划）、`README.md`（使用与实现说明）。
+
+## 2. 强制规则：需求变更必须同步回写文档
+
+**以后所有需求更改或新增，除了落地代码，必须同时回写同步到项目相关文档**，不允许只改代码不更新文档。具体地：
+
+1. 代码与测试落地后，同步更新 `docs/requirements-marbleFrost.md`（版本号递增、变更摘要、硬约束/视觉项、代码地图、实测、风险、变更时间线）；
+2. 同步更新 `docs/plan-marbleFrost.md`（对应 P0/P1/P2 条目完成状态、实现要点、验收结果、取舍与限制）；
+3. 同步更新 `README.md` 中受影响的模板说明/渲染层说明/验证命令；
+4. 若改动了用户可见设置或提示，同步更新 `web/src/pages/Editor.vue` 中的提示文案；
+5. 提交信息中说明本次需求变更与文档回写范围，`output/` 目录不入库。
+
+## 3. 硬约束（不得破坏）
+
+- **全部代码渲染**：Canvas / Three.js / WebAudio / 命令行合成，严禁调用文生视频模型生成视频。
+- `marbleFrost`：一字一片、片片必被撞、不静默丢字；排不下由编辑器容量守卫拦截预览与导出；弹珠 240Hz 子步穿透单步 ≤2px 且 >2px 帧数为 0；默认 demo 36 字 36/36 命中、时序 ≤40ms。
+- 弹簧击退回弹只作用于渲染姿态（`state().paddles[].recoil`），不改变物理 OBB / 弹道 / 时序；固定轨道支架为零位移静态 OBB。
+- 单字念白是叠加音层，不替代瓷片叮当声；发音不可用时静默降级，不阻断预览/导出。
+- 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
+
+## 4. 必跑验证
+
+```bash
+bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
+bun run verify:render                      # 需先 bun run dev（127.0.0.1:5173）；WebGL + 2D 回退 + night 抽帧
+bun run verify:export                      # 端到端导出 WebM（需 dev server，≤45s）
+bun run verify:long -- --export=0          # 180s / 150 字长曲验收
+bunx --bun vite build                      # 生产构建
+```
+
+- 提交前只 `git add` 代码、脚本、测试与文档，**不要 add `output/`**（验证截图目录，未跟踪）。
+- 本地 dev server 默认 `bun run dev`（`http://127.0.0.1:5173/`）；改动 `vite.config.js` 后需重启生效。

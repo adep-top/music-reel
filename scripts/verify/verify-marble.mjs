@@ -444,6 +444,37 @@ console.log('\n[P1-3 上传歌曲验收矩阵] 通过 = 扩展档全部门槛；
   console.log(`  ${ok}/${total} 项通过`)
 }
 
+{
+  // P1-4 多频段节拍分析：确定性合成夹具（钢琴慢快慢 / 人声清唱 / 鼓点+钢琴 / 纯低鼓 / 高频补漏 / 平稳氛围曲）
+  console.log('\n[P1-4 多频段节拍分析]')
+  let ok = 0, total = 0
+  const chk = (name, cond, detail = '') => { total++; if (cond) ok++; console.log(`  ${cond ? '✓' : '✗'} ${name}${detail ? '：' + detail : ''}`); if (!cond) failed++ }
+  const { analyzeRhythm, clearRunMemo: clearMemo4 } = await import('../../web/src/render/marbleRun.js')
+  const { buildRhythmFixtures, RHYTHM_FIXTURE_SR } = await import('./fixtures/rhythm-fixtures.mjs')
+  const fixtures = buildRhythmFixtures()
+  let allSorted = true, allPeriod = true
+  for (const f of fixtures) {
+    const r1 = analyzeRhythm(f.sig, RHYTHM_FIXTURE_SR)
+    const r2 = analyzeRhythm(f.sig, RHYTHM_FIXTURE_SR)
+    const det = JSON.stringify(r1) === JSON.stringify(r2)
+    const n = r1.beats.length
+    const sorted = r1.beats.every((t, i) => i === 0 || t > r1.beats[i - 1])
+    allSorted = allSorted && sorted
+    allPeriod = allPeriod && r1.beatPeriod >= 160 && r1.beatPeriod <= 1300 && r1.fast.length === n
+    const cntOk = n >= (f.expect.minBeats ?? 0) && n <= f.expect.maxBeats
+    const fastCnt = r1.fast.filter(Boolean).length
+    const fastOk = f.expect.fast === 'some' ? fastCnt >= 1 : f.expect.fast === 'none' ? fastCnt === 0 : true
+    const fbOk = f.expect.fallbackEmpty ? n <= 2 : true
+    chk(f.name, det && cntOk && fastOk && fbOk, `beats=${n}（期望 ${f.expect.minBeats ?? 0}–${f.expect.maxBeats}）fast=${fastCnt} period=${r1.beatPeriod}ms`)
+  }
+  chk('节拍表严格递增、fast 与 beats 等长、beatPeriod ∈ [160,1300]ms', allSorted && allPeriod)
+  // 补漏夹具：全频带 legacy 单独拾取为 0 拍，靠低/中/高频融合补回 ≥4 拍
+  const hiFx = fixtures.find((f) => f.name.includes('多频段补漏'))
+  const rHi = analyzeRhythm(hiFx.sig, RHYTHM_FIXTURE_SR)
+  chk('稳态低频铺底 + 高频起音：多频段融合补漏 ≥4 拍', rHi.beats.length >= 4 && rHi.beats.length <= 7, `beats=${rHi.beats.length}`)
+  console.log(`  ${ok}/${total} 项通过`)
+}
+
 console.log(`\n基线 fixture: ${countChars(DEMO_LINES)} 字 / ${DEMO_TOTAL_MS / 1000}s / 球 ${DEMO_BALL_SIZE} / 重力 ${DEMO_GRAVITY} / 原始节拍 ${DEMO_RHYTHM.beats.length} 拍 / 物理 ${JSON.stringify(DEMO_PHYSICS)}`)
 if (failed) {
   console.error(`\n✗ 验收失败：${failed} 项未通过`)
