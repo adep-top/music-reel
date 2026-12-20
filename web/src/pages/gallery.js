@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=10'
-import { h, fmtDate, toast } from '../ui.js?v=10'
+import { api } from '../api.js?v=11'
+import { h, fmtDate, toast } from '../ui.js?v=11'
 
 export async function renderGallery(container) {
   container.append(h('h2', { style: 'margin:0 0 18px' }, ['作品库']))

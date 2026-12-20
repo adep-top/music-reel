@@ -1,6 +1,6 @@
 // 帧合成器：按某一时刻 ms 在竖屏画布上绘制背景、粒子、歌词卡片。
-import { PALETTES } from './themes.js?v=10'
-import { ParticleSystem } from './particles.js?v=10'
+import { PALETTES } from './themes.js?v=11'
+import { ParticleSystem } from './particles.js?v=11'
 
 const W = 1080
 const H = 1920
@@ -250,21 +250,31 @@ export class ReelEngine {
       nodes.forEach((n, i) => { n.tMs = (total * i) / nodes.length })
     }
     nodes.sort((a, b) => a.tMs - b.tMs)
-    // 纵向间距按节奏间隔加权：段落密则间距小、疏则间距大——拨片距离对应音乐间隔
+    // 纵向间距按节奏间隔加权：密则近、疏则远，并夹紧在球可逐片接住的范围内
+    const minGap = H * 0.16
+    const maxGap = H * 0.42
     let acc = 0
     nodes.forEach((n, i) => {
       const prev = i ? nodes[i - 1].tMs : 0
       const span = Math.max(n.tMs - prev, 1) / total
-      acc += Math.max(span * H * 1.7, H * 0.12)
+      const gap = Math.min(Math.max(span * H * 1.7, minGap), maxGap)
+      acc += gap
       n.wy = acc
     })
-    // 横向游走：波形主导左右交替蜿蜒，窄幅随机扰动；prand 编排，看似随机、逐帧可复现
+    // 横向递推游走：每片相对前一片小幅左右摆动，相邻横向差受限，保证球能逐片弹射接住
+    const maxDx = W * 0.16
     nodes.forEach((n, i) => {
-      const wave = Math.sin(i * 0.9 + this._prand(3) * Math.PI) * W * 0.24
-      const jitter = (this._prand(i + 11) - 0.5) * W * 0.1
-      n.wx = Math.min(Math.max(W / 2 + wave + jitter, W * 0.14), W * 0.86)
+      if (i === 0) {
+        n.wx = W / 2 + (this._prand(3) - 0.5) * W * 0.1
+        return
+      }
+      const prev = nodes[i - 1]
+      const dir = Math.sin(i * 0.9 + this._prand(3) * Math.PI) >= 0 ? 1 : -1
+      const step = dir * (W * 0.08 + this._prand(i + 11) * W * 0.06)
+      n.wx = Math.min(Math.max(prev.wx + step, W * 0.2), W * 0.8)
+      n.wx = Math.min(Math.max(n.wx, prev.wx - maxDx), prev.wx + maxDx)
     })
-    // 段方向 → 拨片倾角：挡板朝向下一节点的出射方向倾斜，拨片角度引导球反弹方向
+    // 拨片倾角：轻微跟随相邻段方向，幅度收敛，避免挡板大幅偏转脱离轨迹
     for (let i = 0; i < nodes.length; i++) {
       const cur = nodes[i]
       const next = nodes[i + 1]
@@ -272,9 +282,9 @@ export class ReelEngine {
         const dx = next.wx - cur.wx
         const dy = Math.max(next.wy - cur.wy, 1)
         const ang = Math.atan2(dx, dy) // 相对竖直向下的偏角
-        cur.tilt = ang * 0.6 + (this._prand(i + 5) - 0.5) * 0.1
+        cur.tilt = Math.max(-0.22, Math.min(0.22, ang * 0.4)) + (this._prand(i + 5) - 0.5) * 0.06
       } else {
-        cur.tilt = (this._prand(i + 5) - 0.5) * 0.2
+        cur.tilt = (this._prand(i + 5) - 0.5) * 0.12
       }
     }
     // 段落与强弱编排：段首 / 句子时长 / 歌词字数 → 强弱 weight；近中远分层
@@ -306,11 +316,14 @@ export class ReelEngine {
     if (next) {
       const span = Math.max(next.tMs - cur.tMs, 1)
       p = Math.min(Math.max((ms - cur.tMs) / span, 0), 1)
-      bx = cur.wx + (next.wx - cur.wx) * p
-      by = cur.wy + (next.wy - cur.wy) * p
-      // 碰撞反弹：到达当前节点瞬间垂直轻弹一下，脉冲随时间衰减
-      const bounce = Math.exp(-Math.abs(ms - cur.tMs) / 150)
-      by -= bounce * 18
+      const dx = next.wx - cur.wx
+      const dy = Math.max(next.wy - cur.wy, 1)
+      bx = cur.wx + dx * p
+      // 垂直方向：两端严格落在相邻拨片中心，中段向上拱起成弹射抛物线
+      const baseY = cur.wy + dy * p
+      const arcH = Math.min(Math.max(dy * 0.3, 70), 150)
+      const arc = arcH * 4 * p * (1 - p)
+      by = baseY - arc
     } else if (ms > cur.tMs) {
       // 末节点之后继续沿墙下滑
       by = cur.wy + ((ms - cur.tMs) / 1000) * 300
@@ -362,14 +375,14 @@ export class ReelEngine {
       ctx.save()
       ctx.translate(sx, sy)
       ctx.rotate(tilt + kick)
-      // 挂点黑珠 + 短吊杆
+      // 挂点黑珠 + 短吊杆（卡片以中心为原点，吊杆向上）
       ctx.strokeStyle = 'rgba(20,18,30,0.5)'
       ctx.lineWidth = 2.5
-      ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(0, 0); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(0, -ch / 2 - 26); ctx.lineTo(0, -ch / 2); ctx.stroke()
       ctx.fillStyle = 'rgba(20,18,30,0.75)'
-      ctx.beginPath(); ctx.arc(0, -26, 6, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(0, -ch / 2 - 26, 6, 0, Math.PI * 2); ctx.fill()
 
-      this._drawMarbleCard(-cw / 2, 0, cw, ch, color, alpha)
+      this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha)
 
       // 绑定歌词文字：横卡横排一行，竖卡竖排三行，字号自适应卡片
       if (text.scatter !== false && n.text) {
@@ -383,14 +396,14 @@ export class ReelEngine {
           const fs = Math.min((text.size || 44) * 0.8, ch / 1.15, cw / (shown.length * 1.05))
           ctx.font = font(fs)
           const str = shown.join('')
-          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(str, 0, ch / 2) }
-          ctx.fillText(str, 0, ch / 2)
+          if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(str, 0, 0) }
+          ctx.fillText(str, 0, 0)
         } else {
           const shown = chs.slice(0, 3)
           const fs = Math.min((text.size || 44) * 0.86, cw * 0.6)
           ctx.font = font(fs)
           shown.forEach((c, k) => {
-            const ty = ch / 2 + (k - (shown.length - 1) / 2) * fs * 1.1
+            const ty = (k - (shown.length - 1) / 2) * fs * 1.1
             if (text.stroke) { ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = Math.max(3, fs * 0.09); ctx.strokeText(c, 0, ty) }
             ctx.fillText(c, 0, ty)
           })
@@ -404,7 +417,7 @@ export class ReelEngine {
         ctx.lineWidth = 2.5
         ctx.shadowColor = this._mixWhite(color, 0.5)
         ctx.shadowBlur = 26 * hit
-        roundRect(ctx, -cw / 2 - 5, -5, cw + 10, ch + 10, 18)
+        roundRect(ctx, -cw / 2 - 5, -ch / 2 - 5, cw + 10, ch + 10, 18)
         ctx.stroke()
         ctx.restore()
       }
@@ -523,7 +536,7 @@ export class ReelEngine {
         ctx.save()
         ctx.translate(sx, sy)
         ctx.rotate(tilt)
-        this._drawMarbleCard(-cw / 2, 0, cw, ch, color, alpha)
+        this._drawMarbleCard(-cw / 2, -ch / 2, cw, ch, color, alpha)
         ctx.restore()
       }
     }
@@ -532,7 +545,7 @@ export class ReelEngine {
   /** 弹珠本体：世界坐标定位的虹彩气泡球，命中呼吸放大。 */
   _drawMarbleBall(st, ms, cfg) {
     const ctx = this.ctx
-    const r = (cfg.ball?.size || 200) / 2 * 0.78
+    const r = (cfg.ball?.size || 200) / 2 * 0.62
     const sx = st.bx - st.camX
     const sy = st.by - st.camY
     const breathe = 1 + 0.05 * Math.sin(ms / 500)
