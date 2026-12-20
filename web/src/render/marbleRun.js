@@ -155,27 +155,25 @@ function arcClear(A, B, h, node, samples = 28) {
   return best
 }
 
-/** 拨片形状多样：vert 竖卡 / land 横卡 / square 方卡 / wide 长横卡（尺寸带确定性随机抖动）。 */
-export const CARD_CW = 88
-export const CARD_CH = 44
+/**
+ * 第十轮：所有钢琴拨片统一成同样大小的窄长方形（长边 48px 明显窄于球径 99px），
+ * 长边＝正面，短边（背面）粘黑色钢筋；球固定撞在「正面长边正中」（沿长边法线外推一个球半径）。
+ */
+export const CARD_CW = 48
+export const CARD_CH = 28
 function makeGeom(kind, seed) {
-  // 第九轮：所有钢琴拨片统一成同样大小的长方形（长边水平＝正面，短边＝背面粘黑色钢筋侧）
   return { isLand: true, scale: 1, cw: CARD_CW, ch: CARD_CH }
 }
 
 /**
- * 球在拨片上的接触球心：取拨片的「最高点」（旋转矩形在水平方向的上支撑点，通常是朝上一侧的卡角），
- * 再垂直外推一个球半径。球像落在倾斜坡道的最高棱上：从角上弹起、划小弧落到下一片的最高棱，
- * 无论拨片怎么倾斜，球都只在拨片外侧（上方）接触，不会压进卡面，也不会从侧面穿过。
+ * 球在拨片上的接触球心：正面长边（局部上长边）中点沿法线外推一个球半径。
+ * 片窄于球，球心落在长边正中、球体从两侧包过去，接触点永远在长边正中且不会压进片角。
  */
 function topBall(nd, R, pad = 1) {
   const g = nd.geom
   const c = Math.cos(nd.tilt), s = Math.sin(nd.tilt)
-  // 最高角：局部 (±hw, -hh)，u 方向取与 sin(t) 相反的一侧
-  const su = -Math.sign(s || 0) * (g.cw / 2)
-  const sx = nd.wx + su * c + s * (g.ch / 2)
-  const sy = nd.wy + su * s - c * (g.ch / 2)
-  return { x: sx, y: sy - R - pad }
+  const d = g.ch / 2 + R + pad
+  return { x: nd.wx + s * d, y: nd.wy - c * d }
 }
 
 /**
@@ -195,7 +193,7 @@ export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gE
   const A = topBall(prev, R)
   if (Math.hypot(B.x - A.x, B.y - A.y) < R * 1.5) return bad('short')
   // 3) 落点落差限制：慢段基本是轻弹小弧；快段（拍子很短）允许更陡的弹落，但也不超过上限
-  if (B.y - A.y > maxDy + 200) return bad('dy=' + (B.y - A.y).toFixed(1) + '>' + maxDy.toFixed(1))
+  if (B.y - A.y > maxDy + 3) return bad('dy=' + (B.y - A.y).toFixed(1) + '>' + maxDy.toFixed(1))
   if (distPointOBB(A.x, A.y, node) < R + 6) return bad('Anode')
   if (distPointOBB(B.x, B.y, prev) < R + 6) return bad('Bprev')
   for (let i = 0; i < accepted.length; i++) {
@@ -212,9 +210,9 @@ export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gE
   // 头尾两片也按真实弹道校验：长阶梯的落差大、弦线很陡，但球是起跳向上的小弧，
   // 只要弧线全程离出发片 / 落点片 ≥ R-1.5 就不会压进卡角（弦线校验会误杀合法的阶梯步）
   const daPrev = arcClear(A, B, hSeg, prev)
-  if (daPrev < R - 1.5) return bad('arcprev=' + daPrev.toFixed(1))
+  if (daPrev < R - 0.6) return bad('arcprev=' + daPrev.toFixed(1))
   const daNode = arcClear(A, B, hSeg, node)
-  if (daNode < R - 1.5) return bad('arcnode=' + daNode.toFixed(1))
+  if (daNode < R - 0.6) return bad('arcnode=' + daNode.toFixed(1))
   for (let i = 0; i < accepted.length; i++) {
     const j = accepted[i]
     if (j === prev) continue
@@ -245,7 +243,16 @@ export function validPlacement(node, prev, prevPrev, accepted, R, maxDy, dbg, gE
 export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) {
   const R = Math.min(Math.max(opts.ballRadius || 50, 18), 120)
   const gEff = Math.min(720, Math.max(430, (opts.gravity || 680) * 0.8))
-  const beats = Array.isArray(rhythm?.beats) ? rhythm.beats : []
+  const rawBeats = Array.isArray(rhythm?.beats) ? rhythm.beats : []
+  // 快段节拍合并：密集击键（<380ms 一拍）两两合并成 ~0.45–0.5s 一拍，慢段节拍原样保留
+  const beats = []
+  const fastFlags = []
+  for (let i = 0; i < rawBeats.length; i++) {
+    const isFast = !!rhythm?.fast?.[i]
+    const prevT = beats.length ? beats[beats.length - 1] : -1e9
+    if (isFast && rawBeats[i] - prevT < 380) continue
+    beats.push(rawBeats[i]); fastFlags.push(isFast)
+  }
   const sorted = (lines || []).map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).sort((a, b) => a.startMs - b.startMs)
 
   // ---------- 1) 逐字时刻：吸附到曲目节拍（慢段一字一拍、快段一字一拍连击） ----------
@@ -259,7 +266,7 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
     span = Math.min(span, Math.max(800, chars.length * 1400))
     const inBeats = []
     for (let b = 0; b < beats.length; b++) {
-      if (beats[b] >= start - 80 && beats[b] < start + span - 15) inBeats.push({ t: beats[b], fast: !!rhythm?.fast?.[b] })
+      if (beats[b] >= start - 80 && beats[b] < start + span - 15) inBeats.push({ t: beats[b], fast: fastFlags[b] })
     }
     let p = 0.8
     let fastLocal = false
@@ -275,8 +282,9 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
       fastLocal = p < 0.45
     }
     p = Math.min(Math.max(p, 0.16), 1.3)
-    let spacing = fastLocal ? Math.max(p, 0.2) : p
-    const even = span / 1000 / chars.length
+    // 合并后快段一拍 ≈0.45–0.5s（不再用 0.2s 的连击间隔）
+    let spacing = fastLocal ? Math.max(p, 0.4) : p
+    const even = (span - 60) / 1000 / Math.max(chars.length - 1, 1)
     spacing = Math.min(spacing, Math.max(even, 0.16))
     spacing = Math.max(spacing, 0.16)
     if (!fastLocal && span / 1000 - spacing * chars.length > 2.4) spacing = even
@@ -314,7 +322,7 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
       prevT = c.t
     }
   }
-  const maxDyOf = (c) => { const dt = Math.min(c.dtPrev, 0.9); return Math.max(0.5, 0.48 * gEff * dt * dt) }
+  const maxDyOf = (c) => { const dt = Math.min(c.dtPrev, 0.9); return Math.max(0.5, 0.40 * gEff * dt * dt) }
   const rScale = 1 + Math.max(0, R - 50) / 180
   const capOf = (c) => Math.min(185, maxDyOf(c) * 0.94 * rScale)
 
@@ -329,15 +337,19 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
   //   scatter 四锚点回环：竖/横/方/长卡随机混排，左右大幅度之字弹跳
   //   stairL  长阶梯（左下）：整句沿对角线一路往左下方走
   //   fast    快板高速键：窄琴键卡，一字一拍连续快速弹落
-  const patterns = ['stairR', 'row', 'scatter', 'stairL']
-  const ANCHORS = [150, 950, 290, 790]
-  const FALLBACK_COLS = [100, 150, 226, 290, 351, 430, 477, 540, 603, 650, 729, 790, 855, 910, 950, 990]
   let slowSeq = 0
+  const patterns = ['stairR', 'row', 'scatter', 'stairL']
+  const patternQueue = (base) => {
+    if (base === 'fast') return ['fast']
+    const rot = Math.max(0, patterns.indexOf(base))
+    const q = []
+    for (let k = 0; k < patterns.length; k++) q.push(patterns[(rot + k) % patterns.length])
+    return q
+  }
   const plan = lineGroups.map((g) => {
     if (g.fast) return 'fast'
     const n = g.cs.length
     let p = patterns[slowSeq++ % patterns.length]
-    // 字太多的句子排不下一整条对角阶梯 / 横排，退回四锚点回环
     if ((p === 'stairR' || p === 'stairL') && n > 8) p = 'scatter'
     if (p === 'row' && n > 9) p = 'scatter'
     return p
@@ -346,289 +358,165 @@ export function buildRunNodes(lines, totalMs = 30000, rhythm = null, opts = {}) 
   const nodes = []
   let prev = null
   let prevPrev = null
-
   let dbgSink = []
-  const tryPlace = (base, pv, ppv, maxDy, gridTilt, alts = null, fbFilter = null) => {
-    const make = (c) => ({
-      tMs: c.tMs, text: c.text,
-      wx: Math.round(Math.min(1000, Math.max(80, c.wx)) * 10) / 10,
-      wy: Math.round(c.wy * 10) / 10,
-      tilt: Math.round(c.tilt * 1000) / 1000,
-      weight: 0.7, layer: 'mid', mode: c.mode, line: c.li, charIndex: c.k,
-      geom: c.geom, hitAtMs: null, _contact: null,
-    })
-    const md = Math.min(maxDy, 260)
-    const cands = alts && alts.length ? [base, ...alts] : [base]
-    for (let k = 1; k <= 12; k++) {
-      const ss = k % 2 ? 1 : -1
-      const r = prand(base.k * 7 + k * 3 + base.li * 5 + 1)
-      const r2 = prand(k * 5 + base.k + 2)
-      cands.push({
-        ...base,
-        wx: base.wx + ss * (12 + 12 * r) * Math.ceil(k / 2),
-        wy: base.wy + (0.1 + 0.55 * r2) * md * (0.4 + 0.12 * Math.min(k, 5)),
-        tilt: base.tilt + ss * 0.05 * r,
-      })
-    }
-    // 第二梯队：沿「同侧/对侧更远槽位 + 小落差」做粗网格搜索（大球/极端重力时需要更宽的横向退让）
-    for (const dxf of [80, -80, 140, -140, 200, -200, 260, -260, 320, -320, 380, -380]) {
-      for (const dyf of [0.06, 0.14, 0.24, 0.34, 0.46, 0.6]) {
-        for (const tf of [1, -1, 0.5, -0.5]) {
-          cands.push({ ...base, wx: base.wx + dxf, wy: base.wy + dyf * md, tilt: base.tilt * tf })
-        }
-      }
-    }
-    const whys = []
-    for (const c of cands) {
-      const node = make(c)
-      const dbg = []
-      if (validPlacement(node, pv, ppv, nodes, R, maxDy, dbg, gEff)) return node
-      whys.push(dbg.join(';'))
-    }
-    // 兜底：挪到其它空槽列，纵向只往更低的合法位置找（绝不往上硬塞）；可接受的落差放宽到校验上限（maxDy+200）
-    if (pv) {
-      const dys = [0.35, 0.6, 0.8, 0.15, 0.95, 0.08, 0.22, 0.28, 0.45, 0.52, 0.7, 1.15, 1.35, 1.6, 1.9, 2.2].map((f) => f * md)
-      const lim = maxDy + 195
-      const tilts = [null, gridTilt, -gridTilt, gridTilt * 0.55, -gridTilt * 0.55]
-      for (const dy of dys) {
-        if (dy > lim) continue
-        for (let i = 0; i < FALLBACK_COLS.length; i++) {
-          const wx = FALLBACK_COLS[(i + (base.k % 3)) % FALLBACK_COLS.length]
-          if (fbFilter && !fbFilter(wx)) continue
-          for (let ti = 0; ti < tilts.length; ti++) {
-            const tl = ti === 0 ? base.tilt : tilts[ti]
-            const node = make({ ...base, wx, wy: pv.wy + dy, tilt: tl })
-            const dbg2 = []
-            if (validPlacement(node, pv, ppv, nodes, R, maxDy, dbg2, gEff)) {
-              dbgSink.push({ text: base.text, li: base.li, k: base.k, why: 'FALLBACK col=' + wx.toFixed(0) + ' baseWhy=' + whys[0] + ' base=' + base.wx.toFixed(0) + ',' + base.wy.toFixed(0) + ',' + base.tilt.toFixed(2) })
-              return node
+  const DX_OFFS = [0, 20, -20, 44, -44, 72, -72, 104, -104, 140, -140, 180, -180, 225, -225, 275, -275, 330, -330, 395, -395, 470, -470, 560, -560, 660, -660, 780, -780]
+  const DY_FRAC = [1.0, 0.86, 0.7, 0.55, 0.4, 0.28, 0.16, 0.06]
+
+  const makeNode = (c, base) => ({
+    tMs: c.t, text: c.ch,
+    wx: Math.round(Math.min(1000, Math.max(80, base.wx)) * 10) / 10,
+    wy: Math.round(base.wy * 10) / 10,
+    tilt: Math.round(base.tilt * 1000) / 1000,
+    weight: 0.7, layer: 'mid', mode: c.mode, line: c.li, charIndex: c.k,
+    geom: makeGeom('card', 0), hitAtMs: null, _contact: null,
+  })
+
+  /**
+   * 放一片：以样式给出的理想落点（idealX / dyIdeal / 出射倾角 outDir）为中心，
+   * 按「倾角 → 横向偏差 → 落差档位」由近到远枚举，返回第一块通过防穿模校验（validPlacement）的位置。
+   * 永不返回未校验的位置：找不到就返回 null，由整句试排回滚换下一种样式。
+   */
+  const placeChar = (c, ideal, amp, outDir, md, hardStep, tag) => {
+    const pv = prev, ppv = prevPrev
+    const dyLevels = DY_FRAC.map((f) => f * md).sort((a, b) => Math.abs(a - ideal.dy) - Math.abs(b - ideal.dy))
+    const tilts = [outDir * amp, outDir * amp * 0.62, 0, -outDir * amp * 0.6]
+    let firstWhy = ''
+    for (const dy of dyLevels) {
+      for (const tl of tilts) {
+        for (const dxo of DX_OFFS) {
+          const wx = ideal.x + dxo
+          if (wx < 80 || wx > 1000) continue
+          const node = makeNode(c, { wx: wx + (prand(c.li * 37 + c.k * 17 + 5) - 0.5) * 10, wy: pv.wy + dy, tilt: tl })
+          const dbg = []
+          if (validPlacement(node, pv, ppv, nodes, R, md, dbg, gEff)) {
+            if (hardStep && Math.abs(dxo) > hardStep) {
+              dbgSink.push({ text: c.ch, li: c.li, k: c.k, hard: true, why: tag + ' dx=' + dxo + '>' + hardStep.toFixed(0) })
+              return null
             }
+            if (dxo !== 0) dbgSink.push({ text: c.ch, li: c.li, k: c.k, fallback: true, why: tag + ' dx=' + dxo + ' dy=' + dy.toFixed(0) + ' tilt=' + tl.toFixed(2) })
+            node._out = Math.sign(tl) || outDir
+            return node
           }
+          if (!firstWhy) firstWhy = dbg.join(';')
         }
       }
     }
-    dbgSink.push({ text: base.text, li: base.li, k: base.k, fail: true, why: whys[0] || 'none', base: [base.wx.toFixed(0), base.wy.toFixed(0), base.tilt.toFixed(2)], all: opts.debugAll ? whys.slice(0, 30) : undefined })
-    return make(base)
+    dbgSink.push({ text: c.ch, li: c.li, k: c.k, fail: true, why: tag + ' ' + (firstWhy || 'none') })
+    return null
   }
 
-  const kinds = ['vert', 'land', 'square', 'vert', 'wide', 'square', 'land', 'vert']
-  const placeLine = (pattern, rowDirForce, cs, nChars) => {
-    cs.forEach((c) => {
-      const r1 = prand(c.li * 19 + c.k * 7 + 1), r2 = prand(c.li * 23 + c.k * 11 + 2), r3 = prand(c.li * 31 + c.k * 13 + 4)
-      const capC = capOf(c)
-      // 落差留 20% 余量：保证起跳方向向上（球绝不会从卡角往下切入本片）
-      const dyCap = 0.8 * maxDyOf(c)
-      const modeTag = pattern === 'fast' ? 'fast' : 'slow'
-      let wx, wy, dirIn, tilt
-
-      if (pattern === 'stairR' || pattern === 'stairL') {
-        // 长阶梯：整句沿对角线一路往右下（或左下）走，像下楼梯一样逐级轻弹。
-        // 相邻两片间距要够球（直径 2R）挤过去，且要 ≥120px 才能让弧线不擦到上一片，所以阶梯步距约 125–148px；
-        // 纵向落差跟着步距走（≤0.5×步距），斜得太陡弧线会蹭到上一片的角。
-        const dir = pattern === 'stairR' ? 1 : -1
-        const pool = ['key', 'key', 'vert', 'square', 'vert']
-        const kind = pool[Math.floor(prand(c.li * 11 + c.k * 13 + 3) * pool.length) % pool.length]
-        const x0 = dir > 0 ? 88 : 965
-        const span = Math.min(dir > 0 ? 712 : 760, 148 * Math.max(1, nChars - 1))
-        const stepX = Math.min(148, Math.max(118, nChars > 1 ? span / (nChars - 1) : 130))
-        const stepY = Math.min(100, Math.max(52, 0.6 * maxDyOf(c)))
-        let altPos = null
-        const fb = c.k === 0
-          ? (col) => (dir > 0 ? col <= 460 : col >= 580)
-          : (col) => (col - prev.wx) * dir >= 104
-        if (!prev) {
-          wx = x0 + (r1 - 0.5) * 8
-          wy = 300
-        } else if (c.k === 0) {
-          // 换句：先横跳到本句阶梯的起点一侧，从那里开始一路下楼梯；
-          // 换句第一跳的落差随横向跨度封顶；若上一句的卡片横在中间，再用「更深落差」的备选跳过去
-          wx = x0 + (r1 - 0.5) * 8
-          const d0 = Math.min(0.92 * maxDyOf(c), 0.74 * Math.abs(wx - prev.wx))
-          const lim = maxDyOf(c) + 195
-          const dys = [Math.min(lim, Math.max(d0 + 40, 1.35 * maxDyOf(c))), Math.min(lim, 1.72 * maxDyOf(c)), Math.min(lim, 2.1 * maxDyOf(c))]
-          wy = prev.wy + d0
-          altPos = dys.map((dy) => ({ wx, wy: prev.wy + dy, tilt: -dir * (0.12 + 0.08 * r3) }))
-        } else {
-          wx = prev.wx + dir * (stepX + (r2 - 0.5) * 6)
-          wy = prev.wy + Math.min(stepY + (r3 - 0.5) * 10, dyCap)
-        }
-        tilt = -dir * (0.12 + 0.08 * r3)
-        settle(c, kind, { wx, wy, tilt, mode: modeTag }, -0.2 * dir, maxDyOf(c), altPos, fb)
-        return
+  const placeLine = (pat, cs, group) => {
+    const n = cs.length
+    const startPrev = prev
+    // 样式家族的“横向行进方向”：上一句是散落（收尾朝内）就顺着它，否则折返（上一句长阶梯/横排收在远端，朝外）
+    // 句首“探步”：顺着上一片拨片的出射朝向（tilt 符号）再往前探 ~104px、同时深落一级，
+    // 把球带到下一层自由区；整句再从这一侧横跨到对侧（哪边场地大往哪边走）
+    const xStart = startPrev ? Math.min(985, Math.max(90, startPrev.wx + (startPrev._out || 1) * 104)) : (pat === 'stairL' || pat === 'row' ? 965 : 88)
+    const travelDir = startPrev ? (xStart > 540 ? -1 : 1) : (pat === 'stairL' ? -1 : 1)
+    const xEnd = travelDir > 0 ? 820 : 240
+    let stepX = 112
+    if (pat === 'stairR' || pat === 'stairL' || pat === 'row') {
+      const room = (xEnd - xStart) * travelDir
+      const lo = pat === 'row' ? 76 : 94
+      stepX = Math.min(pat === 'row' ? 108 : 124, Math.max(lo, n > 1 ? room / (n - 1) : 100))
+    } else if (pat === 'fast') {
+      const room = ((travelDir > 0 ? 820 : 240) - xStart) * travelDir
+      stepX = Math.min(112, Math.max(82, room / Math.max(n - 1, 1)))
+    }
+    for (let k = 0; k < n; k++) {
+      const c = cs[k]
+      const md = maxDyOf(c)
+      const r3 = prand(c.li * 31 + c.k * 13 + 4)
+      const r2 = prand(c.li * 23 + c.k * 11 + 2)
+      const pv = prev
+      if (!pv) {
+        const node = makeNode(c, { wx: xStart, wy: 300, tilt: travelDir * 0.16 })
+        node._out = travelDir
+        nodes.push(node); prevPrev = null; prev = node
+        continue
       }
-
-      if (pattern === 'row') {
-        // 横排琴键：一整排错落小卡横向一路弹过去。方向接着上一句的末片位置走（末片在右就往左排，反之往右排），
-        // 排完停在本排末端留出另一侧空位给下一句；高角朝向入向一侧，从卡角起跳离开时不会越过本片卡面。
-        const dir = rowDirForce || (prev && prev.wx > 540 ? -1 : 1)
-        const stepBase = Math.min(112, 690 / Math.max(nChars - 1, 1))
-        const pool = stepBase < 84 ? ['key', 'key', 'vert'] : stepBase < 106 ? ['vert', 'vert', 'key'] : ['vert', 'square', 'land', 'vert', 'square']
-        const kind = pool[Math.floor(prand(c.li * 11 + c.k * 13 + 3) * pool.length) % pool.length]
-        const tilt = -dir * (0.06 + 0.10 * r3)
-        dirIn = dir
-        const x0 = dir > 0 ? 92 : 985
-        let altPos = null
-        if (!prev) {
-          wx = x0 + (r1 - 0.5) * 10
-          wy = 300
-        } else if (c.k === 0) {
-          wx = x0 + (r1 - 0.5) * 10
-          const d0 = Math.min(0.92 * maxDyOf(c), 0.74 * Math.abs(wx - prev.wx))
-          const lim = maxDyOf(c) + 195
-          // 整排横排会一直铺到上一句末片的正下方，所以起点先落深一档（≥1.45×maxDy），整排从上一句下面穿过去
-          const dyBase = Math.min(lim, Math.max(1.1 * maxDyOf(c), d0))
-          wy = prev.wy + dyBase
-          altPos = [d0, Math.min(lim, 1.3 * maxDyOf(c)), Math.min(lim, 1.6 * maxDyOf(c)), Math.min(lim, 2.1 * maxDyOf(c))]
-            .map((dy) => ({ wx, wy: prev.wy + dy, tilt }))
-        } else {
-          wx = prev.wx + dir * stepBase * (0.97 + 0.06 * r2)
-          wy = prev.wy + 14 + 14 * r3
-        }
-        const fb = c.k === 0
-          ? (col) => (dir > 0 ? col <= 460 : col >= 580)
-          : (col) => (col - prev.wx) * dir >= 50
-        settle(c, kind, { wx, wy, tilt, mode: modeTag }, -0.18 * dir, maxDyOf(c), altPos, fb)
-        return
-      }
-
-      let kind = 'vert'
-      let amp = 0.36
-      let jitterX = 14
-      let step
-      if (pattern === 'fast') {
-        kind = 'key'
-        amp = 0.3 + 0.06 * r3
-        jitterX = 6
-        step = (0.98 + 0.06 * r2) * 124
-      } else if (pattern === 'scatter') {
-        kind = kinds[Math.floor(prand(c.li * 7 + c.k * 17 + 8) * kinds.length) % kinds.length]
-        amp = (kind === 'vert' || kind === 'square' ? 0.34 + 0.1 * r3 : 0.3 + 0.08 * r3)
-        jitterX = 24
-        step = (0.92 + 0.08 * r2) * capC
+      let idealX, dyIdeal, outDir, hard = 0, amp = 0.24, tag = pat
+      if (pat === 'stairR' || pat === 'stairL') {
+        amp = 0.15 + 0.08 * r3
+        idealX = k === 0 ? xStart : pv.wx + travelDir * (stepX + (r2 - 0.5) * 6)
+        if (k >= 1) hard = 0.45 * stepX + 14
+        dyIdeal = k === 0 ? 0.86 * md : Math.min(104, Math.max(56, 0.62 * md))
+        outDir = travelDir
+      } else if (pat === 'row') {
+        amp = 0.14 + 0.1 * r3
+        idealX = k === 0 ? xStart : pv.wx + travelDir * stepX * (0.97 + 0.06 * r2)
+        if (k >= 1) hard = 0.45 * stepX + 12
+        dyIdeal = k === 0 ? 0.86 * md : 18 + 12 * r3
+        outDir = travelDir
+      } else if (pat === 'fast') {
+        amp = 0.22 + 0.08 * r3
+        idealX = k === 0 ? xStart : pv.wx + travelDir * stepX
+        dyIdeal = k === 0 ? 0.86 * md : 0.86 * md
+        outDir = travelDir
       } else {
-        kind = prand(c.li * 13 + c.k * 7 + 2) > 0.5 ? 'square' : 'land'
-        amp = 0.3 + 0.1 * r3
-        jitterX = 12
-        step = (0.92 + 0.08 * r2) * capC
+        // scatter（含 free）：k=0 先探步；之后左右两侧边缘来回折返
+        amp = 0.3 + 0.09 * r3
+        idealX = k === 0 ? xStart : (pv.wx > 540 ? 150 : 950)
+        const inDir = Math.sign(idealX - pv.wx) || 1
+        outDir = (k === 0 ? travelDir : -inDir)
+        dyIdeal = 0.88 * md
       }
-      const slopeK = Math.min(0.28, 0.235 + 0.004 * Math.max(0, R - 49.6))
-      const axPos = (a) => ({
-        wx: a + (r1 - 0.5) * jitterX,
-        wy: prev.wy + Math.min(step, Math.abs(a - prev.wx) * slopeK),
-        tilt: (Math.sign(a - prev.wx) || 1) * amp,
-      })
-      let altPos = null
-      if (!prev) {
-        wx = ANCHORS[0] + (r1 - 0.5) * jitterX
-        wy = 300
-        dirIn = 1
-      } else if (c.k === 0) {
-        // 换句第一片：四个锚点 × 深浅两种落差都作为候选（由防穿模校验挑第一个可行的），
-        // 保证不会横跨上一句的卡片，也不会贴着上一片正下方
-        const order = [950, 790, 290, 150]
-        const md0 = maxDyOf(c), lim0 = md0 + 195
-        // 快段每一拍很短（maxDy 只有十来像素），但校验上限仍留了 200px 的纵向余量：
-        // 换句第一片照样可以落深一档，给整句让出从上方越过的空间
-        const mdA = modeTag === 'fast' ? Math.min(lim0, md0 + 170) : md0
-        const side = prev.tilt < 0 ? 1 : -1 // 上一片高角朝向一侧（往外侧跳才不会被上一片自己的卡面挡住）
-        const candsA = []
-        // a) 先往上一片高角外侧斜下一步（落在同一侧稍偏下，接住长阶梯/横排的尾巴），再续下一句的之字
-        // 深落优先：横排/长阶梯收尾时先掉到它们下方一段，下一跳从底下兜回来就不会被上一句的卡片挡住；
-        // 先试「斜下一步」的常规跨度，再试半步跨度（给被夹角围住的尾巴留个窄口）
-        for (const f of [1.9, 1.5, 1.15, 0]) {
-          for (const dxo of [128, 196, 84]) {
-            const dyLo = Math.min(0.92 * mdA, 0.74 * dxo)
-            const dy = f === 0 ? dyLo : Math.min(lim0, Math.max(dyLo, f * mdA))
-            const wxc = Math.min(1000, Math.max(80, prev.wx + side * dxo))
-            candsA.push({ wx: wxc, wy: prev.wy + dy, tilt: side * amp })
-          }
-        }
-        // b) 四个锚点 × 多档落差：跨得远时自然落得深，越过上一句的卡片落到下面
-        // 先试所有锚点的「落得深一点」版本（给下一跳留出从上方越过的空间），再试常规浅落
-        for (const f of [1.35, 1.72, 2.08]) {
-          for (const a of order) {
-            const lo = axPos(a)
-            candsA.push({ ...lo, wy: prev.wy + Math.min(lim0, f * mdA) })
-          }
-        }
-        for (const a of order) candsA.push(axPos(a))
-        wx = candsA[0].wx; wy = candsA[0].wy; dirIn = 1
-        altPos = candsA.slice(1)
-      } else {
-        // 之后每一片都跳到「上一片对面、远近交替」的锚点：150→950→290→790→150…
-        const ax = prev.wx > 870 ? 150 : prev.wx >= 540 ? 290 : prev.wx < 220 ? 950 : 790
-        const p = axPos(ax)
-        wx = p.wx; wy = p.wy; dirIn = Math.sign(ax - prev.wx) || 1
-        // 小跨度步（兜底列回锚点）自动压缩落差，保证不超出向上弹起上限
-        if (modeTag !== 'fast') {
-          const maxDx = maxDyOf(c)
-          if (wy - prev.wy > maxDx * 0.97) wy = prev.wy + maxDx * 0.9
-        }
-        {
-          // 深落备选：对面锚点要被本句/上一句的卡片挡住时，球从更高处直落下去越过它们
-          const mdz = maxDyOf(c), limz = mdz + 195
-          const dcur = wy - prev.wy
-          altPos = [1.2, 1.5, 1.85, 2.1].map((f) => Math.min(limz, f * mdz)).filter((dy) => dy > dcur + 15)
-            .map((dy) => ({ wx: p.wx, wy: prev.wy + dy, tilt: p.tilt }))
-        }
-      }
-      settle(c, kind, { wx, wy, tilt: dirIn * amp, mode: modeTag }, pattern === 'fast' ? 0.26 : 0.34, maxDyOf(c), altPos)
-    })
+      if (pat === 'free') { hard = 0; tag = 'free' }
+      const node = placeChar(c, { x: idealX, dy: dyIdeal }, amp, outDir, md, hard, tag)
+      if (!node) return false
+      nodes.push(node)
+      prevPrev = prev
+      prev = node
+    }
+    return true
   }
-  const patternQueue = (base) => {
-    if (base === 'fast') return ['fast']
-    const rot = Math.max(0, patterns.indexOf(base))
-    const q = []
-    for (let k = 0; k < patterns.length; k++) q.push(patterns[(rot + k) % patterns.length])
-    return q
-  }
+
   lineGroups.forEach((group, gi) => {
     const cs = group.cs
-    const nChars = Math.max(cs.length, 1)
     const base = plan[gi]
-    // 逐句按优先级试排布样式：整句要么全部摆好且零冲突（含接续跳），要么整句撤掉换下一种样式重排。
-    // 这样长阶梯/横排只会出现在「接得住、走得掉」的位置，不会有任何一片是被迫塞进去的兜底位置。
     const queue = patternQueue(base)
     let placed = false
-    for (let qi = 0; qi < queue.length && !placed; qi++) {
-      const pat = queue[qi]
-      const variants = pat === 'row' ? [null, (prev && prev.wx > 540 ? 1 : -1)] : [null]
-      for (const rdf of variants) {
-        const mark = nodes.length, sp = prev, spp = prevPrev
-        dbgSink = []
-        placeLine(pat, rdf, cs, nChars)
-        // 结构化样式（长阶梯/横排）必须整句一步到位、连兜底都不允许；否则整句撤掉换下一种样式
-        const hard = pat === 'fast' ? dbgSink.some((d) => d.fail) : dbgSink.length > 0
-        if ((!hard && nodes.length === mark + cs.length) || pat === 'fast') {
-          if (opts.debug) opts.debug.push(...dbgSink)
-          placed = true
-          break
-        }
-        if (opts.trialLog) opts.trialLog.push(...dbgSink.map((d) => ({ ...d, pat, li: gi })))
-        nodes.length = mark; prev = sp; prevPrev = spp
+    for (const pat of queue) {
+      const mark = nodes.length, sp = prev, spp = prevPrev
+      dbgSink = []
+      const ok = placeLine(pat, cs, group) && nodes.length === mark + cs.length
+      const hardBad = (pat === 'stairR' || pat === 'stairL' || pat === 'row') && dbgSink.some((d) => d.hard)
+      if (ok && !hardBad) {
+        if (opts.debug) opts.debug.push(...dbgSink)
+        for (let q = mark; q < nodes.length; q++) nodes[q]._style = pat
+        placed = true
+        break
       }
+      if (opts.trialLog) {
+        opts.trialLog.push({ li: gi, text: '', pat, fail: true, why: 'TRIAL ' + pat + ' => ' + nodes.slice(mark).map((n) => n.text + '(' + n.wx.toFixed(0) + ',' + n.wy.toFixed(0) + ',' + n.tilt.toFixed(2) + ')').join(' ') + ' || last: ' + dbgSink.filter((d) => d.fail || d.hard).map((d) => d.text + ' ' + d.why).join(' / ') })
+        opts.trialLog.push(...dbgSink.map((d) => ({ ...d, pat, li: gi })))
+      }
+      nodes.length = mark; prev = sp; prevPrev = spp
     }
     if (!placed) {
-      // 最后堡垒：scatter 一定放得下
-      const mark = nodes.length, sp = prev, spp = prevPrev
-      nodes.length = mark; prev = sp; prevPrev = spp
+      const mark = nodes.length
       dbgSink = []
-      placeLine('scatter', null, cs, nChars)
+      const ok = placeLine('free', cs, group)
       if (opts.debug) opts.debug.push(...dbgSink)
+      if (ok) for (let q = mark; q < nodes.length; q++) nodes[q]._style = 'free'
+      else {
+        // 极端情况兜底：去掉行约束，逐片在整屏范围内找第一个合法位置
+        nodes.length = mark
+        let guard = 0
+        while (nodes.length < mark + cs.length && guard < cs.length) {
+          const c = cs[guard]
+          dbgSink = []
+          const pv = prev
+          const md = maxDyOf(c)
+          const node = pv ? placeChar(c, { x: pv.wx > 540 ? 150 : 950, dy: 0.9 * md }, 0.3, -1, md, 0, 'free') : null
+          if (opts.debug) opts.debug.push(...dbgSink)
+          if (!node) break
+          node._out = -1; node._style = 'free'
+          nodes.push(node); prevPrev = prev; prev = node
+          guard++
+        }
+      }
     }
   })
-  function settle(c, kind, pos, gridTilt, maxDy, altPos = null, fbFilter = null) {
-    const geom = makeGeom(kind, c.li * 41 + c.k * 7 + kind.length * 3 + 2)
-    const base = {
-      tMs: c.t, text: c.ch, li: c.li, k: c.k, mode: pos.mode,
-      wx: pos.wx, wy: pos.wy, tilt: pos.tilt,
-      geom,
-    }
-    const alts = altPos ? altPos.map((p) => ({ ...base, wx: p.wx, wy: p.wy, tilt: p.tilt })) : null
-    const node = tryPlace(base, prev, prevPrev, maxDy, gridTilt, alts, fbFilter)
-    nodes.push(node)
-    prevPrev = prev
-    prev = node
-  }
   return nodes
 }

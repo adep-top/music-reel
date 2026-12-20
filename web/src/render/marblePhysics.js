@@ -381,15 +381,13 @@ export class MarbleSimulation {
   }
 
   /**
-   * 拨片上的接触球心：取拨片的最高点（旋转矩形在水平方向的上支撑角）+ 垂直上方一个球半径。
-   * 球像落在倾斜坡道的最高棱上，从角上弹起、划小弧落到下一片的最高棱，永远在拨片外侧。
+   * 拨片上的接触球心：正面长边（局部上长边）中点沿法线外推一个球半径。
+   * 片窄于球，球心永远落在长边正中，球体从两侧包过去，不会压进片角。
    */
   _topCenter(node, g, pad = 0.5) {
     const c = Math.cos(node.tilt), s = Math.sin(node.tilt)
-    const su = -Math.sign(s || 0) * (g.cw / 2)
-    const sx = node.wx + su * c + s * (g.ch / 2)
-    const sy = node.wy + su * s - c * (g.ch / 2)
-    return { x: sx, y: sy - this.ballRadius - pad }
+    const d = g.ch / 2 + this.ballRadius + pad
+    return { x: node.wx + s * d, y: node.wy - c * d }
   }
 
   /**
