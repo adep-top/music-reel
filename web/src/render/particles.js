@@ -12,8 +12,10 @@ export class ParticleSystem {
   }
 
   spawn(anywhere) {
+    // 落叶偏右上起始，与目标成片的右上角落叶簇一致。
+    const right = this.kind === 'leaf'
     return {
-      x: rand(0, this.w),
+      x: right ? rand(this.w * 0.55, this.w) : rand(0, this.w),
       y: anywhere ? rand(0, this.h) : -30,
       size: rand(10, 30),
       vy: rand(0.35, 0.9) * this.speed,
@@ -41,7 +43,11 @@ export class ParticleSystem {
       ctx.rotate(p.rot)
       ctx.globalAlpha = p.alpha
       if (this.kind === 'bubble') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.7)'
+        const rim = ctx.createLinearGradient(-p.size / 2, -p.size / 2, p.size / 2, p.size / 2)
+        rim.addColorStop(0, 'rgba(247,198,221,0.7)')
+        rim.addColorStop(0.5, 'rgba(198,220,247,0.7)')
+        rim.addColorStop(1, 'rgba(217,198,247,0.7)')
+        ctx.strokeStyle = rim
         ctx.lineWidth = 2
         ctx.beginPath()
         ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2)
@@ -55,8 +61,8 @@ export class ParticleSystem {
         ctx.arc(0, 0, p.size, 0, Math.PI * 2)
         ctx.fill()
       } else {
-        // 落叶：两片椭圆组成的小叶
-        ctx.fillStyle = '#c98a4b'
+        // 落叶：橙色小叶
+        ctx.fillStyle = '#d98a3d'
         ctx.beginPath()
         ctx.ellipse(0, 0, p.size / 2, p.size / 4, 0, 0, Math.PI * 2)
         ctx.fill()

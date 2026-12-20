@@ -7,12 +7,13 @@
 import { genId, now, jsonParseSafe, normalizeText, pathSegments } from './_shared/util'
 
 export interface VideoConfig {
-  template: 'mist' | 'clean' | 'neon' | 'film' | 'stage'
+  template: 'mist' | 'wind' | 'clean' | 'neon' | 'film' | 'stage'
   palette: 'pink' | 'mint' | 'sunset' | 'night'
   background: { kind: 'gradient' | 'image'; color?: string; imageUrl?: string; mist: number }
   particles: { enabled: boolean; kind: 'leaf' | 'bubble' | 'glow'; count: number; speed: number }
-  card: { radius: number; alpha: number; blur: number; rotate: number; layout: 'stagger' | 'center' }
-  text: { size: number; color: string; stroke: boolean }
+  card: { radius: number; alpha: number; blur: number; rotate: number; layout: 'stagger' | 'center'; swing: number }
+  text: { size: number; color: string; stroke: boolean; scatter: boolean }
+  ball: { enabled: boolean; size: number }
   lyricMode: 'cards' | 'plain' | 'none'
 }
 
@@ -21,8 +22,9 @@ const DEFAULT_CONFIG: VideoConfig = {
   palette: 'pink',
   background: { kind: 'gradient', color: '#2b2740', mist: 0.55 },
   particles: { enabled: true, kind: 'leaf', count: 18, speed: 1 },
-  card: { radius: 22, alpha: 0.28, blur: 14, rotate: 6, layout: 'stagger' },
-  text: { size: 44, color: '#ffffff', stroke: true },
+  card: { radius: 22, alpha: 0.28, blur: 14, rotate: 6, layout: 'stagger', swing: 5 },
+  text: { size: 44, color: '#ffffff', stroke: true, scatter: true },
+  ball: { enabled: true, size: 200 },
   lyricMode: 'cards',
 }
 

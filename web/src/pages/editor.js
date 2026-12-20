@@ -165,20 +165,28 @@ export async function renderEditor(container, params = []) {
     const cRadius = range(0, 40, 1, config.card.radius, (v) => bindConfig({ card: { ...config.card, radius: v } }))
     const cAlpha = range(0, 0.6, 0.02, config.card.alpha, (v) => bindConfig({ card: { ...config.card, alpha: v } }))
     const cRotate = range(0, 15, 1, config.card.rotate, (v) => bindConfig({ card: { ...config.card, rotate: v } }))
+    const cSwing = range(0, 15, 1, config.card.swing ?? 5, (v) => bindConfig({ card: { ...config.card, swing: v } }))
     const cLayout = h('select', {}, [
       h('option', { value: 'stagger' }, ['错落旋转']),
       h('option', { value: 'center' }, ['居中横排']),
     ])
     cLayout.value = config.card.layout
     cLayout.addEventListener('change', () => bindConfig({ card: { ...config.card, layout: cLayout.value } }))
-    right.append(group('歌词卡片', [cRadius, cAlpha, cRotate, cLayout]))
+    right.append(group('歌词卡片', [cRadius, cAlpha, cRotate, cSwing, cLayout]))
 
     // 文字
     const tSize = range(28, 64, 1, config.text.size, (v) => bindConfig({ text: { ...config.text, size: v } }))
     const tColor = h('input', { type: 'color', value: config.text.color || '#ffffff' })
     tColor.addEventListener('input', () => bindConfig({ text: { ...config.text, color: tColor.value } }))
     const tStroke = checkbox(config.text.stroke, (v) => bindConfig({ text: { ...config.text, stroke: v } }))
-    right.append(group('文字', [tSize, tColor, tStroke]))
+    const tScatter = checkbox(config.text.scatter ?? true, (v) => bindConfig({ text: { ...config.text, scatter: v } }))
+    right.append(group('文字', [tSize, tColor, tStroke, tScatter]))
+
+    // 气泡球（风铃模板）
+    const ball = config.ball || { enabled: true, size: 200 }
+    const bEnabled = checkbox(ball.enabled !== false, (v) => bindConfig({ ball: { ...ball, enabled: v } }))
+    const bSize = range(80, 260, 5, ball.size, (v) => bindConfig({ ball: { ...ball, size: v } }))
+    right.append(group('气泡球', [bEnabled, bSize]))
 
     // 歌词模式
     const mode = h('select', {}, [

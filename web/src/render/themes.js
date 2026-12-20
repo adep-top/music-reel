@@ -24,6 +24,7 @@ export const PALETTES = {
 
 export const TEMPLATES = {
   mist: { name: '雾感毛玻璃', blur: true },
+  wind: { name: '风铃挂卡', wind: true },
   clean: { name: '极简卡片', blur: false },
   neon: { name: '霓虹描边', stroke: true },
   film: { name: '胶片怀旧', film: true },
