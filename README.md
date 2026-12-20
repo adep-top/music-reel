@@ -96,7 +96,7 @@ bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与�
 bun run verify:sweep     # 容量扫描：球 80–260 × 重力 300–1400 网格（去 clamp 后 1064 组/场景），5 个核心场景（约 5–6 分钟；可 -- --only=demo 单跑）
 bun run verify:long      # P1-3 长时间轴：180s / 150 字冷布局、物理全程、抽帧与相机跟随、JS 堆、真实导出 180s（≤270s；-- --export=0 跳过录制）
 bun run dev              # 另开终端起 dev server 后：
-bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围
+bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围；并自动跑 2D 回退 + night 配色抽帧与方差检查（空帧/误走 WebGL 退出码 1）
 bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
 ```
 

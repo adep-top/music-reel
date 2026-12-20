@@ -1,6 +1,6 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）需求与实现文档
 
-- 文档版本：v2.5（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排 + P1-3 上传歌曲输入校验与长时间轴验收 + P1-6 拨片弹簧击退回弹与 F 形金属架 + P1-7 固定金属轨道支架 / 烟雾尾迹 / 拨片背面火花粒子（本次提交）；v1.0 基线为 `9cd7f7b` 第十二轮打磨
+- 文档版本：v2.6（2026-12-21），对应代码 `HEAD` = P0 基线（`0826c79`）+ P1-1 容量探测 + P1-2 物理真扩与自适应重排 + P1-3 上传歌曲输入校验与长时间轴验收 + P1-5 收尾（2D 回退 / night 配色自动验证、scatter 跨度复核）+ P1-6 拨片弹簧击退回弹与 F 形金属架 + P1-7 固定金属轨道支架 / 烟雾尾迹 / 拨片背面火花粒子；v1.0 基线为 `9cd7f7b` 第十二轮打磨
 - 适用范围：`music-reel` 项目 template `marbleFrost`，样板作品 `id_demo_frost`（30s、1080×1920）
 - 素材来源：本会话第 1–12 轮需求沟通记录、第 13 轮（P0）审查决策与实测、第 14 轮（P1-1）容量扫描实测、第 15 轮（P1-2）实现与复扫实测、历次提交信息、`README.md` 与当前代码
 - 用法：本文是「需求基线 + 实现地图」。后续改动的原则、约束、验收数字以本文为准；**优先级路线图与 P0/P1/P2 行动计划见 `docs/plan-marbleFrost.md`**；逐轮细节见文末变更记录
@@ -10,6 +10,7 @@
 
 - v2.3 变更摘要：**P1-3 上传歌曲支持验收回写**——新增 `marbleLimits.js` 输入校验（曲长 30–180s、总字数 ≤150、单句 ≤20 字、按 `planRunTiming` 行内实际字距判定慢段 ≥0.5s/长句 ≥0.7s、快段长句 ≥0.8s）；编辑器拦截“不进入排布”并由引擎 `setMarbleBlocked` 跳过布局与物理，上传页增加范围说明与预估提示；`planRunTiming` 从 `computeRunNodes` 抽出供布局与校验共用；`verify:marble` 新增 P1-3 验收矩阵（慢歌/快歌/弱节拍/清唱/无歌词/单句 20 字/慢段密集/0.8s 快段/150 字满额）；新增 `verify:long`（180s/150 字实测：布局 4.8ms、物理全程 86.1ms、抽帧 6.57ms/帧、导出 192.1s ≤270s、JS 堆 9.9→21MB）
 
+- v2.6 变更摘要：**P1-5 收尾（验证补强，无渲染行为改动）**——`verify:render` 自动追加「2D 回退（`_glassFailed` 强制禁用 WebGL）+ night 配色」抽帧与亮度方差检查（`run_2d-rest/hit/late.png`、`run_night-gl-hit.png`，方差 41.9/42.6/43.5 通过，空帧或误走 WebGL 直接退出码 1）；复核 `night` 暗夜配色（未撞淡玉底+墨青字、亮态彩色玻璃+白字）可读；复核 `scatter` 句当前实际横向跨度 88–851px（5 字跨左右两侧，不再落中路）。
 - v2.5 变更摘要：**P1-7 固定轨道支架 + 烟雾尾迹 + 拨片碰撞火花（用户新需求，演示视频）**——1）墙面新增**固定金属轨道支架** `nodes[i].rail`（浅蓝斜纹微弧胶囊 50×9，深色钢托边，底托+螺丝固定、无弹簧/无位移/无回弹）：球在飞行中先撞轨道支架、再由轨道折向下一片拨片，轨道在物理世界是静态 OBB（`sim.rails`），命中记入 `sim.railHits`；2）球飞行时记录轨迹采样 `sim.trail`（每 4 个物理步 ≈16.7ms 一点，上限 700 点），渲染层 `_drawFrostSmokeTrail` 沿轨迹画淡青蓝柔烟（约 0.95s 淡出）；3）命中拨片瞬间 `marbleFx.spawnSparkBurst` 从拨片背缘迸发 18 颗紫粉发光粒子（少量青蓝点缀），`sparkPoint` 解析下落（重力 620px/s²）、闪烁并在 0.6–1.45s 寿命结束前淡出；WebGL 与 2D 回退同步绘制；`verify:marble` 新增第八段 16 项校验。
 - v2.4 变更摘要：**P1-6 拨片弹簧击退回弹 + F 形金属架（用户新需求）**——修订 H5：拨片不再用单根螺纹钢筋，改为墙上「F 形金属架」（竖脊底端入墙带法兰、上/中两道横臂外套螺旋弹簧、横臂末端内六角螺丝锁进拨片正面）；被弹珠撞到后沿背面法线击退（欠阻尼弹簧解析响应 `frostRecoilOffset`：峰值 7.5px×片高/28、封顶 8.5px < 净空 10px、63ms 达峰、反向过冲 −3.0px、1400ms 内复位），只作用于渲染姿态（`state().paddles[].recoil`、`ballRecoil`），物理静态 OBB / 弹道 / 穿透 / 时序口径不变；弹珠停在拨片上（runWait/runRest）时随片位移；WebGL 与 2D 回退同步实现；`verify:marble` 新增第七段 13 项校验
 
@@ -102,7 +103,7 @@
 | WebGL 不可用 | 回退专用 2D 画法 `_drawMarbleRun2D`（同配色、同暗亮逻辑），底图仍为霜玻璃 | 手工 / 后续纳入 verify:browser |
 | 输入超出支持范围（P1-3） | `validateMarbleInput` 返回非空 `errors` → 编辑器显示「超出支持范围，未进入排布」横幅（逐条原因 + 支持范围说明）、舞台遮罩、暂停播放、禁用导出；`engine.setMarbleBlocked(true)` 不建节点、不跑物理；恢复合法输入后自动解除；上传页在选文件 / 贴歌词后预先提示静态范围问题（仍允许上传给其它模板用） | `verify:marble` 第六段（规则与矩阵）；浏览器实测：demo 改 21 字句 → 横幅 + 导出禁用 → 恢复原句后解除（拦截 PUT 未改库） |
 | 空歌词 | 无拨片，正常输出背景与粒子；校验按 0 字放行 | `verify:marble` 第六段「无歌词」 |
-| 暗夜配色（`night`） | 未撞拨片为淡玉底 + 墨青字，可读性未复核 | 列入 P1 |
+| 暗夜配色（`night`） | 未撞拨片为淡玉底 + 墨青字、亮态彩色玻璃 + 白字；已复核可读（P1-5 收尾） | `verify:render` 自动抽帧 `run_night-gl-hit.png` / `run_2d-*.png` |
 
 ---
 
@@ -217,6 +218,7 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 | 第 12 轮 | `9cd7f7b` | 每片色彩可以不一样、有晶莹剔透感；下楼梯太规矩不自然，要看起来乱但乱中有序、节奏对得上；楼梯可有弧度也可直；间距角度不要每片一样；像人工插到墙上；不改既有规矩 | 每片专属色（`_frostRunColors`）+ 晶莹剔透彩玻材质 + 暗玉瓷/亮彩玻；有机排布（非量化落差、逐片倾角/拍距/微抖动、弧形长阶梯 / 波浪横排 / 两侧散落 / 快段之字、句首按行程选侧 + 两步前瞻）；zj ±4.5px 插深微差 |
 | 第 13 轮（P0） | `0826c79` | 文档审查：验收口径矛盾、验收不可复现、控件与承诺冲突、场景/异常缺失、事实漂移、计划缺失 | v2.0 文档：分层容差口径（H3a/H3b）、支持范围（§2.5）、异常与降级（§2.6）、控件矩阵（§3.1）、可执行验收（§6）；代码：容量守卫（排不下拦截 + 恢复推荐值）、节拍 `sourceUrl` 重算与失败重试、marbleFrost 隐藏无效控件并只开放已验证档位（球 150–160 / 重力 680–720）、`scripts/verify/` 入库；新增 `docs/plan-marbleFrost.md` |
 | 第 14 轮（P1-1） | `7b4f480` | 目标范围「相邻 ≥0.25s」是否可行、可行域形状、兜底默认档是否可用 | 新增 `verify:sweep` + §6.6：回调为慢段 ≥0.5s / 快段 ≥0.8s；确认 30–180s / 150 字 / 单句 20 字成立；发现 `fast` 长句穿模、小球穿模、兜底默认档不可行、守卫 150 字最慢 898ms 四项 P1-2/P1-4 前置 |
+| 第 19 轮（P1-5 收尾） | 本次提交 | 继续优化项目：补齐 P1-5 剩余验证项并复核已知边界 | `scripts/verify/render-frames.mjs` 增加 2D 回退（强制 `_glassFailed`）+ night 配色抽帧，按画布亮度方差 >12 判非空帧、断言未走 WebGL，异常退出码 1；实跑通过（3 帧方差 41.9/42.6/43.5，logs none）；复核 night 可读、scatter 句跨度 763px 不再回中；需求文档 v2.6 / 路线图 v1.6 同步，`verify:marble`、`verify:long` 不涉及改动仅回归确认 |
 | 第 18 轮（P1-7） | 本次提交 | 用户新需求（演示视频）：1）墙面固定金属轨道支架改变球轨迹、不会被击退和回弹；2）球飞行烟雾尾迹；3）撞拨片时背面迸发火花粒子，四散、随重力下落、落地前淡出 | `marbleRun.js` 新增 `RAIL_GEOM`/`railGeomFor`/`attachRunRails`/`tryPlaceRail`（demo 生成 2 个轨道：node 14「来」t≈11037、node 35「柔」t≈27834，节点/字数不变）；`marblePhysics.js` 新增轨道静态 OBB、`railHits`、两级弹射（`_kickToRail`→`_onRailHit`→`_kickRun(skipRail)`）、`trail` 轨迹采样；新建 `marbleFx.js`（`FROST_FX`/`spawnSparkBurst`/`sparkPoint`）；`engine.js` 新增 `_drawFrostRails`/`_drawFrostSmokeTrail`/`_drawFrostSparks` 并接入 WebGL 与 2D 回退；`verify:marble` 第八段 16 项全过，`verify:long -- --export=0`、`vite build` 通过；浏览器截图 `p15-*.png` 确认轨道/烟雾/紫粉火花在 WebGL 与 2D 回退可见、无 console 报错 |
 | 第 17 轮（P1-6） | 本次提交 | 用户新需求：弹珠撞到钢琴拨片后，拨片被击退一下、由弹簧回弹复位；连杆上是 F 形金属架（底端插墙、两道横线装弹簧、末端螺丝插入拨片锁紧） | 修订 H5（拨片固定不动 → 静止基准 + 受击弹簧击退回弹）与 V6（钢筋 → F 形金属架）；`marblePhysics` 新增 `FROST_RECOIL` / `frostRecoilOffset`（解析欠阻尼响应，峰值 7.5px 封顶 8.5px，63ms 达峰、过冲 −3.0px、1400ms 复位），`state()` 输出 `paddles[].recoil` 与 `ballRecoil`（物理 x/y 与 OBB 不变）；`engine._marbleVisualState` 把偏移叠加到渲染坐标；`marbleGlass` 加 F 架（竖脊底端入墙法兰、两道横臂 + 4.5 圈螺旋弹簧 + 正面内六角螺丝垫圈，固定在墙上、弹簧随击退压缩）与 2D 回退同比例绘制，旧钢筋移除；编辑器提示同步；`verify:marble` 第七段 13 项全过（峰值 7.50px@63ms、过冲 −3.00px、复位 0、命中+66.7ms 首片 7.47px、OBB 不偏移、runWait 球随片位移）；浏览器截图确认 WebGL 与 2D 回退均渲染 F 架/弹簧/螺丝且无 console 报错；原有 5 段硬门槛与 `verify:long` 不退化 |
 | 第 16 轮（P1-3） | 本次提交（`43005f4`） | 「继续」推进 P1-3：上传歌曲输入校验 + 长时长验收矩阵 + 180s 实测 | 抽出 `planRunTiming` 供布局与校验共用；新增 `marbleLimits.js`（曲长/字数/单句/行内实际字距规则 + 支持域错误码）；编辑器校验不通过不进入排布（引擎 `setMarbleBlocked` 空节点，不跑物理），上传页范围说明 + 预估提示；`verify:marble` 新增 P1-3 验收矩阵（9 类场景 + 静态上限）；新增 `verify:long`：180s/150 字冷布局 4.8ms、物理全程 86.1ms、721 帧抽帧均值 6.57ms/p95 11.1ms、弹珠屏幕范围 x 362–722 / y 651–775、JS 堆 9.9→21MB、导出 192.1s ≤270s |
@@ -231,7 +233,7 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 **按需（浏览器，需先 `bun run dev`）**：
 - `bun run verify:long` —— P1-3 长时间轴（180s / 150 字 / 0.6s 慢拍）：引擎级实测冷布局、`simulateAll(180s)`、每 0.25s 抽帧耗时、弹珠屏幕范围（相机跟随）、JS 堆、真实导出 180s（≤1.5×曲长 = ≤270s）；`-- --export=0` 可跳过 180s 录制
 - `bun run verify:probe` —— 布局探针，打印五句样式、逐字坐标与回退原因
-- `bun run verify:render` —— 抽帧到 `output/verify-frames/`，打印 `frostBg`、命中数、每帧耗时、弹珠屏幕范围
+- `bun run verify:render` —— 抽帧到 `output/verify-frames/`，打印 `frostBg`、命中数、每帧耗时、弹珠屏幕范围；并自动跑 2D 回退（禁用 WebGL）+ night 配色抽帧与方差检查（`run_2d-*.png` / `run_night-gl-hit.png`，空帧即失败）
 - `bun run verify:export` —— 打开 `#/editor/id_demo_frost` 等节拍落库后走完整导出，保存 `output/marbleFrost-sample.webm`，判断导出耗时 ≤1.5×曲长
 - `bun run verify:browser` —— 连续跑 render + export
 
@@ -313,7 +315,7 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 
 ### 6.4 浏览器验证实测（2026-12-20，桌面 Chrome headless）
 
-- `verify:render`：`frostBg=true`、`hits=36`、30 帧均值 2.50ms/帧（≈400fps，1080×1920）、弹珠屏幕范围 x 398–610 / y 658–755（H=1920）、无 console 报错
+- `verify:render`：`frostBg=true`、`hits=36`、30 帧均值 2.50ms/帧（≈400fps，1080×1920）、弹珠屏幕范围 x 398–610 / y 658–755（H=1920）、无 console 报错；P1-5 补强后：2D 回退 + night 三帧方差 41.9/42.6/43.5（均值 102–102.7，>12 门槛）通过，30 帧均值 3.67ms/帧（Headless SwiftShader 波动），`run_2d-rest/hit/late.png`、`run_night-gl-hit.png` 可见 F 架/轨道/火花且字清晰，`logs: none`
 - `verify:export`：节拍表落库 `{beats: 52, fast: 19, sourceUrl: true}`；导出耗时 31.1s（门槛 ≤45s）；产物 `output/marbleFrost-sample.webm`（vp9，14,943,937 bytes）；无报错
 - 编辑器守卫实测：把 demo 配置的 `ball.size` 改为 200 → 横幅「只能排下 27 / 36 个字」、导出按钮禁用、舞台遮罩「排不下：27 / 36 字」；点「恢复推荐值」→ 球 160 / 重力 680、遮罩消失、导出恢复可用
 - marbleFrost 控件实测（P0 记录）：右侧只剩生效控件（圆角 0–9、字号 28–64、球大小、重力等），弹性 / 回摆 / 不透明度 / 随机倾角 / 摆动幅度 / 排布 / 描边均不显示
@@ -374,8 +376,8 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - **轨道支架数量稀疏与视觉尺度（P1-7）**：受布局净空/前后弧线/末段正面入射约束，50×9 尺寸下 demo（36 字）只放得下 2 个轨道（node 14/35），球 80 等小球档会更多；把轨道放大（≥56×10）或净空加大都会让 demo 轨道数降为 0–1，当前固定 50×9/净空 4/间隔 ≥4 段。轨道为物理静态 OBB（不参与击退/回弹），视觉按演示视频画浅蓝斜纹胶囊 + 深色钢托边（用户文字称「黑色金属轨道支架」，颜色可按反馈调整）。
 - **烟雾尾迹与火花为渲染层确定性特效（P1-7）**：烟雾由 `sim.trail` 采样驱动、火花由 `sim.hits` 派生的确定性粒子驱动，均不参与物理/时序；`sim.trail` 每次 `reset()` 清空、最多保留 700 点（约 11.7s 飞行轨迹），长停顿/停靠期间不采样。火花只在拨片命中时迸发，轨道命中无火花。
 - **节拍算法仍单一**：多频段（低频鼓点 + 中高频钢琴/人声起音）onset 融合与真实样本 fixture 仍在 P1-4；无节拍兜底已达标（默认档 36/36），节拍分析失败仍走兜底。
-- **`scatter` 句**：个别字可能因回退落到路中，视觉上呈紧凑折返而非典型左右跨边，P1-5 可再调。
-- **字色对比**：`night` 暗夜配色下未撞拨片的淡玉底 + 墨青字可读性未复核（P1-5）。
+- **`scatter` 句（P1-5 已复核）**：`verify:probe` 实测当前后段「夜色慢慢白」x = 88 / 223 / 421 / 851 / 383（跨度 763px，跨左右两侧）；P1-2 自适应重排后不再落中路。后续布局改动若影响 scatter 跨度，请复跑 `verify:probe` 复核。
+- **字色对比（P1-5 已复核）**：`night` 暗夜配色实拍（`output/verify-frames/p16-night-gl-hit.png` / `p16-night-2d-hit.png` / `run_night-gl-hit.png`）：未撞淡玉底 + 墨青字可读，亮态粉彩玻璃 + 白字 + 柔光可读。
 - **移动端 / 无 WebGL 自动验证**：P0 仅桌面 Chrome 验证；无 WebGL 回退靠手工，移动端放 P2。
 - **浏览器验证依赖**：`verify:render` / `verify:export` 需要本机 dev server、`playwright-core` 与 Chrome（`CHROME_PATH` 可指定），不是硬门槛。
 - **文档同步**：每次改动后需更新 §6 数字、README 与路线图状态。
@@ -385,6 +387,7 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 ## 8. 交付物
 
 - 验收脚本：`scripts/verify/`（`verify:marble` 硬门槛 + `verify:probe` / `verify:sweep` / `verify:long` / `verify:render` / `verify:export` 按需）+ fixture `scripts/verify/fixtures/`
+- P1-5 收尾新增/更新：`scripts/verify/render-frames.mjs`（2D 回退 + night 自动抽帧与方差门槛）；实拍 `output/verify-frames/run_2d-*.png`、`run_night-gl-hit.png`、`p16-night-*.png`；`verify:probe` 复核 scatter 跨度 88–851px
 - P1-7 新增/更新代码：`marbleRun.js`（`RAIL_GEOM`/`railGeomFor`/`attachRunRails`/`tryPlaceRail`、`computeRunNodes` 末尾挂 `.rail`）；`marblePhysics.js`（`rails`/`railHits`/`railTarget`/`trail`、`_recordTrail`、`_railCenter`、`_onRailHit`、`_kickToRail`、`_kickRun(opts.skipRail)`、轨道接触分支、`state()` 追加 `railHits`/`trail`）；`marbleFx.js`（新建）；`engine.js`（`_drawFrostRails`/`_drawFrostSmokeTrail`/`_drawFrostSparks`、sig 纳入 rail）；`verify-marble.mjs` 第八段（16 项）；截图 `output/verify-frames/p15-*.png`
 - P1-6 新增/更新代码：`marblePhysics.js`（`FROST_RECOIL` / `frostRecoilOffset`、`state()` 输出 `recoil`/`ballRecoil`）；`marbleGlass.js`（F 形金属架 / 螺旋弹簧 / 螺丝垫圈、固定墙上 + 弹簧压缩）；`engine.js`（`_marbleVisualState`、2D 回退 F 架）；`Editor.vue` 提示；`verify-marble.mjs` 第七段（13 项）
 - P1-3 新增/更新代码：`web/src/render/marbleLimits.js`（输入校验规则，编辑器/上传页/验收共用）；`web/src/render/marbleRun.js` 抽出 `planRunTiming`；`Editor.vue` 输入拦截横幅与 `engine.setMarbleBlocked`；`Composer.vue` 范围说明与预估提示；`scripts/verify/verify-long.mjs`

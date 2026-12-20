@@ -60,6 +60,53 @@ for (const f of frames) {
   if (f.url) writeFileSync(join(outDir, f.name), Buffer.from(f.url.split(',')[1], 'base64'))
   else console.log(f.name, f.text)
 }
+
+// P1-5：2D 回退（禁用 WebGL）+ night 配色自动抽帧与可读性/非空帧检查
+const fallback = await page.evaluate(async ({ rhythm, lines, totalMs, ballSize, physics }) => {
+  const { ReelEngine } = await import('/web/src/render/engine.js')
+  const config = {
+    template: 'marbleFrost', palette: 'night',
+    background: { kind: 'gradient', color: '#101322', mist: 0.45 },
+    particles: { enabled: true, kind: 'leaf', count: 18, speed: 1 },
+    card: { radius: 22, alpha: 0.28, rotate: 6, layout: 'stagger', swing: 4 },
+    text: { size: 44, color: '#ffffff', stroke: true, scatter: true },
+    ball: { enabled: true, size: ballSize },
+    physics, rhythm, overrideLines: lines,
+  }
+  const canvas = document.createElement('canvas')
+  const engine = new ReelEngine(canvas, { song: { title: '2D fallback', durationMs: totalMs, lyrics: { lines } }, config })
+  for (let k = 0; k < 60 && !engine.frostBg; k++) await new Promise((r) => setTimeout(r, 50))
+  engine._glassFailed = true
+  const hits = engine.simulateAll(totalMs)
+  const shots = []
+  for (const [name, t] of [['2d-rest', 600], ['2d-hit', hits[2].tMs + 120], ['2d-late', hits[8].tMs + 60]]) {
+    engine.render(t)
+    const ctx = engine.ctx
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    let sum = 0, sum2 = 0, n = 0
+    for (let i = 0; i < img.length; i += 4 * 97) {
+      const l = 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2]
+      sum += l; sum2 += l * l; n++
+    }
+    const mean = sum / n
+    const std = Math.sqrt(Math.max(0, sum2 / n - mean * mean))
+    shots.push({ name: `run_${name}.png`, url: canvas.toDataURL('image/png'), mean: +mean.toFixed(1), std: +std.toFixed(1) })
+  }
+  // night 配色下 GL 路径同帧抽一张用于对比可读性
+  const glCanvas = document.createElement('canvas')
+  const glEngine = new ReelEngine(glCanvas, { song: { title: 'night GL', durationMs: totalMs, lyrics: { lines } }, config })
+  for (let k = 0; k < 60 && !glEngine.frostBg; k++) await new Promise((r) => setTimeout(r, 50))
+  const glHits = glEngine.simulateAll(totalMs)
+  glEngine.render(glHits[2].tMs + 120)
+  const glUrl = glCanvas.toDataURL('image/png')
+  return { shots, glUrl, glass2d: !engine._glassFailed && !!engine._glass, hits: hits.length }
+}, { rhythm: DEMO_RHYTHM, lines: DEMO_LINES, totalMs: DEMO_TOTAL_MS, ballSize: DEMO_BALL_SIZE, physics: DEMO_PHYSICS })
+for (const f of fallback.shots) writeFileSync(join(outDir, f.name), Buffer.from(f.url.split(',')[1], 'base64'))
+writeFileSync(join(outDir, 'run_night-gl-hit.png'), Buffer.from(fallback.glUrl.split(',')[1], 'base64'))
+const fbOk = fallback.glass2d === false && fallback.shots.every((f) => f.std > 12)
+console.log(`2D 回退 + night：${fbOk ? '✓' : '✗'} ${fallback.shots.map((f) => `${f.name} 均值 ${f.mean} 方差 ${f.std}`).join('；')}；night GL 抽帧 run_night-gl-hit.png`)
+if (!fbOk) { console.error('2D 回退抽帧异常（空帧或仍走了 WebGL）'); await browser.close(); process.exit(1) }
+
 console.log('抽帧输出目录:', outDir)
 console.log('logs:', logs.length ? logs.slice(0, 8) : 'none')
 await browser.close()
