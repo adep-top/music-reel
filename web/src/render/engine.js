@@ -332,6 +332,9 @@ export class ReelEngine {
     // 背景散布空拨片：满墙氛围层，不绑定歌词
     this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
 
+    // 命中接触点火花：画在拨片下层，透过半透明玻璃瓷散射出来，不遮挡歌词
+    this._drawHitSparkles(sim.hits, ms, st.camX, st.camY)
+
     // 拨片节点（世界坐标 → 屏幕；姿态来自物理刚体）
     nodes.forEach((n, i) => {
       const pose = st.paddles[i] || { x: n.wx, y: n.wy, angle: n.tilt }
@@ -413,6 +416,53 @@ export class ReelEngine {
     const lastHit = sim.hits.length ? sim.hits[sim.hits.length - 1] : null
     const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
     this._drawMarbleBall(st, ms, cfg, ballPulse)
+  }
+
+  /** 命中火花：最近一次命中在接触点处放出一圈闪光 + 6 道星芒，约 320ms 衰减完。 */
+  _drawHitSparkles(hits, ms, camX, camY) {
+    if (!hits?.length) return
+    const ctx = this.ctx
+    const LIFE = 320
+    for (let k = hits.length - 1; k >= 0; k--) {
+      const h = hits[k]
+      const age = ms - h.tMs
+      if (age < 0) continue
+      if (age > LIFE) break // 事件按时间升序，更早的只会更旧
+      const t = age / LIFE
+      const fade = 1 - t
+      const ease = 1 - Math.pow(1 - t, 3)
+      const px = h.x - camX
+      const py = h.y - camY
+      if (px < -120 || px > W + 120 || py < -120 || py > H + 120) continue
+      ctx.save()
+      // 中心闪光
+      const glowR = 14 + 44 * ease
+      const gr = ctx.createRadialGradient(px, py, 0, px, py, glowR)
+      gr.addColorStop(0, `rgba(255,255,255,${(0.95 * fade).toFixed(3)})`)
+      gr.addColorStop(0.35, `rgba(255,240,252,${(0.5 * fade).toFixed(3)})`)
+      gr.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = gr
+      ctx.beginPath(); ctx.arc(px, py, glowR, 0, Math.PI * 2); ctx.fill()
+      // 扩散细环
+      ctx.strokeStyle = `rgba(255,255,255,${(0.7 * fade).toFixed(3)})`
+      ctx.lineWidth = 2
+      ctx.beginPath(); ctx.arc(px, py, 10 + 58 * ease, 0, Math.PI * 2); ctx.stroke()
+      // 放射星芒
+      ctx.strokeStyle = `rgba(255,255,255,${(0.78 * fade).toFixed(3)})`
+      ctx.lineWidth = 2.2
+      ctx.lineCap = 'round'
+      const base = (h.index * 0.7) % (Math.PI * 2)
+      for (let s = 0; s < 6; s++) {
+        const ang = base + (s / 6) * Math.PI * 2
+        const r0 = 10 + 30 * ease
+        const r1 = 22 + 56 * ease
+        ctx.beginPath()
+        ctx.moveTo(px + Math.cos(ang) * r0, py + Math.sin(ang) * r0)
+        ctx.lineTo(px + Math.cos(ang) * r1, py + Math.sin(ang) * r1)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
   }
 
   /** 无限墙玻璃分格与枝影，按相机偏移平铺覆盖整屏。 */

@@ -26,7 +26,7 @@ export const PHYS = {
   HANG_LEN: 26, // 黑珠到卡片上沿的吊杆长度
   // 每次命中给拨片的角速度（rad/s）：swing=5° 时约 1.7 rad/s，最大摆角 ≈ 1.7/ωn ≈ 10°
   SWING_OMEGA_PER_DEG: 0.34,
-  HIT_LEAD_FACTOR: 1.0, // 命中提前量补偿系数（瞄准拨片中心，接触发生在到达中心之前）
+  HIT_LEAD_FACTOR: 1.4, // 命中提前量补偿系数：按球半径+拨片半厚估算接触提前量，再按实测接触偏差标定（见 README 时序误差）
 }
 
 // planck 默认单步最大位移 2（米/步），在 px 坐标系 + 1/240s 步长下会变成 480px/s 的速度钳制；
