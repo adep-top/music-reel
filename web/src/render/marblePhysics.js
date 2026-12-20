@@ -33,6 +33,26 @@ export const PHYS = {
 // 放宽到单步 200px，覆盖弹珠最高 ~5000px/s 的飞行速度，同时仍保留引擎的防穿透上限。
 Settings.maxTranslation = 200
 
+/** 可调物理参数默认值（编辑器「弹珠物理」滑杆写入 config.physics；缺省即默认值）。 */
+export const PHYS_DEFAULTS = {
+  gravity: PHYS.G, // 重力 px/s²
+  restitution: PHYS.BALL_RESTITUTION, // 弹珠弹性 0~0.9
+  springHz: PHYS.SPRING_HZ, // 拨片回摆频率 Hz（越大回正越快）
+  springZeta: PHYS.SPRING_ZETA, // 回摆阻尼比（越小余摆越久）
+}
+
+/** 把外部传入（可能缺省/越界）的物理参数夹紧到安全范围。 */
+export function normalizePhysOptions(opts = {}) {
+  const num = (v, def) => (typeof v === 'number' && isFinite(v) ? v : def)
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+  return {
+    gravity: clamp(num(opts.gravity, PHYS_DEFAULTS.gravity), 200, 2000),
+    restitution: clamp(num(opts.restitution, PHYS_DEFAULTS.restitution), 0, 0.95),
+    springHz: clamp(num(opts.springHz, PHYS_DEFAULTS.springHz), 0.4, 4),
+    springZeta: clamp(num(opts.springZeta, PHYS_DEFAULTS.springZeta), 0.02, 0.5),
+  }
+}
+
 const CAT_BALL = 0x0002
 const CAT_PADDLE = 0x0004
 
@@ -44,11 +64,20 @@ export class MarbleSimulation {
    * @param {Array} opts.nodes buildMarbleNodes 生成的节点（会被回填 hitAtMs）
    * @param {number} opts.ballRadius 弹珠半径 px
    * @param {number} [opts.swing] 拨片摆动幅度（度）
+   * @param {number} [opts.gravity] 重力 px/s²
+   * @param {number} [opts.restitution] 弹珠弹性 0~0.95
+   * @param {number} [opts.springHz] 拨片回摆频率 Hz
+   * @param {number} [opts.springZeta] 回摆阻尼比
    */
-  constructor({ nodes, ballRadius, swing = 5 }) {
+  constructor({ nodes, ballRadius, swing = 5, ...physOpts }) {
     this.nodes = nodes
     this.ballRadius = ballRadius
     this.swing = swing
+    const phys = normalizePhysOptions(physOpts)
+    this.gravity = phys.gravity
+    this.restitution = phys.restitution
+    this.springHz = phys.springHz
+    this.springZeta = phys.springZeta
     this.geoms = nodes.map((n, i) => nodeGeometry(n, i))
     this.hits = []
     this.reset()
@@ -67,7 +96,7 @@ export class MarbleSimulation {
     nodes.forEach((n) => { n.hitAtMs = null })
     if (!nodes.length) return
 
-    const world = new World({ gravity: new Vec2(0, PHYS.G) })
+    const world = new World({ gravity: new Vec2(0, this.gravity) })
     world.setAllowSleeping(false)
     this.world = world
     this.ground = world.createBody({ type: 'static' })
@@ -96,7 +125,7 @@ export class MarbleSimulation {
       const inertia = body.getInertia() // 绕质心
       const d = localAnchor.length()
       const inertiaPivot = inertia + mass * d * d
-      const wn = 2 * Math.PI * PHYS.SPRING_HZ
+      const wn = 2 * Math.PI * this.springHz
       this.paddles.push({
         body,
         fixture,
@@ -104,7 +133,7 @@ export class MarbleSimulation {
         mass,
         inertia,
         springK: inertiaPivot * wn * wn,
-        springC: 2 * PHYS.SPRING_ZETA * inertiaPivot * wn,
+        springC: 2 * this.springZeta * inertiaPivot * wn,
         geom: g,
         tilt: n.tilt,
       })
@@ -124,7 +153,7 @@ export class MarbleSimulation {
     ball.createFixture(new Circle(r), {
       density: PHYS.BALL_DENSITY,
       friction: PHYS.BALL_FRICTION,
-      restitution: PHYS.BALL_RESTITUTION,
+      restitution: this.restitution,
       filterCategoryBits: CAT_BALL,
       filterMaskBits: CAT_PADDLE,
     })
@@ -248,8 +277,8 @@ export class MarbleSimulation {
     let vy = 0
     for (let iter = 0; iter < 4; iter++) {
       vx = dx / T
-      vy = (dy - 0.5 * PHYS.G * T * T) / T
-      const vEnd = Math.hypot(vx, vy + PHYS.G * T)
+      vy = (dy - 0.5 * this.gravity * T * T) / T
+      const vEnd = Math.hypot(vx, vy + this.gravity * T)
       T = dt + gap / Math.max(vEnd, 200)
     }
     ball.setLinearVelocity(new Vec2(vx, vy))

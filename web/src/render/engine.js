@@ -2,7 +2,7 @@
 import { PALETTES } from './themes.js'
 import { ParticleSystem } from './particles.js'
 import { buildMarbleNodes, nodeGeometry } from './marbleLayout.js'
-import { MarbleSimulation } from './marblePhysics.js'
+import { MarbleSimulation, PHYS_DEFAULTS, normalizePhysOptions } from './marblePhysics.js'
 
 const W = 1080
 const H = 1920
@@ -253,12 +253,14 @@ export class ReelEngine {
     const nodes = this._marbleNodes(lines)
     const ballRadius = ((this.config?.ball?.size || 200) / 2) * 0.62
     const swing = this.config?.card?.swing ?? 5
+    // 物理参数：编辑器「弹珠物理」滑杆写入 config.physics，缺省回落到默认值
+    const phys = normalizePhysOptions(this.config?.physics || PHYS_DEFAULTS)
     const sig = JSON.stringify([
-      ballRadius, swing,
+      ballRadius, swing, phys,
       nodes.map((n) => [n.tMs, n.text, Math.round(n.wx * 10), Math.round(n.wy * 10), Math.round(n.tilt * 1000), Math.round(n.weight * 1000)]),
     ])
     if (!this._sim || this._simSig !== sig) {
-      this._sim = new MarbleSimulation({ nodes, ballRadius, swing })
+      this._sim = new MarbleSimulation({ nodes, ballRadius, swing, ...phys })
       this._simSig = sig
       this._hitCursor = 0
       this._pendingHits = []

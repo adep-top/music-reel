@@ -18,6 +18,7 @@ const DEFAULT_NESTED = {
   card: { radius: 22, alpha: 0.28, rotate: 6, layout: 'stagger', swing: 5 },
   text: { size: 44, color: '#ffffff', stroke: true, scatter: true },
   ball: { enabled: true, size: 200 },
+  physics: { gravity: 680, restitution: 0.56, springHz: 1.5, springZeta: 0.1 },
 }
 
 const ready = ref(false)
@@ -168,6 +169,7 @@ const bindParticles = (patch) => bindConfig({ particles: { ...config.particles, 
 const bindCard = (patch) => bindConfig({ card: { ...config.card, ...patch } })
 const bindText = (patch) => bindConfig({ text: { ...config.text, ...patch } })
 const bindBall = (patch) => bindConfig({ ball: { ...config.ball, ...patch } })
+const bindPhysics = (patch) => bindConfig({ physics: { ...config.physics, ...patch } })
 
 // ---------- 歌词编辑 ----------
 function onLineInput(i, e) {
@@ -469,6 +471,15 @@ onBeforeUnmount(() => {
             <span>显示气泡球</span>
           </label>
           <RangeField label="球大小" :min="80" :max="260" :step="5" :model-value="config.ball.size" @update:model-value="bindBall({ size: $event })" />
+        </div>
+
+        <div v-if="config.template === 'marble'" class="ctrl-group">
+          <h4>弹珠物理</h4>
+          <RangeField label="重力" :min="300" :max="1400" :step="20" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
+          <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />
+          <RangeField label="拨片回摆速度" :min="0.6" :max="3" :step="0.1" :model-value="config.physics.springHz" @update:model-value="bindPhysics({ springHz: $event })" />
+          <RangeField label="回摆阻尼（小=余摆久）" :min="0.03" :max="0.4" :step="0.01" :model-value="config.physics.springZeta" @update:model-value="bindPhysics({ springZeta: $event })" />
+          <p class="hint" style="margin:6px 0 0">重力改抛物线弧度与下落轻重，弹性改落地回弹，回摆改拨片被击中后来回颤动的节奏；摆幅大小用上方「歌词卡片 · 摆动幅度」调。</p>
         </div>
 
         <div class="ctrl-group">
