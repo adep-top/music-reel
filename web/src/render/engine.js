@@ -56,6 +56,14 @@ export class ReelEngine {
     } else {
       this.bgImage = null
     }
+    // 霜玻风铃模板默认底图：结霜窗玻璃写实纹理（public/assets/bg/frost-glass.jpg）
+    if (this.config?.template === 'marbleFrost' && !(bg?.kind === 'image' && bg.imageUrl) && !this.frostBg && !this._frostLoading) {
+      this._frostLoading = true
+      const img = new Image()
+      img.onload = () => { this.frostBg = img }
+      img.onerror = () => { this._frostLoading = false }
+      img.src = '/assets/bg/frost-glass.jpg'
+    }
   }
 
   _rebuildParticles() {
@@ -86,10 +94,28 @@ export class ReelEngine {
     const palette = PALETTES[cfg.palette] || PALETTES.pink
     const tpl = cfg.template || 'mist'
 
+    const isFrost = tpl === 'marbleFrost'
     // ---- 背景 ----
     ctx.clearRect(0, 0, W, H)
     if (this.bgImage) {
       ctx.drawImage(this.bgImage, 0, 0, W, H)
+    } else if (isFrost) {
+      if (this.frostBg) {
+        ctx.drawImage(this.frostBg, 0, 0, W, H)
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, H)
+        g.addColorStop(0, '#8791a2')
+        g.addColorStop(1, '#4d5666')
+        ctx.fillStyle = g
+        ctx.fillRect(0, 0, W, H)
+      }
+      // 霜面冷调 + 斜射柔光
+      const tone = ctx.createLinearGradient(0, 0, W, H)
+      tone.addColorStop(0, 'rgba(168,186,212,0.18)')
+      tone.addColorStop(0.5, 'rgba(72,86,110,0.14)')
+      tone.addColorStop(1, 'rgba(22,30,46,0.36)')
+      ctx.fillStyle = tone
+      ctx.fillRect(0, 0, W, H)
     } else if (tpl === 'wind' || tpl === 'marble' || tpl === 'marbleGlass') {
       // 风铃 / 弹珠模板：灰蓝紫雾感底，比通用底色更亮，衬托 pastel 挂卡
       const g = ctx.createLinearGradient(0, 0, 0, H)
@@ -106,7 +132,7 @@ export class ReelEngine {
       ctx.fillRect(0, 0, W, H)
     }
     // 雾感蒙层
-    const mist = (cfg.background?.mist ?? 0.55) * ((tpl === 'wind' || tpl === 'marble' || tpl === 'marbleGlass') ? 0.65 : 1)
+    const mist = (cfg.background?.mist ?? 0.55) * ((tpl === 'wind' || tpl === 'marble' || tpl === 'marbleGlass') ? 0.65 : isFrost ? 0.38 : 1)
     const mistG = ctx.createLinearGradient(0, 0, 0, H)
     mistG.addColorStop(0, `rgba(30,26,48,${0.35 * mist})`)
     mistG.addColorStop(0.5, `rgba(30,26,48,${0.15 * mist})`)
@@ -122,7 +148,8 @@ export class ReelEngine {
     }
 
     // ---- 粒子 ----
-    if (this.particles) {
+    // 霜玻风铃的枫叶/气泡在拨片之上单独绘制（见 _drawMarbleGlass），这里跳过通用粒子
+    if (this.particles && !isFrost) {
       this.particles.update(16, ms)
       this.particles.draw(ctx)
     }
@@ -130,7 +157,7 @@ export class ReelEngine {
     // ---- 歌词 / 拨片 ----
     const mode = cfg.lyricMode || 'cards'
     const lines = this._lines()
-    if (tpl === 'marble' || tpl === 'marbleGlass') {
+    if (tpl === 'marble' || tpl === 'marbleGlass' || tpl === 'marbleFrost') {
       this._drawMarble(ms, palette, lines)
     } else if (mode !== 'none') {
       const idx = this._currentIndex(ms)
@@ -329,8 +356,8 @@ export class ReelEngine {
     this.lastMarble = st
     const nodes = sim.nodes
 
-    // 玻璃折射版：物理与 2D 版完全一致，仅把拨片/弹珠换成 Three.js 真折射玻璃渲染
-    if (cfg.template === 'marbleGlass' && this._ensureGlass()) {
+    // 玻璃折射 / 霜玻风铃：物理与 2D 版完全一致，仅把拨片/弹珠换成 Three.js 真折射玻璃渲染
+    if ((cfg.template === 'marbleGlass' || cfg.template === 'marbleFrost') && this._ensureGlass()) {
       this._drawMarbleGlass(ms, palette, cfg, sim, st, colors)
       return
     }
@@ -455,12 +482,20 @@ export class ReelEngine {
     const nodes = sim.nodes
     const geoms = sim.geoms
     const bgCtx = this._glassBgCtx
+    const frost = cfg.template === 'marbleFrost'
 
     // 背景层：拷贝主画布已有底图+粒子，再叠墙面、背景拨片、命中火花
     bgCtx.drawImage(this.canvas, 0, 0)
     this.ctx = bgCtx
-    this._drawMarbleWall(st.camX, st.camY)
-    this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
+    if (frost) {
+      // 霜玻璃墙（分格缝 + 冷光）→ 弧形金属挂轨 → 背景挂着的空白磨砂拨片
+      this._drawFrostWall(st.camX, st.camY)
+      this._drawFrostRacks(st.camX, st.camY, nodes)
+      this._drawFrostBackdrop(st.camX, st.camY, colors, nodes)
+    } else {
+      this._drawMarbleWall(st.camX, st.camY)
+      this._drawMarbleBackdrop(st.camX, st.camY, colors, nodes)
+    }
     this._drawHitSparkles(sim.hits, ms, st.camX, st.camY)
     this.ctx = ctx
 
@@ -468,7 +503,7 @@ export class ReelEngine {
     const ballPulse = lastHit ? Math.exp(-Math.max(ms - lastHit.tMs, 0) / 150) : 0
     const ballRadius = ((cfg.ball?.size || 200) / 2) * 0.62
     const glass = this._glass
-    glass.syncNodes(nodes, geoms, colors, cfg.card?.radius ?? 22)
+    glass.syncNodes(nodes, geoms, colors, cfg.card?.radius ?? 22, frost ? 'frost' : 'glass')
     glass.render({
       bgCanvas: this._glassBg,
       camX: st.camX,
@@ -479,9 +514,16 @@ export class ReelEngine {
       ballRadius,
       ball: { x: st.bx, y: st.by },
       pulse: ballPulse,
-      ballTint: palette.cardColors[0],
+      ballTint: frost ? null : palette.cardColors[0],
+      bubble: frost,
     })
     ctx.drawImage(glass.canvas, 0, 0)
+
+    if (frost) {
+      // 肥皂泡虹彩膜边缘 + 漂浮小气泡（叠在 GL 之上保证彩虹圈清晰）
+      this._drawFrostBubbles(ms)
+      this._drawFrostBallRing(st, ms, cfg, ballPulse)
+    }
 
     // 玻璃命中特效先画（位于歌词文字下层，不遮字）
     this._drawGlassHitFx(sim.hits, ms, st, geoms)
@@ -496,12 +538,394 @@ export class ReelEngine {
       const hit = since >= 0 ? Math.exp(-since / 170) : 0
       const color = colors[i % colors.length]
       const { isLand, cw, ch } = geoms[i]
+      if (frost) {
+        // 霜玻风铃：拨片本身是空白磨砂玻璃，歌词单字悬浮在拨片上方（屏幕正向，不随拨片旋转）
+        this._drawFrostChars(n, i, color, { isLand, cw, ch }, hit, text, ms, sx, sy)
+      } else {
+        ctx.save()
+        ctx.translate(sx, sy)
+        ctx.rotate(pose.angle)
+        this._drawMarbleLabel(n, color, { isLand, cw, ch }, hit, text)
+        ctx.restore()
+      }
+    })
+
+    // 前景：成列飘落的橙色枫叶（视频里最靠前的一层）
+    if (frost) this._drawFrostLeaves(ms)
+  }
+
+  // ---------- 霜玻风铃（marbleFrost）视觉层 ----------
+
+  /** 霜玻璃墙：玻璃分格缝（错缝排列，深缝+亮边）+ 斜向冷光 + 暗角。 */
+  _drawFrostWall(camX, camY) {
+    const ctx = this.ctx
+    ctx.save()
+    // 斜向冷白光带
+    const beam = ctx.createLinearGradient(0, 0, W * 0.75, H * 0.8)
+    beam.addColorStop(0, 'rgba(214,228,246,0.20)')
+    beam.addColorStop(0.45, 'rgba(214,228,246,0.04)')
+    beam.addColorStop(1, 'rgba(214,228,246,0)')
+    ctx.fillStyle = beam
+    ctx.fillRect(0, 0, W, H)
+
+    // 玻璃分格缝：横向每 400px 一道，竖向每 360px 一道且逐行错缝
+    const bandH = 400
+    const colW = 360
+    const y0 = Math.floor((camY - 40) / bandH)
+    const y1 = Math.floor((camY + H + 40) / bandH)
+    const x0 = Math.floor((camX - 80) / colW)
+    const x1 = Math.floor((camX + W + 80) / colW)
+    const seam = (x0a, y0a, x1a, y1a) => {
+      ctx.strokeStyle = 'rgba(20,28,42,0.5)'
+      ctx.lineWidth = 3.2
+      ctx.beginPath(); ctx.moveTo(x0a, y0a); ctx.lineTo(x1a, y1a); ctx.stroke()
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)'
+      ctx.lineWidth = 1.3
+      ctx.beginPath(); ctx.moveTo(x0a + 2.4, y0a + 2.4); ctx.lineTo(x1a + 2.4, y1a + 2.4); ctx.stroke()
+    }
+    for (let by = y0; by <= y1; by++) {
+      const sy = by * bandH - camY
+      seam(0, sy, W, sy)
+      const offset = (by & 1) ? colW / 2 : 0
+      for (let bx = x0; bx <= x1 + 1; bx++) {
+        const sx = bx * colW + offset - camX
+        seam(sx, Math.max(-10, sy), sx, Math.min(H + 10, sy + bandH))
+      }
+    }
+    // 暗角
+    const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.78)
+    vg.addColorStop(0, 'rgba(14,20,34,0)')
+    vg.addColorStop(1, 'rgba(14,20,34,0.46)')
+    ctx.fillStyle = vg
+    ctx.fillRect(0, 0, W, H)
+    ctx.restore()
+  }
+
+  /** 弧形不锈钢挂轨：沿歌词段间交替分布，轨上带一排圆头挂钩，衬托霜玻璃窗的工业感。 */
+  _drawFrostRacks(camX, camY, nodes) {
+    const ctx = this.ctx
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = nodes[i]
+      const b = nodes[i + 1]
+      const side = i % 2 ? 1 : -1
+      const wx = (a.wx + b.wx) / 2 + side * 150 + (this._prand(i * 31 + 3) - 0.5) * 40
+      const wy = (a.wy + b.wy) / 2 - 40 + (this._prand(i * 17 + 9) - 0.5) * 40
+      const sx = wx - camX
+      const sy = wy - camY
+      if (sy < -360 || sy > H + 360 || sx < -400 || sx > W + 400) continue
+      const R = 160 + this._prand(i * 7 + 2) * 46
+      const rot = (this._prand(i * 53 + 1) - 0.5) * 1.0 + (side > 0 ? Math.PI - 0.35 : 0.35)
       ctx.save()
       ctx.translate(sx, sy)
-      ctx.rotate(pose.angle)
-      this._drawMarbleLabel(n, color, { isLand, cw, ch }, hit, text)
+      ctx.rotate(rot)
+      const aStart = Math.PI - 1.22
+      const aEnd = Math.PI + 1.22
+      // 轨道投影
+      ctx.strokeStyle = 'rgba(8,12,20,0.3)'
+      ctx.lineWidth = 11
+      ctx.lineCap = 'round'
+      ctx.beginPath(); ctx.arc(4, 8, R, aStart, aEnd); ctx.stroke()
+      // 钢轨主体（渐变金属）
+      const mg = ctx.createLinearGradient(-R, -R, R, R)
+      mg.addColorStop(0, '#2a303a')
+      mg.addColorStop(0.45, '#7c8694')
+      mg.addColorStop(0.62, '#d7dee8')
+      mg.addColorStop(1, '#353c47')
+      ctx.strokeStyle = mg
+      ctx.lineWidth = 8
+      ctx.beginPath(); ctx.arc(0, 0, R, aStart, aEnd); ctx.stroke()
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'
+      ctx.lineWidth = 1.6
+      ctx.beginPath(); ctx.arc(0, 0, R + 3.2, aStart + 0.08, aEnd - 0.08); ctx.stroke()
+      // 轨上挂钩：沿弧均匀 7 个，径向内外交替
+      const PEGS = 9
+      for (let k = 0; k < PEGS; k++) {
+        const ang = aStart + 0.14 + ((aEnd - aStart - 0.28) * k) / (PEGS - 1)
+        const dir = k % 2 ? 1 : -1
+        const r0 = R + dir * 2
+        const r1 = R + dir * 24
+        const p0x = Math.cos(ang) * r0, p0y = Math.sin(ang) * r0
+        const p1x = Math.cos(ang) * r1, p1y = Math.sin(ang) * r1
+        ctx.strokeStyle = 'rgba(10,14,22,0.55)'
+        ctx.lineWidth = 8
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke()
+        ctx.strokeStyle = '#3a414c'
+        ctx.lineWidth = 5.5
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke()
+        ctx.strokeStyle = 'rgba(220,228,238,0.75)'
+        ctx.lineWidth = 1.6
+        ctx.beginPath(); ctx.moveTo(p0x - 1, p0y - 1); ctx.lineTo(p1x - 1, p1y - 1); ctx.stroke()
+        // 圆头
+        const bg = ctx.createRadialGradient(p1x - 2.6, p1y - 2.8, 1, p1x, p1y, 8.5)
+        bg.addColorStop(0, '#f2f6fb')
+        bg.addColorStop(0.42, '#8f99a7')
+        bg.addColorStop(1, '#252b34')
+        ctx.fillStyle = bg
+        ctx.beginPath(); ctx.arc(p1x, p1y, 8, 0, Math.PI * 2); ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+
+  /** 背景挂着的空白磨砂拨片：按网格确定性分布，带粉彩辉光与镀铬挂钉，衬托主拨片。 */
+  _drawFrostBackdrop(camX, camY, colors, nodes = []) {
+    const ctx = this.ctx
+    const cellW = 380
+    const cellH = 390
+    const x0 = Math.floor((camX - 200) / cellW)
+    const x1 = Math.floor((camX + W + 200) / cellW)
+    const y0 = Math.floor((camY - 200) / cellH)
+    const y1 = Math.floor((camY + H + 200) / cellH)
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const r = this._prand(cx * 733 + cy * 131 + 5)
+        if (r < 0.34) continue
+        const wx = cx * cellW + 90 + this._prand(cx * 51 + cy * 97) * cellW * 0.55
+        const wy = cy * cellH + 80 + this._prand(cx * 29 + cy * 61) * cellH * 0.5
+        if (nodes.some((n) => Math.hypot(n.wx - wx, n.wy - wy) < 200)) continue
+        const sx = wx - camX
+        const sy = wy - camY
+        if (sy < -200 || sy > H + 200 || sx < -200 || sx > W + 200) continue
+        const color = colors[Math.floor(r * 90) % colors.length]
+        const isLand = this._prand(cx * 17 + cy * 31) > 0.38
+        const jitter = this._prand(cx * 11 + cy * 23)
+        const cw = isLand ? 94 + 26 * jitter : 54 + 12 * jitter
+        const ch = isLand ? 58 + 14 * jitter : 104 + 22 * jitter
+        const tilt = (this._prand(cx * 13 + cy * 7) - 0.5) * 0.6
+        const count = r > 0.72 ? 2 : 1
+        for (let k = 0; k < count; k++) {
+          const dx = (k - (count - 1) / 2) * (isLand ? cw * 1.26 : cw * 1.5)
+          this._drawFrostBlankPaddle(sx + dx, sy + (k ? 10 : 0), cw, ch, color, tilt + k * 0.18, 0.9, cx * 7 + cy * 3 + k)
+        }
+      }
+    }
+  }
+
+  /** 单片背景空白磨砂拨片：粉彩辉光 + 奶白磨砂玻璃体 + 镀铬挂钉。 */
+  _drawFrostBlankPaddle(sx, sy, cw, ch, color, tilt, alpha, seed = 1) {
+    const ctx = this.ctx
+    const rad = Math.min(cw, ch) * 0.24
+    ctx.save()
+    ctx.translate(sx, sy)
+    // 背后柔光
+    const halo = ctx.createRadialGradient(0, 0, Math.min(cw, ch) * 0.2, 0, 0, Math.max(cw, ch) * 1.05)
+    halo.addColorStop(0, this._mixWhiteA(color, 0.35, 0.34 * alpha))
+    halo.addColorStop(0.6, this._mixWhiteA(color, 0.55, 0.12 * alpha))
+    halo.addColorStop(1, this._hexA(color, 0))
+    ctx.fillStyle = halo
+    ctx.beginPath(); ctx.arc(0, 0, Math.max(cw, ch) * 1.05, 0, Math.PI * 2); ctx.fill()
+
+    ctx.rotate(tilt)
+    // 磨砂玻璃体
+    const body = ctx.createLinearGradient(0, -ch / 2, 0, ch / 2)
+    body.addColorStop(0, this._mixWhiteA(color, 0.86, 0.94 * alpha))
+    body.addColorStop(0.55, this._mixWhiteA(color, 0.62, 0.9 * alpha))
+    body.addColorStop(1, this._mixWhiteA(color, 0.3, 0.86 * alpha))
+    roundRect(ctx, -cw / 2, -ch / 2, cw, ch, rad)
+    ctx.fillStyle = body
+    ctx.fill()
+    // 顶部高光 + 边缘亮线
+    ctx.strokeStyle = `rgba(255,255,255,${(0.72 * alpha).toFixed(3)})`
+    ctx.lineWidth = 1.8
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(40,54,78,0.22)'
+    ctx.lineWidth = 2.6
+    roundRect(ctx, -cw / 2 - 1.4, -ch / 2 - 1.4, cw + 2.8, ch + 2.8, rad + 1.4)
+    ctx.stroke()
+    // 镀铬挂钉：从拨片上部向上伸出 + 圆头
+    const py = -ch / 2 + 6
+    const pinLen = 30
+    ctx.strokeStyle = 'rgba(12,16,26,0.5)'
+    ctx.lineWidth = 8
+    ctx.beginPath(); ctx.moveTo(1.5, py + 2); ctx.lineTo(1.5, py - pinLen + 2); ctx.stroke()
+    const pg = ctx.createLinearGradient(-4, 0, 4, 0)
+    pg.addColorStop(0, '#3b424d')
+    pg.addColorStop(0.45, '#eef2f7')
+    pg.addColorStop(1, '#59616d')
+    ctx.strokeStyle = pg
+    ctx.lineWidth = 5.2
+    ctx.lineCap = 'round'
+    ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(0, py - pinLen); ctx.stroke()
+    const bg = ctx.createRadialGradient(-2.4, py - pinLen - 2.6, 1, 0, py - pinLen, 8)
+    bg.addColorStop(0, '#ffffff')
+    bg.addColorStop(0.45, '#9aa4b2')
+    bg.addColorStop(1, '#2b323c')
+    ctx.fillStyle = bg
+    ctx.beginPath(); ctx.arc(0, py - pinLen, 7.6, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = 'rgba(20,24,32,0.55)'
+    ctx.beginPath(); ctx.ellipse(0, py, 4.6, 2.4, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.restore()
+  }
+
+  /** 肥皂泡弹珠的虹彩膜边缘：多段彩弧 + 柔光 + 左上镜面高光弧。 */
+  _drawFrostBallRing(st, ms, cfg, pulse = 0) {
+    const ctx = this.ctx
+    const r = ((cfg.ball?.size || 200) / 2) * 0.62
+    const sx = st.bx - st.camX
+    const sy = st.by - st.camY
+    const breathe = 1 + 0.04 * Math.sin(ms / 500) + 0.08 * pulse
+    const R = r * breathe
+    ctx.save()
+    // 外围柔光
+    const glow = ctx.createRadialGradient(sx, sy, R * 0.5, sx, sy, R * 1.8)
+    glow.addColorStop(0, 'rgba(215,236,255,0.26)')
+    glow.addColorStop(0.5, 'rgba(228,205,255,0.13)')
+    glow.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = glow
+    ctx.beginPath(); ctx.arc(sx, sy, R * 1.8, 0, Math.PI * 2); ctx.fill()
+    // 虹彩膜：12 段渐变彩色弧 + 内圈淡弧
+    ctx.lineCap = 'round'
+    const spin = ms / 1400
+    for (let k = 0; k < 12; k++) {
+      const a0 = spin + (k / 12) * Math.PI * 2 + 0.03
+      const a1 = a0 + (Math.PI * 2) / 12 - 0.06
+      ctx.strokeStyle = `hsla(${(188 + k * 29) % 360}, 92%, 78%, 0.62)`
+      ctx.lineWidth = 5
+      ctx.beginPath(); ctx.arc(sx, sy, R * 1.01, a0, a1); ctx.stroke()
+      ctx.strokeStyle = `hsla(${(300 + k * 23) % 360}, 95%, 86%, 0.4)`
+      ctx.lineWidth = 2.2
+      ctx.beginPath(); ctx.arc(sx, sy, R * 0.93, a0 + 0.12, a1 - 0.08); ctx.stroke()
+    }
+    // 左上镜面高光弧 + 小亮点
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+    ctx.lineWidth = 5.5
+    ctx.beginPath(); ctx.arc(sx, sy, R * 0.78, -2.55, -1.95); ctx.stroke()
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'
+    ctx.beginPath(); ctx.arc(sx + R * 0.34, sy + R * 0.42, R * 0.07, 0, Math.PI * 2); ctx.fill()
+    ctx.restore()
+  }
+
+  /** 漂浮小气泡：缓慢上升的薄环。 */
+  _drawFrostBubbles(ms) {
+    const ctx = this.ctx
+    ctx.save()
+    for (let i = 0; i < 12; i++) {
+      const sp = 16 + this._prand(i * 3 + 1) * 26
+      const span = H + 140
+      const y = H + 50 - ((ms * 0.001 * sp + this._prand(i * 5 + 4) * span) % span)
+      const x = this._prand(i * 7 + 2) * W + Math.sin(ms / 950 + i * 1.4) * 34
+      const rr = 5 + this._prand(i * 11 + 5) * 11
+      const alpha = 0.34 + this._prand(i * 13 + 6) * 0.3
+      const g = ctx.createLinearGradient(x - rr, y - rr, x + rr, y + rr)
+      g.addColorStop(0, `rgba(255,255,255,${alpha})`)
+      g.addColorStop(0.55, `rgba(190,225,255,${alpha * 0.7})`)
+      g.addColorStop(1, `rgba(240,205,255,${alpha})`)
+      ctx.strokeStyle = g
+      ctx.lineWidth = 1.6
+      ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = 'rgba(255,255,255,0.75)'
+      ctx.beginPath(); ctx.arc(x - rr * 0.32, y - rr * 0.34, Math.max(1.1, rr * 0.16), 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.restore()
+  }
+
+  /** 悬浮歌词单字：宋体白字带柔光，浮在拨片上方；命中时整行字提亮放大上浮。 */
+  _drawFrostChars(n, i, color, { isLand, cw, ch }, hit, text, ms, sx, sy) {
+    if (text.scatter === false || !n.text) return
+    const chs = Array.from(n.text.replace(/\s/g, '')).slice(0, isLand ? 4 : 3)
+    if (!chs.length) return
+    const ctx = this.ctx
+    const fs = Math.min((text.size || 44) * 1.08, 56)
+    const gap = fs * 1.2
+    const total = (chs.length - 1) * gap
+    const lift = hit * 12
+    const baseY = sy - ch / 2 - 46 - lift + Math.sin(ms / 650 + i * 1.7) * 4
+    const passed = n.hitAtMs != null && ms - n.hitAtMs > 260
+    ctx.save()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `600 ${Math.round(fs)}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif`
+    chs.forEach((c, k) => {
+      const x = sx + k * gap - total / 2
+      const y = baseY + Math.sin(ms / 700 + k * 0.9 + i * 1.3) * 2.5
+      const scale = 1 + hit * (k === Math.floor(chs.length / 2) ? 0.2 : 0.12)
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.scale(scale, scale)
+      ctx.globalAlpha = passed ? 0.64 : 0.96
+      ctx.shadowColor = hit > 0.2 ? 'rgba(255,255,255,0.95)' : this._mixHex(color, '#ffffff', 0.5)
+      ctx.shadowBlur = 14 + 16 * hit
+      ctx.fillStyle = k % 3 === 1 ? this._mixHex(color, '#ffffff', 0.5) : (text.color || '#ffffff')
+      ctx.fillText(c, 0, 0)
       ctx.restore()
     })
+    ctx.restore()
+  }
+
+  /** 前景橙色枫叶：成列从上方飘落，越往下越淡（参考视频里的秋叶雨）。 */
+  _drawFrostLeaves(ms) {
+    const ctx = this.ctx
+    const COLS = 7
+    const PER = 5
+    const speedMul = this.config?.particles?.speed ?? 1
+    ctx.save()
+    for (let c = 0; c < COLS; c++) {
+      const baseX = (c + 0.5) * (W / COLS) + (this._prand(c * 13 + 1) - 0.5) * 76
+      for (let k = 0; k < PER; k++) {
+        const id = c * 31 + k * 7
+        const off = this._prand(id + 2)
+        const sp = (60 + this._prand(id + 3) * 54) * speedMul
+        const span = H + 260
+        const y = ((ms * 0.001 * sp + off * span) % span) - 130
+        const fall = 1 - y / H
+        const alpha = Math.max(0, Math.min(1, fall * 1.55 + 0.12)) * (0.72 + this._prand(id + 4) * 0.28)
+        if (alpha <= 0.03) continue
+        const x = baseX + Math.sin(ms * 0.0011 + k * 1.3 + c) * 20 + (this._prand(id + 5) - 0.5) * 36
+        const rot = Math.sin(ms * 0.0013 + k * 0.8 + c * 2.1) * 0.75 + (this._prand(id + 6) - 0.5) * 0.8
+        const size = 24 + this._prand(id + 7) * 14
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(rot)
+        ctx.globalAlpha = alpha
+        ctx.shadowColor = 'rgba(255,120,40,0.35)'
+        ctx.shadowBlur = 8
+        const grad = ctx.createLinearGradient(-size / 2, -size / 2, size / 2, size / 2)
+        grad.addColorStop(0, '#ffb347')
+        grad.addColorStop(0.55, '#f07a26')
+        grad.addColorStop(1, '#c9401a')
+        ctx.fillStyle = grad
+        this._mapleLeafPath(ctx, size)
+        ctx.fill()
+        ctx.shadowBlur = 0
+        // 叶脉
+        ctx.strokeStyle = 'rgba(120,40,10,0.4)'
+        ctx.lineWidth = Math.max(1, size * 0.045)
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.moveTo(0, size * 0.56); ctx.lineTo(0, -size * 0.42)
+        ctx.moveTo(0, size * 0.1); ctx.lineTo(-size * 0.3, -size * 0.05)
+        ctx.moveTo(0, size * 0.1); ctx.lineTo(size * 0.3, -size * 0.05)
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+    ctx.restore()
+  }
+
+  /** 五裂枫叶轮廓，s 为叶宽。 */
+  _mapleLeafPath(ctx, s) {
+    ctx.beginPath()
+    ctx.moveTo(0, 0.58 * s)
+    ctx.lineTo(0, 0.36 * s)
+    ctx.lineTo(-0.22 * s, 0.42 * s)
+    ctx.lineTo(-0.16 * s, 0.22 * s)
+    ctx.lineTo(-0.42 * s, 0.24 * s)
+    ctx.lineTo(-0.3 * s, 0.02 * s)
+    ctx.lineTo(-0.56 * s, -0.08 * s)
+    ctx.lineTo(-0.28 * s, -0.2 * s)
+    ctx.lineTo(-0.34 * s, -0.46 * s)
+    ctx.lineTo(-0.12 * s, -0.32 * s)
+    ctx.lineTo(0, -0.62 * s)
+    ctx.lineTo(0.12 * s, -0.32 * s)
+    ctx.lineTo(0.34 * s, -0.46 * s)
+    ctx.lineTo(0.28 * s, -0.2 * s)
+    ctx.lineTo(0.56 * s, -0.08 * s)
+    ctx.lineTo(0.3 * s, 0.02 * s)
+    ctx.lineTo(0.42 * s, 0.24 * s)
+    ctx.lineTo(0.16 * s, 0.22 * s)
+    ctx.lineTo(0.22 * s, 0.42 * s)
+    ctx.lineTo(0, 0.36 * s)
+    ctx.closePath()
   }
 
   /**

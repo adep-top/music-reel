@@ -142,67 +142,94 @@ export class MarbleGlassRenderer {
     return g
   }
 
-  _cardMaterial(hex) {
-    let m = this.matCache.get(hex)
+  _cardMaterial(hex, style = 'glass') {
+    const key = `${style}:${hex}`
+    let m = this.matCache.get(key)
     if (!m) {
       const base = new THREE.Color(hex)
+      // frost：霜玻风铃样式——奶白磨砂半透玻璃 + 内部粉彩辉光，像视频里的背光磨砂拨片
+      const frost = style === 'frost'
       m = new THREE.MeshPhysicalMaterial({
-        color: lighten(hex, 0.58),
-        transmission: 0.72,
-        thickness: 13,
-        roughness: 0.08,
+        color: lighten(hex, frost ? 0.8 : 0.58),
+        transmission: frost ? 0.62 : 0.72,
+        thickness: frost ? 18 : 13,
+        roughness: frost ? 0.3 : 0.08,
         metalness: 0,
-        ior: 1.5,
+        ior: frost ? 1.46 : 1.5,
         attenuationColor: base,
-        attenuationDistance: 42,
-        clearcoat: 1,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 1.4,
-        specularIntensity: 1,
-        dispersion: 0.7,
-        emissive: lighten(hex, 0.45),
-        emissiveIntensity: 0.18,
+        attenuationDistance: frost ? 34 : 42,
+        clearcoat: frost ? 0.65 : 1,
+        clearcoatRoughness: frost ? 0.12 : 0.04,
+        envMapIntensity: frost ? 1.25 : 1.4,
+        specularIntensity: frost ? 0.9 : 1,
+        dispersion: frost ? 0.35 : 0.7,
+        iridescence: frost ? 0.3 : 0,
+        emissive: lighten(hex, frost ? 0.72 : 0.45),
+        emissiveIntensity: frost ? 0.44 : 0.18,
         transparent: true,
       })
-      this.matCache.set(hex, m)
+      this.matCache.set(key, m)
     }
     return m
   }
 
-  _rodMaterial() {
+  _rodMaterial(style = 'glass') {
+    if (style === 'frost') {
+      // 镀铬金属销钉：像视频里穿过磨砂拨片的亮银钉子
+      if (!this._pinMat) {
+        this._pinMat = new THREE.MeshStandardMaterial({ color: 0xaab3bf, metalness: 1, roughness: 0.2, envMapIntensity: 1.9 })
+      }
+      return this._pinMat
+    }
     if (!this._rodMat) {
       this._rodMat = new THREE.MeshStandardMaterial({ color: 0x1b1728, roughness: 0.45, metalness: 0.2 })
     }
     return this._rodMat
   }
 
-  /** 重建拨片网格（节点或配色变化时调用）。 */
-  syncNodes(nodes, geoms, colors, radius = 16) {
-    const key = nodes.map((n, i) => `${n.tMs}:${colors[i % colors.length]}:${Math.round(geoms[i].cw)}x${Math.round(geoms[i].ch)}`).join('|') + `#r${radius}`
+  /** 重建拨片网格（节点、配色或样式变化时调用）。style: 'glass' 透明玻璃瓷 | 'frost' 霜玻风铃。 */
+  syncNodes(nodes, geoms, colors, radius = 16, style = 'glass') {
+    const key = nodes.map((n, i) => `${n.tMs}:${colors[i % colors.length]}:${Math.round(geoms[i].cw)}x${Math.round(geoms[i].ch)}`).join('|') + `#r${radius}#${style}`
     if (this._nodesKey === key) return
     this._nodesKey = key
+    this.style = style
     for (const g of this.paddleGroups) {
       this.root.remove(g)
       g.userData.card.material.dispose()
     }
     this.paddleGroups = []
-    const rodMat = this._rodMaterial()
+    const rodMat = this._rodMaterial(style)
     const beadMat = rodMat
+    const frost = style === 'frost'
     nodes.forEach((n, i) => {
       const { cw, ch } = geoms[i]
       const group = new THREE.Group()
-      // 玻璃瓷拨片：主片 + 略小的内嵌瓷胎（带色、低透），叠出温润的瓷器底色
       // 每片独立材质实例：命中脉冲 / 已过淡化需要逐片改 opacity 与自发光
-      const card = new THREE.Mesh(this._cardGeometry(cw, ch, radius), this._cardMaterial(colors[i % colors.length] || '#f7c6dd').clone())
+      const card = new THREE.Mesh(this._cardGeometry(cw, ch, radius), this._cardMaterial(colors[i % colors.length] || '#f7c6dd', style).clone())
       card.position.z = Z_CARD
       group.add(card)
-      // 短吊杆 + 挂点黑珠：本地 +y 为屏幕上方
-      const rodLen = 26
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, rodLen, 8), rodMat)
-      rod.position.set(0, ch / 2 + rodLen / 2, Z_CARD)
-      const bead = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), beadMat)
-      bead.position.set(0, ch / 2 + rodLen, Z_CARD + 8)
-      group.add(rod, bead)
+      // 吊杆/销钉 + 端头圆珠：本地 +y 为屏幕上方
+      if (frost) {
+        // 镀铬长钉从拨片上部穿出，圆头朝向镜头（像视频里的银色挂钉）
+        const rodLen = 34
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, rodLen, 12), rodMat)
+        rod.position.set(0, ch / 2 - 6 + rodLen / 2, Z_CARD + 6)
+        const socket = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 3, 14), new THREE.MeshStandardMaterial({ color: 0x39414c, metalness: 0.8, roughness: 0.35 }))
+        socket.rotation.x = Math.PI / 2
+        socket.position.set(0, ch / 2 - 6, Z_CARD + 9)
+        const bead = new THREE.Mesh(new THREE.SphereGeometry(9, 20, 14), beadMat)
+        bead.position.set(0, ch / 2 - 6 + rodLen, Z_CARD + 14)
+        // 钉杆略向镜头前倾：顶端比根端更靠近相机，看起来像凸出的金属销
+        rod.rotation.x = 0.28
+        group.add(rod, socket, bead)
+      } else {
+        const rodLen = 26
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, rodLen, 8), rodMat)
+        rod.position.set(0, ch / 2 + rodLen / 2, Z_CARD)
+        const bead = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), beadMat)
+        bead.position.set(0, ch / 2 + rodLen, Z_CARD + 8)
+        group.add(rod, bead)
+      }
       group.userData = { card, cw, ch }
       group.visible = false
       this.root.add(group)
@@ -224,9 +251,50 @@ export class MarbleGlassRenderer {
    * @param {number} o.pulse 弹珠命中脉冲 0~1
    * @param {string} [o.ballTint] 主题色（配色第一主色），给弹珠玻璃染色
    */
-  render({ bgCanvas, camX, camY, paddles, nodes, ms, ballRadius, ball, pulse = 0, ballTint = null }) {
-    // 弹珠按配色染色：衰减色 / 自发光都随主题色走
-    if (ballTint && ballTint !== this._ballTint) {
+  render({ bgCanvas, camX, camY, paddles, nodes, ms, ballRadius, ball, pulse = 0, ballTint = null, bubble = false }) {
+    // 肥皂泡弹珠 / 玻璃弹珠 材质切换
+    if (bubble !== this._bubble) {
+      this._bubble = bubble
+      this._ballTint = null
+      const bm = this.ball.material
+      if (bubble) {
+        bm.color.set(0xffffff)
+        bm.transmission = 1
+        bm.thickness = 3.5
+        bm.roughness = 0.0
+        bm.ior = 1.18
+        bm.attenuationColor.set('#eef2ff')
+        bm.attenuationDistance = 500
+        bm.clearcoat = 1
+        bm.clearcoatRoughness = 0
+        bm.envMapIntensity = 2.0
+        bm.iridescence = 1
+        bm.iridescenceIOR = 1.75
+        bm.iridescenceThicknessMinimum = 180
+        bm.iridescenceThicknessMaximum = 620
+        bm.dispersion = 1.2
+        bm.emissive.set('#ffffff')
+        bm.emissiveIntensity = 0.05
+      } else {
+        bm.color.set(0xf7f2ff)
+        bm.transmission = 0.92
+        bm.thickness = 10
+        bm.roughness = 0.03
+        bm.ior = 1.45
+        bm.attenuationColor.set('#e6d6ff')
+        bm.attenuationDistance = 170
+        bm.envMapIntensity = 1.6
+        bm.iridescence = 0.75
+        bm.iridescenceIOR = 1.35
+        bm.iridescenceThicknessMinimum = 120
+        bm.iridescenceThicknessMaximum = 520
+        bm.dispersion = 3.2
+        bm.emissive.set('#b9a8ff')
+        bm.emissiveIntensity = 0.09
+      }
+    }
+    // 弹珠按配色染色：衰减色 / 自发光都随主题色走（肥皂泡不染色）
+    if (!bubble && ballTint && ballTint !== this._ballTint) {
       this._ballTint = ballTint
       const bm = this.ball.material
       bm.attenuationColor.copy(lighten(ballTint, 0.22))
@@ -264,8 +332,9 @@ export class MarbleGlassRenderer {
       const passed = since > 260
       const card = group.userData.card
       const mat = card.material
-      mat.emissiveIntensity = 0.18 + 0.55 * hit
-      mat.opacity = passed ? 0.62 : hit > 0.25 ? 1 : 0.9
+      const frost = this.style === 'frost'
+      mat.emissiveIntensity = (frost ? 0.44 : 0.18) + 0.6 * hit
+      mat.opacity = passed ? (frost ? 0.58 : 0.62) : hit > 0.25 ? 1 : frost ? 0.94 : 0.9
       card.scale.setScalar(1 + 0.035 * hit)
     }
 

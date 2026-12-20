@@ -27,6 +27,7 @@ export const TEMPLATES = {
   wind: { name: '风铃挂卡', wind: true },
   marble: { name: '弹珠落片', marble: true },
   marbleGlass: { name: '弹珠落片 · 玻璃折射', marble: true, glass: true },
+  marbleFrost: { name: '弹珠落片 · 霜玻风铃', marble: true, glass: true, frost: true },
   clean: { name: '极简卡片', blur: false },
   neon: { name: '霓虹描边', stroke: true },
   film: { name: '胶片怀旧', film: true },
