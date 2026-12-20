@@ -20,6 +20,7 @@
 
 ## 特性
 
+- **需求与实现文档**：`marbleFrost`（弹珠落片 · 霜玻风铃）的总体需求、硬约束、代码地图与验收基线见 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md)。
 - **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
 - **九套视觉模板**：
@@ -95,6 +96,7 @@ music-reel/
 ├── index.html              # SPA 入口（挂载 #app，加载 /web/src/main.js）
 ├── database/schema.sql     # 项目库结构（gitsync 与 serve --schema 同吃，幂等）
 ├── data.yml                # 模板参数声明（一键导入时弹参数表单）
+├── docs/                   # 需求与实现文档（requirements-marbleFrost.md）
 ├── functions/              # 云函数（.ts，HTTP 触发，前缀 /api）
 │   ├── songs.ts            # 音乐：AI 生成适配层 / 上传 / 列表 / 详情
 │   ├── videos.ts           # 视频项目：CRUD / 配置 / 成片登记与上传
