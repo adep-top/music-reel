@@ -6,6 +6,7 @@ import { toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
+import { playableUrl } from '../mediaSource.js'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
 import { openDemoProject } from '../demo.js'
 
@@ -14,6 +15,8 @@ const router = useRouter()
 
 const mode = ref(route.query.mode === 'upload' ? 'upload' : 'ai')
 const song = ref(null)
+// 试听地址：分片上传的大歌曲（audioParts）需先拼成 Blob URL；普通单文件记录直接用直链
+const songPlaySrc = ref('')
 const status = reactive({ text: '', kind: 'hint' })
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
@@ -205,12 +208,12 @@ async function upload() {
   setStatus('正在上传…')
   try {
     const durationMs = fileDurMs.value || await audioDuration(file)
-    const fd = new FormData()
-    fd.append('file', file)
-    fd.append('title', up.title)
-    fd.append('lyrics', up.lyrics)
-    fd.append('durationMs', String(durationMs))
-    const { song: created } = await api.songs.upload(fd)
+    // ≤3MB 单次上传；>3MB（如 8MB 以上歌曲）自动按 3MB 分片上传（R3-02 线上单次请求上限）
+    const { song: created } = await api.songs.uploadFile(
+      file,
+      { title: up.title, lyrics: up.lyrics, durationMs },
+      (i, n) => { if (n > 1) setStatus(`正在分片上传… ${i}/${n}`) },
+    )
     showSong(created)
   } catch (err) {
     setStatus(err.message, 'error')
@@ -223,6 +226,12 @@ function showSong(created) {
   aiBusy.value = false
   uploadBusy.value = false
   setStatus(`已就绪：${created.title}`, 'success')
+  songPlaySrc.value = ''
+  if (created?.audioUrl) {
+    playableUrl(created.audioUrl, created.audioParts)
+      .then((url) => { if (song.value?.id === created.id) songPlaySrc.value = url })
+      .catch(() => { if (song.value?.id === created.id) songPlaySrc.value = created.audioUrl })
+  }
 }
 
 async function goEditor() {
@@ -299,7 +308,7 @@ onBeforeUnmount(stopPoll)
         <div class="field-block">
           <span class="f-label">风格<small>点选或直接填写</small></span>
           <input v-model="ai.style" type="text" placeholder="例如：民谣 / 流行 / 电子 / 古典" />
-          <div class="chips-row">
+          <div class="chips-row grid-chips">
             <button
               v-for="s in STYLES"
               :key="s"
@@ -479,7 +488,7 @@ onBeforeUnmount(stopPoll)
       <div class="song-info">
         <h3>{{ song.title }}</h3>
         <p class="hint">歌曲已就绪，试听一下，满意就进编排台。</p>
-        <AudioPlayer :src="song.audioUrl" label="试听" />
+        <AudioPlayer :src="songPlaySrc" label="试听" />
       </div>
       <button class="btn primary" style="padding:12px 22px" @click="goEditor">
         <Icon name="film" :size="17" />去编排 MV<Icon name="arrowRight" :size="16" />

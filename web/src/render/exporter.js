@@ -3,7 +3,7 @@
 // 音频优先用 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），混音失败时回退为仅原曲音轨。
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
-import { fetchAudioBytes } from '../audioSource.js'
+import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice, normalizeVoicePrefs, ttsCharFor } from './voice.js'
 
 // T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
@@ -66,8 +66,8 @@ function decodeAudio(arr, sr) {
 }
 
 /** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声/单字念白按时间点排入，混成一条 AudioBuffer。 */
-async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
-  const arr = await fetchAudioBytes(audioUrl)
+async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, voice) {
+  const arr = await fetchAudioBytes({ audioUrl, audioParts })
   const sr = 44100
   const decoded = await decodeAudio(arr, sr)
   const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext
@@ -110,6 +110,7 @@ async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
  * @param {object} opts
  * @param {import('./engine.js').ReelEngine} opts.engine
  * @param {string} opts.audioUrl
+ * @param {{mime?:string,urls:string[]}|null} [opts.audioParts] 分片上传歌曲的清单（R3-02）
  * @param {number} [opts.durationMs]
  * @param {(p:number)=>void} [opts.onProgress]
  * @param {number} [opts.fps]
@@ -117,7 +118,7 @@ async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
  * @param {{enabled?:boolean,gain?:number,overrides?:string|object}} [opts.voice] 单字念白偏好（config.voice）
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 录制）
  */
-export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fps = 30, hits = [], voice, format = 'webm' }) {
+export async function exportVideo({ engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30, hits = [], voice, format = 'webm' }) {
   // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
   // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
   // 不支持 requestFrame 的内核回退为 captureStream(fps) 自动捕获。
@@ -139,7 +140,7 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   // 路径 A：离线混音轨（原曲 + 叮当声）
   if (hits.length && total > 0) {
     try {
-      const mixed = await renderMixedTrack(audioUrl, total, hits, voice)
+      const mixed = await renderMixedTrack(audioUrl, audioParts, total, hits, voice)
       actx = new (window.AudioContext || window.webkitAudioContext)()
       if (actx.state === 'suspended') await actx.resume()
       const dest = actx.createMediaStreamDestination()
@@ -157,8 +158,9 @@ export async function exportVideo({ engine, audioUrl, durationMs, onProgress, fp
   // 路径 B（回退）：独立 audio 元素采集原曲音轨，不含碰撞声
   if (!mixedSrc) {
     audio = new Audio()
-    audio.src = audioUrl
-    audio.crossOrigin = 'anonymous'
+    // 分片歌曲先拼 Blob URL；单文件直链需同源或带 CORS 才能被 MediaElementSource 采到（跨域无 CORS 时此回退路径静音，主路径为离线混音）
+    try { audio.src = await playableUrl(audioUrl, audioParts) } catch { audio.src = audioUrl }
+    if (!/^blob:/.test(audio.src)) audio.crossOrigin = 'anonymous'
     await waitMetadata(audio)
     try {
       actx = new (window.AudioContext || window.webkitAudioContext)()

@@ -28,6 +28,10 @@ const recordErrors = (page, scope) => {
     if (m.type() === 'error') report.errors.push(`[${scope}][console] ${m.text()}`)
   })
   page.on('pageerror', (e) => report.errors.push(`[${scope}][pageerror] ${e.message}`))
+  // R3-08：把所有 HTTP ≥400 的响应 URL 记为错误（不再只依赖 console 文案），便于定位 404/500
+  page.on('response', (r) => {
+    if (r.status() >= 400) report.errors.push(`[${scope}][http ${r.status()}] ${r.url()}`)
+  })
   page.on('requestfailed', (r) => {
     const u = r.url()
     // 音频元素切歌 / 暂停 / 卸载时浏览器会主动中止未完成的媒体请求（net::ERR_ABORTED），属正常现象，不计入错误

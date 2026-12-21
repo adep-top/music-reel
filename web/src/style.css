@@ -333,8 +333,8 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 6px; }
 /* 标签小胶囊 */
 .chips-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 /* 时长档位：等宽 4 列，移动端也不出现孤行（R1-10） */
-.chips-row.dur-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.dur-chips .chip { justify-content: center; padding-left: 4px; padding-right: 4px; }
+.chips-row.dur-chips, .chips-row.grid-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.dur-chips .chip, .grid-chips .chip { justify-content: center; padding-left: 4px; padding-right: 4px; min-width: 0; }
 .chip {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 6px 12px; border-radius: 999px;
@@ -404,10 +404,11 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .toggle-row.disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ---------- Toast ---------- */
+/* R3-03：toast 不再居中压住播放键 / 进度条 / 状态条 —— 普通页面右下角，桌面编排台放顶栏下方中间空白区（见文末媒体查询） */
 .toast-host {
-  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
-  z-index: 130; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px;
-  pointer-events: none; padding: 0 14px; max-width: 100vw;
+  position: fixed; right: 20px; bottom: 22px; left: auto; transform: none;
+  z-index: 130; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px;
+  pointer-events: none; padding: 0; max-width: min(560px, calc(100vw - 24px));
 }
 .toast-pill {
   display: inline-flex; align-items: center; gap: 9px;
@@ -1155,11 +1156,22 @@ kbd {
   .studio-actions .export-btn { flex: 1; }
   .hero-copy h1 { font-size: 34px; }
   .float-chip.c1 { left: 0; top: 10px; }
-  .float-chip.c2 { right: 0; bottom: 30px; }
+  /* R3-04：移动端隐藏右下浮签，避免压住样机底部曲名「月光落在旧窗台 / MUSIC REEL」 */
+  .float-chip.c2 { display: none; }
   .float-chip.c3 { display: none; }
   .page { padding: 18px 14px 36px; }
   .composer-main { padding: 18px; }
-  .toast-host { bottom: 16px; }
+  .toast-host { right: 12px; bottom: 14px; max-width: calc(100vw - 24px); }
+}
+
+/* R3-03：桌面编排台 toast 固定在顶栏下方、工作条中间空白区（不遮标题 / 导出按钮 / 舞台 / 底部状态条） */
+@media (min-width: 1081px) {
+  /* R3-03：桌面编排台把 toast 放进顶栏下方的标题行空白带（横向排布），不压舞台预览、播放键与状态条 */
+  body.app-editor .toast-host {
+    top: calc(var(--topbar-h, 62px) + 4px); bottom: auto; left: 50%; right: auto; transform: translateX(-50%);
+    align-items: center; flex-direction: row; flex-wrap: wrap; justify-content: center;
+    max-width: min(600px, calc(100vw - 560px));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

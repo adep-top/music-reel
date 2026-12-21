@@ -216,6 +216,85 @@ console.log('\n== 4. 歌曲 / 素材访客隔离与相对路径（R1-01 / R1-02�
   ok(asA.assets.length === 1, 'A 能看到自己上传的背景图')
 }
 
+console.log('\n== 5. 大文件分片上传（R3-01 成片 / R3-02 歌曲） ==')
+{
+  // 内存对象存储 mock：upload / list / getUrl / get / remove
+  function makeMemStorage() {
+    const objs = new Map()
+    return {
+      objs,
+      async upload(p, data) { objs.set(p, data instanceof Uint8Array ? data : new Uint8Array(data)) },
+      async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return objs.get(p) },
+      async remove(p) { objs.delete(p) },
+      async list(prefix = '') { return [...objs.keys()].filter((k) => k.startsWith(prefix)).map((path) => ({ path, size: objs.get(path).length })) },
+      async getUrl(p) { return { url: `${LEGACY_HOST}${encodeURIComponent(p)}`, expiresAt: null } },
+    }
+  }
+  const db = makeDb()
+  const storage = makeMemStorage()
+  const req = makeClient(db, storage)
+  const UID = 'abc12345deadbeef'
+
+  // ---- 歌曲分片上传 ----
+  for (let i = 0; i < 3; i++) {
+    const r = await songs(req({
+      method: 'POST', path: '/api/songs/upload-chunk', visitor: V_A,
+      body: { uploadId: UID, index: String(i), total: '3' },
+      files: [{ name: 'chunk', type: 'application/octet-stream', data: new Uint8Array(10 + i) }],
+    }))
+    ok(r.ok === true && r.index === i && storage.objs.has(`songs/up_${UID}.part${i}`), `歌曲分片 ${i}/3 上传成功并落到 songs/up_<id>.part${i}`)
+  }
+  const noVisitor = await songs(req({ method: 'POST', path: '/api/songs/upload-chunk', body: { uploadId: UID, index: '0', total: '3' }, files: [{ name: 'chunk', type: 'application/octet-stream', data: new Uint8Array(2) }] }))
+  ok(noVisitor.__adepHttp?.status === 400 && noVisitor.__adepHttp.body.error === 'VISITOR_REQUIRED', '无访客头分片上传 → 400 VISITOR_REQUIRED')
+  const badId = await songs(req({ method: 'POST', path: '/api/songs/upload-chunk', visitor: V_A, body: { uploadId: '../../x', index: '0', total: '1' }, files: [{ name: 'chunk', type: 'application/octet-stream', data: new Uint8Array(2) }] }))
+  ok(badId.__adepHttp?.status === 400 && badId.__adepHttp.body.error === 'BAD_UPLOAD_ID', '非法 uploadId → 400 BAD_UPLOAD_ID')
+
+  const missing = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: UID, total: 4, filename: 'big.wav', title: '大文件' } }))
+  ok(missing.__adepHttp?.status === 400 && missing.__adepHttp.body.error === 'CHUNK_MISSING', '缺少分片时 upload-complete → 400 CHUNK_MISSING（不建半成品记录）')
+
+  const done = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: UID, total: 3, filename: 'big.wav', title: '大文件歌曲', lyrics: '第一句\n第二句', durationMs: 60000, mime: 'audio/wav' } }))
+  ok(done.ok === true && done.song.audioParts?.urls?.length === 3, 'upload-complete 返回 audioParts 3 片清单')
+  ok(done.song.audioParts.mime === 'audio/wav' && done.song.audioUrl === done.song.audioParts.urls[0], 'audioUrl = 第 0 片地址，mime 记录在清单里')
+  ok(done.song.audioParts.urls.every((u) => u.startsWith('/api/v1/projects/local/files/songs%2Fup_')), '分片地址同样相对化（不含 host:port）')
+  const srow = db._table('songs').get(done.song.id)
+  ok(typeof srow.parts_json === 'string' && JSON.parse(srow.parts_json).urls.length === 3, '库里 parts_json 落盘 3 片清单')
+  const g = await songs(req({ method: 'GET', path: '/api/songs', query: { id: done.song.id }, visitor: V_A }))
+  ok(g.ok === true && g.song.audioParts?.urls?.length === 3, '详情读取返回 audioParts')
+  const oldSong = await songs(req({ method: 'POST', path: '/api/songs/upload', visitor: V_A, files: [{ name: 'small.m4a', type: 'audio/mp4', data: new Uint8Array(8) }], body: { title: '小文件', durationMs: 30000 } }))
+  ok(oldSong.ok === true && oldSong.song.audioParts === null, '旧的单文件上传记录 audioParts 为 null（兼容）')
+
+  // ---- 成片分片上传 ----
+  const { video } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '大导出' } }))
+  const VUID = 'ffeeddcc11223344'
+  const bChunk = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/upload-result-chunk`, visitor: V_B, body: { uploadId: VUID, index: '0', total: '2' }, files: [{ name: 'chunk', type: 'application/octet-stream', data: new Uint8Array(4) }] }))
+  ok(bChunk.__adepHttp?.status === 404 && !storage.objs.has(`videos/${video.id}.res.part0`), 'B 给 A 的作品传成片分片 → 404 且不落对象')
+  for (let i = 0; i < 2; i++) {
+    const r = await videos(req({
+      method: 'POST', path: `/api/videos/${video.id}/upload-result-chunk`, visitor: V_A,
+      body: { uploadId: VUID, index: String(i), total: '2' },
+      files: [{ name: 'chunk', type: 'application/octet-stream', data: new Uint8Array(20 + i) }],
+    }))
+    ok(r.ok === true && storage.objs.has(`videos/${video.id}.res.part${i}`), `成片分片 ${i}/2 上传成功`)
+  }
+  const bComplete = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/upload-result-complete`, visitor: V_B, body: { uploadId: VUID, total: '2', mime: 'video/webm' } }))
+  ok(bComplete.__adepHttp?.status === 404, 'B 调成片合并接口 → 404')
+  const vDone = await videos(req({
+    method: 'POST', path: `/api/videos/${video.id}/upload-result-complete`, visitor: V_A,
+    body: { uploadId: VUID, total: '2', mime: 'video/webm' },
+    files: [{ name: 'cover.jpg', type: 'image/jpeg', data: new Uint8Array(4) }],
+  }))
+  ok(vDone.ok === true && vDone.video.status === 'exported' && vDone.video.resultParts?.urls?.length === 2, '成片合并成功：status=exported 且 resultParts 2 片')
+  ok(vDone.video.resultUrl === vDone.video.resultParts.urls[0] && vDone.video.resultParts.mime === 'video/webm', '成片 resultUrl = 第 0 片，mime 记录在清单')
+  ok(typeof vDone.video.coverUrl === 'string' && vDone.video.coverUrl.startsWith('/api/v1/projects/local/files/videos%2F'), '合并时一并上传封面（相对地址）')
+  const vrow = db._rows.get(video.id)
+  ok(typeof vrow.result_parts_json === 'string' && JSON.parse(vrow.result_parts_json).urls.length === 2, '库里 result_parts_json 落盘 2 片清单')
+  const vg = await videos(req({ method: 'GET', path: `/api/videos/${video.id}`, visitor: V_A }))
+  ok(vg.ok === true && vg.video.resultParts?.urls?.length === 2, '详情读取返回 resultParts')
+  const vOld = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '小导出' } }))
+  const vOldUp = await videos(req({ method: 'POST', path: `/api/videos/${vOld.video.id}/upload-result`, visitor: V_A, files: [{ name: 'reel.webm', type: 'video/webm', data: new Uint8Array(4) }] }))
+  ok(vOldUp.ok === true && vOldUp.video.resultParts === null, '旧的单文件成片记录 resultParts 为 null（兼容）')
+}
+
 if (fails) {
   console.error(`\n✗ verify:isolation 失败 ${fails} 项`)
   process.exit(1)

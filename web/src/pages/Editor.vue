@@ -9,7 +9,7 @@ import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
-import { fetchAudioBytes } from '../audioSource.js'
+import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { validateMarbleInput, formatInputErrors, MARBLE_LIMITS } from '../render/marbleLimits.js'
 import RangeField from '../components/RangeField.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
@@ -330,7 +330,7 @@ async function ensureRhythm() {
   rhythmTask = (async () => {
     try {
       // 同源直接 fetch；线上平台存储域（adep.top）跨域无 CORS，走 /api/audio 分片代理拼回字节
-      const buf = await fetchAudioBytes(song.audioUrl)
+      const buf = await fetchAudioBytes(song)
       const AC = window.AudioContext || window.webkitAudioContext
       const ac = new AC()
       const audioBuf = await ac.decodeAudioData(buf)
@@ -588,6 +588,7 @@ async function onExport() {
     const blob = await exportVideo({
       engine,
       audioUrl: song.audioUrl,
+      audioParts: song.audioParts || null,
       durationMs: song.durationMs,
       onProgress: (p) => { exportProgress.value = p },
       hits,
@@ -597,10 +598,8 @@ async function onExport() {
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${outExt}`
     const cover = dataUrlToBlob(engine.snapshot())
-    const fd = new FormData()
-    fd.append('file', blob, `reel.${outExt}`)
-    fd.append('cover', cover, 'cover.jpg')
-    await api.videos.uploadResult(video.id, fd)
+    // R3-01：>3MB 成片（默认 30s 约 14MB）自动分片上传，避开线上单次请求 8MB 帧上限 / 128MB OOM
+    await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover })
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
     toast('成片已导出并保存', 'success')
@@ -623,7 +622,12 @@ async function init() {
   audio = new Audio()
   audio.preload = 'auto'
   audio.loop = true // 循环播放，播完自动回到开头继续碰撞
-  if (song?.audioUrl) audio.src = song.audioUrl
+  if (song?.audioUrl) {
+    // 分片上传的大歌曲（audioParts）先拼 Blob URL 再作为音源；单文件直链原样使用
+    playableUrl(song.audioUrl, song.audioParts)
+      .then((src) => { if (!disposed) { audio.src = src; audio.load() } })
+      .catch(() => { if (!disposed) audio.src = song.audioUrl })
+  }
   audio.addEventListener('play', refreshPlayer)
   audio.addEventListener('pause', refreshPlayer)
   audio.addEventListener('timeupdate', refreshPlayer)
@@ -1036,9 +1040,10 @@ onBeforeUnmount(() => {
                 <span class="field-label">底色</span>
                 <input type="color" :value="config.background.color || '#2b2740'" aria-label="背景底色" @input="bindBg({ color: $event.target.value })" />
               </div>
-              <div class="file-row">
-                <button class="btn ghost sm" @click="bgFileRef?.click()"><Icon name="image" :size="13" />上传背景图</button>
-                <span class="file-name">{{ bgFileName || (config.background.kind === 'image' ? '已载入图片' : '未选择') }}</span>
+              <!-- R3-06：仅「上传背景图」模式显示选图行；渐变底色模式下不再重复出现一行「上传背景图 未选择」 -->
+              <div v-if="config.background.kind === 'image'" class="file-row">
+                <button class="btn ghost sm" @click="bgFileRef?.click()"><Icon name="image" :size="13" />选择背景图</button>
+                <span class="file-name">{{ bgFileName || '已载入图片' }}</span>
               </div>
               <input
                 ref="bgFileRef"

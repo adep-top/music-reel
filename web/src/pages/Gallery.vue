@@ -1,11 +1,12 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
 import { fmtDate, toast } from '../ui.js'
 import Icon from '../components/Icon.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import DraftThumb from '../components/DraftThumb.vue'
+import { playableUrl, downloadMedia } from '../mediaSource.js'
 
 const videos = ref([])
 const error = ref('')
@@ -34,10 +35,43 @@ async function load() {
   try {
     error.value = ''
     videos.value = (await api.videos.list()).videos || []
+    // R3-01：分片上传的成片（resultParts）预先拼成 Blob URL 供悬停预览 / 下载
+    for (const v of videos.value) if (v.resultParts) ensurePlayable(v)
   } catch (err) {
     error.value = err.message
   } finally {
     loaded.value = true
+  }
+}
+
+// ---------- 分片成片：播放地址（Blob URL）与下载 ----------
+const srcMap = reactive({})
+const pending = new Map()
+const downloading = ref('')
+function videoSrc(v) {
+  return v.resultParts ? (srcMap[v.id] || '') : (v.resultUrl || '')
+}
+async function ensurePlayable(v) {
+  if (!v?.resultUrl) return ''
+  if (!v.resultParts) return v.resultUrl
+  if (srcMap[v.id]) return srcMap[v.id]
+  if (!pending.has(v.id)) {
+    pending.set(v.id, playableUrl(v.resultUrl, v.resultParts)
+      .then((u) => { srcMap[v.id] = u; return u })
+      .catch(() => '')
+      .finally(() => pending.delete(v.id)))
+  }
+  return pending.get(v.id)
+}
+async function downloadVideo(v) {
+  if (!v.resultParts) return
+  downloading.value = v.id
+  try {
+    await downloadMedia(v.resultUrl, v.resultParts, downloadName(v))
+  } catch (err) {
+    toast(`下载失败：${err.message}`, 'error')
+  } finally {
+    downloading.value = ''
   }
 }
 
@@ -59,13 +93,19 @@ async function confirmRemove() {
 }
 
 function downloadName(v) {
-  return /\.mp4(\?|$)/i.test(v.resultUrl || '') ? 'reel.mp4' : 'reel.webm'
+  const mime = v.resultParts?.mime || ''
+  return /mp4/i.test(mime) || /\.mp4(\?|$)/i.test(v.resultUrl || '') ? 'reel.mp4' : 'reel.webm'
 }
 
 // 悬停卡片时静音预播放成片，离开暂停并回到开头
-function hoverPlay(e) {
+async function hoverPlay(e, v) {
   const vid = e.currentTarget.querySelector('video')
-  if (vid) vid.play().catch(() => {})
+  if (!vid) return
+  if (v?.resultParts && !vid.getAttribute('src')) {
+    const u = await ensurePlayable(v)
+    if (u) vid.src = u
+  }
+  vid.play().catch(() => {})
 }
 function hoverStop(e) {
   const vid = e.currentTarget.querySelector('video')
@@ -121,10 +161,10 @@ onMounted(load)
 
     <div v-else class="gallery-grid">
       <div v-for="v in filtered" :key="v.id" class="g-card">
-        <div class="thumb" @mouseenter="hoverPlay" @mouseleave="hoverStop">
+        <div class="thumb" @mouseenter="hoverPlay($event, v)" @mouseleave="hoverStop">
           <video
             v-if="v.resultUrl"
-            :src="v.resultUrl"
+            :src="videoSrc(v) || undefined"
             :poster="v.coverUrl || undefined"
             muted
             loop
@@ -147,8 +187,14 @@ onMounted(load)
         </div>
         <div class="actions">
           <RouterLink class="btn" :to="`/editor/${v.id}`"><Icon name="edit" :size="13" />编辑</RouterLink>
+          <button
+            v-if="v.resultUrl && v.resultParts"
+            class="btn"
+            :disabled="downloading === v.id"
+            @click="downloadVideo(v)"
+          ><Icon name="download" :size="13" />{{ downloading === v.id ? '下载中…' : '下载' }}</button>
           <a
-            v-if="v.resultUrl"
+            v-else-if="v.resultUrl"
             class="btn"
             :href="v.resultUrl"
             :download="downloadName(v)"

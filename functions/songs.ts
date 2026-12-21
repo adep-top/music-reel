@@ -16,6 +16,20 @@ import {
   type MusicConfigError,
 } from './_shared/aiConfig'
 
+/** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
+function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  try {
+    const o = typeof raw === 'string' ? JSON.parse(raw) : raw
+    const urls = Array.isArray(o) ? o : (Array.isArray(o?.urls) ? o.urls : [])
+    const clean = urls.map((u: unknown) => fromStoredUrl(u)).filter((u: unknown): u is string => typeof u === 'string' && !!u)
+    if (!clean.length) return null
+    return { mime: typeof o?.mime === 'string' ? o.mime : '', urls: clean }
+  } catch {
+    return null
+  }
+}
+
 function rowToSong(r: Record<string, unknown>) {
   return {
     id: r.id,
@@ -24,6 +38,8 @@ function rowToSong(r: Record<string, unknown>) {
     prompt: r.prompt,
     externalId: r.external_id ?? null,
     audioUrl: fromStoredUrl(r.audio_url),
+    // R3-02：大文件分片清单（>3MB 上传时由 upload-chunk + upload-complete 写入）；旧单文件记录为 null
+    audioParts: parseParts(r.parts_json),
     durationMs: r.duration_ms,
     lyrics: jsonParseSafe<{ lines: { startMs: number; text: string }[] }>(r.lyrics_json, { lines: [] }),
     status: r.status,
@@ -398,6 +414,73 @@ export default async function songs(ctx: AdepContext) {
       created_at: now(),
     })
 
+    const row = await db.where('id', id).first()
+    return { ok: true, song: rowToSong(row!) }
+  }
+
+  // ---------- 分片上传（R3-02）：线上云函数单次请求 >~6MB 会撞平台 8MB RPC 帧上限 / 128MB OOM ----------
+  // 前端把 >3MB 的音频按 3MB 切片：每片 POST /api/songs/upload-chunk（multipart: chunk, uploadId, index, total）
+  // 存到 songs/up_<uploadId>.part<index>；全部传完再 POST /api/songs/upload-complete（JSON）建歌曲记录。
+  if (ctx.method === 'POST' && sub === 'upload-chunk') {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { uploadId?: string; index?: number | string; total?: number | string }
+    const uploadId = String(body.uploadId || '')
+    const index = Number(body.index)
+    const total = Number(body.total)
+    if (!/^[a-z0-9]{8,40}$/.test(uploadId)) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_ID' } } }
+    if (!Number.isInteger(index) || index < 0 || index >= 400) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_INDEX' } } }
+    if (!Number.isInteger(total) || total < 1 || total > 400 || index >= total) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_TOTAL' } } }
+    const chunk = ctx.files[0]
+    if (!chunk) return { __adepHttp: { status: 400, body: { ok: false, error: 'CHUNK_REQUIRED' } } }
+    if (chunk.data.length > 4 * 1024 * 1024) return { __adepHttp: { status: 413, body: { ok: false, error: 'CHUNK_TOO_LARGE' } } }
+    const path = `songs/up_${uploadId}.part${index}`
+    await ctx.cloud.storage.upload(path, chunk.data, { visibility: 'public', contentType: 'application/octet-stream' })
+    return { ok: true, uploadId, index, size: chunk.data.length, total }
+  }
+
+  if (ctx.method === 'POST' && sub === 'upload-complete') {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string }
+    const uploadId = String(body.uploadId || '')
+    const total = Number(body.total)
+    if (!/^[a-z0-9]{8,40}$/.test(uploadId) || !Number.isInteger(total) || total < 1 || total > 400) {
+      return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_META' } } }
+    }
+    const prefix = `songs/up_${uploadId}.part`
+    const files = await ctx.cloud.storage.list(prefix)
+    const byIndex = new Map<number, string>()
+    for (const f of files) {
+      const name = (f as { path?: string; key?: string }).path || (f as { key?: string }).key || ''
+      const m = String(name).match(/\.part(\d+)$/)
+      if (m) byIndex.set(Number(m[1]), String(name))
+    }
+    const urls: string[] = []
+    for (let i = 0; i < total; i++) {
+      const p = byIndex.get(i)
+      if (!p) return { __adepHttp: { status: 400, body: { ok: false, error: 'CHUNK_MISSING', message: `缺少第 ${i + 1}/${total} 片，请重新上传` } } }
+      urls.push(toStoredUrl((await ctx.cloud.storage.getUrl(p)).url) as string)
+    }
+    const id = genId()
+    const filename = String(body.filename || '')
+    const mime = String(body.mime || 'audio/mpeg')
+    const title = normalizeText(body.title || filename.replace(/\.[^.]+$/, '')) || '未命名歌曲'
+    const durationMs = body.durationMs ? Number(body.durationMs) : null
+    const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
+    await db.insert({
+      id,
+      visitor_id: visitor,
+      title,
+      source: 'upload',
+      prompt: null,
+      external_id: null,
+      audio_url: urls[0],
+      parts_json: JSON.stringify({ mime, urls }),
+      duration_ms: durationMs,
+      lyrics_json: JSON.stringify({ lines }),
+      status: 'succeeded',
+      error: null,
+      created_at: now(),
+    })
     const row = await db.where('id', id).first()
     return { ok: true, song: rowToSong(row!) }
   }

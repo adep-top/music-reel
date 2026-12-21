@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
         @click="openAiConfig"
       >
         <Icon name="gear" :size="15" />
-        <span class="ai-cfg-label">AI 配置</span>
+        <span class="ai-cfg-label"><span class="ai-cfg-long">AI 配置</span><span class="ai-cfg-short">AI</span></span>
         <i class="ai-cfg-dot" :class="{ on: aiConfigured }" aria-hidden="true"></i>
       </button>
       <RepoStar />
@@ -134,8 +134,11 @@ onBeforeUnmount(() => {
   background: var(--gold); box-shadow: 0 0 8px rgba(255, 208, 138, 0.8);
 }
 .ai-cfg-dot.on { background: var(--mint); box-shadow: 0 0 8px rgba(139, 232, 192, 0.85); }
+/* R3-05：移动端保留短标签「AI」，不再只剩一个齿轮图标（更易发现是 AI 配置入口） */
+.ai-cfg-short { display: none; }
 @media (max-width: 760px) {
-  .ai-cfg-label { display: none; }
-  .ai-cfg-btn { padding: 7px 9px; }
+  .ai-cfg-long { display: none; }
+  .ai-cfg-short { display: inline; }
+  .ai-cfg-btn { padding: 6px 9px; gap: 4px; font-size: 11.5px; }
 }
 </style>

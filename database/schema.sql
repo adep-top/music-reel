@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS songs (
   source       TEXT NOT NULL DEFAULT 'upload',      -- ai | upload
   prompt       TEXT,                                 -- AI 生成提示词
   external_id  TEXT,                                 -- 外部音乐服务任务 ID（异步轮询续查用）
-  audio_url    TEXT,                                 -- 音频存储路径 / URL
+  audio_url    TEXT,                                 -- 音频存储路径 / URL（分片上传时为第 0 片地址）
+  parts_json   TEXT,                                 -- R3-02 分片清单 { mime, urls: [part0, part1, ...] }；单文件记录为 NULL
   duration_ms  INTEGER,                              -- 时长（毫秒，可空）
   lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }
   status       TEXT NOT NULL DEFAULT 'succeeded',   -- queued | running | succeeded | failed
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS videos (
   song_id      TEXT,
   config_json  TEXT NOT NULL DEFAULT '{}',           -- 视觉配置（模板/配色/背景/粒子/卡片/文字）
   status       TEXT NOT NULL DEFAULT 'draft',       -- draft | exported
-  result_url   TEXT,
+  result_url   TEXT,                                 -- 成片地址（分片上传时为第 0 片地址）
+  result_parts_json TEXT,                            -- R3-01 成片分片清单 { mime, urls: [...] }；单文件记录为 NULL
   cover_url    TEXT,
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL

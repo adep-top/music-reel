@@ -448,6 +448,87 @@ let visitorADemoId = ''
   await cctx.close()
 }
 
+// ---------- D. 第 3 轮 UI 细节回归（R3-03..R3-07） ----------
+{
+  // D1/D2：移动端首页 —— 浮签不压曲名、顶栏 AI 配置带短标签且不溢出（R3-04 / R3-05）
+  const mctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
+  const mp2 = await newPage(mctx2, 'D1')
+  try {
+    await mp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+    await sleep(900)
+    const mh = await mp2.evaluate(() => {
+      const c2 = document.querySelector('.float-chip.c2')
+      const c2Visible = !!c2 && getComputedStyle(c2).display !== 'none' && c2.getBoundingClientRect().width > 0
+      const hit = (a, b) => a && b && a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2
+      const cap = document.querySelector('.mock-caption')?.getBoundingClientRect()
+      const sub = document.querySelector('.mock-sub')?.getBoundingClientRect()
+      const chips = [...document.querySelectorAll('.float-chip')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.getBoundingClientRect())
+      const coversCaption = !!cap && chips.some((r) => hit(r, cap))
+      const coversSub = !!sub && chips.some((r) => hit(r, sub))
+      const aiBtn = document.querySelector('.ai-cfg-btn')
+      const aiText = aiBtn?.innerText.trim() || ''
+      const aiRect = aiBtn?.getBoundingClientRect()
+      return {
+        c2Visible, coversCaption, coversSub, aiText,
+        aiFullyVisible: !!aiRect && aiRect.width > 0 && aiRect.left >= 0 && aiRect.right <= window.innerWidth,
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+      }
+    })
+    await mp2.screenshot({ path: join(OUT, `${TAG}-d1-mobile-home-topbar.png`) })
+    add('D1 移动端首页浮签不再压住样机曲名 / 副标题（R3-04）', !mh.c2Visible && !mh.coversCaption && !mh.coversSub, mh)
+    add('D2 移动端顶栏 AI 配置入口带「AI」短标签、完整在视口内且无横向溢出（R3-05）', /AI/.test(mh.aiText) && mh.aiFullyVisible && mh.overflowX <= 1, mh)
+  } catch (e) {
+    errors.push('[D1][fatal] ' + (e.stack || e.message))
+  }
+  await mctx2.close()
+
+  // D3/D4：桌面编排台 —— 画面 tab 渐变模式无重复上传行；toast 不压播放控件 / 状态条（R3-06 / R3-03）
+  const dctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  const dp2 = await newPage(dctx2, 'D2')
+  try {
+    await dp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+    await sleep(400)
+    await dp2.locator('button:has-text("一键体验示例作品")').click()
+    await dp2.waitForURL(/#\/editor\//, { timeout: 30000 })
+    await sleep(5500)
+    await dp2.locator('.insp-tab:has-text("画面")').click()
+    await sleep(500)
+    const gradRow = await dp2.locator('.file-row').count()
+    await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-gradient.png`) })
+    await dp2.locator('.seg button:has-text("上传背景图")').click()
+    await sleep(500)
+    const imgRow = await dp2.locator('.file-row').count()
+    await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-image.png`) })
+    await dp2.locator('.seg button:has-text("渐变底色")').click()
+    await sleep(300)
+    add('D3 画面 tab 渐变模式不重复显示「上传背景图」行，切到图片模式才出现选图行（R3-06）', gradRow === 0 && imgRow === 1, { gradRow, imgRow })
+
+    // toast：点「声音」→「重新分析」触发「正在重新分析音频节拍…」
+    await dp2.locator('.insp-tab:has-text("声音")').click()
+    await sleep(500)
+    await dp2.locator('.mini-btn:has-text("重新分析")').click()
+    await dp2.waitForTimeout(450)
+    const m = await dp2.evaluate(() => {
+      const hit = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2
+      const toasts = [...document.querySelectorAll('.toast-pill')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0)
+      const sels = ['.play-btn', '.status-chip', '.export-btn', '.download-btn', '.stage', '.insp-tabs', '.topbar-right', '.brand', '.editor-title', '.title-input']
+      const hits = []
+      for (const s of sels) for (const e of document.querySelectorAll(s)) {
+        const r = e.getBoundingClientRect()
+        if (r.width === 0 || r.height === 0) continue
+        if (toasts.some((t) => hit(t, r))) hits.push(s)
+      }
+      const t = toasts[0]
+      return { toastCount: toasts.length, toastRect: t ? { x: Math.round(t.x), y: Math.round(t.y), w: Math.round(t.width), h: Math.round(t.height) } : null, hits: [...new Set(hits)] }
+    })
+    await dp2.screenshot({ path: join(OUT, `${TAG}-d4-editor-toast.png`) })
+    add('D4 桌面编排台 toast 不遮挡播放键 / 状态条 / 舞台 / 导出按钮 / 标签栏（R3-03）', m.toastCount >= 1 && m.hits.length === 0, m)
+  } catch (e) {
+    errors.push('[D2][fatal] ' + (e.stack || e.message))
+  }
+  await dctx2.close()
+}
+
 await browser.close()
 writeFileSync(join(OUT, `${TAG}-functional.json`), JSON.stringify({ results, errors }, null, 2))
 console.log(JSON.stringify({ results: results.map((r) => `${r.ok ? 'PASS' : 'FAIL'} ${r.name} ${typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail)}`), errors }, null, 2))
