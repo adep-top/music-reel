@@ -97,6 +97,13 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - **积分明细**：全量流水分页加载更多；列用途 `memo`、类型中文标签、±积分、变动后余额、关联业务类型 / 单号 / 订单、时间；支持按类型（pay/consume/refund/grant/expire/admin_adjust）与起止日期筛选；汇总卡片（累计充值 / 累计消费 / 当前余额）随筛选更新；「导出 CSV」拉取当前筛选全量结果（上限 1000 行）导出：UTF-8 BOM（Excel/WPS 中文不乱码）、逗号 / 引号 / 换行正确转义、`= + - @` 开头前置单引号防公式注入、中文表头、文件名含日期 `积分明细-YYYYMMDD.csv`。
 - **兼容与体验**：不破坏 PAY-02 支付轮询、postMessage 核验、支付宝跳转与订单继续支付；空态 / 错误态友好；窄屏单列、横向不溢出、按钮可点、抽屉可用；aria-label 完备，Esc 先关抽屉再关浮层。
 - **测试**：`verify:points-bills` 57 项（订单分页 / 状态筛选 / 跨访客隔离、关单前平台核验：已支付按入账不误关、终态不可重复操作、refunded 落本地口径、汇总与余额对账、CSV BOM / 转义 / 防公式注入 / 中文表头 / 文件名）；`verify:points` 44 项、`verify:points-music` 45 项无回归，`bun run build` 通过。
+- **线上冒烟（2026-12-22，https://music-reel.adep.top）**：
+  - 发布：functions 已发布（`points` v8，assets/audio/lyrics/points-pay-notify/repo/songs/videos 同步）；站点 SPA 上线，bundle `index-DeRKGvDg.js`，首页 `200`，静态包包含「充值记录」「积分明细」页签文案。
+  - 全新测试访客空态：`GET /api/points` `balance:0`、`orders:[]`；`GET /api/points/orders?limit=20` `items:[] total:0`；`GET /api/points/ledger-summary` `balance/recharge/consume/refund/grant/expire/adminAdjust/count` 全 0。
+  - 既有测试访客（`smoke_channels_20261222`）：3 笔 `pending` 订单，状态标签「待支付」，操作块含继续支付 / 刷新状态 / 关闭订单；详情抽屉展示状态、套餐积分、金额、渠道、本地单号、平台单号、创建 / 支付时间与继续支付 / 关闭订单入口；Esc 先关抽屉。
+  - 保护口径：无访客头 `400 VISITOR_REQUIRED`；非法 `status` `400 BAD_STATUS`；跨访客或不存在 `404 ORDER_NOT_FOUND`；非法 `reason` `400 BAD_REASON`；非法时间戳 `400 BAD_RANGE`。
+  - 浏览器：headless 390px 打开 `#/points`，三页签渲染、订单 / 明细空态、汇总卡片（累计充值 / 累计消费 / 当前余额）与「导出 CSV」按钮在；积分中心面板无横向溢出；console 0 报错。
+  - **未在生产实测**：生产尚无真实支付 / 消费流水，明细带数据列表、真实入账与扣费 / 退款链路未在生产跑通，由本地 `verify:points` / `verify:points-music` / `verify:points-bills` 覆盖；待有真实订单后按本节口径复核 `consume` / `refund` 与幂等。
 
 ## 验收记录（2026-12-22）
 
