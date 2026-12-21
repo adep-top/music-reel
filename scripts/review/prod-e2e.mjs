@@ -206,6 +206,21 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
   }, 150)
   await expBtn.click()
   await page.waitForSelector('.download-btn', { state: 'visible', timeout: 40 * 60 * 1000 })
+  // v3.38：下载链接在上传**开始前**就挂上了（保证上传失败也能下载），拿到 `.download-btn` 就收工会把
+  // 「正在上传」误判成没落库（实测直接读到 status=draft、上传阶段文案才走到 0%）。这里等到记录真的 exported 再清探针。
+  {
+    const deadline = Date.now() + 180000
+    let last = null
+    while (Date.now() < deadline) {
+      const probe = await api('/api/videos')
+      last = (probe.json?.videos || []).find((v) => v.id === videoId) || null
+      if (last && last.status === 'exported' && last.resultUrl) break
+      await sleep(1000)
+    }
+    if (!last || last.status !== 'exported') {
+      fail(`上传成片未完成（等待 180s 后 status=${last?.status || 'none'}，成片可能仍在上传）`)
+    }
+  }
   clearInterval(phaseProbe)
   report.measurements.exportSec = Math.round((Date.now() - tExport) / 100) / 10
   // R6-01：直传重试文案「上传成片 44% · 网络波动重试 1/2」经 normPhase →「上传成片 x% · 网络波动重试 i/n」仍算直传阶段；回退文案「改用分片上传 1/n」算分片阶段
