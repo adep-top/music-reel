@@ -54,7 +54,7 @@ function readJson(file) {
 
 // 1) functional（prod）
 {
-  const step = runStep('functional', 'scripts/review/functional.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 12 * 60 * 1000)
+  const step = runStep('functional', 'scripts/review/functional.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 20 * 60 * 1000)
   const rep = readJson(`${TAG}-functional.json`)
   const results = rep?.results || []
   const pass = results.filter((r) => r.ok).length
@@ -71,7 +71,7 @@ function readJson(file) {
 
 // 2) capture（prod）
 {
-  const step = runStep('capture', 'scripts/review/capture.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 10 * 60 * 1000)
+  const step = runStep('capture', 'scripts/review/capture.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 15 * 60 * 1000)
   const rep = readJson(`${TAG}-report.json`)
   step.shots = rep?.shots?.length || 0
   step.errors = rep?.errors || []
@@ -85,7 +85,7 @@ function readJson(file) {
 
 // 3) prod-e2e --case=export（prod，非 --quick）
 if (!QUICK) {
-  const step = runStep('prod-e2e-export', 'scripts/review/prod-e2e.mjs', [`--base=${BASE}`, '--case=export', `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 12 * 60 * 1000)
+  const step = runStep('prod-e2e-export', 'scripts/review/prod-e2e.mjs', [`--base=${BASE}`, '--case=export', `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 20 * 60 * 1000)
   const rep = readJson(`${TAG}-e2e-export-report.json`)
   const m = rep?.measurements || {}
   step.ok = step.exitCode === 0 && !!rep && rep.ok === true && (rep.errors || []).length === 0

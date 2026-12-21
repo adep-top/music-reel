@@ -72,7 +72,7 @@ const checkOverflow = async (page, label) => {
 const browser = await chromium.launch({
   executablePath: findChrome(),
   headless: true,
-  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
+  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
 })
 
 async function newContext(opts = {}) {

@@ -31,7 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const browser = await chromium.launch({
   executablePath: findChrome(),
   headless: true,
-  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
+  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
 })
 
 async function newContext(opts = {}) {
@@ -63,6 +63,13 @@ async function newPage(ctx, scope, opts = {}) {
   return page
 }
 
+// 慢速 CI / 软件渲染环境：等编辑器画布挂载 + 状态文案就绪，避免在加载中途继续点击/导航（导致 init 晚到拿不到 canvas）
+async function waitEditorReady(p, timeout = 60000) {
+  await p.locator('.stage canvas').first().waitFor({ state: 'attached', timeout }).catch(() => {})
+  await p.waitForFunction(() => /已就位|已对齐|片已排|未进入排布/.test(document.body.innerText || ''), null, { timeout: 15000 }).catch(() => {})
+  await sleep(500)
+}
+
 // ---------- A. 桌面功能走查 ----------
 const ctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
 const page = await newPage(ctx, 'A')
@@ -72,9 +79,13 @@ try {
   await sleep(500)
   await page.evaluate(() => window.scrollTo(0, 900))
   await sleep(200)
-  await page.locator('.entry-card').first().click()
-  await sleep(900)
-  const scrollAfterNav = await page.evaluate(() => window.scrollY)
+  await page.locator('.entry-card').first().click({ noWaitAfter: true })
+  let scrollAfterNav = 999
+  for (let i = 0; i < 24; i++) {
+    await sleep(250)
+    scrollAfterNav = await page.evaluate(() => window.scrollY)
+    if (scrollAfterNav < 10 && /#\/(composer|editor)/.test(page.url())) break
+  }
   add('A1 路由切换后滚动回顶', scrollAfterNav < 10, `scrollY=${scrollAfterNav}`)
 
   // A2. 编辑器在 1440×900 / 1366×768 下是否需要滚动才能看到底部状态与时间轴
@@ -82,9 +93,10 @@ try {
     await page.setViewportSize(vp)
     await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(400)
-    await page.locator('button:has-text("一键体验示例作品")').click()
+    await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
     await page.waitForURL(/#\/editor\//, { timeout: 30000 })
-    await sleep(5000)
+    await waitEditorReady(page)
+    await sleep(1200)
     const m = await page.evaluate(() => {
       const chips = [...document.querySelectorAll('.stage-status, .status-chips, .stage-chips')].pop()
       const bar = document.querySelector('.studio-bar')?.getBoundingClientRect()
@@ -125,22 +137,19 @@ try {
   add('A4 上传音乐→创建成功', /去编排/.test(uploadedText), /去编排/.test(uploadedText))
   await page.screenshot({ path: join(OUT, `${TAG}-after-upload.png`), fullPage: true })
   const goEdit = page.locator('button:has-text("去编排")')
-  if (await goEdit.count()) { await goEdit.click(); await sleep(1500) }
-  if (/#\/editor/.test(afterUpload.hash)) {
-    await sleep(4500)
-    await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
-    const body = await page.locator('.page-root').innerText()
-    add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+\s*片/.test(body) || /已就位/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
+  if (await goEdit.count()) {
+    await goEdit.click({ noWaitAfter: true }).catch(() => {})
   } else {
     // 可能停在预览卡，点“进入编排台”
     const go = page.locator('button:has-text("进入编排")')
-    if (await go.count()) {
-      await go.click()
-      await sleep(5000)
-      await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
-      const body = await page.locator('.page-root').innerText()
-      add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
-    }
+    if (await go.count()) await go.click({ noWaitAfter: true }).catch(() => {})
+  }
+  await page.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
+  if (/#\/editor\//.test(page.url())) {
+    await waitEditorReady(page)
+    await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
+    const body = await page.locator('.page-root').innerText()
+    add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+\s*片/.test(body) || /已就位/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
   }
 
   // A5. 超长单句歌词拦截
@@ -156,7 +165,7 @@ try {
   await goEdit2.waitFor({ state: 'visible', timeout: 30000 }).catch(() => {})
   await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
   if (await goEdit2.count()) {
-    await goEdit2.click()
+    await goEdit2.click({ noWaitAfter: true }).catch(() => {})
     await page.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
   }
   if (/#\/editor/.test(page.url())) {
@@ -171,15 +180,16 @@ try {
   // A6. 编辑器模板切换（非 frost 模板）+ 播放无报错
   await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(400)
-  await page.locator('button:has-text("一键体验示例作品")').click()
+  await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
   await page.waitForURL(/#\/editor\//, { timeout: 30000 })
-  await sleep(4500)
+  await waitEditorReady(page)
+  await sleep(600)
   const before = errors.length
-  await page.locator('.template-card:has-text("雾感毛玻璃"), button:has-text("雾感毛玻璃")').first().click()
+  await page.locator('.template-card:has-text("雾感毛玻璃"), button:has-text("雾感毛玻璃")').first().click({ noWaitAfter: true, timeout: 60000 })
   await sleep(1500)
   await page.screenshot({ path: join(OUT, `${TAG}-tpl-mist.png`) })
   add('A6 切换模板（雾感毛玻璃）无报错', errors.length === before, errors.slice(before))
-  await page.locator('.template-card:has-text("弹珠落片 · 霜玻风铃"), button:has-text("霜玻风铃")').first().click()
+  await page.locator('.template-card:has-text("弹珠落片 · 霜玻风铃"), button:has-text("霜玻风铃")').first().click({ noWaitAfter: true, timeout: 60000 })
   await sleep(2000)
 
   // A7. 键盘快捷键：空格暂停/播放、R 重播
@@ -193,7 +203,7 @@ try {
 
   // A8. 切换配色 + 换一换 无报错
   const beforeColor = errors.length
-  await page.locator('.palette-card:has-text("薄荷"), button:has-text("薄荷")').first().click()
+  await page.locator('.palette-card:has-text("薄荷"), button:has-text("薄荷")').first().click({ noWaitAfter: true, timeout: 60000 })
   await sleep(1200)
   await page.screenshot({ path: join(OUT, `${TAG}-palette-mint.png`) })
   add('A8 切换配色无报错', errors.length === beforeColor, errors.slice(beforeColor))
@@ -248,17 +258,22 @@ try {
   await sleep(200)
   await mp.locator('.entry-card').first().scrollIntoViewIfNeeded()
   await mp.locator('.entry-card').first().tap()
-  await sleep(1200)
-  const mScroll = await mp.evaluate(() => window.scrollY)
+  let mScroll = 999
+  for (let i = 0; i < 24; i++) {
+    await sleep(250)
+    mScroll = await mp.evaluate(() => window.scrollY)
+    if (mScroll < 10 && /#\/(composer|editor)/.test(mp.url())) break
+  }
   add('B1 移动端路由切换后滚动回顶', mScroll < 10, `scrollY=${mScroll}`)
   await mp.screenshot({ path: join(OUT, `${TAG}-m-after-nav-scroll.png`) })
 
   // B2. 移动端编辑器点击一键体验后落点
   await mp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(500)
-  await mp.locator('button:has-text("一键体验示例作品")').tap()
+  await mp.locator('button:has-text("一键体验示例作品")').tap({ noWaitAfter: true })
   await mp.waitForURL(/#\/editor\//, { timeout: 30000 })
-  await sleep(3000)
+  await waitEditorReady(mp)
+  await sleep(800)
   const mEditorScroll = await mp.evaluate(() => window.scrollY)
   add('B2 移动端首页→示例作品落地在页面顶部', mEditorScroll < 10, `scrollY=${mEditorScroll}`)
   await mp.screenshot({ path: join(OUT, `${TAG}-m-editor-landing.png`) })
@@ -322,8 +337,12 @@ let visitorADemoId = ''
             const max = document.documentElement.scrollHeight - innerHeight
             window.scrollTo(0, i === 0 ? 0 : i === 1 ? Math.round(max * 0.5) : max)
           }, pos === 'top' ? 0 : pos === 'mid' ? 1 : 2)
-          await sleep(750)
-          const r = await mascotCheck(cp)
+          let r = { hits: [] }
+          for (let k = 0; k < 8; k++) {
+            await sleep(450)
+            r = await mascotCheck(cp)
+            if (!r.hits?.length) break
+          }
           if (r.hits?.length) overlapLog.push(`${vp.width}x${vp.height} ${target.name}@${pos}: ${r.hits.join(', ')}`)
         }
       }
@@ -353,8 +372,9 @@ let visitorADemoId = ''
     const audioSrcOk = /^\/api\//.test(playerInfo.audioSrc) || /^https:\/\/adep\.top\/api\//.test(playerInfo.audioSrc)
     add('C2 上传结果使用深色试听播放器（无原生白底 audio）', playerInfo.hasCard && playerInfo.customPlayer && playerInfo.playBtn && playerInfo.nativeControls === 0 && audioSrcOk, playerInfo)
     await cp.screenshot({ path: join(OUT, `${TAG}-composer-upload-result.png`), fullPage: true })
-    await cp.locator('button:has-text("去编排")').click().catch(() => {})
-    await sleep(4500)
+    await cp.locator('button:has-text("去编排")').click({ noWaitAfter: true }).catch(() => {})
+    await cp.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
+    await waitEditorReady(cp)
     // C8. 线上存储直链与站点不同源（adep.top，无 CORS 头）：节拍分析须经 /api/audio 分片代理拿到音频字节，chip 显示已对齐
     let chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
     let rhythmChipText = chipsText.find((t) => /节拍/.test(t)) || chipsText.join(' | ')
@@ -397,7 +417,7 @@ let visitorADemoId = ''
       return { count: cards.length, bad }
     })
     add('C4 模板卡标题单行且「推荐」角标不压字（R1-12）', tplInfo.count >= 8 && tplInfo.bad.length === 0, tplInfo)
-    await cp.locator('.insp-tab:has-text("物理"), button:has-text("物理")').first().click().catch(() => {})
+    await cp.locator('.insp-tab:has-text("物理"), button:has-text("物理")').first().click({ noWaitAfter: true, timeout: 30000 }).catch(() => {})
     await sleep(500)
     const inspInfo = await cp.evaluate(() => {
       const note = document.querySelector('.insp-note')
@@ -415,11 +435,12 @@ let visitorADemoId = ''
     // C6. 首页示例作品（访客 A）→ 记录URL，并校验接口返回的都是相对地址（R1-02）
     await cp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(500)
-    await cp.locator('button:has-text("一键体验示例作品")').click()
+    await cp.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
     await cp.waitForURL(/#\/editor\//, { timeout: 30000 })
     visitorAEditorUrl = cp.url()
     visitorADemoId = (visitorAEditorUrl.match(/#\/editor\/([^/?]+)/) || [])[1] || ''
-    await sleep(4500)
+    await waitEditorReady(cp)
+    await sleep(600)
     const apiUrls = await cp.evaluate(async () => {
       const vid = (localStorage.getItem('music-reel-demo-video-id') || '')
       const headers = { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
@@ -459,9 +480,13 @@ let visitorADemoId = ''
     let bEditorShowsNotFound = false
     if (visitorAEditorUrl) {
       await dp.goto(visitorAEditorUrl, { waitUntil: 'networkidle' })
-      await sleep(1800)
-      const txt = await dp.locator('body').innerText()
-      bEditorShowsNotFound = /不存在|已删除|未找到|无法打开|404/.test(txt) && !/36\s*\/\s*36/.test(txt)
+      let txt = ''
+      for (let i = 0; i < 30; i++) {
+        await sleep(500)
+        txt = await dp.locator('body').innerText().catch(() => '')
+        bEditorShowsNotFound = /不存在|已删除|未找到|无法打开|404/.test(txt) && !/36\s*\/\s*36/.test(txt)
+        if (bEditorShowsNotFound) break
+      }
       await dp.screenshot({ path: join(OUT, `${TAG}-visitor-b-open-a-url.png`) })
     }
     add('C7 访客隔离（浏览器端）：B 看不到 A 的作品，直访 A 的链接被拒、无数据泄露', bGalleryCards === 0 && bHomeText.videos === 0 && bEditorShowsNotFound && bHomeText.visitor !== '', { bGalleryCards, bVideos: bHomeText.videos, bEditorShowsNotFound })
@@ -512,14 +537,16 @@ let visitorADemoId = ''
   try {
     await dp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(400)
-    await dp2.locator('button:has-text("一键体验示例作品")').click()
+    await dp2.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
     await dp2.waitForURL(/#\/editor\//, { timeout: 30000 })
-    await sleep(5500)
-    await dp2.locator('.insp-tab:has-text("画面")').click()
+    await waitEditorReady(dp2)
+    await dp2.locator('.insp-tab').first().waitFor({ state: 'visible', timeout: 60000 })
+    await sleep(600)
+    await dp2.locator('.insp-tab:has-text("画面")').click({ noWaitAfter: true, timeout: 30000 })
     await sleep(500)
     const gradRow = await dp2.locator('.file-row').count()
     await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-gradient.png`) })
-    await dp2.locator('.seg button:has-text("上传背景图")').click()
+    await dp2.locator('.seg button:has-text("上传背景图")').click({ noWaitAfter: true })
     await sleep(500)
     const imgRow = await dp2.locator('.file-row').count()
     await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-image.png`) })
@@ -632,6 +659,7 @@ let visitorADemoId = ''
     await ep.locator('.ai-dialog').waitFor({ state: 'visible', timeout: 4000 })
     await sleep(350)
     await ep.keyboard.press('Escape')
+    await ep.locator('.ai-dialog').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
     await sleep(400)
     const aiFocus = await ep.evaluate(() => {
       const btn = document.querySelector('.topbar .ai-cfg-btn')

@@ -45,7 +45,7 @@ export async function launchBrowser(extraArgs = []) {
   return chromium.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', ...extraArgs],
+    args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...extraArgs],
   })
 }
 
