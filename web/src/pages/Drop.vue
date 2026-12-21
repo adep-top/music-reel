@@ -914,10 +914,16 @@ function maybeAutoExport() {
   // 正在跑的导出直接被卸载掉（自动出片变成静默不跑）。
   try { window.history.replaceState(null, '', `#/drop/${props.id}`) } catch { /* 忽略 */ }
   ;(async () => {
-    // 给排布/歌词/起音一点稳定时间；纯音乐没有歌词也照常出片
-    await new Promise((r) => setTimeout(r, 700))
-    if (!stage || exporting.value) return
-    await onExport()
+    // 给排布/歌词/起音一点稳定时间；纯音乐没有歌词也照常出片。
+    // 重试而非只试一次：线上首帧 stage 可能还在重建（换 query 会重挂载组件），一次判空就永远不出片。
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 250))
+      if (exporting.value) return          // 用户已经手动点过导出，别重复
+      if (!stage) continue
+      await onExport()
+      return
+    }
+    console.warn('[autoExport] 跳过：10s 内舞台没有就绪')
   })()
 }
 
