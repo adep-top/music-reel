@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '../api.js'
-import { fmtDate, toast } from '../ui.js'
+import { fmtDate, friendlyError, toast } from '../ui.js'
 import { openDemoProject } from '../demo.js'
 import Icon from '../components/Icon.vue'
 import DraftThumb from '../components/DraftThumb.vue'
@@ -20,7 +20,7 @@ async function tryDemo() {
     const id = await openDemoProject()
     router.push(`/editor/${id}`)
   } catch (err) {
-    toast(`载入示例作品失败：${err.message}`, 'error')
+    toast(`载入示例作品失败：${friendlyError(err)}`, 'error')
   } finally {
     demoBusy.value = false
   }

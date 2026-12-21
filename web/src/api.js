@@ -41,12 +41,30 @@ async function request(fn, opts = {}) {
     init.body = JSON.stringify(json)
     init.headers['content-type'] = 'application/json'
   }
-  const resp = await fetch(url, init)
+  let resp
+  try {
+    resp = await fetch(url, init)
+  } catch (cause) {
+    // 网络层失败（断网 / 连接被重置 / DNS）：统一带 code，页面经 friendlyError 转成中文提示（原文留在 cause）
+    const err = new Error(cause?.message || 'Failed to fetch')
+    err.code = 'NETWORK_ERROR'
+    err.cause = cause
+    throw err
+  }
   let data = {}
-  try { data = await resp.json() } catch { /* 非 JSON 响应 */ }
-  if (!resp.ok || data.ok === false) {
-    const err = new Error(data.message || data.error || `HTTP ${resp.status}`)
-    err.code = data.code || data.error
+  let parsed = false
+  try { data = await resp.json(); parsed = true } catch { /* 非 JSON 响应 / 响应体中途断开 */ }
+  if (!resp.ok || data?.ok === false) {
+    const err = new Error(data?.message || data?.error || `HTTP ${resp.status}`)
+    err.code = data?.code || data?.error || `HTTP_${resp.status}`
+    err.status = resp.status
+    throw err
+  }
+  if (!parsed) {
+    // 2xx 但响应体不是 JSON（多为传输中断 / 网关截断）：不能当成功处理，否则上层拿到空对象继续跑
+    const err = new Error('服务响应异常，请稍后重试')
+    err.code = 'BAD_RESPONSE'
+    err.status = resp.status
     throw err
   }
   return data
@@ -66,20 +84,57 @@ function newUploadId() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function uploadChunks(fnPath, file, extraFields, onProgress) {
+// R4-04：分片并发 3 路（服务端按 index 落独立对象，完成顺序无关）；单片失败最多重试 2 次（退避 0.5s / 1.5s）
+export const UPLOAD_CONCURRENCY = 3
+const CHUNK_RETRY_DELAYS = [500, 1500]
+
+/**
+ * 并发上传 total 个分片。send(i, total) 发第 i 片；onProgress(done, total) 按「已完成片数」回报（单调递增）。
+ * 4xx 业务错误（校验失败等）不重试直接抛；网络错误 / 5xx / 429 / 408 重试。
+ */
+async function uploadParts(total, send, onProgress) {
+  let cursor = 0
+  let done = 0
+  const worker = async () => {
+    while (cursor < total) {
+      const i = cursor++
+      let lastErr = null
+      for (let attempt = 0; attempt <= CHUNK_RETRY_DELAYS.length; attempt++) {
+        try {
+          await send(i, total)
+          lastErr = null
+          break
+        } catch (err) {
+          lastErr = err
+          const st = Number(err?.status) || 0
+          const retryable = !st || st >= 500 || st === 429 || st === 408 || err?.code === 'NETWORK_ERROR'
+          if (!retryable || attempt >= CHUNK_RETRY_DELAYS.length) break
+          await new Promise((r) => setTimeout(r, CHUNK_RETRY_DELAYS[attempt]))
+        }
+      }
+      if (lastErr) throw lastErr
+      done++
+      onProgress?.(done, total)
+    }
+  }
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, total) }, worker))
+  const failed = settled.find((s) => s.status === 'rejected')
+  if (failed) throw failed.reason
+}
+
+async function uploadChunks(fnPath, file, onProgress) {
   const uploadId = newUploadId()
   const total = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_SIZE))
-  for (let i = 0; i < total; i++) {
+  await uploadParts(total, (i, n) => {
     const fd = new FormData()
     const chunk = file.slice(i * UPLOAD_CHUNK_SIZE, Math.min(file.size, (i + 1) * UPLOAD_CHUNK_SIZE))
     fd.append('chunk', chunk, 'chunk.bin')
     fd.append('uploadId', uploadId)
     fd.append('index', String(i))
-    fd.append('total', String(total))
-    await request(fnPath, { method: 'POST', form: fd })
-    onProgress?.(i + 1, total)
-  }
-  return { uploadId, total, extraFields }
+    fd.append('total', String(n))
+    return request(fnPath, { method: 'POST', form: fd })
+  }, onProgress)
+  return { uploadId, total }
 }
 
 export const api = {
@@ -101,7 +156,7 @@ export const api = {
         onProgress?.(1, 1)
         return request('songs/upload', { method: 'POST', form: fd })
       }
-      const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, null, onProgress)
+      const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, onProgress)
       return request('songs/upload-complete', {
         method: 'POST',
         json: {
@@ -138,15 +193,15 @@ export const api = {
       }
       const total = Math.max(1, Math.ceil(blob.size / UPLOAD_CHUNK_SIZE))
       const uploadId = newUploadId()
-      for (let i = 0; i < total; i++) {
+      // R4-04：成片分片同样并发 3 路上传（按 index 落 videos/<id>.res.partN，完成顺序无关）
+      await uploadParts(total, (i, n) => {
         const fd = new FormData()
         fd.append('chunk', blob.slice(i * UPLOAD_CHUNK_SIZE, Math.min(blob.size, (i + 1) * UPLOAD_CHUNK_SIZE)), 'chunk.bin')
         fd.append('uploadId', uploadId)
         fd.append('index', String(i))
-        fd.append('total', String(total))
-        await request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd })
-        onProgress?.(i + 1, total)
-      }
+        fd.append('total', String(n))
+        return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd })
+      }, onProgress)
       const fd = new FormData()
       fd.append('uploadId', uploadId)
       fd.append('total', String(total))

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
-import { toast } from '../ui.js'
+import { friendlyError, toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
@@ -154,11 +154,11 @@ async function generate() {
   } catch (err) {
     aiBusy.value = false
     if (err.code === 'PROVIDER_NONE' || err.code === 'AI_CONFIG_INVALID') {
-      setStatus(err.message, 'error')
+      setStatus(friendlyError(err), 'error')
       openAiConfig()
       return
     }
-    setStatus(err.message, 'error')
+    setStatus(friendlyError(err), 'error')
   }
 }
 
@@ -170,7 +170,7 @@ async function loadDemo() {
     const videoId = await openDemoProject()
     router.push(`/editor/${videoId}`)
   } catch (err) {
-    setStatus(`载入示例作品失败：${err.message}`, 'error')
+    setStatus(`载入示例作品失败：${friendlyError(err)}`, 'error')
   } finally {
     demoBusy.value = false
   }
@@ -186,7 +186,7 @@ function poll(id) {
         showSong(current)
       } else if (current.status === 'failed') {
         stopPoll()
-        setStatus(current.error || '生成失败', 'error')
+        setStatus(current.error || '生成失败，请稍后重试', 'error')
         aiBusy.value = false
       }
     } catch { /* 轮询容错 */ }
@@ -216,7 +216,7 @@ async function upload() {
     )
     showSong(created)
   } catch (err) {
-    setStatus(err.message, 'error')
+    setStatus(friendlyError(err), 'error')
     uploadBusy.value = false
   }
 }
@@ -239,7 +239,7 @@ async function goEditor() {
     const res = await api.videos.create({ title: song.value.title, songId: song.value.id })
     router.push(`/editor/${res.video.id}`)
   } catch (err) {
-    toast(err.message)
+    toast(friendlyError(err), 'error')
   }
 }
 

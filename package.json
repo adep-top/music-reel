@@ -24,6 +24,7 @@
     "verify:long": "bun scripts/verify/verify-long.mjs",
     "verify:tts": "bun scripts/verify/verify-tts.mjs",
     "verify:isolation": "bun scripts/verify/verify-isolation.mjs",
+    "verify:ux": "bun scripts/verify/verify-ux.mjs",
     "verify:ai": "bun scripts/verify/verify-ai-config.mjs",
     "verify:voice": "bun scripts/verify/verify-voice.mjs",
     "verify:rhythm": "bun scripts/verify/rhythm-samples.mjs",

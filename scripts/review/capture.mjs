@@ -17,7 +17,9 @@ const OUT = resolve(args.out || 'output/review-shots')
 const TAG = args.tag || 'local'
 mkdirSync(OUT, { recursive: true })
 
-const report = { base: BASE, tag: TAG, shots: [], checks: [], errors: [], overflow: [] }
+const report = { base: BASE, tag: TAG, shots: [], checks: [], errors: [], overflow: [], transient: [] }
+// R4-07：设备/网络切换引起的瞬态网络错误（ERR_NETWORK_CHANGED / ERR_NETWORK_IO_SUSPENDED）单独记为 transient，不算应用错误
+const TRANSIENT_NET = /ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED/i
 const shot = async (page, name, opts = {}) => {
   const file = join(OUT, `${TAG}-${name}.png`)
   await page.screenshot({ path: file, ...opts })
@@ -25,7 +27,10 @@ const shot = async (page, name, opts = {}) => {
 }
 const recordErrors = (page, scope) => {
   page.on('console', (m) => {
-    if (m.type() === 'error') report.errors.push(`[${scope}][console] ${m.text()}`)
+    if (m.type() !== 'error') return
+    const t = m.text()
+    if (TRANSIENT_NET.test(t)) { report.transient.push(`[${scope}][console] ${t}`); return }
+    report.errors.push(`[${scope}][console] ${t}`)
   })
   page.on('pageerror', (e) => report.errors.push(`[${scope}][pageerror] ${e.message}`))
   // R3-08：把所有 HTTP ≥400 的响应 URL 记为错误（不再只依赖 console 文案），便于定位 404/500
@@ -37,6 +42,7 @@ const recordErrors = (page, scope) => {
     // 音频元素切歌 / 暂停 / 卸载时浏览器会主动中止未完成的媒体请求（net::ERR_ABORTED），属正常现象，不计入错误
     const errText = r.failure()?.errorText || ''
     if (errText === 'net::ERR_ABORTED' && (r.resourceType() === 'media' || /\/assets\/audio\//.test(u))) return
+    if (TRANSIENT_NET.test(errText)) { report.transient.push(`[${scope}][reqfail-transient] ${u} ${errText}`); return }
     if (!u.includes('baidutts') && !u.includes('dictvoice')) report.errors.push(`[${scope}][reqfail] ${u} ${errText}`)
   })
 }
@@ -204,4 +210,4 @@ try {
 }
 await browser.close()
 writeFileSync(join(OUT, `${TAG}-report.json`), JSON.stringify(report, null, 2))
-console.log(JSON.stringify({ shots: report.shots.length, checks: report.checks, overflow: report.overflow, errors: report.errors }, null, 2))
+console.log(JSON.stringify({ shots: report.shots.length, checks: report.checks, overflow: report.overflow, errors: report.errors, transient: report.transient }, null, 2))

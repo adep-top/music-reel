@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { fmtDate, toast } from '../ui.js'
+import { fmtBytes, fmtDate, friendlyError, toast } from '../ui.js'
 import Icon from '../components/Icon.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import DraftThumb from '../components/DraftThumb.vue'
@@ -35,19 +35,22 @@ async function load() {
   try {
     error.value = ''
     videos.value = (await api.videos.list()).videos || []
-    // R3-01：分片上传的成片（resultParts）预先拼成 Blob URL 供悬停预览 / 下载
-    for (const v of videos.value) if (v.resultParts) ensurePlayable(v)
+    // R4-02：不再在进页面时预取分片成片的字节（resultParts）；只在悬停预览 / 点下载时才组装，
+    // 避免访客有多条 28MB 成片时一进作品库就并发拉整包（封面图直接由 poster 显示）
   } catch (err) {
-    error.value = err.message
+    error.value = friendlyError(err)
   } finally {
     loaded.value = true
   }
 }
 
-// ---------- 分片成片：播放地址（Blob URL）与下载 ----------
+// ---------- 分片成片：懒加载播放地址（Blob URL）与下载进度（R4-02 / R4-05） ----------
 const srcMap = reactive({})
+const loadingMap = reactive({}) // 悬停触发组装后卡片显示「正在加载成片…」，避免弱网下 80s+ 毫无反馈
 const pending = new Map()
+const hoverId = ref('')
 const downloading = ref('')
+const dlProgress = reactive({ id: '', pct: 0, parts: 0, totalParts: 0, bytes: 0 })
 function videoSrc(v) {
   return v.resultParts ? (srcMap[v.id] || '') : (v.resultUrl || '')
 }
@@ -58,20 +61,36 @@ async function ensurePlayable(v) {
   if (!pending.has(v.id)) {
     pending.set(v.id, playableUrl(v.resultUrl, v.resultParts)
       .then((u) => { srcMap[v.id] = u; return u })
-      .catch(() => '')
       .finally(() => pending.delete(v.id)))
   }
   return pending.get(v.id)
 }
+function downloadLabel(v) {
+  if (downloading.value !== v.id) return '下载'
+  return dlProgress.pct > 0 ? `下载中 ${dlProgress.pct}%` : '下载中…'
+}
+function downloadTitle(v) {
+  if (downloading.value !== v.id) return '下载成片'
+  return dlProgress.parts ? `已取回 ${dlProgress.parts}/${dlProgress.totalParts} 片 · ${fmtBytes(dlProgress.bytes)}` : '正在准备下载…'
+}
 async function downloadVideo(v) {
   if (!v.resultParts) return
   downloading.value = v.id
+  Object.assign(dlProgress, { id: v.id, pct: 0, parts: 0, totalParts: v.resultParts.urls?.length || 0, bytes: 0 })
   try {
-    await downloadMedia(v.resultUrl, v.resultParts, downloadName(v))
+    await downloadMedia(v.resultUrl, v.resultParts, downloadName(v), (prog) => {
+      if (dlProgress.id !== v.id) return
+      const total = Math.max(1, Number(prog?.total) || 1)
+      const done = Math.min(total, Number(prog?.done) || 0)
+      dlProgress.parts = done
+      dlProgress.bytes = Number(prog?.bytes) || 0
+      dlProgress.pct = prog?.complete ? 100 : Math.min(99, Math.round((done / total) * 100))
+    })
   } catch (err) {
-    toast(`下载失败：${err.message}`, 'error')
+    toast(`下载失败：${friendlyError(err)}`, 'error')
   } finally {
     downloading.value = ''
+    dlProgress.id = ''
   }
 }
 
@@ -88,7 +107,7 @@ async function confirmRemove() {
     toast('已删除作品', 'success')
     await load()
   } catch (err) {
-    toast(err.message, 'error')
+    toast(friendlyError(err), 'error')
   }
 }
 
@@ -97,17 +116,29 @@ function downloadName(v) {
   return /mp4/i.test(mime) || /\.mp4(\?|$)/i.test(v.resultUrl || '') ? 'reel.mp4' : 'reel.webm'
 }
 
-// 悬停卡片时静音预播放成片，离开暂停并回到开头
+// R4-02：悬停卡片时才按需组装分片成片（loadingMap 显示「正在加载成片…」），离开暂停并回到开头
 async function hoverPlay(e, v) {
   const vid = e.currentTarget.querySelector('video')
   if (!vid) return
+  hoverId.value = v.id
   if (v?.resultParts && !vid.getAttribute('src')) {
-    const u = await ensurePlayable(v)
-    if (u) vid.src = u
+    loadingMap[v.id] = true
+    try {
+      await ensurePlayable(v)
+      await nextTick()
+    } catch (err) {
+      toast(`成片加载失败：${friendlyError(err)}`, 'error')
+      return
+    } finally {
+      delete loadingMap[v.id]
+    }
+    // 组装耗时较长：鼠标已移开就不自动播放（字节已进缓存，下次悬停即播）
+    if (hoverId.value !== v.id) return
   }
   vid.play().catch(() => {})
 }
 function hoverStop(e) {
+  hoverId.value = ''
   const vid = e.currentTarget.querySelector('video')
   if (vid) { vid.pause(); try { vid.currentTime = 0 } catch { /* 忽略 */ } }
 }
@@ -177,6 +208,8 @@ onMounted(load)
             <span class="badge" :class="{ exported: v.status === 'exported' }">{{ v.status === 'exported' ? '已导出' : '草稿' }}</span>
           </span>
           <span class="thumb-shade"></span>
+          <!-- R4-02：悬停后才按需取回分片成片，期间给出轻量加载反馈 -->
+          <span v-if="loadingMap[v.id]" class="thumb-loading" role="status"><i class="thumb-spin"></i>正在加载成片…</span>
           <RouterLink class="thumb-play" :to="`/editor/${v.id}`" aria-label="打开编排">
             <Icon name="play" :size="18" />
           </RouterLink>
@@ -191,8 +224,10 @@ onMounted(load)
             v-if="v.resultUrl && v.resultParts"
             class="btn"
             :disabled="downloading === v.id"
+            :title="downloadTitle(v)"
+            :aria-label="downloading === v.id ? downloadTitle(v) : '下载成片'"
             @click="downloadVideo(v)"
-          ><Icon name="download" :size="13" />{{ downloading === v.id ? '下载中…' : '下载' }}</button>
+          ><Icon :name="downloading === v.id ? 'loader' : 'download'" :size="13" :class="{ spin: downloading === v.id }" />{{ downloadLabel(v) }}</button>
           <a
             v-else-if="v.resultUrl"
             class="btn"

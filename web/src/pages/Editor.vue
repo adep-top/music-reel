@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api } from '../api.js'
-import { fmtTime, toast, setMascotMood, mascotSay } from '../ui.js'
+import { api, UPLOAD_CHUNK_SIZE } from '../api.js'
+import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
@@ -55,6 +55,19 @@ const bgFileName = ref('')
 
 const exporting = ref(false)
 const exportProgress = ref(0)
+const exportPhase = ref('') // '' | 'render' | 'upload'（R4-03：导出阶段文案，避免 100% 后像卡死）
+const uploadDone = ref(0)
+const uploadTotal = ref(0)
+const exportBtnText = computed(() => {
+  if (!exporting.value) return '导出视频'
+  if (exportPhase.value === 'upload') return uploadTotal.value > 1 ? `上传成片 ${uploadDone.value}/${uploadTotal.value}` : '保存成片…'
+  return `渲染中 ${Math.round(exportProgress.value * 100)}%`
+})
+const exportBarPct = computed(() => {
+  if (exportPhase.value !== 'upload') return exportProgress.value * 100
+  if (uploadTotal.value > 1) return Math.max(2, Math.min(100, (uploadDone.value / uploadTotal.value) * 100))
+  return 50
+})
 const downloadUrl = ref('')
 const downloadName = ref('reel.webm')
 const exportFormat = ref('webm')
@@ -284,7 +297,7 @@ async function saveNow() {
     toast('草稿已保存', 'success')
   } catch (err) {
     saveState.value = 'saved'
-    toast(err.message, 'error')
+    toast(`保存失败：${friendlyError(err)}`, 'error')
   }
 }
 
@@ -543,7 +556,7 @@ async function onBgUpload(e) {
     bindBg({ kind: 'image', imageUrl: asset.url })
     toast('背景图已应用', 'success')
   } catch (err) {
-    toast(err.message, 'error')
+    toast(`背景图上传失败：${friendlyError(err)}`, 'error')
   }
 }
 
@@ -581,6 +594,9 @@ async function onExport() {
   }
   exporting.value = true
   exportProgress.value = 0
+  exportPhase.value = 'render'
+  uploadDone.value = 0
+  uploadTotal.value = 0
   audio.pause()
   try {
     // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
@@ -598,8 +614,14 @@ async function onExport() {
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${outExt}`
     const cover = dataUrlToBlob(engine.snapshot())
-    // R3-01：>3MB 成片（默认 30s 约 14MB）自动分片上传，避开线上单次请求 8MB 帧上限 / 128MB OOM
-    await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover })
+    // R4-03：渲染完成后切到上传阶段，按钮 / 进度条显示「上传成片 i/n」；R4-04：分片并发 3 路 + 失败重试
+    exportPhase.value = 'upload'
+    // 预置分片总数：切换阶段后立即显示「上传成片 0/n」（否则首片完成前 10s+ 只显示「保存成片…」）；≤3MB 单次上传显示「保存成片…」
+    uploadTotal.value = blob.size > UPLOAD_CHUNK_SIZE ? Math.ceil(blob.size / UPLOAD_CHUNK_SIZE) : 1
+    await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover }, (done, total) => {
+      uploadDone.value = done
+      uploadTotal.value = total
+    })
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
     toast('成片已导出并保存', 'success')
@@ -607,9 +629,10 @@ async function onExport() {
     setMascotMood('happy', 3600)
     mascotSay(`成片出炉啦！${outExt.toUpperCase()} 已就绪，点右上角下载吧～`, 3600)
   } catch (err) {
-    toast(`导出失败：${err.message}`, 'error')
+    toast(`导出失败：${friendlyError(err)}`, 'error')
   } finally {
     exporting.value = false
+    exportPhase.value = ''
   }
 }
 
@@ -667,7 +690,7 @@ onMounted(async () => {
     if (err.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err.message || ''))) {
       errorText.value = '作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。'
     } else {
-      errorText.value = `加载作品失败：${err.message}`
+      errorText.value = `加载作品失败：${friendlyError(err)}`
     }
     return
   }
@@ -770,7 +793,7 @@ onBeforeUnmount(() => {
           @click="onExport"
         >
           <Icon :name="exporting ? 'loader' : 'film'" :size="16" :class="{ spin: exporting }" />
-          导出视频<span v-if="exporting" class="export-pct">{{ Math.round(exportProgress * 100) }}%</span>
+          {{ exportBtnText }}
         </button>
         <a
           class="btn download-btn"
@@ -779,7 +802,7 @@ onBeforeUnmount(() => {
           v-show="downloadUrl"
         ><Icon name="download" :size="16" />下载成片</a>
       </div>
-      <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportProgress * 100}%` }"></i></div>
+      <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportBarPct}%` }"></i></div>
     </div>
 
     <!-- 输入超出支持范围 -->

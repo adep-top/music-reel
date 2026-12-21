@@ -1,0 +1,317 @@
+{
+  "case": "big",
+  "base": "https://music-reel.adep.top",
+  "startedAt": "2026-12-21T04:16:13.497Z",
+  "steps": [
+    {
+      "name": "big-file",
+      "at": "2026-12-21T04:16:13.936Z",
+      "data": {
+        "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r3/big-60s.wav",
+        "sizeMB": 10.09
+      }
+    },
+    {
+      "name": "upload-done",
+      "at": "2026-12-21T04:16:28.572Z",
+      "data": {
+        "uploadSec": 14.6,
+        "statuses": [
+          "正在上传…",
+          "正在分片上传… 3/4",
+          "正在分片上传… 4/4"
+        ]
+      }
+    },
+    {
+      "name": "api-song-record",
+      "at": "2026-12-21T04:16:36.617Z",
+      "data": {
+        "id": "id_2e0a23f323565976606b",
+        "status": "succeeded",
+        "audioUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_2df956aec33feea48d3bed6e.part0",
+        "partsCount": 4,
+        "partsMime": "audio/wav",
+        "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_2df956aec33feea48d3bed6e.part0"
+      }
+    },
+    {
+      "name": "song-listen",
+      "at": "2026-12-21T04:17:35.234Z",
+      "data": {
+        "assembleSec": 58.6,
+        "srcKind": "blob:",
+        "readyState": 4,
+        "duration": 60,
+        "paused": false,
+        "currentTime": 2.38,
+        "state": "正在播放",
+        "time": "0:02 / 0:59"
+      }
+    },
+    {
+      "name": "editor-open",
+      "at": "2026-12-21T04:17:35.466Z",
+      "data": {
+        "videoId": "id_6e606d561d4462950bc2",
+        "url": "https://music-reel.adep.top/#/editor/id_6e606d561d4462950bc2"
+      }
+    },
+    {
+      "name": "editor-ready",
+      "at": "2026-12-21T04:17:36.285Z",
+      "data": {
+        "sec": 1,
+        "chips": [
+          "正在校验排布…",
+          "节拍已对齐 · 104 拍",
+          "念白 开"
+        ]
+      }
+    },
+    {
+      "name": "export-phases",
+      "at": "2026-12-21T04:19:08.906Z",
+      "data": {
+        "firstSeenSec": {
+          "渲染中 x%": 0.3,
+          "保存成片…": 61.3,
+          "上传成片 i/n": 73.6,
+          "导出视频": 92.3
+        },
+        "uploadStartSec": 73.6,
+        "uploadSec": 18.8,
+        "renderSec": 73.6,
+        "texts": [
+          "渲染中 0%",
+          "渲染中 25%",
+          "渲染中 50%",
+          "渲染中 75%",
+          "渲染中 100%",
+          "保存成片…",
+          "上传成片 3/10",
+          "上传成片 4/10",
+          "上传成片 6/10",
+          "上传成片 7/10",
+          "上传成片 8/10",
+          "上传成片 10/10",
+          "导出视频"
+        ]
+      }
+    },
+    {
+      "name": "export-done",
+      "at": "2026-12-21T04:19:08.912Z",
+      "data": {
+        "exportSec": 92.4,
+        "hrefKind": "blob:",
+        "phases": {
+          "firstSeenSec": {
+            "渲染中 x%": 0.3,
+            "保存成片…": 61.3,
+            "上传成片 i/n": 73.6,
+            "导出视频": 92.3
+          },
+          "uploadStartSec": 73.6,
+          "uploadSec": 18.8,
+          "renderSec": 73.6,
+          "texts": [
+            "渲染中 0%",
+            "渲染中 25%",
+            "渲染中 50%",
+            "渲染中 75%",
+            "渲染中 100%",
+            "保存成片…",
+            "上传成片 3/10",
+            "上传成片 4/10",
+            "上传成片 6/10",
+            "上传成片 7/10",
+            "上传成片 8/10",
+            "上传成片 10/10",
+            "导出视频"
+          ]
+        }
+      }
+    },
+    {
+      "name": "export-downloaded",
+      "at": "2026-12-21T04:19:09.442Z",
+      "data": {
+        "size": 28834484,
+        "probe": {
+          "size": 28834484,
+          "duration": 59.8818,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        }
+      }
+    },
+    {
+      "name": "api-video-record",
+      "at": "2026-12-21T04:19:09.485Z",
+      "data": {
+        "status": "exported",
+        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2.res.part0",
+        "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2-cover.jpg",
+        "partsCount": 10,
+        "partsMime": "video/webm;codecs=vp9",
+        "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2.res.part0"
+      }
+    },
+    {
+      "name": "gallery-lazy-check",
+      "at": "2026-12-21T04:19:11.504Z",
+      "data": {
+        "audioReqsOnOpen": 0,
+        "loadingTipSeen": true,
+        "audioReqsAfterHover": 238
+      }
+    },
+    {
+      "name": "gallery-play",
+      "at": "2026-12-21T04:22:03.087Z",
+      "data": {
+        "assembleSec": 170.3,
+        "srcKind": "blob:",
+        "readyState": 4,
+        "duration": 59.9,
+        "paused": false,
+        "currentTime": 1.166425,
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "name": "gallery-download",
+      "at": "2026-12-21T04:22:03.546Z",
+      "data": {
+        "sec": 0.4,
+        "size": 28834484,
+        "suggested": "reel.webm",
+        "probe": {
+          "size": 28834484,
+          "duration": 59.8818,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        },
+        "sizeMatchesExport": true
+      }
+    }
+  ],
+  "errors": [],
+  "measurements": {
+    "uploadSec": 14.6,
+    "uploadStatuses": [
+      "正在上传…",
+      "正在分片上传… 3/4",
+      "正在分片上传… 4/4"
+    ],
+    "songRecord": {
+      "id": "id_2e0a23f323565976606b",
+      "status": "succeeded",
+      "audioUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_2df956aec33feea48d3bed6e.part0",
+      "partsCount": 4,
+      "partsMime": "audio/wav",
+      "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_2df956aec33feea48d3bed6e.part0"
+    },
+    "songListen": {
+      "assembleSec": 58.6,
+      "srcKind": "blob:",
+      "readyState": 4,
+      "duration": 60,
+      "paused": false,
+      "currentTime": 2.38,
+      "state": "正在播放",
+      "time": "0:02 / 0:59"
+    },
+    "videoId": "id_6e606d561d4462950bc2",
+    "exportSec": 92.4,
+    "exportPhases": {
+      "firstSeenSec": {
+        "渲染中 x%": 0.3,
+        "保存成片…": 61.3,
+        "上传成片 i/n": 73.6,
+        "导出视频": 92.3
+      },
+      "uploadStartSec": 73.6,
+      "uploadSec": 18.8,
+      "renderSec": 73.6,
+      "texts": [
+        "渲染中 0%",
+        "渲染中 25%",
+        "渲染中 50%",
+        "渲染中 75%",
+        "渲染中 100%",
+        "保存成片…",
+        "上传成片 3/10",
+        "上传成片 4/10",
+        "上传成片 6/10",
+        "上传成片 7/10",
+        "上传成片 8/10",
+        "上传成片 10/10",
+        "导出视频"
+      ]
+    },
+    "exportFile": {
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-4/shots/prod4-big-exported.webm",
+      "size": 28834484,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 28834484,
+        "duration": 59.8818,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      }
+    },
+    "videoRecord": {
+      "status": "exported",
+      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2.res.part0",
+      "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2-cover.jpg",
+      "partsCount": 10,
+      "partsMime": "video/webm;codecs=vp9",
+      "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_6e606d561d4462950bc2.res.part0"
+    },
+    "galleryLazy": {
+      "audioReqsOnOpen": 0,
+      "loadingTipSeen": true,
+      "audioReqsAfterHover": 238
+    },
+    "galleryPlay": {
+      "assembleSec": 170.3,
+      "srcKind": "blob:",
+      "readyState": 4,
+      "duration": 59.9,
+      "paused": false,
+      "currentTime": 1.166425,
+      "w": 1080,
+      "h": 1920
+    },
+    "galleryDownload": {
+      "sec": 0.4,
+      "size": 28834484,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 28834484,
+        "duration": 59.8818,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      },
+      "sizeMatchesExport": true
+    }
+  },
+  "visitorId": "v_f0fe2749f153e95360036107",
+  "finishedAt": "2026-12-21T04:22:03.552Z",
+  "ok": true
+}

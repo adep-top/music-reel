@@ -15,6 +15,47 @@ export function fmtDate(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** 字节数 → 人类可读（`1.2 MB` / `340 KB` / `12 B`），用于下载进度等提示。 */
+export function fmtBytes(n) {
+  const v = Number(n) || 0
+  if (v >= 1048576) return `${(v / 1048576).toFixed(1)} MB`
+  if (v >= 1024) return `${Math.round(v / 1024)} KB`
+  return `${v} B`
+}
+
+// ---------- 统一错误文案（R4-01） ----------
+// 底层英文 / 技术性错误（Failed to fetch、Load failed、HTTP 502…）不再原样弹给用户：
+// 映射为中文可操作提示；带中文的业务 message（云函数校验 / 配额 / 引导文案）原样保留；技术原文只进 console.warn。
+const ERR_NETWORK = /failed to fetch|networkerror|network error|load failed|fetch failed|err_network|err_internet|err_connection|err_name_not_resolved|err_timed_out|socket hang up|econnreset|econnrefused/i
+const ERR_TIMEOUT = /timeout|timed out|aborted|^(TimeoutError|AbortError)$/i
+
+/**
+ * 把任意错误转成面向用户的中文文案。
+ * @param {unknown} err 捕获到的错误（Error / 字符串 / 任意）
+ * @param {string} [fallback] 纯英文未知错误的中文兜底
+ */
+export function friendlyError(err, fallback = '操作失败，请稍后重试') {
+  const raw = typeof err === 'string' ? err : String(err?.message ?? err ?? '')
+  const code = err && typeof err === 'object' ? String(err.code || err.name || '') : ''
+  if (raw || code) console.warn('[friendlyError]', code || '-', raw || String(err))
+  const text = raw.trim()
+  // HTTP 状态码：'HTTP 502' / '音频获取失败（HTTP 503）' / '下载失败（500）' / '502'
+  const st = text.match(/\bHTTP\s*(\d{3})\b/i) || text.match(/[（(]\s*(?:HTTP\s*)?([45]\d\d)\s*[）)]/) || text.match(/^([45]\d\d)$/)
+  const status = st ? Number(st[1]) : 0
+  if (status === 429) return '操作太频繁了，请稍后再试'
+  if (status === 401 || status === 403) return '没有权限执行此操作，请刷新页面后重试'
+  if (status === 404) return '内容不存在或已被删除'
+  if (status === 413) return '文件太大了，暂时无法处理'
+  if (status >= 500) return '服务暂时不可用，请稍后重试'
+  if (status >= 400) return '请求没有成功，请稍后重试'
+  // 带中文的业务 message 原样保留（例如「请先选择音频文件」「缺少第 2/5 片，请重新上传」）
+  if (/[\u4e00-\u9fff]/.test(text)) return text
+  if (code === 'NETWORK_ERROR' || ERR_NETWORK.test(text) || ERR_NETWORK.test(code)) return '网络开小差了，请检查网络后重试'
+  if (ERR_TIMEOUT.test(text) || ERR_TIMEOUT.test(code)) return '请求超时了，请检查网络后重试'
+  // 其余纯英文 / 未知技术错误统一兜底，不把英文原文抛给用户
+  return fallback
+}
+
 // ---------- Toast（可叠加，带类型图标 + 自动退场） ----------
 export const toastState = reactive({ items: [] })
 let toastSeq = 0

@@ -63,6 +63,8 @@ const page = await ctx.newPage()
 page.on('console', (m) => { if (m.type() === 'error') report.errors.push(`[console] ${m.text()}`) })
 page.on('pageerror', (e) => report.errors.push(`[pageerror] ${e.message}`))
 page.on('response', (r) => { if (r.status() >= 400) report.errors.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`) })
+const audioReqLog = [] // R4-02：记录 /api/audio 请求时刻，用于验证作品库打开不预取
+page.on('request', (r) => { if (r.url().includes('/api/audio')) audioReqLog.push({ at: Date.now(), url: r.url() }) })
 page.setDefaultTimeout(30000)
 
 const api = (path, init = {}) =>
@@ -115,14 +117,44 @@ async function runExport(isDemo, expectedTitle) {
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-editor-ready.png`) })
 
   // 3) 触发导出，等成片生成 + 分片上传完成（下载按钮出现）
+  // R4-03：轮询导出按钮文案，记录「渲染中 x%」→「上传成片 i/n」阶段与各自耗时
   const tExport = Date.now()
   const expBtn = page.locator('.export-btn')
   await page.waitForFunction(() => { const b = document.querySelector('.export-btn'); return b && !b.disabled }, null, { timeout: 30000 })
+  const phaseTexts = []
+  const phaseFirst = {}
+  let uploadShot = false
+  const phaseProbe = setInterval(async () => {
+    try {
+      const t = (await page.locator('.export-btn').innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      if (!t) return
+      if (!phaseTexts.includes(t)) {
+        phaseTexts.push(t)
+        const key = t.replace(/\d+\s*%/, 'x%').replace(/\d+\s*\/\s*\d+/, 'i/n')
+        if (!(key in phaseFirst)) phaseFirst[key] = Math.round((Date.now() - tExport) / 100) / 10
+      }
+      if (/上传成片/.test(t) && !uploadShot) {
+        uploadShot = true
+        page.screenshot({ path: join(OUT, `${TAG}-${CASE}-export-uploading.png`) }).catch(() => {})
+      }
+    } catch { /* 忽略 */ }
+  }, 250)
   await expBtn.click()
   await page.waitForSelector('.download-btn', { state: 'visible', timeout: 40 * 60 * 1000 })
+  clearInterval(phaseProbe)
   report.measurements.exportSec = Math.round((Date.now() - tExport) / 100) / 10
+  const uploadStart = phaseFirst['上传成片 i/n']
+  report.measurements.exportPhases = {
+    firstSeenSec: phaseFirst,
+    uploadStartSec: uploadStart ?? null,
+    uploadSec: uploadStart !== undefined ? Math.round((report.measurements.exportSec - uploadStart) * 10) / 10 : null,
+    renderSec: uploadStart ?? report.measurements.exportSec,
+    texts: phaseTexts.filter((t) => !/%/.test(t) || /(^|\s)(0|25|50|75|100)%/.test(t)).slice(0, 24),
+  }
+  if (uploadStart === undefined) fail('导出过程未出现「上传成片 i/n」阶段文案（R4-03）')
+  step('export-phases', report.measurements.exportPhases)
   const dlHref = await page.locator('.download-btn').getAttribute('href')
-  step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5) })
+  step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5), phases: report.measurements.exportPhases })
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-export-done.png`) })
 
   // 4) 通过页面「下载成片」拿到真实文件并 ffprobe
@@ -151,16 +183,28 @@ async function runExport(isDemo, expectedTitle) {
   if (/^https?:\/\//i.test(firstU) && !/^https:\/\/adep\.top\//.test(firstU)) fail(`分片地址为非平台存储域的绝对地址：${firstU}`)
   if (!firstU) fail('分片地址为空')
 
-  // 6) 作品库：缩略图视频组装 blob 播放 + 分片下载校验
+  // 6) 作品库：打开不预取（R4-02）→ 悬停时才组装（出现「正在加载成片…」）→ blob 播放 + 分片下载校验
+  const audioBeforeGallery = audioReqLog.length
   await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
   await sleep(800)
-  const tG = Date.now()
   const card = page.locator('.g-card', { hasText: expectedTitle }).first()
   await card.waitFor({ state: 'visible', timeout: 20000 })
+  await sleep(1200)
+  const prefetchOnOpen = audioReqLog.length - audioBeforeGallery
+  report.measurements.galleryLazy = { audioReqsOnOpen: prefetchOnOpen }
+  step('gallery-lazy-check', report.measurements.galleryLazy)
+  if (prefetchOnOpen !== 0) fail(`作品库打开即预取 /api/audio ${prefetchOnOpen} 次（应为 0，R4-02 懒加载）`)
+  const tG = Date.now()
+  await card.locator('.thumb').hover()
+  const loadingSeen = await card.locator('.thumb-loading').first().waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false)
+  report.measurements.galleryLazy.loadingTipSeen = loadingSeen
+  if (!loadingSeen) fail('悬停分片成片未出现「正在加载成片…」提示（R4-02）')
+  await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-gallery-loading.png`) })
   const vidHandle = await card.locator('video').elementHandle({ timeout: 20000 })
   if (!vidHandle) throw new Error(`作品库卡片未渲染 <video>：${expectedTitle}`)
   await page.waitForFunction((el) => !!el && String(el.currentSrc || el.src || '').startsWith('blob:'), vidHandle, { timeout: 300000 })
   const assembleSec = Math.round((Date.now() - tG) / 100) / 10
+  report.measurements.galleryLazy.audioReqsAfterHover = audioReqLog.length - audioBeforeGallery
   const vidState = await page.evaluate(async (v) => {
     v.muted = true
     try { await v.play() } catch { /* ignore */ }

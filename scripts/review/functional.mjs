@@ -131,12 +131,17 @@ try {
   await sleep(500)
   await page.locator('#up-lyrics').fill('一二三四五六七八九十一二三四五六七八九十一二三四五六')
   await page.locator('button:has-text("上传并继续")').click()
-  await sleep(3500)
-  await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
+  await sleep(1200)
+  // 线上弱网下上传 + 建档可能 >3.5s：等「去编排」按钮出现再截图/点击，避免抢跑把下一步的导航打乱
   const goEdit2 = page.locator('button:has-text("去编排")')
-  if (await goEdit2.count()) { await goEdit2.click(); await sleep(1500) }
+  await goEdit2.waitFor({ state: 'visible', timeout: 30000 }).catch(() => {})
+  await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
+  if (await goEdit2.count()) {
+    await goEdit2.click()
+    await page.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
+  }
   if (/#\/editor/.test(page.url())) {
-    await sleep(4000)
+    await page.locator('.alert-banner').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
     const banner = await page.locator('.alert-banner').innerText().catch(() => '')
     await page.screenshot({ path: join(OUT, `${TAG}-blocked-banner.png`) })
     add('A5 超长单句被拦截且有提示', /超出|拦截/.test(banner), banner.slice(0, 120))
@@ -527,6 +532,105 @@ let visitorADemoId = ''
     errors.push('[D2][fatal] ' + (e.stack || e.message))
   }
   await dctx2.close()
+}
+
+// ---------- E. 第 4 轮优化回归（R4-02 作品库懒加载 / R4-05 下载进度 / R4-06 AI 按钮失焦） ----------
+// 用本地拦截 /api/videos 与 /api/audio 构造「访客有 2 条已导出分片成片」的场景，不依赖真实 14MB 成片与弱网。
+{
+  const ectx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+  const ep = await newPage(ectx, 'E')
+  const PROJ = '0e8976ca-11fb-4201-a78c-ed517de12335'
+  const partUrl = (name) => `https://adep.top/api/v1/projects/${PROJ}/files/${encodeURIComponent(name)}`
+  const mkVideo = (id, title) => ({
+    id, title, status: 'exported', updatedAt: Date.now(), coverUrl: '', config: {},
+    resultUrl: partUrl(`videos/${id}.res.part0`),
+    resultParts: { mime: 'video/webm', urls: [partUrl(`videos/${id}.res.part0`), partUrl(`videos/${id}.res.part1`)] },
+  })
+  const audioReqs = []
+  const BYTES8 = Buffer.from([26, 69, 223, 163, 26, 69, 223, 163]).toString('base64')
+  // 仅拦截列表接口 GET /api/videos，其余 /api/* 透传
+  await ectx.route('**/api/videos', (route) => {
+    const u = new URL(route.request().url())
+    if (u.pathname === '/api/videos' && route.request().method() === 'GET') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, videos: [mkVideo('id_lazy_a', '懒加载测试成片 A'), mkVideo('id_lazy_b', '懒加载测试成片 B')] }) })
+    }
+    return route.continue()
+  })
+  // 模拟弱网分片代理：每片 1.1s 延迟后返回 8 字节（total=8 → 只需 1 次取数即拼完该片）
+  await ectx.route('**/api/audio**', async (route) => {
+    audioReqs.push({ url: route.request().url(), at: Date.now() })
+    await sleep(1100)
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, total: 8, via: 'mock', b64: BYTES8 }) })
+  })
+  try {
+    // E1. 懒加载：打开含 2 条已导出分片成片的作品库，不发起任何 /api/audio 预取，视频也无 src
+    await ep.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+    await sleep(1600)
+    const onOpen = await ep.evaluate(() => ({
+      cards: document.querySelectorAll('.g-card').length,
+      srcKinds: [...document.querySelectorAll('.g-card video')].map((v) => String(v.getAttribute('src') || '').slice(0, 5)),
+      perfAudio: performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/audio')).length,
+    }))
+    const reqsOnOpen = audioReqs.length
+    await ep.screenshot({ path: join(OUT, `${TAG}-e-gallery-lazy-open.png`) })
+    add('E1 作品库打开不预取分片成片（无 /api/audio 请求、video 无 src，R4-02）', onOpen.cards === 2 && reqsOnOpen === 0 && onOpen.perfAudio === 0 && onOpen.srcKinds.every((k) => k === ''), { ...onOpen, audioReqsOnOpen: reqsOnOpen })
+
+    // E2. 悬停后才组装：先显示「正在加载成片…」，完成后该卡片 video 绑定 blob:，未悬停卡片仍不拉取
+    await ep.locator('.g-card .thumb').first().hover()
+    await ep.locator('.thumb-loading').first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {})
+    const loadingText = await ep.locator('.thumb-loading').first().innerText().catch(() => '')
+    const loadingShot = await ep.locator('.g-card').first().screenshot({ path: join(OUT, `${TAG}-e-gallery-loading.png`) }).then(() => true).catch(() => false)
+    add('E2 悬停触发组装期间显示「正在加载成片…」轻量提示（R4-02）', /正在加载成片/.test(loadingText) && loadingShot === true, loadingText.replace(/\s+/g, ' ').trim())
+    // 鼠标移开（不自动播放 8 字节桩数据），字节仍会取回并绑定 blob: src
+    await ep.mouse.move(4, 4)
+    await ep.waitForFunction(() => {
+      const v = document.querySelector('.g-card video')
+      return v && String(v.getAttribute('src') || '').startsWith('blob:')
+    }, null, { timeout: 20000 })
+    await sleep(300)
+    const afterHover = await ep.evaluate(() => ({
+      srcKinds: [...document.querySelectorAll('.g-card video')].map((v) => String(v.getAttribute('src') || '').slice(0, 5)),
+      loadingLeft: document.querySelectorAll('.thumb-loading').length,
+    }))
+    const reqsForFirst = audioReqs.length
+    add('E3 仅悬停的卡片按需组装（blob: src），未悬停卡片不拉取且加载提示已消失（R4-02）', reqsForFirst === 2 && afterHover.srcKinds[0] === 'blob:' && afterHover.srcKinds[1] === '' && afterHover.loadingLeft === 0, { audioReqs: reqsForFirst, ...afterHover })
+    await ep.screenshot({ path: join(OUT, `${TAG}-e-gallery-after-hover.png`) })
+
+    // E4. 未组装过的分片成片点「下载」：2 片 × 1.1s 期间按钮显示「下载中 xx%」进度（R4-05）
+    const dlBtn = ep.locator('.g-card').nth(1).locator('.actions button:has-text("下载")')
+    const seenLabels = []
+    const labelProbe = setInterval(async () => {
+      try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !seenLabels.includes(t)) seenLabels.push(t) } catch { /* 忽略 */ }
+    }, 100)
+    const [dl] = await Promise.all([ep.waitForEvent('download', { timeout: 30000 }), dlBtn.click()])
+    clearInterval(labelProbe)
+    add('E4 分片成片下载中按钮显示百分比进度（R4-05）', seenLabels.some((t) => /下载中\s*\d+%/.test(t)), { seenLabels, file: dl.suggestedFilename(), audioReqsTotal: audioReqs.length })
+
+    // E5. 关闭 AI 配置弹窗后，顶栏 AI 按钮不残留 focus ring（已主动失焦、:focus-visible 不命中，R4-06）
+    await ep.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+    await sleep(600)
+    await ep.locator('.topbar .ai-cfg-btn').click()
+    await ep.locator('.ai-dialog').waitFor({ state: 'visible', timeout: 4000 })
+    await sleep(350)
+    await ep.keyboard.press('Escape')
+    await sleep(400)
+    const aiFocus = await ep.evaluate(() => {
+      const btn = document.querySelector('.topbar .ai-cfg-btn')
+      const ae = document.activeElement
+      return {
+        dialogOpen: !!document.querySelector('.ai-dialog'),
+        activeIsBtn: !!btn && ae === btn,
+        activeTag: ae ? `${ae.tagName}.${String(ae.className || '').split(' ')[0]}` : '',
+        focusVisible: !!btn && btn.matches(':focus-visible'),
+        outlineStyle: btn ? getComputedStyle(btn).outlineStyle : '',
+      }
+    })
+    await ep.screenshot({ path: join(OUT, `${TAG}-e-ai-btn-after-close.png`) })
+    add('E5 关闭 AI 弹窗后顶栏按钮不残留粉色 focus ring（R4-06）', !aiFocus.dialogOpen && !aiFocus.activeIsBtn && !aiFocus.focusVisible, aiFocus)
+  } catch (e) {
+    errors.push('[E][fatal] ' + (e.stack || e.message))
+  }
+  await ectx.close()
 }
 
 await browser.close()

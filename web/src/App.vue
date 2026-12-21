@@ -128,6 +128,8 @@ onBeforeUnmount(() => {
   transition: color 0.18s, background 0.18s, border-color 0.18s;
 }
 .ai-cfg-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.28); }
+/* R4-06：仅键盘可见焦点（:focus-visible）显示焦点环；鼠标 / 触摸点击后不残留粉色 focus ring */
+.ai-cfg-btn:focus:not(:focus-visible) { outline: none; }
 .ai-cfg-btn.on { color: var(--text); border-color: rgba(139, 232, 192, 0.42); background: rgba(139, 232, 192, 0.08); }
 .ai-cfg-dot {
   width: 6px; height: 6px; border-radius: 50%; flex: none;

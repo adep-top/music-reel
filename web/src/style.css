@@ -676,17 +676,38 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius
 }
 .g-card:hover .thumb-play { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .thumb-tag { position: absolute; top: 10px; left: 10px; z-index: 1; }
+/* R4-02：悬停触发分片成片组装期间的轻量加载提示（居中偏下，不挡播放按钮） */
+.thumb-loading {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; pointer-events: none;
+  background: rgba(10, 8, 22, 0.82); border: 1px solid var(--line-2);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px);
+}
+.thumb-spin {
+  width: 11px; height: 11px; flex: none; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22); border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
 .g-card .body { padding: 13px 14px 6px; }
 .g-card .title { font-size: 14.5px; font-weight: 600; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-card .meta { color: var(--muted); font-size: 11.5px; display: flex; align-items: center; gap: 6px; margin: 0; }
 .g-card .actions { display: flex; gap: 6px; padding: 10px 14px 14px; margin-top: auto; }
-.g-card .actions .btn { padding: 7px 9px; font-size: 12px; border-radius: 10px; flex: 1; gap: 5px; }
+.g-card .actions .btn { padding: 7px 9px; font-size: 12px; border-radius: 10px; flex: 1; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .g-card .actions .btn.del { flex: none; width: 34px; padding: 0; }
 
 .empty-state { text-align: center; padding: 56px 20px 60px; }
 .empty-state .empty-ico { width: 68px; height: 68px; margin: 0 auto 16px; border-radius: 22px; display: grid; place-items: center; background: var(--grad-soft); border: 1px solid var(--line-2); color: var(--accent); }
 .empty-state h3 { font-family: var(--font-display); font-size: 21px; margin: 0 0 8px; }
 .empty-state p { color: var(--muted); font-size: 13.5px; margin: 0 0 20px; }
+/* R4-09：移动端空态面板压缩约 15% 视觉重量（高度更轻，首屏更快看到行动按钮） */
+@media (max-width: 760px) {
+  .empty-state { padding: 40px 16px 44px; }
+  .empty-state .empty-ico { width: 56px; height: 56px; margin-bottom: 12px; border-radius: 18px; }
+  .empty-state .empty-ico .ui-icon { width: 26px; height: 26px; }
+  .empty-state h3 { font-size: 19px; margin-bottom: 6px; }
+  .empty-state p { font-size: 13px; margin-bottom: 16px; }
+}
 
 /* ============================================================
    音乐台（Composer）

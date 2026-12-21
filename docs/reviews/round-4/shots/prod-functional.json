@@ -1,0 +1,210 @@
+{
+  "results": [
+    {
+      "name": "A1 路由切换后滚动回顶",
+      "ok": true,
+      "detail": "scrollY=0"
+    },
+    {
+      "name": "A2 编辑器 1440×900 一屏无滚动",
+      "ok": true,
+      "detail": {
+        "sh": 900,
+        "ih": 900,
+        "barBottom": 138,
+        "chipsBottom": 858,
+        "stageBtns": 0
+      }
+    },
+    {
+      "name": "A2 编辑器 1366×768 一屏无滚动",
+      "ok": true,
+      "detail": {
+        "sh": 768,
+        "ih": 768,
+        "barBottom": 138,
+        "chipsBottom": 758,
+        "stageBtns": 0
+      }
+    },
+    {
+      "name": "A4 上传音乐→创建成功",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "A5 超长单句被拦截且有提示",
+      "ok": true,
+      "detail": "当前歌曲 / 歌词超出「弹珠落片 · 霜玻风铃」支持范围，未进入排布，已拦截预览与导出：\n单句不能超过 20 字：第 1 句「一二三四五六七八…」26 字（请拆句或删字）\n支持范围：曲长 30–180s、歌词 ≤150 字、单句 ≤20 字"
+    },
+    {
+      "name": "A6 切换模板（雾感毛玻璃）无报错",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "A7 空格切换播放/暂停",
+      "ok": true,
+      "detail": "aria-label=播放"
+    },
+    {
+      "name": "A8 切换配色无报错",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "A9 作品库搜索过滤",
+      "ok": true,
+      "detail": {
+        "total": 3,
+        "filtered": 0,
+        "emptyHint": [
+          "没有匹配的作品"
+        ]
+      }
+    },
+    {
+      "name": "A10 AI 弹窗帮助提示悬浮可见",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "A10b AI 弹窗非法地址校验",
+      "ok": true,
+      "detail": [
+        "填写你自己的 AI API 地址与密钥；配置只保存在当前浏览器，生成时随请求转发，不写入站点数据库。",
+        "API 地址（含路由前缀）",
+        "接口地址格式说明"
+      ]
+    },
+    {
+      "name": "B1 移动端路由切换后滚动回顶",
+      "ok": true,
+      "detail": "scrollY=0"
+    },
+    {
+      "name": "B2 移动端首页→示例作品落地在页面顶部",
+      "ok": true,
+      "detail": "scrollY=0"
+    },
+    {
+      "name": "B3 移动端编辑器标题不被截断",
+      "ok": true,
+      "detail": {
+        "w": 150,
+        "sw": 148,
+        "cw": 148,
+        "value": "示例作品 · 月光落在旧窗台"
+      }
+    },
+    {
+      "name": "C2 上传结果使用深色试听播放器（无原生白底 audio）",
+      "ok": true,
+      "detail": {
+        "hasCard": true,
+        "customPlayer": true,
+        "nativeControls": 0,
+        "audioSrc": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fid_229fa8c94d9308817e28.m4a",
+        "playBtn": true
+      }
+    },
+    {
+      "name": "C8 上传歌曲进入编排台后节拍分析成功（跨域存储走 /api/audio 分片代理）",
+      "ok": true,
+      "detail": "节拍已对齐 · 52 拍"
+    },
+    {
+      "name": "C1 桌面端吉祥物不与可点击控件重叠（1440×900 / 1280×800，首页/音乐台两模式/编排台）",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "C4 模板卡标题单行且「推荐」角标不压字（R1-12）",
+      "ok": true,
+      "detail": {
+        "count": 9,
+        "bad": []
+      }
+    },
+    {
+      "name": "C5 物理页说明精简为 2–3 行 + 「了解更多」折叠（R1-08）",
+      "ok": true,
+      "detail": {
+        "noteText": "球越大越占地方、越难排下；排不下时调小球或调高重力即可恢复。",
+        "noteHeight": 38,
+        "hasMore": true,
+        "moreOpenByDefault": false
+      }
+    },
+    {
+      "name": "C6 接口返回的作品/歌曲地址不绑定站点域名（相对路径或平台存储域名 adep.top，R1-02）",
+      "ok": true,
+      "detail": {
+        "vid": "id_bd65911f202a0f5e98ec",
+        "videos": 2,
+        "videoUrls": [],
+        "songUrls": [
+          "/assets/audio/piano-slow-fast.m4a",
+          "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fid_229fa8c94d9308817e28.m4a"
+        ],
+        "badUrls": []
+      }
+    },
+    {
+      "name": "C7 访客隔离（浏览器端）：B 看不到 A 的作品，直访 A 的链接被拒、无数据泄露",
+      "ok": true,
+      "detail": {
+        "bGalleryCards": 0,
+        "bVideos": 0,
+        "bEditorShowsNotFound": true
+      }
+    },
+    {
+      "name": "D1 移动端首页浮签不再压住样机曲名 / 副标题（R3-04）",
+      "ok": true,
+      "detail": {
+        "c2Visible": false,
+        "coversCaption": false,
+        "coversSub": false,
+        "aiText": "AI",
+        "aiFullyVisible": true,
+        "overflowX": 0
+      }
+    },
+    {
+      "name": "D2 移动端顶栏 AI 配置入口带「AI」短标签、完整在视口内且无横向溢出（R3-05）",
+      "ok": true,
+      "detail": {
+        "c2Visible": false,
+        "coversCaption": false,
+        "coversSub": false,
+        "aiText": "AI",
+        "aiFullyVisible": true,
+        "overflowX": 0
+      }
+    },
+    {
+      "name": "D3 画面 tab 渐变模式不重复显示「上传背景图」行，切到图片模式才出现选图行（R3-06）",
+      "ok": true,
+      "detail": {
+        "gradRow": 0,
+        "imgRow": 1
+      }
+    },
+    {
+      "name": "D4 桌面编排台 toast 不遮挡播放键 / 状态条 / 舞台 / 导出按钮 / 标签栏（R3-03）",
+      "ok": true,
+      "detail": {
+        "toastCount": 2,
+        "toastRect": {
+          "x": 658,
+          "y": 80,
+          "w": 125,
+          "h": 44
+        },
+        "hits": []
+      }
+    }
+  ],
+  "errors": []
+}

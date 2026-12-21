@@ -4,7 +4,7 @@
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from './Icon.vue'
-import { toast } from '../ui.js'
+import { friendlyError, toast } from '../ui.js'
 import { api } from '../api.js'
 import {
   AI_DEFAULTS,
@@ -73,7 +73,7 @@ async function testConnection() {
     testState.text = res.message || '连接成功'
   } catch (e) {
     testState.kind = 'error'
-    testState.text = e.message || '连接失败'
+    testState.text = friendlyError(e, '连接失败，请检查地址与密钥后重试')
   } finally {
     testState.busy = false
   }
@@ -106,7 +106,7 @@ async function tryDemo() {
     closeAiConfig()
     router.push(`/editor/${id}`)
   } catch (e) {
-    toast(`载入示例作品失败：${e.message}`, 'error')
+    toast(`载入示例作品失败：${friendlyError(e)}`, 'error')
   } finally {
     demoBusy.value = false
   }

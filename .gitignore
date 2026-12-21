@@ -28,3 +28,6 @@ public/assets/audio/long-*.m4a
 samples/rhythm/*
 !samples/rhythm/README.md
 !samples/rhythm/SOURCES.md
+
+# 评审证据里的下载成片（大二进制，不入库；报告 json/截图已足够）
+docs/reviews/**/shots/*.webm

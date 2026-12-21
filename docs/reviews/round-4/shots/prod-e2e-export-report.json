@@ -1,0 +1,151 @@
+{
+  "case": "export",
+  "base": "https://music-reel.adep.top",
+  "startedAt": "2026-12-21T03:51:25.043Z",
+  "steps": [
+    {
+      "name": "editor-open",
+      "at": "2026-12-21T03:51:28.118Z",
+      "data": {
+        "videoId": "id_fd199abc147f97ecd1d9",
+        "url": "https://music-reel.adep.top/#/editor/id_fd199abc147f97ecd1d9"
+      }
+    },
+    {
+      "name": "editor-ready",
+      "at": "2026-12-21T03:51:30.502Z",
+      "data": {
+        "sec": 4,
+        "chips": [
+          "拨片 36 / 36 片已就位",
+          "节拍已对齐 · 52 拍",
+          "念白 开"
+        ]
+      }
+    },
+    {
+      "name": "export-done",
+      "at": "2026-12-21T03:52:18.614Z",
+      "data": {
+        "exportSec": 48,
+        "hrefKind": "blob:"
+      }
+    },
+    {
+      "name": "export-downloaded",
+      "at": "2026-12-21T03:52:19.220Z",
+      "data": {
+        "size": 14021396,
+        "probe": {
+          "size": 14021396,
+          "duration": 29.9373,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        }
+      }
+    },
+    {
+      "name": "api-video-record",
+      "at": "2026-12-21T03:52:19.279Z",
+      "data": {
+        "status": "exported",
+        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9.res.part0",
+        "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9-cover.jpg",
+        "partsCount": 5,
+        "partsMime": "video/webm;codecs=vp9",
+        "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9.res.part0"
+      }
+    },
+    {
+      "name": "gallery-play",
+      "at": "2026-12-21T03:53:44.808Z",
+      "data": {
+        "assembleSec": 83.4,
+        "srcKind": "blob:",
+        "readyState": 4,
+        "duration": 29.9,
+        "paused": false,
+        "currentTime": 1.165846,
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "name": "gallery-download",
+      "at": "2026-12-21T03:53:45.063Z",
+      "data": {
+        "sec": 0.2,
+        "size": 14021396,
+        "suggested": "reel.webm",
+        "probe": {
+          "size": 14021396,
+          "duration": 29.9373,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        },
+        "sizeMatchesExport": true
+      }
+    }
+  ],
+  "errors": [],
+  "measurements": {
+    "videoId": "id_fd199abc147f97ecd1d9",
+    "exportSec": 48,
+    "exportFile": {
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-4/shots/prod-export-exported.webm",
+      "size": 14021396,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 14021396,
+        "duration": 29.9373,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      }
+    },
+    "videoRecord": {
+      "status": "exported",
+      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9.res.part0",
+      "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9-cover.jpg",
+      "partsCount": 5,
+      "partsMime": "video/webm;codecs=vp9",
+      "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_fd199abc147f97ecd1d9.res.part0"
+    },
+    "galleryPlay": {
+      "assembleSec": 83.4,
+      "srcKind": "blob:",
+      "readyState": 4,
+      "duration": 29.9,
+      "paused": false,
+      "currentTime": 1.165846,
+      "w": 1080,
+      "h": 1920
+    },
+    "galleryDownload": {
+      "sec": 0.2,
+      "size": 14021396,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 14021396,
+        "duration": 29.9373,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      },
+      "sizeMatchesExport": true
+    }
+  },
+  "visitorId": "v_583cd001ab903656ddc01dad",
+  "finishedAt": "2026-12-21T03:53:45.066Z",
+  "ok": true
+}

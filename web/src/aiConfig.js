@@ -163,4 +163,10 @@ export function openAiConfig() {
 
 export function closeAiConfig() {
   aiConfigState.open = false
+  // R4-06：关闭弹窗后让仍持有焦点的顶栏 AI 按钮失焦——鼠标 / 触摸关闭不再残留粉色 focus ring；
+  // 真正的键盘操作仍可通过 Tab 聚焦，由 :focus-visible 正常显示焦点环
+  try {
+    const el = document.activeElement
+    if (el && el !== document.body && (el.classList?.contains('ai-cfg-btn') || el.closest?.('.ai-cfg-btn'))) el.blur()
+  } catch { /* 忽略 */ }
 }

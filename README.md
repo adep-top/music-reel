@@ -23,7 +23,7 @@
    - **AI 生成**：填主题 / 意象，点选情绪 / 风格 / 时长预设 chip，选人声或纯音乐；点右上角「AI 配置」（或音乐台状态条「配置 AI 服务」）在弹窗里填**你自己的 AI API 地址与 Key**——每个字段都标出对应的环境变量名、带「如何申请 / 获取」跳转链接，帮助按钮 `?` 悬浮（移动端点按）显示配置教程；支持密码显隐、测试连接、清空与保存（配置只保存在本机浏览器 localStorage，生成时随请求转发，不写入数据库）。未配置也能直接点首页「一键体验示例作品」，或弹窗底部「载入示例作品，先体验完整流程」：一键创建「弹珠落片 · 霜玻风铃」完整案例（30s 钢琴曲 + 5 句 36 字 + 粉紫配色）并直接进入编排台跑通预览 → 调参 → 导出。
    - **上传音乐**：把 mp3 / wav / m4a / ogg 拖进上传区（或点击选择），粘贴纯文本或 LRC 歌词（实时统计句数/字数），也可留空走纯背景片。
 2. **编排台**：左侧按句编辑歌词与时间戳（当前播放句高亮 + 节拍条动画，点时间芯片把该句起点卡到当前进度，可增删句子）；中间实时预览竖屏成片，带调色盘辉光与沉浸预览（`F`），下方是带节拍刻度的可拖动时间轴；快捷键 `空格` 播放/暂停、`R` 重播、`Esc` 退出沉浸。右侧检查器分「风格 / 画面 / 物理 / 声音」四个标签：9 套模板卡片、4 套配色（「换一换」随机）、背景/粒子/卡片/文字、气泡球与弹珠物理（球径 / 重力 / 恢复推荐值）、单字念白开关/音量/多音字纠正、节拍分析状态与「重新分析」；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
-3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储。导出完成会撒礼花、弹出「下载成片」按钮（不遮挡再导出），作品库可筛选/搜索/悬停预览 / 下载 / 删除 / 继续编辑。
+3. **导出**：Canvas 逐帧绘制 + `MediaRecorder` 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）；画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储。导出按钮按阶段显示文案：**渲染中 x% → 上传成片 i/n（单次上传时「保存成片…」）**，大文件分片并发 3 路上传（单片失败自动重试）；导出完成会撒礼花、弹出「下载成片」按钮（不遮挡再导出），作品库可筛选/搜索/悬停预览 / 下载 / 删除 / 继续编辑。作品库对分片成片**懒加载**：打开列表不预取成片字节（封面 poster 直接显示），悬停卡片才按需组装并显示「正在加载成片…」轻量提示，点下载时按钮显示百分比进度；全站错误提示统一经 `friendlyError` 转为中文（网络异常 →「网络开小差了，请检查网络后重试」，5xx →「服务暂时不可用，请稍后重试」，中文业务提示原样保留，英文原文只进 console.warn）。
 
 ## 界面截图
 
@@ -118,9 +118,10 @@ docker compose up --build     # http://localhost:8108
 ### 验证（marbleFrost）
 
 ```bash
-bun run verify:all       # 一键：verify:ai + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:all       # 一键：verify:ai + isolation + ux + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
 bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化 + 分片上传单测（66 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化、分片上传/缺片/越权/旧记录兼容）
+bun run verify:ux        # 体验/性能单测（42 项，不联网：friendlyError 中文错误映射不漏英文、分片并发 3 路乱序合并、单片失败重试/4xx 不重试、onProgress 单调、小文件单次上传兼容、request 层网络/响应异常归一）
 bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
 bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
@@ -134,10 +135,10 @@ bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，�
 bun run verify:export    # 浏览器按需：为当前访客现建样板作品（scripts/verify/fixture-video.mjs）后走完整导出（门槛 ≤1.5×曲长）
 bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
 bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（33 项，需先 build + serve；BASE_URL 可指线上/本地）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
-bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C8 + 第 3 轮 UI 回归 D1–D4：移动浮签/顶栏 AI 短标签/画面 tab 重复行/桌面 toast 不遮挡控件）
-bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-3/shots --tag=prod   # 线上真实端到端：示例导出 → 分片上传 → 下载 ffprobe → 作品库 blob 播放 + 分片下载校验
+bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（30 项：桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C8 + 第 3 轮 UI 回归 D1–D4 + 第 4 轮优化回归 E1–E5：作品库打开不预取 / 悬停「正在加载成片…」/ 仅悬停卡片组装 / 分片下载百分比进度 / AI 按钮关闭弹窗后失焦）
+bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-4/shots --tag=prod   # 线上真实端到端：示例导出（记录「渲染中 x%」→「上传成片 i/n」各阶段耗时）→ 分片上传 → 下载 ffprobe → 作品库打开不预取校验 → 悬停「正在加载成片…」组装 blob 播放 + 分片下载校验
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --file=output/review-r3/big-60s.wav --out=docs/reviews/round-3/shots --tag=prod   # 线上 ≥8MB 音频：分片上传 → 试听 → 节拍分析 → 导出 → 下载校验
-bun scripts/review/capture.mjs --out=output/review-r2 --tag=r2      # 评审全页截图（桌面 + 移动 + 溢出/报错报告）
+bun scripts/review/capture.mjs --out=output/review-r2 --tag=r2      # 评审全页截图（桌面 + 移动 + 溢出/报错报告；ERR_NETWORK_CHANGED 等设备网络切换瞬态单独记入 transient，不算应用错误）
 ```
 
 口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。
@@ -153,7 +154,7 @@ music-reel/
 ├── database/schema.sql     # 项目库结构（gitsync 与 serve --schema 同吃，幂等）
 ├── data.yml                # 模板参数声明（一键导入时弹参数表单）
 ├── docs/                   # 需求与实现文档（requirements-marbleFrost.md）+ 路线图（plan-marbleFrost.md）
-├── scripts/verify/         # 可入库验收脚本（verify:marble / probe / render / export）与 demo fixture
+├── scripts/verify/         # 可入库验收脚本（verify:marble / verify:isolation / verify:ux / probe / render / export）与 demo fixture
 ├── functions/              # 云函数（.ts，HTTP 触发，前缀 /api）
 │   ├── songs.ts            # 音乐：AI 生成适配层（用户 aiConfig 覆盖 / 续查 / 连接测试）/ 上传 / 列表 / 详情
 │   ├── videos.ts           # 视频项目：CRUD / 配置 / 成片登记与上传
@@ -205,7 +206,7 @@ music-reel/
 - **songs**：id / visitor_id（匿名访客归属）/ title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / parts_json（分片清单 `{"mime","urls"}`；单文件为 NULL）/ duration_ms / lyrics_json / status / error / created_at。
 - **videos**：id / visitor_id / title / song_id / config_json / status(`draft`|`exported`) / result_url / result_parts_json（成片分片清单 `{"mime","urls"}`；单文件为 NULL）/ cover_url / created_at / updated_at。`config_json` 存视觉配置（模板 / 配色 / 背景 / 粒子 / 卡片 / 文字 / 气泡球 / 歌词模式）与 `overrideLines`（覆盖原曲的时间戳歌词 `[{ startMs, text }]`）。
 - **assets**：id / visitor_id / kind / name / url / created_at。
-- **媒体读取与分片（R3-01 / R3-02）**：前端 `web/src/mediaSource.js` 统一处理单文件与分片记录——`playableUrl(url, parts)` 单文件原样返回直链、分片经 `/api/audio` 并发取回拼 Blob URL（缓存）；`downloadMedia(url, parts, filename)` 分片拼 Blob 触发下载；`fetchAudioBytes` 供节拍分析与离线混音。旧单文件记录（无 `parts_json` / `result_parts_json`）完全兼容。
+- **媒体读取与分片（R3-01 / R3-02 / R4-02 / R4-04 / R4-05）**：前端 `web/src/mediaSource.js` 统一处理单文件与分片记录——`playableUrl(url, parts)` 单文件原样返回直链、分片经 `/api/audio` 并发取回拼 Blob URL（缓存）；`downloadMedia(url, parts, filename, onProgress)` 分片拼 Blob 触发下载并按已取回片数回报进度（作品库按钮显示「下载中 xx%」，悬停已组装则复用缓存直接落盘）；`fetchAudioBytes` 供节拍分析与离线混音。上传侧 `web/src/api.js` `uploadParts` 分片并发 3 路（`UPLOAD_CONCURRENCY=3`，按 `index` 落对象、完成顺序无关；网络/5xx/429 单片最多重试 2 次，4xx 不重试），`uploadFile`（歌曲）与 `uploadResultFile`（成片）共用；≤3MB 仍走单次上传。旧单文件记录（无 `parts_json` / `result_parts_json`）完全兼容。**线上实测边界**：10.09MB/60s WAV 上传（4 片）与 28.88MB 成片（10 片）已验证；180s 长曲（~78MB / 26 片）未在线上实测（按并发 3 路估算上传 ~30–45s，作品库首次组装/下载需经 `/api/audio` 取回全量字节，弱网下需数分钟）。
 - **存储 URL**：本机回环地址（`127.0.0.1:<port>` / `localhost`）落库只存相对路径（`/api/v1/projects/local/files/...`），读取时同样归一化；线上平台存储地址（`https://adep.top/api/v1/projects/<uuid>/files/...`）与外部 CDN 直链保持绝对地址（平台文件服务与前端域名不同源）。
 
 ## 数据与鉴权说明
