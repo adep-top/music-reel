@@ -214,6 +214,9 @@ function installMockXHR(handler) {
           setTimeout(tick, 4)
           return
         }
+        // R6-01：支持 abort / timeout 注入（除 networkError / HTTP status 之外）
+        if (plan.abort) { this.onabort?.(); return }
+        if (plan.timeout) { this.ontimeout?.(); return }
         if (plan.networkError) { this.onerror?.(); return }
         this.status = plan.status ?? 201
         this.onload?.()
@@ -295,6 +298,7 @@ console.log('\n== 6. R5 直传优先：≤45MB 签发 → XHR PUT（带进度）
   const res = await api.songs.uploadFile(file, { title: '回退' }, () => {})
   xhr.restore()
   ok(res.song?.id === 'id_legacy_small' && fetches.join(',') === '/api/songs/upload-url,/api/songs/upload', `PUT 403 → 自动回退单次 multipart 上传：${fetches.join(' → ')}`)
+  ok(xhr.calls.length === 1, 'R6-01：PUT 403 是确定性拒绝 → 不重试（只发 1 次 PUT、只签发 1 次）')
 }
 {
   // 回退 2：运行时不支持直传（DIRECT_UPLOAD_UNAVAILABLE，本地旧环境）→ 10MB 走 3MB 分片
@@ -345,6 +349,176 @@ console.log('\n== 6. R5 直传优先：≤45MB 签发 → XHR PUT（带进度）
   const expectParts = Math.ceil(bigSize / UPLOAD_CHUNK_SIZE)
   ok(res.ok === true && uploadUrlAsked === 0 && xhr.calls.length === 0, '>45MB 文件不请求 upload-url、不尝试 PUT（直接走分片）')
   ok(log.chunkCalls.length === expectParts && log.maxInflight <= UPLOAD_CONCURRENCY, `46MB 切成 ${expectParts} 片并发上传（峰值 ${log.maxInflight} 路）`)
+}
+
+console.log('\n== 6.5 R6-01 直传 PUT 有界重试（网络波动 / 5xx / 403 / ABORTED / 回退分片） ==')
+{
+  // 6.5.1 网络错误后重试成功：每次重试都重新 POST upload-url（新 uploadId + 新签名 URL），只登记 1 次，进度不归零
+  let issueSeq = 0
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push({ url: u, body: init.body ? JSON.parse(init.body) : null })
+    if (u === '/api/songs/upload-url') {
+      issueSeq++
+      const id = `up_retry_${String(issueSeq).padStart(4, '0')}`
+      return jsonResp({ ok: true, uploadId: id, path: `songs/${id}.m4a`, uploadUrl: `https://adep.top/put/${id}?x-visibility=public`, expiresAt: '', mime: 'audio/mp4' })
+    }
+    if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_retry_ok', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR((rec, i) => (i === 0 ? { networkError: true, steps: [44] } : { status: 201, steps: [60, 100] }))
+  const file = new File([new Uint8Array(8 * MB)], 'retry.m4a', { type: 'audio/mp4' })
+  const progress = []
+  const t0 = Date.now()
+  const res = await api.songs.uploadFile(file, { title: '重试成功' }, (done, total, info) => progress.push({ done, total, ...info }))
+  const elapsed = Date.now() - t0
+  xhr.restore()
+  ok(res.song?.id === 'id_retry_ok', '网络错误后重试成功：仍走直传返回 song')
+  const issueCalls = fetches.filter((f) => f.url === '/api/songs/upload-url')
+  const completeCalls = fetches.filter((f) => f.url === '/api/songs/upload-complete')
+  ok(issueCalls.length === 2 && completeCalls.length === 1, `重试前重新 POST upload-url（签发 2 次），登记只发 1 次：签发 ${issueCalls.length} / 登记 ${completeCalls.length}`)
+  ok(xhr.calls.length === 2 && xhr.calls[0].url !== xhr.calls[1].url && xhr.calls[0].url.includes('up_retry_0001') && xhr.calls[1].url.includes('up_retry_0002'), '第 2 次 PUT 使用重新签发的新 uploadId / 新 URL（不复用旧凭证）')
+  ok(completeCalls[0].body.uploadId === 'up_retry_0002' && completeCalls[0].body.path === 'songs/up_retry_0002.m4a', '登记使用最后一次签发的 uploadId / path')
+  ok(elapsed >= 900 && elapsed < 3000, `首次重试退避约 1s（实测 ${elapsed}ms）`)
+  const retryProg = progress.filter((p) => p.retry)
+  ok(retryProg.length >= 1 && retryProg.some((p) => p.retry.attempt === 1 && p.retry.max === 2 && p.pct === 44), `重试期间进度保持上一次 44% 并带 retry={attempt:1,max:2}（不归零）：${JSON.stringify(retryProg.slice(0, 3).map((p) => ({ pct: p.pct, retry: p.retry })))}`)
+  const directPcts = progress.filter((p) => p.phase === 'direct').map((p) => p.pct)
+  ok(directPcts.every((v, i) => i === 0 || v >= directPcts[i - 1]), `直传进度单调不回升：${directPcts.join(',')}`)
+  ok(progress.at(-1).pct === 100 && progress.at(-1).phase === 'direct', '最终回报 100%')
+}
+{
+  // 6.5.2 TIMEOUT 可重试：超时一次后重试成功
+  let n = 0
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push(u)
+    if (u === '/api/songs/upload-url') { n++; return jsonResp({ ok: true, uploadId: `up_to_${n}`, path: `songs/up_to_${n}.m4a`, uploadUrl: `https://adep.top/put/to-${n}` }) }
+    if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_timeout_retry', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR((rec, i) => (i === 0 ? { timeout: true, steps: [30] } : { status: 201, steps: [100] }))
+  const file = new File([new Uint8Array(2 * MB)], 'timeout.m4a', { type: 'audio/mp4' })
+  const res = await api.songs.uploadFile(file, { title: '超时重试' }, () => {})
+  xhr.restore()
+  ok(res.song?.id === 'id_timeout_retry' && xhr.calls.length === 2 && fetches.filter((u) => u === '/api/songs/upload-url').length === 2, 'TIMEOUT 属于可重试错误：重新签发后重试成功（2 次 PUT / 2 次签发）')
+}
+{
+  // 6.5.3 HTTP 5xx 可重试：503 一次后成功
+  let n = 0
+  globalThis.fetch = async (url) => {
+    const u = String(url)
+    if (u === '/api/songs/upload-url') { n++; return jsonResp({ ok: true, uploadId: `up_5xx_${n}`, path: `songs/up_5xx_${n}.m4a`, uploadUrl: `https://adep.top/put/5xx-${n}` }) }
+    if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_5xx_retry', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR((rec, i) => (i === 0 ? { status: 503, steps: [50] } : { status: 201, steps: [100] }))
+  const file = new File([new Uint8Array(2 * MB)], 's5xx.m4a', { type: 'audio/mp4' })
+  const res = await api.songs.uploadFile(file, { title: '5xx 重试' }, () => {})
+  xhr.restore()
+  ok(res.song?.id === 'id_5xx_retry' && xhr.calls.length === 2 && n === 2, 'HTTP 503 属于可重试错误：重新签发后重试成功（2 次 PUT / 2 次签发）')
+}
+{
+  // 6.5.4 连续 3 次网络错误（首次 + 2 次重试）→ 回退 3MB 分片；退避 1s + 2s；回退前发布「改用分片上传」提示（不静默跳变）
+  const fetchLog = []
+  const log = setupMock({
+    delays: { 0: 5, 1: 5, 2: 5, 3: 5 },
+    onComplete: (u, init) => { log.completeBody = JSON.parse(init.body); return jsonResp({ ok: true, song: { id: 'id_fallback_chunks', audioParts: { mime: 'audio/wav', urls: ['p0', 'p1', 'p2', 'p3'] } } }) },
+  })
+  const inner = globalThis.fetch
+  let issueCount = 0
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    if (u === '/api/songs/upload-url') {
+      issueCount++
+      fetchLog.push(`issue${issueCount}`)
+      return jsonResp({ ok: true, uploadId: `up_net_${issueCount}`, path: `songs/up_net_${issueCount}.wav`, uploadUrl: `https://adep.top/put/net-${issueCount}` })
+    }
+    fetchLog.push(u)
+    return inner(url, init)
+  }
+  const xhr = installMockXHR(() => ({ networkError: true, steps: [44] }))
+  const file = new File([new Uint8Array(10 * MB)], 'net3.wav', { type: 'audio/wav' })
+  const progress = []
+  const t0 = Date.now()
+  const res = await api.songs.uploadFile(file, { title: '三次网络错误' }, (done, total, info) => progress.push({ done, total, ...info }))
+  const elapsed = Date.now() - t0
+  xhr.restore()
+  ok(issueCount === 3 && xhr.calls.length === 3, `首次 + 最多重试 2 次 = 3 次 PUT，每次都重新签发（签发 ${issueCount} / PUT ${xhr.calls.length}）`)
+  ok(new Set(xhr.calls.map((c) => c.url)).size === 3, '3 次 PUT 分别用 3 个新 uploadId 的签名 URL')
+  ok(elapsed >= 2800 && elapsed < 6000, `退避 1s + 2s 后放弃（实测 ${elapsed}ms）`)
+  ok(res.ok === true && res.song?.id === 'id_fallback_chunks' && log.chunkCalls.length === 4, '全部失败才回退：10MB 切成 4 片走分片上传并成功')
+  const fb = progress.find((p) => p.phase === 'chunks' && p.fallback === true)
+  ok(!!fb && fb.pct === 0 && fb.total === 4, `回退分片前发布 fallback 事件（phase=chunks, fallback=true, total=4）→ UI 显示「改用分片上传 1/4」：${JSON.stringify(fb)}`)
+  const lastIssued = progress.filter((p) => p.phase === 'direct').map((p) => p.pct)
+  ok(lastIssued.includes(44) && lastIssued.every((v, i) => i === 0 || v >= lastIssued[i - 1]), `重试期间进度停在 44% 不归零：${lastIssued.join(',')}`)
+  ok(progress.at(-1).phase === 'chunks' && progress.at(-1).total === 4 && progress.at(-1).done === 4, '回退后回报分片进度（done/total）')
+}
+{
+  // 6.5.5 ABORTED（用户取消）不重试也不回退
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push(u)
+    if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_abort_0001', path: 'songs/up_abort_0001.m4a', uploadUrl: 'https://adep.top/put/abort-1' })
+    throw new Error('意外的 fetch（ABORTED 后不应回退）：' + u)
+  }
+  const xhr = installMockXHR(() => ({ abort: true, steps: [20] }))
+  const file = new File([new Uint8Array(2 * MB)], 'abort.m4a', { type: 'audio/mp4' })
+  let caught = null
+  try { await api.songs.uploadFile(file, { title: '取消' }, () => {}) } catch (e) { caught = e }
+  xhr.restore()
+  ok(caught?.code === 'ABORTED', 'ABORTED 原样抛给上层（用户主动取消）')
+  ok(xhr.calls.length === 1 && fetches.join(',') === '/api/songs/upload-url', 'ABORTED 不重试（1 次 PUT / 1 次签发）也不回退兼容上传')
+}
+{
+  // 6.5.6 成片直传同样有界重试（封面 PUT 失败仍不影响成片登记）
+  let n = 0
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push({ u, body: init.body ? JSON.parse(init.body) : null })
+    if (u === '/api/videos/id_r6/upload-url') {
+      n++
+      return jsonResp({
+        ok: true, uploadId: `vr6_${n}`, path: 'videos/id_r6.webm', uploadUrl: `https://adep.top/put/vr6-${n}`, mime: 'video/webm',
+        cover: { uploadId: `cr6_${n}`, path: 'videos/id_r6-cover.jpg', uploadUrl: `https://adep.top/put/cr6-${n}` },
+      })
+    }
+    if (u === '/api/videos/id_r6/result') return jsonResp({ ok: true, video: { id: 'id_r6', status: 'exported', resultParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  // PUT 0（成片）网络错误 → 重试；PUT 1（成片重试成功）；PUT 2（封面）403 → 跳过封面但成片照常登记
+  const xhr = installMockXHR((rec, i) => (i === 0 ? { networkError: true, steps: [44] } : i === 1 ? { status: 201, steps: [100] } : { status: 403, steps: [10] }))
+  const blob = new Blob([new Uint8Array(14 * MB)], { type: 'video/webm' })
+  const cover = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' })
+  const progress = []
+  const res = await api.videos.uploadResultFile('id_r6', { blob, ext: 'webm', cover }, (done, total, info) => progress.push({ done, total, ...info }))
+  xhr.restore()
+  const reg = fetches.find((f) => f.u === '/api/videos/id_r6/result')
+  ok(res.video?.status === 'exported' && n === 2 && xhr.calls.filter((c) => c.body === blob).length === 2, '成片直传网络错误后重试成功（成片 PUT 2 次 / 签发 2 次）')
+  ok(reg.body.uploadId === 'vr6_2' && reg.body.coverUploadId === undefined, '登记使用重试后新凭证 vr6_2；封面 PUT 403 时跳过封面（coverUploadId 缺省）')
+  ok(progress.filter((p) => p.retry && p.retry.attempt === 1).length >= 1 && progress.filter((p) => p.phase === 'direct').every((v, i, a) => i === 0 || v.pct >= a[i - 1].pct), '成片重试进度同样保持单调并带 retry 信息（「上传成片 44% · 网络波动重试 1/2」）')
+}
+
+console.log('\n== 6.6 R6-04 导出码率按曲长自适应（目标单文件 ≤42MiB） ==')
+{
+  const { pickVideoBitrate, EXPORT_TARGET_BYTES, EXPORT_AUDIO_BPS, EXPORT_MIN_VIDEO_BPS, EXPORT_MAX_VIDEO_BPS } = await import('../../web/src/render/exporter.js')
+  const b30 = pickVideoBitrate(30)
+  const b60 = pickVideoBitrate(60)
+  const b120 = pickVideoBitrate(120)
+  const b180 = pickVideoBitrate(180)
+  const b600 = pickVideoBitrate(600)
+  ok(EXPORT_TARGET_BYTES === 42 * 1024 * 1024 && EXPORT_AUDIO_BPS === 128_000, '目标单文件 42MiB、音频 128kbps 常量')
+  ok(b30 === 6_000_000, `30s 仍封顶 6Mbps（不回归）：${b30}`)
+  ok(b60 === Math.floor(EXPORT_TARGET_BYTES * 8 / 60 - EXPORT_AUDIO_BPS) && b60 === 5_744_025, `60s 按预算自适应：${b60} bps`)
+  ok(b180 === Math.floor(EXPORT_TARGET_BYTES * 8 / 180 - EXPORT_AUDIO_BPS) && b180 > 1_800_000 && b180 < 1_900_000, `180s ≈1.83Mbps：${b180} bps`)
+  ok(b600 === EXPORT_MIN_VIDEO_BPS, `600s 触底 1.5Mbps：${b600}`)
+  ok(b30 >= b60 && b60 >= b120 && b120 >= b180 && b180 >= b600, '码率随曲长单调不增')
+  ok((b180 + EXPORT_AUDIO_BPS) * 180 / 8 <= EXPORT_TARGET_BYTES, `180s 预计大小 ≤42MiB：${(((b180 + EXPORT_AUDIO_BPS) * 180 / 8) / 1048576).toFixed(2)}MiB`)
+  ok(b120 > b180, `120s 仍高于 180s 档（120s=${b120}）`)
+  ok([0, -5, NaN, undefined].every((d) => pickVideoBitrate(d) === 6_000_000), '非法曲长回落 30s 档（6Mbps）')
 }
 
 console.log('\n== 7. mediaSource 直链优先 fetch + /api/audio 代理回退（R5） ==')

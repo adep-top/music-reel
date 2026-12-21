@@ -21,7 +21,19 @@ const status = reactive({ text: '', kind: 'hint' })
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
 const uploadPct = ref(0) // R5：直传上传字节百分比（按钮显示「上传中 x%」）
+const uploadDone = ref(0) // R6-01：分片已完成片数
+const uploadTotal = ref(0)
+const uploadRetry = ref(null) // R6-01：直传 PUT 重试中 { attempt, max } → 「上传中 44% · 网络波动重试 1/2」
+const uploadFallback = ref(false) // R6-01：直传失败回退分片 → 「改用分片上传 1/n」（不静默跳变）
 const demoBusy = ref(false)
+// R6-01 上传按钮/状态文案：上传中 x% [· 网络波动重试 i/2] ／ 改用分片上传 i/n（x%）
+const uploadLabel = computed(() => {
+  const retry = uploadRetry.value
+  const suffix = retry ? ` · 网络波动重试 ${retry.attempt}/${retry.max}` : ''
+  if (uploadFallback.value) return `改用分片上传 ${Math.max(1, uploadDone.value)}/${uploadTotal.value || 1}（${uploadPct.value}%）`
+  if (uploadPct.value > 0) return `上传中 ${uploadPct.value}%${suffix}`
+  return retry ? `上传中${suffix}` : '上传中…'
+})
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 const aiBaseHint = computed(() => shortBase(aiConfigState.config))
@@ -207,6 +219,10 @@ async function upload() {
   }
   uploadBusy.value = true
   uploadPct.value = 0
+  uploadDone.value = 0
+  uploadTotal.value = 0
+  uploadRetry.value = null
+  uploadFallback.value = false
   setStatus('正在上传… 0%')
   try {
     const durationMs = fileDurMs.value || await audioDuration(file)
@@ -215,15 +231,20 @@ async function upload() {
       file,
       { title: up.title, lyrics: up.lyrics, durationMs },
       (done, total, info) => {
+        if (Number(total) > 0) uploadTotal.value = Number(total)
+        if (Number(done) > 0) uploadDone.value = Number(done)
+        if (info?.fallback) uploadFallback.value = true
+        if (info?.retry) uploadRetry.value = { attempt: Number(info.retry.attempt) || 1, max: Number(info.retry.max) || 2 }
+        else if (info?.phase === 'direct' || info?.phase === 'single') uploadRetry.value = null
         if (info?.phase === 'direct') {
           uploadPct.value = Math.max(0, Math.min(100, Number(info.pct) || 0))
-          setStatus(`上传中 ${uploadPct.value}%`)
+          setStatus(uploadLabel.value)
         } else if (info?.phase === 'single') {
           uploadPct.value = 100
-          setStatus('上传中 100%')
-        } else if (total > 1) {
+          setStatus(uploadLabel.value)
+        } else if (info?.phase === 'chunks') {
           uploadPct.value = Math.max(0, Math.min(100, Number(info?.pct) || 0))
-          setStatus(`正在分片上传… ${done}/${total}（${uploadPct.value}%）`)
+          setStatus(uploadLabel.value)
         }
       },
     )
@@ -459,7 +480,7 @@ onBeforeUnmount(stopPoll)
         <div class="form-actions">
           <button class="btn primary" :disabled="uploadBusy" @click="upload">
             <Icon :name="uploadBusy ? 'loader' : 'upload'" :size="16" :class="{ spin: uploadBusy }" />
-            {{ uploadBusy ? (uploadPct > 0 ? `上传中 ${uploadPct}%` : '上传中…') : '上传并继续' }}
+            {{ uploadBusy ? uploadLabel : '上传并继续' }}
           </button>
           <div v-show="status.text" class="status-line" :class="status.kind">
             <Icon v-if="uploadBusy" name="loader" :size="14" class="spin" />

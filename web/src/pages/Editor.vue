@@ -60,12 +60,18 @@ const uploadDone = ref(0)
 const uploadTotal = ref(0)
 const uploadPct = ref(0) // R5：直传字节百分比（「上传成片 x%」）
 const uploadPhase = ref('') // '' | 'direct' | 'chunks' | 'single'（由 api.js onProgress info.phase 给出）
+const uploadRetry = ref(null) // R6-01：直传 PUT 重试中 { attempt, max } → 「上传成片 44% · 网络波动重试 1/2」
+const uploadFallback = ref(false) // R6-01：直传失败回退分片 → 「改用分片上传 1/n」（不静默跳变）
 const isChunkPhase = computed(() => uploadPhase.value === 'chunks' && uploadTotal.value > 1)
 const exportBtnText = computed(() => {
   if (!exporting.value) return '导出视频'
   if (exportPhase.value === 'upload') {
-    if (isChunkPhase.value) return `上传成片 ${uploadDone.value}/${uploadTotal.value}`
-    return `上传成片 ${uploadPct.value}%`
+    if (isChunkPhase.value) {
+      if (uploadFallback.value) return `改用分片上传 ${Math.max(1, uploadDone.value)}/${uploadTotal.value}`
+      return `上传成片 ${uploadDone.value}/${uploadTotal.value}`
+    }
+    const retry = uploadRetry.value ? ` · 网络波动重试 ${uploadRetry.value.attempt}/${uploadRetry.value.max}` : ''
+    return `上传成片 ${uploadPct.value}%${retry}`
   }
   return `渲染中 ${Math.round(exportProgress.value * 100)}%`
 })
@@ -605,6 +611,8 @@ async function onExport() {
   uploadTotal.value = 0
   uploadPct.value = 0
   uploadPhase.value = ''
+  uploadRetry.value = null
+  uploadFallback.value = false
   audio.pause()
   try {
     // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
@@ -629,9 +637,12 @@ async function onExport() {
     uploadTotal.value = blob.size > DIRECT_UPLOAD_LIMIT ? Math.ceil(blob.size / UPLOAD_CHUNK_SIZE) : 1
     await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover }, (done, total, info) => {
       uploadDone.value = done
-      uploadTotal.value = total
+      uploadTotal.value = Math.max(1, Number(total) || 1)
       if (info?.phase) uploadPhase.value = info.phase
-      if (typeof info?.pct === 'number' && Number.isFinite(info.pct)) uploadPct.value = Math.max(0, Math.min(100, info.pct))
+      if (info?.fallback) uploadFallback.value = true
+      if (info?.retry) uploadRetry.value = { attempt: Number(info.retry.attempt) || 1, max: Number(info.retry.max) || 2 }
+      else if (info?.phase === 'direct' || info?.phase === 'single') uploadRetry.value = null
+      if (typeof info?.pct === 'number' && Number.isFinite(info.pct)) uploadPct.value = Math.max(uploadPct.value, Math.max(0, Math.min(100, info.pct)))
       else if (total > 0) uploadPct.value = Math.max(0, Math.min(100, Math.round((done / total) * 100)))
     })
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)

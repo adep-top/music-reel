@@ -84,6 +84,12 @@ const SINGLE_UPLOAD_LIMIT = 3 * 1024 * 1024
 //   · >45MB（如 180s 长曲 ~78MB 超平台 50MiB 单对象上限）直接走分片。
 export const DIRECT_UPLOAD_LIMIT = 45 * 1024 * 1024
 
+// R6-01：直传 PUT 有界重试（第 6 轮真实网络切换暴露：一次 ERR_NETWORK_CHANGED 就让 14MB 成片永久降级 5 片 parts）。
+// 仅对可重试错误（NETWORK_ERROR / TIMEOUT / HTTP 5xx）重试，最多 2 次（退避 1s / 2s）；每次重试都重新 POST upload-url
+// 拿新凭证（新 uploadId + 新签名 URL）；4xx 确定性拒绝不重试直接回退；ABORTED 不重试也不回退。
+export const DIRECT_UPLOAD_MAX_RETRIES = 2
+const DIRECT_RETRY_DELAYS = [1000, 2000]
+
 function canDirectUpload(size) {
   return size >= 0 && size <= DIRECT_UPLOAD_LIMIT && typeof XMLHttpRequest !== 'undefined'
 }
@@ -98,6 +104,62 @@ function directUnavailable(message = '当前环境不支持直传') {
   const err = new Error(message)
   err.code = 'DIRECT_UPLOAD_UNAVAILABLE'
   return err
+}
+
+function sleepMs(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+/** R6-01：哪些直传/签发错误值得重试？NETWORK_ERROR / TIMEOUT / HTTP 5xx 重试；4xx 与 ABORTED 不重试。 */
+export function isRetryableDirectError(err) {
+  if (!err) return false
+  if (err.code === 'ABORTED' || err.code === 'DIRECT_UPLOAD_UNAVAILABLE') return false
+  if (err.code === 'NETWORK_ERROR' || err.code === 'TIMEOUT') return true
+  const st = Number(err.status) || 0
+  return st >= 500 || err.code === 'HTTP_502' || err.code === 'HTTP_503' || err.code === 'HTTP_504'
+}
+
+/**
+ * 直传 PUT 有界重试（R6-01）：每次尝试都重新调 issue() 签发新凭证（新 uploadId + 新签名 URL）。
+ * 进度保持单调不打回 0；重试等待/重试中回报 info.retry = { attempt, max }（UI 显示「· 网络波动重试 1/2」）。
+ * 成功返回本次签发的 info；可重试错误耗尽或不可重试错误抛出（由上层决定回退）。
+ */
+async function directPutWithRetry(issue, blob, onProgress) {
+  let lastPct = 0
+  let lastErr = null
+  for (let attempt = 0; attempt <= DIRECT_UPLOAD_MAX_RETRIES; attempt++) {
+    if (attempt > 0) {
+      // 等待退避期间保持上一次百分比并标注重试次数（文案不归零、不静默）
+      onProgress?.(lastPct, 100, { phase: 'direct', pct: lastPct, retry: { attempt, max: DIRECT_UPLOAD_MAX_RETRIES }, waiting: true })
+      await sleepMs(DIRECT_RETRY_DELAYS[attempt - 1] || DIRECT_RETRY_DELAYS[DIRECT_RETRY_DELAYS.length - 1])
+    }
+    const retry = attempt > 0 ? { attempt, max: DIRECT_UPLOAD_MAX_RETRIES } : undefined
+    try {
+      const info = await issue(attempt)
+      if (!info?.ok || !info.uploadUrl || !info.uploadId) throw directUnavailable()
+      await xhrPut(info.uploadUrl, blob, (pct) => {
+        lastPct = Math.max(lastPct, Math.min(99, Number(pct) || 0))
+        const info2 = { phase: 'direct', pct: lastPct }
+        if (retry) info2.retry = retry
+        onProgress?.(lastPct, 100, info2)
+      })
+      if (attempt > 0) onProgress?.(Math.max(lastPct, 99), 100, { phase: 'direct', pct: Math.max(lastPct, 99) })
+      return info
+    } catch (err) {
+      lastErr = err
+      if (!isRetryableDirectError(err) || attempt >= DIRECT_UPLOAD_MAX_RETRIES) throw err
+      console.warn(`[direct-upload] 第 ${attempt + 1}/${DIRECT_UPLOAD_MAX_RETRIES + 1} 次直传失败（${err?.code || err?.message || err}），重新签发凭证后重试`)
+    }
+  }
+  throw lastErr
+}
+
+/** 直传失败回退分片前，先通知 UI「改用分片上传 i/n」（避免文案从「上传成片 44%」突然跳到「上传成片 1/5」）。 */
+function announceFallback(size, onProgress) {
+  if (size > SINGLE_UPLOAD_LIMIT) {
+    const total = Math.max(1, Math.ceil(size / UPLOAD_CHUNK_SIZE))
+    try { onProgress?.(0, total, { phase: 'chunks', fallback: true, pct: 0 }) } catch { /* 忽略回调异常 */ }
+  }
 }
 
 /** XHR PUT 直传到平台存储（不带自定义头，只带 content-type 触发平台允许的 CORS 预检；onProgress 回报 0–99 百分比）。 */
@@ -135,12 +197,11 @@ function xhrPut(url, blob, onProgress) {
 
 /** 尝试直传歌曲：签发 → XHR PUT → upload-complete 登记（不带 total = 直传单文件登记）。 */
 async function tryDirectSongUpload(file, meta = {}, onProgress) {
-  const info = await request('songs/upload-url', {
+  const issue = () => request('songs/upload-url', {
     method: 'POST',
     json: { filename: file.name || 'song.m4a', ext: nameExt(file.name), mime: file.type || '' },
   })
-  if (!info?.ok || !info.uploadUrl || !info.uploadId) throw directUnavailable()
-  await xhrPut(info.uploadUrl, file, (pct) => onProgress?.(pct, 100, { phase: 'direct', pct }))
+  const info = await directPutWithRetry(issue, file, onProgress)
   onProgress?.(99, 100, { phase: 'direct', pct: 99 })
   const res = await request('songs/upload-complete', {
     method: 'POST',
@@ -160,18 +221,17 @@ async function tryDirectSongUpload(file, meta = {}, onProgress) {
 
 /** 尝试直传成片：签发 → XHR PUT 成片（可带封面）→ result 登记（直链由云函数 getUrl 生成）。 */
 async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress) {
-  const info = await request(`videos/${id}/upload-url`, {
+  const issue = () => request(`videos/${id}/upload-url`, {
     method: 'POST',
     json: { ext, withCover: !!cover },
   })
-  if (!info?.ok || !info.uploadUrl || !info.uploadId) throw directUnavailable()
-  const report = (pct) => onProgress?.(Math.min(99, pct), 100, { phase: 'direct', pct: Math.min(99, pct) })
-  await xhrPut(info.uploadUrl, blob, report)
-  report(99)
+  const info = await directPutWithRetry(issue, blob, onProgress)
+  onProgress?.(99, 100, { phase: 'direct', pct: 99 })
   let coverUploadId = ''
+  let coverBlob = null
   if (cover && info.cover?.uploadUrl && info.cover?.uploadId) {
     try {
-      const coverBlob = cover instanceof Blob ? cover : new Blob([await cover.arrayBuffer()], { type: cover.type || 'image/jpeg' })
+      coverBlob = cover instanceof Blob ? cover : new Blob([await cover.arrayBuffer()], { type: cover.type || 'image/jpeg' })
       await xhrPut(info.cover.uploadUrl, coverBlob, null)
       coverUploadId = info.cover.uploadId
     } catch (e) {
@@ -331,6 +391,7 @@ export const api = {
         } catch (err) {
           if (err?.code === 'ABORTED') throw err
           logDirectFallback('歌曲', err)
+          announceFallback(file.size, onProgress)
         }
       }
       return legacySongUpload(file, meta, onProgress)
@@ -355,6 +416,7 @@ export const api = {
         } catch (err) {
           if (err?.code === 'ABORTED') throw err
           logDirectFallback('成片', err)
+          announceFallback(blob.size, onProgress)
         }
       }
       return legacyVideoUpload(id, { blob, ext, cover, mime }, onProgress)

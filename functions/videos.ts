@@ -9,7 +9,10 @@ import {
   genId, now, jsonParseSafe, normalizeText, pathSegments,
   visitorIdOf, visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
-import { genUploadId, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, type UploadRow } from './_shared/uploads'
+import {
+  genUploadId, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, type UploadRow,
+  sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
+} from './_shared/uploads'
 
 export interface VideoConfig {
   template: 'mist' | 'wind' | 'marble' | 'marbleGlass' | 'marbleFrost' | 'clean' | 'neon' | 'film' | 'stage'
@@ -135,6 +138,7 @@ export default async function videos(ctx: AdepContext) {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
+    await sweepUploads(ctx) // R6-03：惰性清扫过期凭证（异常吞掉，不阻塞签发）
     const body = (ctx.body ?? {}) as { ext?: string; withCover?: boolean }
     const ext = /mp4/i.test(String(body.ext || '')) ? 'mp4' : 'webm'
     const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm'
@@ -350,6 +354,38 @@ export default async function videos(ctx: AdepContext) {
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
     await db.where('id', id).where('visitor_id', visitor).delete()
+    // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
+    try {
+      const paths: Array<string | null> = [
+        storagePathOfUrl(existing.result_url),
+        storagePathOfUrl(existing.cover_url),
+        `videos/${id}.webm`,
+        `videos/${id}.mp4`,
+        `videos/${id}-cover.jpg`,
+      ]
+      const parts = parseParts(existing.result_parts_json)
+      if (parts) for (const u of parts.urls) paths.push(storagePathOfUrl(u))
+      // 列出该作品前缀下的残留分片（videos/<id>.res.partN 等）；只认严格属于本作品的前缀，避免误删相邻 id
+      try {
+        const listed = await ctx.cloud.storage.list(`videos/${id}`)
+        const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const re = new RegExp(`^videos/${esc}(\\.|-cover\\.)`)
+        for (const f of listed || []) {
+          const p = String((f as { path?: string; key?: string }).path || (f as { key?: string }).key || '')
+          if (re.test(p)) paths.push(p)
+        }
+      } catch { /* list 不可用 / 失败忽略 */ }
+      const known = [...new Set(paths.filter((x): x is string => !!x))]
+      const uploads = await findUploads(ctx, { videoId: id, paths: known })
+      for (const u of uploads) {
+        const up = (u as { path?: string }).path
+        if (typeof up === 'string' && (up.startsWith(`videos/${id}.`) || up.startsWith(`videos/${id}-cover.`))) paths.push(up)
+      }
+      await removeStoragePaths(ctx, paths)
+      await deleteUploadRows(ctx, uploads)
+    } catch (e) {
+      console.warn('[videos] 删除存储对象失败（已忽略）：', (e as Error)?.message || e)
+    }
     return { ok: true }
   }
 

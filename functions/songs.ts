@@ -19,6 +19,7 @@ import {
 } from './_shared/aiConfig'
 import {
   genUploadId, safeAudioExt, audioMimeOf, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, DIRECT_UPLOAD_TTL_SECONDS,
+  sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
 } from './_shared/uploads'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
@@ -427,6 +428,7 @@ export default async function songs(ctx: AdepContext) {
   // 浏览器拿 uploadUrl 直接 PUT 存储（≤50MiB 单对象），完成后 POST /api/songs/upload-complete 凭 uploadId 登记。
   if (ctx.method === 'POST' && sub === 'upload-url') {
     if (!visitor) return visitorRequiredResp()
+    await sweepUploads(ctx) // R6-03：惰性清扫过期凭证（异常吞掉，不阻塞签发）
     const body = (ctx.body ?? {}) as { filename?: string; ext?: string; mime?: string }
     const ext = safeAudioExt(body.ext || (body.filename ? extOf(body.filename) : ''))
     const mime = audioMimeOf(ext, body.mime)
@@ -576,6 +578,19 @@ export default async function songs(ctx: AdepContext) {
     const row = await db.where('id', id).first()
     if (!row || row.visitor_id !== visitor) return notFoundResp()
     await db.where('id', id).where('visitor_id', visitor).delete()
+    // R6-02：删行后 best-effort 清理存储对象（单文件 / 全部分片）与关联 uploads 凭证行；站内 /assets/... 不可删；失败不阻断响应
+    try {
+      const paths: Array<string | null> = [storagePathOfUrl(row.audio_url)]
+      const parts = parseParts(row.parts_json)
+      if (parts) for (const u of parts.urls) paths.push(storagePathOfUrl(u))
+      const known = paths.filter((x): x is string => !!x)
+      const uploads = await findUploads(ctx, { paths: known })
+      for (const u of uploads) paths.push(storagePathOfUrl((u as { url?: string }).url || ''), (u as { path?: string }).path || null)
+      await removeStoragePaths(ctx, paths)
+      await deleteUploadRows(ctx, uploads)
+    } catch (e) {
+      console.warn('[songs] 删除存储对象失败（已忽略）：', (e as Error)?.message || e)
+    }
     return { ok: true }
   }
 

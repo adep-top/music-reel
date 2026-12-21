@@ -14,45 +14,86 @@ function ok(cond, msg) {
 function makeDb() {
   const tables = new Map()
   const defaultRows = new Map()
+  const cmp = (r, [c, op, v]) => {
+    const x = r[c]
+    switch (op) {
+      case '=': return x === v
+      case '!=': return x !== v
+      case '<': return x !== null && x !== undefined && Number(x) < Number(v)
+      case '<=': return x !== null && x !== undefined && Number(x) <= Number(v)
+      case '>': return x !== null && x !== undefined && Number(x) > Number(v)
+      case '>=': return x !== null && x !== undefined && Number(x) >= Number(v)
+      case 'in': return Array.isArray(v) && v.includes(x)
+      case 'not in': return Array.isArray(v) && !v.includes(x)
+      case 'like': return typeof x === 'string' && new RegExp('^' + String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$').test(x)
+      default: return false
+    }
+  }
   return {
     _rows: defaultRows,
     _table(name) { return name === 'videos' ? defaultRows : (tables.get(name) || tables.set(name, new Map()).get(name)) },
     table(name = 'default') {
       // 每个表独立存行；videos 默认表同时挂到 _rows 方便断言（songs/assets 各自独立）
       const rows = name === 'videos' ? defaultRows : (tables.get(name) || tables.set(name, new Map()).get(name))
-      let filters = []
-      let sortDesc = null
-      let limitN = Infinity
-      const matched = () => {
-        let list = [...rows.values()].filter((r) => filters.every(([c, v]) => r[c] === v))
-        if (sortDesc) list.sort((a, b) => (b[sortDesc] ?? 0) - (a[sortDesc] ?? 0))
-        return list.slice(0, limitN)
+      // 真实 adep 的 db.where(...) 每次返回独立查询（不累积条件到表句柄上）：mock 同样每次创建新查询对象
+      const mkQuery = () => {
+        let filters = []
+        let sorts = []
+        let limitN = Infinity
+        const matched = () => {
+          let list = [...rows.values()].filter((r) => filters.every((f) => cmp(r, f)))
+          if (sorts.length) {
+            list.sort((a, b) => {
+              for (const [c, dir] of sorts) {
+                const av = a[c] ?? 0, bv = b[c] ?? 0
+                if (av === bv) continue
+                const d = av > bv ? 1 : -1
+                return dir === 'desc' ? -d : d
+              }
+              return 0
+            })
+          }
+          return list.slice(0, limitN)
+        }
+        const q = {
+          select() { return q },
+          where(col, a, b) {
+            // where(col, op, value) 支持 = != > >= < <= in 'not in' like；2 参 where(col, value) 等价 =
+            if (arguments.length >= 3) filters.push([col, a, b])
+            else filters.push([col, '=', a])
+            return q
+          },
+          orderBy(col, dir = 'asc') { sorts.push([col, String(dir).toLowerCase() === 'desc' ? 'desc' : 'asc']); return q },
+          limit(n) { limitN = n; return q },
+          async get() { return matched().map((r) => ({ ...r })) },
+          async first() { const r = matched()[0]; return r ? { ...r } : null },
+          async update(patch) {
+            const list = matched()
+            for (const r of list) rows.set(r.id, { ...rows.get(r.id), ...patch })
+            return list.length
+          },
+          async delete() {
+            const list = matched()
+            for (const r of list) rows.delete(r.id)
+            return list.length
+          },
+        }
+        return q
       }
-      const q = {
-        select() { return q },
+      return {
         where(col, a, b) {
-          if (arguments.length >= 3) {
-            if (b) filters.push([col, a])
-          } else filters.push([col, a])
-          return q
+          const q = mkQuery()
+          return arguments.length >= 3 ? q.where(col, a, b) : q.where(col, a)
         },
-        orderBy(col) { sortDesc = col; return q },
-        limit(n) { limitN = n; return q },
-        async get() { return matched().map((r) => ({ ...r })) },
-        async first() { const r = matched()[0]; return r ? { ...r } : null },
+        orderBy(col, dir) { return mkQuery().orderBy(col, dir) },
+        limit(n) { return mkQuery().limit(n) },
+        select() { return mkQuery().select() },
+        async get() { return mkQuery().get() },
+        async first() { return mkQuery().first() },
         async insert(row) { rows.set(row.id, { ...row }) },
-        async update(patch) {
-          const list = matched()
-          for (const r of list) rows.set(r.id, { ...rows.get(r.id), ...patch })
-          return list.length
-        },
-        async delete() {
-          const list = matched()
-          for (const r of list) rows.delete(r.id)
-          return list.length
-        },
+        async update(patch) { return mkQuery().update(patch) },
+        async delete() { return mkQuery().delete() },
       }
-      return q
     },
   }
 }
@@ -301,11 +342,12 @@ console.log('\n== 6. 直传签发 / 归属校验 / 登记（R5，平台 ST-125�
   function makeDirectStorage({ publicSupport = true } = {}) {
     const objs = new Map()
     const signed = []
+    const removed = []
     return {
-      objs, signed,
+      objs, signed, removed,
       async upload(p, data) { objs.set(p, data instanceof Uint8Array ? data : new Uint8Array(data)) },
       async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return objs.get(p) },
-      async remove(p) { objs.delete(p) },
+      async remove(p) { removed.push(p); if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); objs.delete(p) },
       async list(prefix = '') { return [...objs.keys()].filter((k) => k.startsWith(prefix)).map((path) => ({ path, size: objs.get(path).length, visibility: 'public' })) },
       async getUrl(p) {
         if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND')
@@ -402,6 +444,208 @@ console.log('\n== 6. 直传签发 / 归属校验 / 登记（R5，平台 ST-125�
   ok(vReuse.__adepHttp?.status === 409 && vReuse.__adepHttp.body.error === 'UPLOAD_USED', '成片凭证重复登记 → 409 UPLOAD_USED')
   const vDetail = await videos(req({ method: 'GET', path: `/api/videos/${vid}`, visitor: V_A }))
   ok(vDetail.ok === true && vDetail.video.resultUrl === U(vIssue.path) && vDetail.video.resultParts === null, '作品详情读取到单文件直链且无 resultParts')
+}
+
+console.log('\n== 7. 删除作品 / 歌曲清理存储对象与 uploads 行（R6-02） ==')
+{
+  const PROJ_DOMAIN = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/'
+  function makeRecStorage() {
+    const objs = new Map()
+    const removed = []
+    const failPaths = new Set()
+    return {
+      objs, removed, failPaths,
+      async upload(p, data) { objs.set(p, data instanceof Uint8Array ? data : new Uint8Array(data)) },
+      async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return objs.get(p) },
+      async remove(p) {
+        removed.push(p)
+        if (failPaths.has(p)) throw new Error('STORAGE_REMOVE_FAILED')
+        if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND')
+        objs.delete(p)
+      },
+      async list(prefix = '') { return [...objs.keys()].filter((k) => k.startsWith(prefix)).map((path) => ({ path, size: objs.get(path).length })) },
+      async getUrl(p) {
+        if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND')
+        return { url: `${PROJ_DOMAIN}${encodeURIComponent(p)}`, expiresAt: null }
+      },
+      async getUploadUrl(prefix, ttl, options) {
+        const url = `https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/${encodeURIComponent(prefix.replace(/\/$/, ''))}?x-expires=9999999999&x-signature=sig&x-visibility=public`
+        return { url, expiresAt: new Date(Date.now() + (ttl || 900) * 1000).toISOString(), prefix }
+      },
+    }
+  }
+  const db = makeDb()
+  const storage = makeRecStorage()
+  const req = makeClient(db, storage)
+
+  // 7.1 成片：直传单文件 + 封面 + 误留的分片 + 关联 uploads 行 → DELETE 后全部回收，跳过站内地址，邻居 id 不受影响
+  const { video } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '删我直传' } }))
+  const vid = video.id
+  const issue = await videos(req({ method: 'POST', path: `/api/videos/${vid}/upload-url`, visitor: V_A, body: { ext: 'webm' } }))
+  storage.objs.set(issue.path, new Uint8Array(100))
+  storage.objs.set(issue.cover.path, new Uint8Array(50))
+  storage.objs.set(`videos/${vid}.res.part0`, new Uint8Array(10)) // 历史残留分片（不在行内，靠 list 前缀清理）
+  storage.objs.set(`videos/${vid}2.webm`, new Uint8Array(10)) // 相邻 id 不得误删
+  const reg = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: issue.uploadId, path: issue.path, coverUploadId: issue.cover.uploadId, coverPath: issue.cover.path } }))
+  ok(reg.ok === true && db._table('uploads').size >= 2, '准备：直传登记成片成功（uploads 表已有成片 + 封面凭证行）')
+  const del = await videos(req({ method: 'DELETE', path: `/api/videos/${vid}`, visitor: V_A }))
+  ok(del.ok === true && !db._rows.has(vid), 'A 删除自己的直传成片作品成功')
+  ok(!storage.objs.has(issue.path) && !storage.objs.has(issue.cover.path) && !storage.objs.has(`videos/${vid}.res.part0`), '成片单文件 / 封面 / 列表发现的分片对象均被 storage.remove 清理')
+  ok(storage.objs.has(`videos/${vid}2.webm`), '相邻 id（videos/<id>2.webm）不被误删')
+  const leftUploads = [...db._table('uploads').values()].filter((r) => r.video_id === vid)
+  ok(leftUploads.length === 0, '关联该作品的 uploads 凭证行一并删除')
+
+  // 7.2 成片：旧分片记录（resultParts）删除时回收全部分片
+  const { video: v2 } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '删我分片' } }))
+  const uid2 = 'aabbccdd11223344'
+  for (let i = 0; i < 3; i++) {
+    await videos(req({ method: 'POST', path: `/api/videos/${v2.id}/upload-result-chunk`, visitor: V_A, body: { uploadId: uid2, index: String(i), total: '3' }, files: [{ name: 'c', type: 'application/octet-stream', data: new Uint8Array(8 + i) }] }))
+  }
+  const comp2 = await videos(req({ method: 'POST', path: `/api/videos/${v2.id}/upload-result-complete`, visitor: V_A, body: { uploadId: uid2, total: '3', mime: 'video/webm' }, files: [{ name: 'cover.jpg', type: 'image/jpeg', data: new Uint8Array(4) }] }))
+  ok(comp2.ok === true && comp2.video.resultParts?.urls?.length === 3, '准备：旧分片成片 3 片 + 封面')
+  const del2 = await videos(req({ method: 'DELETE', path: `/api/videos/${v2.id}`, visitor: V_A }))
+  ok(del2.ok === true, '删除分片成片作品成功')
+  ok([0, 1, 2].every((i) => !storage.objs.has(`videos/${v2.id}.res.part${i}`)) && !storage.objs.has(`videos/${v2.id}-cover.jpg`), '全部分片 + 封面对象被清理')
+
+  // 7.3 站内 /assets/... 不可删（行内引用站内静态时 DELETE 不触碰站点资源）
+  db._rows.set('id_asset_ref', { id: 'id_asset_ref', visitor_id: V_A, title: '站内音频', config_json: '{}', status: 'exported', result_url: '/assets/audio/long-180s.m4a', cover_url: '/assets/audio/piano-slow-fast.m4a', result_parts_json: null, created_at: 1, updated_at: 1 })
+  const delAsset = await videos(req({ method: 'DELETE', path: '/api/videos/id_asset_ref', visitor: V_A }))
+  ok(delAsset.ok === true && !db._rows.has('id_asset_ref') && !storage.removed.some((p) => p.startsWith('assets/') || p.startsWith('/') || p.startsWith('site/')), '引用 /assets/... 的作品删除：只删行，不调用 remove 删站内静态')
+
+  // 7.4 单对象删除失败不阻断响应（best-effort）
+  const { video: v3 } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '删我失败' } }))
+  const v3path = `videos/${v3.id}.webm`
+  storage.objs.set(v3path, new Uint8Array(30))
+  storage.failPaths.add(v3path)
+  const del3 = await videos(req({ method: 'DELETE', path: `/api/videos/${v3.id}`, visitor: V_A }))
+  ok(del3.ok === true && !db._rows.has(v3.id), 'storage.remove 抛错时 DELETE 仍返回 ok 且行已删（不阻断响应）')
+  storage.failPaths.clear()
+
+  // 7.5 B 删 A 的作品：对象与行都不动
+  const { video: v4 } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '别人的' } }))
+  storage.objs.set(`videos/${v4.id}.webm`, new Uint8Array(30))
+  const bDel4 = await videos(req({ method: 'DELETE', path: `/api/videos/${v4.id}`, visitor: V_B }))
+  ok(bDel4.__adepHttp?.status === 404 && db._rows.has(v4.id) && storage.objs.has(`videos/${v4.id}.webm`), 'B 删 A 的作品 → 404，行与存储对象均保留')
+
+  // 7.6 歌曲：直传单文件 + uploads 行删除后清理对象；旧分片歌曲清理全部分片；站内引用不动
+  const sIssue = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '直传.wav' } }))
+  storage.objs.set(sIssue.path, new Uint8Array(400))
+  const sDone = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: sIssue.uploadId, path: sIssue.path, filename: '直传.wav', title: '直传歌曲' } }))
+  ok(sDone.ok === true && sDone.via === 'direct', '准备：直传单文件歌曲登记成功')
+  const sDel = await songs(req({ method: 'DELETE', path: '/api/songs', query: { id: sDone.song.id }, visitor: V_A }))
+  ok(sDel.ok === true && !db._table('songs').has(sDone.song.id), '删除直传歌曲成功')
+  ok(!storage.objs.has(sIssue.path), '直传歌曲单文件对象被 storage.remove 清理')
+  ok(!db._table('uploads').has(sIssue.uploadId), '该歌曲对应的 uploads 凭证行一并删除')
+
+  const SUID = 'ccddeeff00112233'
+  for (let i = 0; i < 3; i++) {
+    await songs(req({ method: 'POST', path: '/api/songs/upload-chunk', visitor: V_A, body: { uploadId: SUID, index: String(i), total: '3' }, files: [{ name: 'c', type: 'application/octet-stream', data: new Uint8Array(9) }] }))
+  }
+  const sChunk = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: SUID, total: 3, filename: 'big.wav', title: '分片歌', mime: 'audio/wav' } }))
+  ok(sChunk.ok === true && sChunk.song.audioParts?.urls?.length === 3, '准备：分片歌曲 3 片')
+  const sChunkDel = await songs(req({ method: 'DELETE', path: '/api/songs', query: { id: sChunk.song.id }, visitor: V_A }))
+  ok(sChunkDel.ok === true && [0, 1, 2].every((i) => !storage.objs.has(`songs/up_${SUID}.part${i}`)), '旧分片歌曲删除：3 片对象全部清理')
+
+  const siteSong = await songs(req({ method: 'POST', path: '/api/songs', visitor: V_A, body: { title: '站内样本', audioUrl: '/assets/audio/long-180s.m4a', durationMs: 180000 } }))
+  const siteDel = await songs(req({ method: 'DELETE', path: '/api/songs', query: { id: siteSong.song.id }, visitor: V_A }))
+  ok(siteDel.ok === true && !db._table('songs').has(siteSong.song.id) && !storage.removed.some((p) => p.startsWith('assets/') || p.startsWith('site/')), '引用 /assets/... 的歌曲删除：只删行，不删站内静态')
+
+  // 7.7 单对象失败不阻断歌曲删除
+  const s2Issue = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '坏对象.wav' } }))
+  storage.objs.set(s2Issue.path, new Uint8Array(20))
+  storage.failPaths.add(s2Issue.path)
+  const s2Done = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: s2Issue.uploadId, path: s2Issue.path, filename: '坏对象.wav' } }))
+  const s2Del = await songs(req({ method: 'DELETE', path: '/api/songs', query: { id: s2Done.song.id }, visitor: V_A }))
+  ok(s2Del.ok === true && !db._table('songs').has(s2Done.song.id), '歌曲对象 remove 抛错：DELETE 仍 ok 且行已删')
+  storage.failPaths.clear()
+}
+
+console.log('\n== 8. uploads 惰性清扫（R6-03） ==')
+{
+  const db = makeDb()
+  const removed = []
+  const objs = new Set()
+  const failAll = { on: false }
+  const storage = {
+    async upload(p, data) { objs.add(p) },
+    async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return new Uint8Array(1) },
+    async remove(p) {
+      removed.push(p)
+      if (failAll.on) throw new Error('STORAGE_FAIL')
+      if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND')
+      objs.delete(p)
+    },
+    async list(prefix = '') { return [...objs].filter((k) => k.startsWith(prefix)).map((path) => ({ path })) },
+    async getUrl(p) { return { url: `https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/${encodeURIComponent(p)}`, expiresAt: null } },
+    async getUploadUrl(prefix, ttl) {
+      return { url: `https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/${encodeURIComponent(prefix)}?x-visibility=public`, expiresAt: new Date(Date.now() + (ttl || 900) * 1000).toISOString(), prefix }
+    },
+  }
+  const req = makeClient(db, storage)
+  const UP = db._table('uploads')
+  const H = 3600 * 1000
+  const now = Date.now()
+  const mk = (id, path, createdAgoH, usedAgoH = null, videoId = null) => ({
+    id, visitor_id: V_A, kind: videoId ? 'video-result' : 'song', video_id: videoId, path, ext: 'wav', mime: 'audio/wav',
+    created_at: now - createdAgoH * H, used_at: usedAgoH === null ? null : now - usedAgoH * H,
+  })
+
+  // 种子：过期未消费（对象在 / 对象不在）、未过期未消费、已消费 >7d、已消费 <7d
+  UP.set('u_stale_obj', mk('u_stale_obj', 'songs/up_stale_obj.wav', 25)); objs.add('songs/up_stale_obj.wav')
+  UP.set('u_stale_noobj', mk('u_stale_noobj', 'songs/up_stale_noobj.wav', 26))
+  UP.set('u_fresh', mk('u_fresh', 'songs/up_fresh.wav', 1)); objs.add('songs/up_fresh.wav')
+  UP.set('u_used_old', mk('u_used_old', 'songs/up_used_old.wav', 24 * 10, 24 * 8)); objs.add('songs/up_used_old.wav')
+  UP.set('u_used_new', mk('u_used_new', 'songs/up_used_new.wav', 24 * 3, 24 * 2)); objs.add('songs/up_used_new.wav')
+
+  // 8.1 歌曲 upload-url 签发前顺带清扫
+  const su = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'a.wav' } }))
+  ok(su.ok === true && UP.has(su.uploadId), '签发照常成功并写入新凭证行（清扫不阻塞签发）')
+  ok(!UP.has('u_stale_obj') && !objs.has('songs/up_stale_obj.wav'), '过期未消费 + 对象存在：先 storage.remove 再删行')
+  ok(!UP.has('u_stale_noobj') && removed.includes('songs/up_stale_noobj.wav'), '过期未消费 + 对象不存在：remove 抛错被吞掉，行仍删除')
+  ok(UP.has('u_fresh') && objs.has('songs/up_fresh.wav'), '未过期未消费（1h）：行与对象均保留')
+  ok(!UP.has('u_used_old'), '已消费超过 7 天：删行')
+  ok(objs.has('songs/up_used_old.wav'), '已消费超过 7 天：对象保留（记录仍可能引用，不删对象）')
+  ok(UP.has('u_used_new') && objs.has('songs/up_used_new.wav'), '已消费 7 天内（2d）：行与对象均保留')
+
+  // 8.2 每次最多 20 行；视频 upload-url 同样触发清扫
+  for (let i = 0; i < 25; i++) {
+    const id = `u_bulk_${String(i).padStart(2, '0')}`
+    UP.set(id, mk(id, `songs/up_${id}.wav`, 30)); objs.add(`songs/up_${id}.wav`)
+  }
+  const { video } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '清扫触发' } }))
+  const vIssue = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/upload-url`, visitor: V_A, body: { ext: 'webm' } }))
+  ok(vIssue.ok === true && UP.has(vIssue.uploadId), '视频 upload-url：签发成功并写入成片 + 封面凭证行')
+  const bulkLeft = [...UP.values()].filter((r) => String(r.id).startsWith('u_bulk_')).length
+  ok(bulkLeft === 5, `单次清扫最多 20 行：25 条过期未消费 → 一次只剩 ${bulkLeft} 条（期望 5）`)
+  // 再签发一次：剩余 5 条被清掉；新签发的凭证行（刚创建、未消费）必须保留
+  const su2 = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'b.wav' } }))
+  const bulkLeft2 = [...UP.values()].filter((r) => String(r.id).startsWith('u_bulk_')).length
+  ok(su2.ok === true && bulkLeft2 === 0, '下一次签发继续清掉剩余 5 条过期凭证')
+  ok(UP.has(su.uploadId) && UP.has(vIssue.uploadId) && UP.has(vIssue.cover.uploadId) && UP.has(su2.uploadId), '新签发（未过期）的凭证行不受清扫影响')
+
+  // 8.3 remove 全部失败 / 表异常：清扫异常吞掉，不影响签发
+  failAll.on = true
+  UP.set('u_stale_fail', mk('u_stale_fail', 'songs/up_stale_fail.wav', 27)); objs.add('songs/up_stale_fail.wav')
+  const su3 = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'c.wav' } }))
+  ok(su3.ok === true && !UP.has('u_stale_fail'), 'storage.remove 全部抛错：清扫吞掉异常，行照删，签发仍成功')
+  failAll.on = false
+
+  // 8.4 uploads 表不可用（旧库无该表）：sweep 吞掉异常，upload-url 仍正常签发
+  const db2 = makeDb()
+  const brokenDb = {
+    _rows: db2._rows,
+    table(name) {
+      if (name === 'uploads') {
+        // 模拟 sweep 查询/删除抛错（如旧库缺索引/表），但签发写入正常：sweep 必须吞掉异常、不阻塞签发
+        const q = { where() { return q }, orderBy() { return q }, limit() { return q }, async get() { throw new Error('SWEEP_QUERY_FAIL') }, async delete() { throw new Error('SWEEP_DELETE_FAIL') } }
+        return { where() { return q }, async insert() {} }
+      }
+      return db2.table(name)
+    },
+  }
+  const reqBroken = makeClient(brokenDb, storage)
+  const su4 = await songs(reqBroken({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'd.wav' } }))
+  ok(su4.ok === true && su4.uploadUrl, 'uploads 表查询抛错：sweep 吞掉异常，upload-url 仍正常返回签发结果')
 }
 
 if (fails) {

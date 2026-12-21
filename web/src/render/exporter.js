@@ -20,6 +20,23 @@ const EXPORT_FORMATS = {
   },
 }
 
+// ---------- R6-04：导出视频码率按曲长自适应（目标单文件 ≤42MiB）----------
+// 平台直传单对象上限 50MiB、前端直传阈值 45MiB：长曲（180s）若仍按 6Mbps 录制约 78MB 只能退回分片 + 慢速代理。
+// targetTotal = 42MiB*8/durationSec；videoBitsPerSecond = clamp(1.5M, 6M, floor(targetTotal - 128k))。
+// 30s 仍封顶 6Mbps（不回归）；180s ≈1.83Mbps（+128k Opus → 预计 ≈42MiB）。
+export const EXPORT_TARGET_BYTES = 42 * 1024 * 1024
+export const EXPORT_AUDIO_BPS = 128_000
+export const EXPORT_MIN_VIDEO_BPS = 1_500_000
+export const EXPORT_MAX_VIDEO_BPS = 6_000_000
+
+/** 按曲长选视频码率（bps）。durationSec ≤ 0 / 非法按 30s 档处理。 */
+export function pickVideoBitrate(durationSec) {
+  const dur = Number(durationSec) > 0 ? Number(durationSec) : 30
+  const targetTotal = (EXPORT_TARGET_BYTES * 8) / dur
+  const budget = Math.floor(targetTotal - EXPORT_AUDIO_BPS)
+  return Math.round(Math.min(EXPORT_MAX_VIDEO_BPS, Math.max(EXPORT_MIN_VIDEO_BPS, budget)))
+}
+
 function supportsMime(c) {
   return typeof window !== 'undefined' && window.MediaRecorder?.isTypeSupported ? MediaRecorder.isTypeSupported(c) : false
 }
@@ -178,7 +195,12 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
   if (!total) total = 30000
 
   const mime = pickMime(format)
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 })
+  // R6-04：按曲长自适应码率（30s 仍 6Mbps；180s ≈1.83Mbps，目标单文件 ≤42MiB 走单文件直传）
+  const durationSec = total / 1000
+  const videoBps = pickVideoBitrate(durationSec)
+  const estMB = (((videoBps + EXPORT_AUDIO_BPS) * durationSec) / 8 / 1048576).toFixed(1)
+  console.info(`[export] 视频码率 ${Math.round(videoBps / 1000)}kbps（时长 ${durationSec.toFixed(1)}s，音频 128kbps，预计成片 ≈${estMB}MB，目标 ≤42MiB）`)
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBps })
   const chunks = []
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
   const stopped = new Promise((res) => { rec.onstop = res })

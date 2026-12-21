@@ -200,3 +200,134 @@ export async function markUploadUsed(ctx: AdepContext, row: UploadRow, visitor: 
   const db = ctx.cloud.db.table('uploads')
   await db.where('id', row.id).where('visitor_id', visitor).update({ used_at: now() })
 }
+// ---------- R6-02：删除作品 / 歌曲时回收存储对象与 uploads 凭证行 ----------
+
+/**
+ * 从落库 URL 解析项目存储对象路径（如 `videos/id_x.webm`、`songs/up_x.m4a`、`videos/id_x.res.part0`）。
+ * 站内静态资源（`/assets/audio/...`）与外部 CDN 返回 null——绝不可删站内静态；`site/` 前端发布目录同样拒绝。
+ */
+export function storagePathOfUrl(url: unknown): string | null {
+  if (typeof url !== 'string' || !url) return null
+  const m = url.match(/\/files\/([^?#]+)/)
+  if (!m) return null
+  let p = ''
+  try { p = decodeURIComponent(m[1]) } catch { return null }
+  if (!p || p.startsWith('/') || p.includes('..') || p.startsWith('site/')) return null
+  return /^(songs|videos|assets)\//.test(p) ? p : null
+}
+
+/** best-effort 删除一批存储对象：对象不存在 / 单对象失败只 warn 不抛；返回成功调用 remove 的数量。 */
+export async function removeStoragePaths(ctx: AdepContext, paths: Array<string | null | undefined>): Promise<number> {
+  const storage = ctx.cloud.storage as unknown as { remove?: (path: string) => Promise<void> }
+  const safe = (p: unknown): p is string =>
+    typeof p === 'string' && /^(songs|videos|assets)\//.test(p) && !p.includes('..') && !p.startsWith('site/') && !p.startsWith('/')
+  const uniq = [...new Set(paths.filter(safe))]
+  let removed = 0
+  for (const p of uniq) {
+    try {
+      if (typeof storage?.remove === 'function') {
+        await storage.remove(p)
+        removed++
+      }
+    } catch (e) {
+      console.warn(`[uploads] 删除存储对象失败（已忽略，不阻断响应）：${p}：${(e as Error)?.message || e}`)
+    }
+  }
+  return removed
+}
+
+/** 查询与作品 / 对象路径关联的 uploads 凭证行（best-effort，异常返回空数组）。 */
+export async function findUploads(ctx: AdepContext, where: { videoId?: string; paths?: string[] }): Promise<UploadRow[]> {
+  try {
+    const db = ctx.cloud.db.table('uploads')
+    const rows: UploadRow[] = []
+    if (where.videoId) {
+      const r = await db.where('video_id', where.videoId).limit(200).get()
+      rows.push(...(r as unknown as UploadRow[]))
+    }
+    if (where.paths && where.paths.length) {
+      const r = await db.where('path', 'in', where.paths).limit(200).get()
+      rows.push(...(r as unknown as UploadRow[]))
+    }
+    const seen = new Set<string>()
+    return rows.filter((r) => {
+      if (!r?.id || seen.has(r.id)) return false
+      seen.add(r.id)
+      return true
+    })
+  } catch {
+    return []
+  }
+}
+
+/** 删除 uploads 凭证行（best-effort，逐行删，异常忽略）；返回删除行数。 */
+export async function deleteUploadRows(ctx: AdepContext, rows: UploadRow[]): Promise<number> {
+  let n = 0
+  try {
+    const db = ctx.cloud.db.table('uploads')
+    for (const r of rows) {
+      try {
+        await db.where('id', r.id).delete()
+        n++
+      } catch { /* 忽略单行失败 */ }
+    }
+  } catch { /* 忽略 */ }
+  return n
+}
+
+// ---------- R6-03：uploads 惰性清扫（签发前顺带执行；不新增定时任务） ----------
+
+export const UPLOAD_UNUSED_TTL_MS = 24 * 3600 * 1000 // 未消费凭证 24h 后回收（对象可能只 PUT 了一半）
+export const UPLOAD_USED_KEEP_MS = 7 * 24 * 3600 * 1000 // 已消费行保留 7 天（成片/歌曲本体仍引用对象）
+export const UPLOAD_SWEEP_LIMIT = 20 // 每次最多处理 20 行
+
+export interface SweepUploadsResult {
+  removedUnused: number
+  removedUsed: number
+}
+
+/**
+ * 惰性清扫 uploads 表：
+ *  ① created_at < now-24h 且 used_at IS NULL → 先 best-effort storage.remove(path)（对象可能从未 PUT 成功）再删行；
+ *  ② used_at < now-7d 的已消费行 → 只删行，不删对象（成片 / 歌曲记录仍引用）；
+ * 每次最多处理 20 行（两类合计）；任何异常吞掉，绝不阻塞签发。
+ */
+export async function sweepUploads(ctx: AdepContext): Promise<SweepUploadsResult> {
+  const out: SweepUploadsResult = { removedUnused: 0, removedUsed: 0 }
+  try {
+    const db = ctx.cloud.db.table('uploads')
+    const t = now()
+    const unusedCut = t - UPLOAD_UNUSED_TTL_MS
+    const usedCut = t - UPLOAD_USED_KEEP_MS
+
+    // ① 过期未消费：删对象（best-effort）+ 删行
+    try {
+      // 多取一些再过滤 used_at（DB 条件里没有 IS NULL 语义），只处理前 UPLOAD_SWEEP_LIMIT 条未消费过期行
+      const raw = (await db.where('created_at', '<', unusedCut).orderBy('created_at', 'asc').limit(UPLOAD_SWEEP_LIMIT * 3).get()) as unknown as UploadRow[]
+      const stale = (raw || []).filter((r) => r && !r.used_at && Number(r.created_at) < unusedCut).slice(0, UPLOAD_SWEEP_LIMIT)
+      for (const row of stale) {
+        try {
+          await removeStoragePaths(ctx, [row.path])
+          await db.where('id', row.id).delete()
+          out.removedUnused++
+        } catch { /* 单行失败忽略 */ }
+      }
+    } catch { /* 查询失败忽略 */ }
+
+    // ② 已消费超过 7 天：只删行（不删对象）
+    const remain = UPLOAD_SWEEP_LIMIT - out.removedUnused
+    if (remain > 0) {
+      try {
+        const raw = (await db.where('used_at', '<', usedCut).orderBy('used_at', 'asc').limit(remain).get()) as unknown as UploadRow[]
+        const old = (raw || []).filter((r) => r && r.used_at && Number(r.used_at) < usedCut)
+        for (const row of old) {
+          try {
+            await db.where('id', row.id).delete()
+            out.removedUsed++
+          } catch { /* 忽略 */ }
+        }
+      } catch { /* 忽略 */ }
+    }
+  } catch { /* uploads 表不存在 / DB 异常：吞掉不阻塞签发 */ }
+  return out
+}

@@ -1,7 +1,8 @@
 // 线上真实端到端验收（第 3 轮 R3-01 / R3-02；第 5 轮接入平台直传直取）：
 //   --case=export  线上导出默认 30s 示例（~14MB webm）→ 直传单文件（「上传成片 x%」）→ 下载校验
 //                  → 作品库打开无 /api/audio 预取 → <video src=adep.top 直链> 秒开播放 → fetch(直链) 下载校验
-//   --case=big     线上上传 10MB 音频（60s WAV）→ 直传（「上传中 x%」）→ 试听（直链 <audio>）→ 节拍分析（直链 fetch）→ 导出
+//   --case=big     线上上传 10MB 音频（60s WAV）或长曲（--file=public/assets/audio/long-180s.m4a，2.9MB/180s）→ 直传（「上传中 x%」）
+//                  → 试听（直链 <audio>）→ 节拍分析（直链 fetch）→ 导出（R6-04：>120s 需成片 ≤45MiB 走直传单文件）
 // 用法：bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync, statSync, copyFileSync, existsSync } from 'node:fs'
@@ -147,8 +148,9 @@ async function runExport(isDemo, expectedTitle) {
   await page.waitForSelector('.download-btn', { state: 'visible', timeout: 40 * 60 * 1000 })
   clearInterval(phaseProbe)
   report.measurements.exportSec = Math.round((Date.now() - tExport) / 100) / 10
+  // R6-01：直传重试文案「上传成片 44% · 网络波动重试 1/2」经 normPhase →「上传成片 x% · 网络波动重试 i/n」仍算直传阶段；回退文案「改用分片上传 1/n」算分片阶段
   const directPctKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*x%/.test(k))
-  const chunkKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*i\/n/.test(k))
+  const chunkKey = Object.keys(phaseFirst).find((k) => /^(上传成片|改用分片上传)\s*i\/n/.test(k))
   const uploadStart = directPctKey !== undefined ? phaseFirst[directPctKey] : (chunkKey !== undefined ? phaseFirst[chunkKey] : undefined)
   report.measurements.exportPhases = {
     firstSeenSec: phaseFirst,
@@ -160,6 +162,7 @@ async function runExport(isDemo, expectedTitle) {
   }
   if (uploadStart === undefined) fail('导出过程未出现「上传成片」阶段文案（R4-03/R5）')
   if (directPctKey === undefined) fail(`导出上传阶段未捕获直传百分比文案「上传成片 x%」（实际捕获：${JSON.stringify(phaseTexts.slice(0, 24))}）`)
+  if (phaseTexts.some((t) => /改用分片上传/.test(t)) || chunkKey !== undefined) fail(`导出上传出现分片回退（应直传单文件成功）：${JSON.stringify(phaseTexts.filter((t) => /改用分片上传|上传成片\s*\d+\/\d+/.test(t)))}`)
   const upSec = report.measurements.exportPhases.uploadSec
   // 上传耗时受走查环境上行带宽限制（实测裸 curl PUT 14.0MB ≈12.4s，约 1.1MB/s；同一网络下 3 次运行 13.4 / 13.5 / 15.1s，第 4 轮分片基线 14.3s）：
   // 直传把 5 片 5 次 RPC 合并为 1 次 PUT，耗时与带宽上限基本持平；门槛只防回退到分钟级，具体数值记录在 measurements 里做新旧对比
@@ -179,6 +182,9 @@ async function runExport(isDemo, expectedTitle) {
   step('export-downloaded', { size: exportSize, probe: exportProbe })
   if (!(exportSize > 500 * 1024)) fail(`导出文件过小：${exportSize}`)
   if (exportProbe.error || !(exportProbe.duration > 20)) fail(`导出文件 ffprobe 异常：${JSON.stringify(exportProbe)}`)
+  // R6-04：>120s 长曲用自适应码率录制，成片必须 ≤45MiB（才能走直传单文件；目标 ≤42MiB）
+  report.measurements.exportFile.sizeMB = Math.round((exportSize / 1048576) * 100) / 100
+  if (exportProbe.duration > 120 && exportSize > 45 * 1024 * 1024) fail(`长曲（${Math.round(exportProbe.duration)}s）成片 ${(exportSize / 1048576).toFixed(1)}MiB > 45MiB 上限（会退回分片）`)
 
   // 5) 接口记录核对（R5：直传单文件成片 → resultUrl 为 adep.top 公开直链、无 resultParts 分片清单）
   const list = await api('/api/videos')
@@ -260,7 +266,7 @@ async function runExport(isDemo, expectedTitle) {
       try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !seenLabels.includes(t)) seenLabels.push(t) } catch { /* 忽略 */ }
     }, 80)
     const tD = Date.now()
-    const got = await clickAndDownload(dlBtn, () => dlBtn.click(), 300000)
+    const got = await clickAndDownload(dlBtn, () => dlBtn.click(), 600000)
     clearInterval(labelProbe)
     const dlSec = Math.round((Date.now() - tD) / 100) / 10
     const galFile = join(OUT, `${TAG}-${CASE}-gallery-downloaded.webm`)
@@ -292,9 +298,10 @@ try {
     const tUp = Date.now()
     await page.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
     await sleep(700)
+    const BIG_TITLE = args.title || '大文件直传实测 60s'
     await page.setInputFiles('input[type=file]', file)
     await sleep(1500)
-    await page.fill('#up-title', '大文件直传实测 60s')
+    await page.fill('#up-title', BIG_TITLE)
     await page.fill('#up-lyrics', '月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白\n雨滴敲醒沉睡的街\n月光还是那么温柔')
     await sleep(400)
     await page.screenshot({ path: join(OUT, `${TAG}-big-form.png`) })
@@ -320,7 +327,7 @@ try {
 
     // R5：直传单文件记录核对（无 audioParts 分片清单；audioUrl 为 adep.top 公开直链）
     const sl = await api('/api/songs')
-    const song = (sl.json?.songs || []).find((s) => s.title === '大文件直传实测 60s')
+    const song = (sl.json?.songs || []).find((s) => s.title === BIG_TITLE)
     report.measurements.songRecord = {
       id: song?.id, status: song?.status, audioUrl: song?.audioUrl,
       partsCount: song?.audioParts?.urls?.length || 0, partsMime: song?.audioParts?.mime || '', firstUrl: song?.audioParts?.urls?.[0] || '',
@@ -356,7 +363,7 @@ try {
     await page.screenshot({ path: join(OUT, `${TAG}-big-song-card.png`) })
 
     // 进入编排台（节拍分析 fetchAudioBytes 直链 fetch）→ 导出
-    await runExport(false, '大文件直传实测 60s')
+    await runExport(false, BIG_TITLE)
     if (audioReqLog.length !== 0) fail(`10MB 直传歌曲试听/节拍/导出链路不应回退 /api/audio 代理：${audioReqLog.length} 次`)
   } else {
     throw new Error(`未知 --case=${CASE}`)

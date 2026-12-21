@@ -21,7 +21,11 @@ await assertDevServer()
 const browser = await launchBrowser(['--enable-precise-memory-info', '--js-flags=--expose-gc'])
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
 const errors = []
-page.on('console', (m) => { if (m.type() === 'error') errors.push(`[error] ${m.text()}`) })
+const infoLogs = []
+page.on('console', (m) => {
+  if (m.type() === 'error') errors.push(`[error] ${m.text()}`)
+  else if (m.type() === 'info' && m.text().includes('[export]')) infoLogs.push(m.text())
+})
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 await page.goto(DEV_URL + '/', { waitUntil: 'networkidle' })
 
@@ -180,6 +184,12 @@ if (res.audioDecode) {
 if (res.exp) {
   const limit = 1.5 * (totalMs / 1000)
   console.log(`导出 180s: 实际 ${res.exp.elapsed}s（门槛 ≤${limit}s → ${res.exp.elapsed <= limit ? 'PASS' : 'FAIL'}）｜产物 ${res.exp.type} ${res.exp.sizeMB}MB｜进度到 ${res.exp.progress}`)
+  // R6-04：180s 自适应码率（≈1.83Mbps）后单文件目标 ≤42MiB、硬上限 45MiB（≤50MiB 平台单对象上限才能走直传单文件）
+  const bitrateLog = infoLogs.find((t) => t.includes('视频码率'))
+  console.log(`R6-04 码率日志: ${bitrateLog || '（未捕获到 [export] 视频码率 console.info）'}｜产物 ${res.exp.sizeMB}MB（目标 ≤42MiB / 硬上限 ≤45MiB）`)
+  if (!bitrateLog) fails.push('未捕获 [export] 码率 console.info')
+  else if (!/1829kbps/.test(bitrateLog) && totalMs === 180000) fails.push(`180s 码率日志非 1829kbps：${bitrateLog}`)
+  if (res.exp.sizeMB > 45) fails.push(`180s 成片 ${res.exp.sizeMB}MB > 45MiB 上限（直传单文件会退回分片）`)
   if (res.exp.elapsed > limit) fails.push(`导出耗时 ${res.exp.elapsed}s > ${limit}s`)
   if (res.exp.progress < 0.999) fails.push(`导出未跑满全程（进度 ${res.exp.progress}）`)
 }
