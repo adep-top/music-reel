@@ -168,8 +168,9 @@ export function isRetryableDirectError(err) {
 }
 
 // R8：上传请求携带节拍预分析缓存（meta.rhythm 可以是结果对象 / Promise / 返回 Promise 的函数）。
-// 最多等待 RHYTHM_META_WAIT_MS（本地分析超时 / 失败 / 非法 → 不携带 rhythm，服务端按 null 入库，静默回退旧链路）；
-// 等待发生在字节 PUT 完成后的登记阶段（直传）或全部分片完成后，不阻塞上传进度。
+// 最多等待 RHYTHM_META_WAIT_MS（本地分析超时 / 失败 / 非法 → 不携带 rhythm，服务端按 null 入库，静默回退旧链路）。
+// 关键：等待只发生在「登记 / 合并」阶段（直传 PUT 完成后、分片全部传完后）——预分析在上传字节阶段并行推进，
+// 大文件上传耗时远超 3s 时慢设备也能在登记前拿到结果；uploadFile 开始时不再提前消费 Promise（否则 >3s 的分析会被丢弃）。
 export const RHYTHM_META_WAIT_MS = 3000
 async function waitAtMost(p, ms) {
   let timer = null
@@ -365,7 +366,7 @@ async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null, r
   const info = await directPutWithRetry(issue, file, onProgress)
   onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true, ...(repack ? { repack } : {}) })
   // R8：本地预分析结果（若已就绪；等待有界，不阻塞上传字节阶段）
-  const rhythm = rhythmPromise ? await rhythmPromise : null
+  const rhythm = rhythmPromise ? await rhythmPromise() : null
   const payload = {
     uploadId: info.uploadId,
     path: info.path,
@@ -504,7 +505,7 @@ async function uploadChunks(fnPath, file, onProgress) {
 /** 旧路径：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-complete 合并（R3-02；直传不可用 / >45MB 时使用）。 */
 async function legacySongUpload(file, meta = {}, onProgress, rhythmPromise = null) {
   if (file.size <= SINGLE_UPLOAD_LIMIT) {
-    const rhythm = rhythmPromise ? await rhythmPromise : null
+    const rhythm = rhythmPromise ? await rhythmPromise() : null
     const fd = new FormData()
     fd.append('file', file)
     if (meta.title !== undefined) fd.append('title', meta.title)
@@ -516,7 +517,7 @@ async function legacySongUpload(file, meta = {}, onProgress, rhythmPromise = nul
   }
   const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, onProgress)
   // R8：分片全部传完后再取本地预分析结果（等待有界），随合并请求入库
-  const rhythm = rhythmPromise ? await rhythmPromise : null
+  const rhythm = rhythmPromise ? await rhythmPromise() : null
   return request('songs/upload-complete', {
     method: 'POST',
     json: {
@@ -613,8 +614,11 @@ export const api = {
     uploadFile: async (file, meta = {}, onProgress) => {
       let upFile = file
       let repack = null
-      // R8：本地预分析 Promise（不阻塞上传；登记 / 合并阶段有界等待）
-      const rhythmPromise = resolveRhythmMeta(meta)
+      // R8：延迟取本地预分析结果（惰性、记忆化；直到登记 / 合并阶段才等待，最多 3s，不阻塞上传字节阶段）。
+      // 先给已传入的 Promise 挂一个空 catch（不消费结果、不计时），避免预分析在上传期间 reject 触发 unhandledrejection。
+      if (meta?.rhythm && typeof meta.rhythm.then === 'function') { try { meta.rhythm.catch(() => null) } catch { /* 忽略 */ } }
+      let rhythmTask = null
+      const rhythmPromise = () => { if (!rhythmTask) rhythmTask = resolveRhythmMeta(meta); return rhythmTask }
       if (!canDirectUpload(file.size) && shouldRepackWav(file, DIRECT_UPLOAD_LIMIT)) {
         const prep = await prepareLargeWavUpload(file, onProgress)
         if (prep.repack) {

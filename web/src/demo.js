@@ -17,6 +17,10 @@ export const DEMO_LYRICS = [
 export const DEMO_AUDIO_URL = '/assets/audio/piano-slow-fast.m4a'
 export const DEMO_DURATION_MS = 30000
 
+// R8：示例曲钢琴 30s 的节拍预分析结果（与编辑器 analyzeRhythm 同算法/同版本；离线用 ffmpeg 解码 + analyzeRhythm 计算，
+// 44.1kHz / 48kHz 解码结果一致：52 拍 / beatPeriod 790）。随 POST /api/songs 入库，示例作品打开即命中缓存零整段下载。
+export const DEMO_RHYTHM = {"version":1,"beats":[410,1210,2010,2810,3620,4300,4500,5210,6010,6810,7610,8410,9210,10010,10810,11620,12410,13210,14010,14810,15610,16410,17210,17610,17850,18090,18330,18580,18800,19050,19290,19530,19770,20010,20260,20490,20730,20970,21210,21450,21690,21930,22170,22810,23610,24410,25210,26010,26820,27610,28410,29210],"fast":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0],"beatPeriod":790}
+
 export const DEMO_VIDEO_CONFIG = {
   template: 'marbleFrost',
   palette: 'pink',
@@ -74,6 +78,7 @@ export async function openDemoProject() {
     durationMs: DEMO_DURATION_MS,
     source: 'upload',
     lyrics: { lines: DEMO_LYRICS },
+    rhythm: DEMO_RHYTHM,
   })
   const { video } = await api.videos.create({
     title: DEMO_TITLE,

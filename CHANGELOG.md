@@ -2,6 +2,22 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 8 轮（v3.14 / v3.15）
+
+**「节拍预分析 + 入库缓存」**：上传前本地预分析节拍随歌入库，编辑器打开命中缓存零整段下载、秒出「节拍已对齐 · N 拍」；同会话音频交接让导出离线混音零下载。线上 51.8MB 24bit WAV 实测 182.2s → 1.5s（`audioByteFetchesThroughExport=0`）。
+
+### 新增
+
+- 服务端：`songs.rhythm_json`（`adep db migrate`）+ `functions/_shared/rhythm.ts` 校验（`RHYTHM_VERSION=1`、≤32KB、≤10000 拍、≤30min，非法静默 null）；直传/分片/multipart/`POST /api/songs` 接受可选 `rhythm`，`GET /api/songs` 与 `?id=` 返回 `rhythm`；新增 `POST /api/songs/rhythm`（仅访客本人歌曲，越权/无主 404，非法 400 `BAD_RHYTHM`）。云函数 songs v10 已上线。
+- 前端：`web/src/rhythm.js`（`sanitizeRhythm` / `analyzeAudioBuffer` / `decodeAndAnalyzeRhythm` / `cachedRhythmForSong` / `resolveSongRhythm` / `preanalyzeAudioFile`）+ `marbleRun.js` 导出 `RHYTHM_VERSION`；`Composer.vue` 选文件即预分析（「分析节拍中…」→「节拍已预分析 · N 拍」，失败/超时静默不阻断）；`Editor.vue` 缓存优先零下载、缺失/版本不匹配回退分析并回写、`reanalyzeRhythm` 强制重算、`window.__editorTiming`；`mediaSource.js` 同会话音频交接（单条 ≤40MiB，含分片 `part0`，卸载释放）。
+- v3.15 收尾补漏：慢设备预分析结果延迟到登记阶段再读取（PUT/分片完成后最多等 3s，不再提前 3s 丢弃）；内置示例曲 `DEMO_RHYTHM`（52 拍）随 `POST /api/songs` 入库；`scripts/maintenance/backfill-legacy-rhythm.mjs` 回填 prod/local 历史示例歌（12/12 首）`rhythm_json`；文档纠偏（空 beats 不入库）。
+- 测试：`verify:isolation` §10（+32 项）、`verify:ux` §8（+39 项，含预分析与编辑器旧算法 beats 逐值一致断言）；`prod-e2e` / `wav-repack-e2e` 加 R8 断言（`rhythmSource=cache`、`audioByteFetchesThroughExport=0`、`rhythmResolveMs<=200`、`mountToRhythmResolvedMs<=2000`、`--expectBeats=312`）与 `--cleanup`。
+
+### 验证指标
+
+- 线上 51.8MB 24bit WAV `prod-e2e --case=big`：`ok=true / errors=[]`，`beatReadySec 1.5s`（对比 182.2s）、`rhythmSource=cache`、312 拍、`audioByteFetches=0`、`audioByteFetchesThroughExport=0`、`mountToRhythmResolvedMs=647ms`；导出 214.2s 成片 32.67MiB `direct-single`；悬停 0.9s。
+- `patrol:prod` 全量回归 248.7s `ok: true`（functional 35/35、capture 20 图、prod-e2e export 44.2s）。
+
 ## [v0.2.0] - 2026-12-21
 
 **「直传直取与稳定性大版本」**：第 1–7 轮严格评审修复收尾 + 自动化巡检常驻回归。完整发布说明见 [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md)。

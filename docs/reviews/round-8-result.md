@@ -107,3 +107,21 @@
 - 低端移动端对 180s 音频的解码/预分析耗时可能超过 3s 上传等待窗口：当前策略为超时/等待不到即不带 rhythm 上传，首次打开编辑器走旧回退并回写，不阻断上传（后续可考虑 Worker 预分析）。
 - 老歌 / 示例歌 / AI 生成歌首次打开仍需一次整段下载+分析（之后回写缓存，二次打开即秒出）。
 - 后续可考虑节拍缓存与 `duration_ms`/歌词一起做按需版本迁移工具（当前版本不匹配自动重算已覆盖）。
+---
+
+## 10. 收尾补漏（v3.15，2026-12-21）
+
+复核 R8 遗留时发现并修复 3 个实际遗漏（连同 1 处文档纠偏）：
+
+1. **慢设备预分析结果被提前丢弃（`web/src/api.js`）**：R8 初版在 `uploadFile()` 开头就调用 `resolveRhythmMeta(meta)`，预分析若超过 `RHYTHM_META_WAIT_MS=3000`（低端移动端解码 180s 音频 / 超大文件）会在上传开始 3s 后即被判空；即使后续上传 30s+、预分析早已完成，登记请求也不再带 `rhythm`（与注释「等待发生在登记阶段」不符）。**修复**：改为惰性记忆化取值——`rhythmPromise()` 只在直传 PUT 完成后的 `upload-complete` 登记、分片全传完后的合并、≤3MB 单次上传前才调用（等待上限 3s），预分析在上传字节阶段并行推进；同时对已传入的 Promise 先挂空 `catch`（不消费结果、不计时）防止上传期间 reject 触发 `unhandledrejection`（Bun 下会导致测试进程退出码 1）。`verify:ux` §8 新增 2 项：`rhythm` 函数在 PUT 完成后才被调用（`putsWhenRead === 1`、`metaCalls === 1`）且结果随登记入库。
+2. **内置示例曲首次打开仍整段下载（`web/src/demo.js`）**：新增 `DEMO_RHYTHM`（`/assets/audio/piano-slow-fast.m4a` 离线 ffmpeg 解码 → 双声道平均 mono → `analyzeRhythm`：52 拍 / beatPeriod 790 / 451 字节；44.1kHz 与 48kHz 解码产出完全一致，与 `verify:rhythm` 基线一致），`openDemoProject()` 创建示例歌曲时随 `POST /api/songs` 的 `rhythm` 字段入库。`verify:ux` §8 新增 2 项（`DEMO_RHYTHM` 通过 `sanitizeRhythm` 且为无 `sourceUrl` 精简载荷）。
+3. **12 首历史无主示例歌 `rhythm_json` 为 NULL**：新增 `scripts/maintenance/backfill-legacy-rhythm.mjs`（`--local` / `--prod` / `--both` / `--print`，仅更新 `rhythm_json IS NULL` 的行，不覆盖已有缓存）；已回填 prod **12/12** 首（5 首 `/assets/audio/demo.m4a` → 113 拍 / beatPeriod 220 / 915 字节；7 首 `/assets/audio/piano-slow-fast.m4a` → 52 拍 / 790 / 451 字节）及本地 dev SQLite。
+4. **文档纠偏**：v3.14 摘要/§7 写「`beats` 为空数组（无节拍）也会入库」有误——前后端 `sanitizeRhythm` 均要求 `beats.length >= 1`，无节拍结果视为无效**不入库**（`resolveSongRhythm` 返回 `empty:true` 按歌词均分兜底、不回写），已更正为准确描述。列表接口返回完整 `rhythm` 维持既有评估（12 首共 ≈5.4KB、单首上限 32KB，可接受，不精简）。
+
+### 10.1 验证与上线
+
+- `bun run verify:all -- --no-browser`：**EXIT=0**（`verify:ux` §8 由 35 项增至 39 项全过；`vite build` 通过，`site/assets/index-CUluHhzE.js` 1,128,787 字节 + `index-CXiVIiUh.css`）。
+- 前端发布：`bun --bun adep publish --only frontend`（7 个文件）；线上 `https://music-reel.adep.top/` 已引用 `index-CUluHhzE.js`；云函数无改动（songs v10 已支持 `POST /api/songs` 的 `rhythm` 与历史行 `rhythm_json` 返回）。
+- 线上示例作品实测（新访客浏览器，脚本 `demo-cache-check`，已清理）：点击「一键体验示例作品」→ 示例歌 `GET /api/songs?id=` 返回 `rhythm={version:1, beats:52, beatPeriod:790}`（451 字节）；编辑器芯片「**节拍已对齐 · 52 拍**」、`data-rhythm-source="cache"`、`rhythmResolveMs 1ms`、`engineMs 218ms`（`window.__editorTiming`）；`/api/songs/rhythm` 回写请求 0 次；仅 `<audio>` 播放器正常流式加载示例音频（非 `fetchAudioBytes`/非整段字节请求）。cleanup `{videos:1, songs:1, failed:[]}`。
+- 线上 `functional.mjs --base=https://music-reel.adep.top --cleanup`：**35 PASS / 0 FAIL / errors [] / transient []**，`CLEANUP {visitors:8, videosDeleted:7, songsDeleted:7, failed:[]}`；另将线上残留的 2 videos / 2 songs / 1 uploads（手工走查访客 `v_2e41023919e4a21220792e4e`）清理完毕，最终 prod：`videos/songs WHERE visitor_id IS NOT NULL` = **0 / 0**、`uploads` = **0**、storage `songs/` 无文件。
+- 提交：`fix(round-8): 收尾补漏（延迟取预分析 / 示例曲节拍入库 / 历史示例歌回填）与文档回写`，已推 `origin` / `github`。

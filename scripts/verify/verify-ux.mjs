@@ -14,6 +14,7 @@ import {
 import {
   fetchAudioBytes, rememberSessionAudio, releaseSessionAudio, sessionAudioFor, SESSION_AUDIO_MAX_BYTES,
 } from '../../web/src/mediaSource.js'
+import { DEMO_RHYTHM, DEMO_AUDIO_URL } from '../../web/src/demo.js'
 
 let fails = 0
 function ok(cond, msg) {
@@ -1257,6 +1258,37 @@ console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同
     ok(res.song?.id === 'id_rhythm' && res.song?.rhythm && eqRhythm(res.song.rhythm, payload), '直传上传携带本地预分析 rhythm：歌曲记录带入库节拍表（编辑器可直接命中缓存）')
     ok(!!complete.rhythm && eqRhythm(complete.rhythm, payload) && !('sourceUrl' in complete.rhythm), 'upload-complete 登记请求体含 rhythm（version/beats/fast/beatPeriod，无 sourceUrl）')
     ok(!issue.rhythm && fetches.length === 2 && xhr.calls.length === 1, 'upload-url 签发不携带 rhythm；仍只有 签发 → PUT → 登记（不额外发请求、不重传）')
+  }
+  {
+    // R8 补漏：预分析结果延迟到登记阶段才读取——大文件上传期间预分析并行推进，慢设备 >3s 的分析结果也不会被提前丢弃
+    const putUrl = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_rhythm_0004.wav?x-visibility=public'
+    const fetches = []
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      fetches.push({ url: u, method: init.method || 'GET', body: init.body })
+      if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_rhythm_0004', path: 'songs/up_up_rhythm_0004.wav', uploadUrl: putUrl, expiresAt: '' })
+      if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_lazy_rhythm', audioParts: null, rhythm: JSON.parse(init.body).rhythm || null } })
+      throw new Error('意外的 fetch：' + u)
+    }
+    const xhr = installMockXHR(() => ({ status: 201, steps: [40, 100] }))
+    let metaCalls = 0
+    let putsWhenRead = -1
+    let xhrRef = null
+    const rhythmFn = () => { metaCalls++; putsWhenRead = xhrRef.calls.length; return Promise.resolve(payload) }
+    const file = new File([new Uint8Array(5 * MB)], '延迟取节拍.wav', { type: 'audio/wav' })
+    // 保留 xhr 引用：rhythmFn 被调用时应已完成 PUT（calls.length === 1），而不是 uploadFile 一开始就调用（旧实现为 0）
+    xhrRef = xhr
+    const res = await api.songs.uploadFile(file, { title: '延迟取节拍', durationMs: 30000, rhythm: rhythmFn })
+    xhr.restore()
+    const complete = JSON.parse(fetches.find((f) => f.url === '/api/songs/upload-complete').body)
+    ok(!!complete.rhythm && eqRhythm(complete.rhythm, payload) && res.song?.id === 'id_lazy_rhythm', '慢预分析：PUT 完成后登记前才取 rhythm，结果仍随登记入库（不因上传耗时长而丢弃）')
+    ok(metaCalls === 1 && putsWhenRead === 1, '预分析函数/ Promise 延迟到 PUT 完成后才消费且只消费 1 次（上传字节阶段并行推进、不阻塞）')
+  }
+  {
+    // R8 补漏：内置示例曲节拍常量（demo.js）合法且随 POST /api/songs 入库（示例作品打开零整段下载）
+    const clean = sanitizeRhythm(DEMO_RHYTHM)
+    ok(DEMO_AUDIO_URL === '/assets/audio/piano-slow-fast.m4a' && !!clean && clean.beats.length === 52 && clean.beatPeriod === 790, 'DEMO_RHYTHM：示例曲 52 拍 / beatPeriod 790，通过 sanitizeRhythm（version 匹配、fast 等长）')
+    ok(JSON.stringify(rhythmPayload(DEMO_RHYTHM)) === JSON.stringify(clean), 'DEMO_RHYTHM 为精简载荷（无 sourceUrl），可原样随 POST /api/songs 入库')
   }
   {
     // 预分析失败（Promise reject）：上传照常成功，登记请求不带 rhythm 字段
