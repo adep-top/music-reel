@@ -154,11 +154,12 @@ export async function platformCreateOrder(
 export async function platformFindOrder(
   ctx: AdepContext,
   cfg: PaymentRuntimeConfig,
-  outTradeNo: string
+  outTradeNo: string,
+  opts?: { refresh?: boolean }
 ): Promise<PlatformOrder | null> {
   const url =
     `${cfg.baseUrl}/api/v1/projects/${encodeURIComponent(cfg.projectId)}/payments/order-by-out-trade` +
-    `?outTradeNo=${encodeURIComponent(outTradeNo)}`
+    `?outTradeNo=${encodeURIComponent(outTradeNo)}${opts?.refresh ? '&refresh=1' : ''}`
   let resp
   try {
     resp = await withTimeout(

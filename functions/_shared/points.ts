@@ -163,7 +163,8 @@ export async function syncOrderWithPlatform(
   if (local.status === 'closed') {
     return { paid: false, closed: true, credited: false, balance: await getBalance(ctx, visitor), order: local }
   }
-  const remote = await platformFindOrder(ctx, cfg, orderId)
+  // refresh=1：平台侧回调丢失/延迟时主动向支付渠道查单并幂等补偿履约。
+  const remote = await platformFindOrder(ctx, cfg, orderId, { refresh: true })
   if (isPlatformPaid(remote)) {
     const res = await creditPaidOrder(ctx, local, remote as PlatformOrder, cfg)
     const fresh = await findOrderById(ctx, orderId)

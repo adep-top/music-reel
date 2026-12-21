@@ -10,6 +10,8 @@ const notice = ref('')
 const pay = ref(null)
 const syncing = ref(false)
 const payStatusText = ref('')
+const POLL_INTERVAL_MS = 2500
+const MAX_POLLS = 240
 let pollTimer = null
 let pollCount = 0
 
@@ -43,14 +45,22 @@ function startPay(order) {
   pollCount = 0
   stopPoll()
   pollTimer = setInterval(() => {
+    // 页面在后台时不轮询；回到前台由 visibilitychange 立即补查一次。
+    if (typeof document !== 'undefined' && document.hidden) return
     pollCount += 1
-    if (pollCount > 120) {
+    if (pollCount > MAX_POLLS) {
       stopPoll()
-      payStatusText.value = '支付确认超时，可关闭后重新刷新订单状态'
+      payStatusText.value = '支付确认超时，可点击刷新订单状态'
       return
     }
     syncCurrent(true)
-  }, 2500)
+  }, POLL_INTERVAL_MS)
+}
+
+function onVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden && pay.value) {
+    syncCurrent(true)
+  }
 }
 
 async function onPaid(res) {
@@ -198,11 +208,13 @@ watch(
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   reload()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   stopPoll()
 })
 </script>
