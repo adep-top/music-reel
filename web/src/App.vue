@@ -5,8 +5,10 @@ import ToastHost from './components/ToastHost.vue'
 import RepoStar from './components/RepoStar.vue'
 import MarbleMascot from './components/MarbleMascot.vue'
 import AiConfigDialog from './components/AiConfigDialog.vue'
+import PointsCenter from './components/PointsCenter.vue'
 import Icon from './components/Icon.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
+import { openPointsCenter, pointsState } from './points.js'
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 
@@ -34,6 +36,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
   topbarRO?.disconnect()
   document.body.classList.remove('app-editor')
+})
+
+// 直达 /#/points 或在收银台回跳时自动打开积分中心浮层
+watchEffect(() => {
+  if (route.path === '/points') openPointsCenter()
 })
 </script>
 
@@ -85,6 +92,18 @@ onBeforeUnmount(() => {
       </nav>
       <button
         type="button"
+        class="points-entry-btn"
+        aria-label="打开积分中心"
+        title="积分中心 · 购买积分与查看订单"
+        data-testid="points-entry"
+        @click="openPointsCenter"
+      >
+        <span class="points-glyph" aria-hidden="true">✦</span>
+        <span class="points-entry-label">积分</span>
+        <b class="points-entry-balance">{{ pointsState.balance }}</b>
+      </button>
+      <button
+        type="button"
         class="ai-cfg-btn"
         :class="{ on: aiConfigured }"
         :aria-label="aiConfigured ? '修改 AI 服务配置' : '配置 AI 服务'"
@@ -117,9 +136,25 @@ onBeforeUnmount(() => {
   <ToastHost />
   <MarbleMascot />
   <AiConfigDialog />
+  <PointsCenter />
 </template>
 
 <style scoped>
+.points-entry-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 11px; border-radius: 999px;
+  background: rgba(255, 208, 138, 0.1); border: 1px solid rgba(255, 208, 138, 0.34);
+  color: #ffd78a; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+.points-entry-btn:hover { background: rgba(255, 208, 138, 0.18); border-color: rgba(255, 208, 138, 0.55); }
+.points-entry-btn:focus:not(:focus-visible) { outline: none; }
+.points-entry-btn:focus-visible { outline: 2px solid rgba(255, 208, 138, 0.7); outline-offset: 2px; }
+.points-glyph { font-size: 12px; }
+.points-entry-balance { font-size: 12px; padding: 1px 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.22); color: #ffe6b5; }
+@media (max-width: 720px) {
+  .points-entry-label { display: none; }
+}
 .ai-cfg-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 11px; border-radius: 999px;

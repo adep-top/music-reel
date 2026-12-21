@@ -68,3 +68,42 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 
 CREATE INDEX IF NOT EXISTS idx_uploads_visitor ON uploads (visitor_id, created_at DESC);
+
+-- ---------- 积分与平台支付（2026-12-22） ----------
+-- 积分账户：匿名访客（x-visitor-id）维度余额；支付成功入账、消费扣减都写 points_ledger。
+CREATE TABLE IF NOT EXISTS points_accounts (
+  visitor_id   TEXT PRIMARY KEY,
+  balance      INTEGER NOT NULL DEFAULT 0,
+  updated_at   INTEGER NOT NULL
+);
+
+-- 积分充值订单：id 同时作为平台 outTradeNo；状态只由 pending → paid / closed 迁移一次。
+CREATE TABLE IF NOT EXISTS points_orders (
+  id                 TEXT PRIMARY KEY,
+  visitor_id         TEXT NOT NULL,
+  package_id         TEXT NOT NULL,
+  points             INTEGER NOT NULL,
+  amount_fen         INTEGER NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'pending',  -- pending | paid | closed
+  platform_order_no  TEXT,                              -- adep 平台收款单号
+  pay_url            TEXT,                              -- 平台托管收银页地址（iframe 嵌入）
+  channel            TEXT,                              -- wechatpay | alipay | sandbox
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL,
+  paid_at            INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_points_orders_visitor ON points_orders (visitor_id, created_at DESC);
+
+-- 积分流水：order_id + reason 唯一索引兜底幂等入账（同一订单最多一条 pay 入账流水）。
+CREATE TABLE IF NOT EXISTS points_ledger (
+  id           TEXT PRIMARY KEY,
+  visitor_id   TEXT NOT NULL,
+  delta        INTEGER NOT NULL,
+  reason       TEXT NOT NULL,                           -- pay | spend
+  order_id     TEXT,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_points_ledger_visitor ON points_ledger (visitor_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_order_reason ON points_ledger (order_id, reason);

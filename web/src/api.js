@@ -682,4 +682,9 @@ export const api = {
   lyrics: {
     parse: (body) => request('lyrics/parse', { method: 'POST', json: body }),
   },
+  points: {
+    me: () => request('points'),
+    createOrder: (packageId) => request('points/order', { method: 'POST', json: { packageId } }),
+    syncOrder: (orderId) => request('points/order-status', { method: 'POST', json: { orderId } }),
+  },
 }

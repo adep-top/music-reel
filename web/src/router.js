@@ -14,6 +14,8 @@ const router = createRouter({
     { path: '/editor/:id', component: Editor, props: true },
     { path: '/editor', component: Editor, props: true },
     { path: '/gallery', component: Gallery },
+    // 积分中心（模态浮层由 App 挂载；独立路径用于回跳 / 直达时自动打开浮层）
+    { path: '/points', component: Home },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

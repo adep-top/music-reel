@@ -1,0 +1,133 @@
+// 积分中心：GET /api/points（余额 + 套餐 + 最近订单）
+//           POST /api/points/order（创建充值订单并返回平台托管收银页 payUrl）
+//           POST /api/points/order-status（向平台查单核验并幂等入账）
+import { genId, now, pathSegments, visitorIdOf, visitorRequiredResp } from './_shared/util'
+import {
+  POINTS_PACKAGES,
+  PaymentGatewayError,
+  packageById,
+  platformCreateOrder,
+  resolvePaymentConfig,
+} from './_shared/payments'
+import {
+  closePendingOrder,
+  findOwnOrder,
+  getBalance,
+  listOrders,
+  orderView,
+  syncOrderWithPlatform,
+} from './_shared/points'
+
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
+function json(status: number, body: unknown) {
+  return { __adepHttp: { status, headers: JSON_HEADERS, body } }
+}
+
+function safeError(error: unknown, fallback: string): { status: number; code: string; message: string } {
+  if (error instanceof PaymentGatewayError) {
+    return { status: error.status === 409 ? 409 : 502, code: error.code, message: error.message }
+  }
+  return { status: 502, code: 'PAYMENT_GATEWAY_ERROR', message: fallback }
+}
+
+export default async function points(ctx: AdepContext) {
+  const segs = pathSegments(ctx, 'points')
+  const visitor = visitorIdOf(ctx)
+
+  // ---------- GET /api/points ----------
+  if (ctx.method === 'GET' && segs.length === 0) {
+    if (!visitor) return visitorRequiredResp()
+    const balance = await getBalance(ctx, visitor)
+    const orders = await listOrders(ctx, visitor, 20)
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders })
+  }
+
+  // ---------- POST /api/points/order ----------
+  if (ctx.method === 'POST' && segs[0] === 'order' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { packageId?: unknown }
+    const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : ''
+    const pkg = packageById(packageId)
+    if (!pkg) return json(400, { ok: false, error: 'INVALID_PACKAGE', message: '请选择有效的积分套餐' })
+
+    const resolved = resolvePaymentConfig(ctx)
+    if (!resolved.config) {
+      return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
+    }
+    const cfg = resolved.config
+    const orderId = genId()
+    const ts = now()
+    const orders = ctx.cloud.db.table('points_orders')
+    await orders.insert({
+      id: orderId,
+      visitor_id: visitor,
+      package_id: pkg.id,
+      points: pkg.points,
+      amount_fen: pkg.amountFen,
+      status: 'pending',
+      platform_order_no: null,
+      pay_url: null,
+      channel: cfg.channel,
+      created_at: ts,
+      updated_at: ts,
+      paid_at: null,
+    })
+
+    try {
+      const created = await platformCreateOrder(ctx, cfg, {
+        outTradeNo: orderId,
+        amountMinor: pkg.amountFen,
+        subject: `Music Reel · ${pkg.points} 积分`,
+        externalUserRef: visitor,
+        returnUrl: `${cfg.appPublicUrl}/#/points`,
+        callbackUrl: `${cfg.appPublicUrl}/api/points-pay-notify`,
+      })
+      const updatedTs = now()
+      await ctx.cloud.db
+        .table('points_orders')
+        .where('id', orderId)
+        .update({
+          platform_order_no: created.order.orderNo,
+          pay_url: created.payUrl,
+          channel: created.order.channel || cfg.channel,
+          updated_at: updatedTs,
+        })
+      const fresh = await findOwnOrder(ctx, orderId, visitor)
+      return json(200, {
+        ok: true,
+        order: orderView(fresh ?? { id: orderId, package_id: pkg.id, points: pkg.points, amount_fen: pkg.amountFen, status: 'pending', pay_url: created.payUrl, platform_order_no: created.order.orderNo, channel: created.order.channel, created_at: ts, paid_at: null }),
+        balance: await getBalance(ctx, visitor),
+      })
+    } catch (error) {
+      await closePendingOrder(ctx, orderId).catch(() => undefined)
+      const safe = safeError(error, '下单失败，请稍后重试')
+      return json(safe.status, { ok: false, error: safe.code, message: safe.message })
+    }
+  }
+
+  // ---------- POST /api/points/order-status ----------
+  if (ctx.method === 'POST' && segs[0] === 'order-status' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { orderId?: unknown }
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
+    const local = await findOwnOrder(ctx, orderId, visitor)
+    if (!local) return json(404, { ok: false, error: 'ORDER_NOT_FOUND', message: '订单不存在' })
+    if (local.status === 'paid' || local.status === 'closed') {
+      const res = await syncOrderWithPlatform(ctx, { baseUrl: '', projectId: '', apiKey: '', channel: '', appPublicUrl: '' }, local)
+      return json(200, { ok: true, ...res, order: orderView(res.order ?? local) })
+    }
+    const resolved = resolvePaymentConfig(ctx)
+    if (!resolved.config) {
+      return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
+    }
+    try {
+      const res = await syncOrderWithPlatform(ctx, resolved.config, local)
+      return json(200, { ok: true, ...res, order: orderView(res.order ?? local) })
+    } catch (error) {
+      const safe = safeError(error, '查询支付状态失败，请稍后重试')
+      return json(safe.status, { ok: false, error: safe.code, message: safe.message })
+    }
+  }
+
+  return json(405, { ok: false, error: 'METHOD_NOT_ALLOWED', message: '不支持的请求' })
+}
