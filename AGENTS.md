@@ -26,7 +26,7 @@
 - **全部代码渲染**：Canvas / Three.js / WebAudio / 命令行合成，严禁调用文生视频模型生成视频。
 - `marbleFrost`：一字一片、片片必被撞、不静默丢字；排不下由编辑器容量守卫拦截预览与导出；弹珠 240Hz 子步穿透单步 ≤2px 且 >2px 帧数为 0；默认 demo 36 字 36/36 命中、时序 ≤40ms。
 - 弹簧击退回弹只作用于渲染姿态（`state().paddles[].recoil`），不改变物理 OBB / 弹道 / 时序；固定轨道支架为零位移静态 OBB。
-- **3D 纸墙对位不可退化（v3.23）**：全局相位必须只走渲染时刻换算 `stageTimeAt(v)=v-offset/1000`（不得靠重建关卡实现，否则 1–3s 卡顿且时序漂移）；`estimateGlobalOffset` 必须用**未吸附**的时间轴估（先吸附再估恒为 0）；`snapUnits` 限 ±80ms 且守同句字序；工作台全部编辑项落到 `video.config.drop`（防抖 700ms、`PUT /api/videos/:id` 顶层浅合并），`verify:drop:calib` 断言刷新后仍在。
+- **3D 纸墙对位不可退化（v3.23 / v3.25）**：分段手动覆盖必须按 `startSec` 时间锚点存（`ANCHOR_TOL=4s` 内取起点最近的段，超出即失效且不得套到别的段），不得改回按数组下标；人声起音表随歌入库（`songs.onsets_json`，`POST /api/songs/onsets` 仅归属访客），**改 `analyzeVocal` 算法必须同步递增 `ONSET_VERSION`（`web/src/render/audioAlign.js` 与 `functions/_shared/onsets.ts`）**，否则旧缓存静默失效不了；吸附置信度 `LOW_CONF` 以下的字必须在 UI 标出来，不得静默算作已对齐。全局相位必须只走渲染时刻换算 `stageTimeAt(v)=v-offset/1000`（不得靠重建关卡实现，否则 1–3s 卡顿且时序漂移）；`estimateGlobalOffset` 必须用**未吸附**的时间轴估（先吸附再估恒为 0）；`snapUnits` 限 ±80ms 且守同句字序；工作台全部编辑项落到 `video.config.drop`（防抖 700ms、`PUT /api/videos/:id` 顶层浅合并），`verify:drop:calib` 断言刷新后仍在。
 - **禁止 TTS 朗读歌词（v3.18）**：成片音轨只保留歌曲原声 + 瓷片叮当声，不得引入 `/api/tts` 或自动念字（除非歌曲本身有人声演唱）；`verify:no-tts` 守护。
 - **纯音乐默认不开歌词但保留球/拨片（v3.17 / v3.19）**：上传后 `config.renderLyrics=false`、`genLyrics=false` 默认 0 句；霜玻风铃关闭歌词渲染时走 `buildAmbientLines` 零宽氛围拨片 + `_drawMarble`，必须保留玻璃球与墙上钢琴拨片（无可见歌词文字）；进入编排台/一键生成必须先显示 `boot-overlay` loading 动画，不得让用户直面白屏/卡顿。
 - 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
@@ -40,8 +40,8 @@ bun run patrol:prod                        # 线上巡检（全量，约 4–5 �
 bun run patrol:prod:quick                  # 线上快速巡检（本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
 bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export/export2）
 bun run verify:drop                        # 3D 纸墙版（#/drop/:id）端到端 16 项：需 dev server，含导出帧数与「非静帧」守卫
-bun run verify:align                       # 3D 纸墙对位纯函数单测（42 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附 / 相位估计 / 关卡 offset·lineShifts·分段覆盖
-bun run verify:drop:calib                   # 3D 纸墙校准台端到端（27 项，需 dev server）：相位不重建且同帧等价 / 吸附统计 / 拖句 / 分段 auto:false / 安全区 / 预检 / 氛围底 / 歌词导入 / 刷新后配置仍在
+bun run verify:align                       # 3D 纸墙对位纯函数单测（59 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附与置信度 / 相位估计 / 关卡 offset·lineShifts·分段覆盖（时间锚点）/ 起音缓存载荷校验
+bun run verify:drop:calib                   # 3D 纸墙校准台端到端（32 项，需 dev server）：相位不重建且同帧等价 / 吸附统计 / 拖句 / 分段 auto:false 且段落重切不串段 / 一键自动对位 + A/B / 安全区 / 预检 / 氛围底 / 歌词导入 / 刷新后配置仍在且起音命中缓存（不下载音频）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/旁字/多频段节拍 硬门槛
 bun run verify:auto                        # 无歌词自动氛围歌词（38 项：校验通过 + buildRunNodes 完整排片 + 确定性）
 bun run verify:auto:e2e                    # 一键生成 MV 端到端 21 项（需 dev server：loading 遮罩 → 纯音乐默认保留球/拨片 → 自动导出；再开自动歌词拨片就位）

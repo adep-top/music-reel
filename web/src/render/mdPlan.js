@@ -455,26 +455,7 @@ export function buildDropData({
     sections.push({ t: 0, name: '第 1 段（music）', prop: 'bar', wall: THEMES.music.wall, light: 1.0, fx: 'note', fxAmt: 0.6, stickers: ['music'] })
   }
 
-  // 逐段手动覆盖：只认墙色/道具/氛围/节奏四项 + 明显改过的标记 auto:false（参考项目同一口径）
-  if (Array.isArray(sectionEdits)) {
-    sectionEdits.forEach((ed, i) => {
-      const sec = sections[i]
-      if (!sec || !ed) return
-      let touched = false
-      for (const key of ['wall', 'prop', 'fx', 'density', 'rail']) {
-        if (ed[key] === undefined || ed[key] === null || ed[key] === '') continue
-        if (key === 'prop') {
-          const v = Array.isArray(ed.prop) ? ed.prop : [ed.prop]
-          sec.prop = v.length === 1 ? v[0] : v
-        } else {
-          sec[key] = ed[key]
-        }
-        touched = true
-      }
-      if (ed.name) { sec.name = String(ed.name); touched = true }
-      if (touched) sec.auto = false
-    })
-  }
+  applySectionEdits(sections, sectionEdits)
 
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
@@ -488,10 +469,79 @@ export function buildDropData({
   return { plan, beats, lyrics, pics: usedPics, alignStats, offsetMs: offset }
 }
 
+/** 锚点与段起点的容差（秒）：段起点随首句微调前后漂一点仍算同一段，漂太远（段被合并/重切）就算失效 */
+const ANCHOR_TOL = 4
+
+/** 锚点 → 起点最接近的那一段；最近的一段也差出容差就返回 null（该覆盖已失效）。 */
+function matchAnchor(sections, t) {
+  let best = null
+  let bd = Infinity
+  for (const s of sections) {
+    const d = Math.abs(s.t - t)
+    if (d < bd) { bd = d; best = s }
+  }
+  return best && bd <= ANCHOR_TOL ? best : null
+}
+
+/**
+ * 逐段手动覆盖：只认墙色/道具/氛围/节奏四项 + 明显改过的标记 auto:false（参考项目同一口径）。
+ *
+ * 两种寻址方式：
+ *   · startSec（v3.25 起，时间锚点）：段落切分依赖句间隔 / 句数，用户一拖逐句竖线或换歌词，
+ *     段的数量和边界都会变；用数组下标寻址会让手调好的墙色跳到别的段上。改成「按该段起点时间」
+ *     落到覆盖这段时间的新段上，起点漂移 ≤4s 仍算同一段。
+ *   · 无 startSec（v3.23 及更早的配置）：仍按下标对齐，并由工作台在首次建关后升级成锚点。
+ */
+export function applySectionEdits(sections, sectionEdits) {
+  if (!Array.isArray(sectionEdits) || !Array.isArray(sections) || !sections.length) return sections
+  sectionEdits.forEach((ed, i) => {
+    if (!ed) return
+    const anchored = Number.isFinite(Number(ed.startSec))
+    let sec = null
+    if (anchored) {
+      // 段被并掉 / 重切得面目全非：锚点失效、原地不动（不套到别的段上），由 UI 提示
+      sec = matchAnchor(sections, Number(ed.startSec))
+    } else {
+      sec = sections[i] || null
+    }
+    if (!sec) return
+    let touched = false
+    for (const key of ['wall', 'prop', 'fx', 'density', 'rail']) {
+      if (ed[key] === undefined || ed[key] === null || ed[key] === '') continue
+      if (key === 'prop') {
+        const v = Array.isArray(ed.prop) ? ed.prop : [ed.prop]
+        sec.prop = v.length === 1 ? v[0] : v
+      } else {
+        sec[key] = ed[key]
+      }
+      touched = true
+    }
+    if (ed.name) { sec.name = String(ed.name); touched = true }
+    if (touched) {
+      sec.auto = false
+      if (anchored) sec.editAt = Number(ed.startSec)
+    }
+  })
+  return sections
+}
+
+/** 失效的手动覆盖：锚点已经找不到「起点相近的段」（段落被合并 / 重切），UI 用来提示并提供一键清理。 */
+export function lostSectionEdits(sections, sectionEdits) {
+  const list = Array.isArray(sectionEdits) ? sectionEdits : []
+  const secs = Array.isArray(sections) ? sections : []
+  const out = []
+  if (!list.length || !secs.length) return out
+  list.forEach((ed, i) => {
+    if (!ed || !Number.isFinite(Number(ed.startSec))) return
+    if (!matchAnchor(secs, Number(ed.startSec))) out.push({ index: i, startSec: Number(ed.startSec) })
+  })
+  return out
+}
+
 /** 段落摘要（UI 展示用） */
 export function summarizeSections(plan) {
   return (plan?.sections || []).map((s, i) => ({
-    index: i, t: s.t, name: s.name, prop: s.prop, wall: s.wall, fx: s.fx,
+    index: i, t: s.t, startSec: s.t, name: s.name, prop: s.prop, wall: s.wall, fx: s.fx,
     density: s.density || 'auto', rail: !!s.rail, auto: s.auto !== false,
   }))
 }

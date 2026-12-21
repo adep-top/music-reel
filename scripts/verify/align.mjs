@@ -6,9 +6,14 @@
 //      ④ 逐字吸附（±80ms 吸到起音、同句顺序不倒、找不到就保持原时间）
 //      ⑤ 全局相位估计（整体偏移后估回来）
 //      ⑥ 关卡数据：相位偏移 / 逐句微调 / 吸附统计 / 分段覆盖 auto:false
+//      ⑦ 分段覆盖按「时间锚点」寻址（段落重切不串段、失效可识别、旧配置下标兼容）
+//      ⑧ 起音表缓存载荷（版本校验 / int8 波形缩略往返 / 非法输入拒绝）+ 低置信度标记
 import { parseLrc, parseSrt, parseVtt, parseLyricsAny, searchLrclib, linesFromResult } from '../../web/src/lyricsSources.js'
-import { analyzeVocal, snapUnits, estimateGlobalOffset, shiftLines, peakEnvelope } from '../../web/src/render/audioAlign.js'
-import { buildDropData, shiftRhythm, summarizeSections } from '../../web/src/render/mdPlan.js'
+import {
+  analyzeVocal, snapUnits, estimateGlobalOffset, shiftLines, peakEnvelope,
+  onsetsPayload, onsetsFromPayload, ONSET_VERSION, LOW_CONF,
+} from '../../web/src/render/audioAlign.js'
+import { buildDropData, shiftRhythm, summarizeSections, lostSectionEdits } from '../../web/src/render/mdPlan.js'
 
 let pass = 0
 const fails = []
@@ -221,6 +226,80 @@ const TRUE_ONSETS = [0.5, 1.2, 1.9, 2.6, 3.3]
   const sr = shiftRhythm({ beats: [100, 700, 1300], fast: [true, false, true] }, -300)
   ok(sr.beats.length === 2 && sr.beats[0] === 400 && sr.fast[1] === true && sr.fast[0] === false,
     '节拍平移后早于 0 的点被丢掉、fast 标记跟着走', `${JSON.stringify(sr.beats)} / ${JSON.stringify(sr.fast)}`)
+}
+
+// ---------------- ⑦ 分段覆盖按时间锚点 ----------------
+{
+  const beats = []
+  for (let t = 0; t <= 12000; t += 600) beats.push(t)
+  const rhythm = { beats, fast: beats.map(() => false) }
+  // 攒够 4 句必切段（参考项目规则），第 5 句单独成第二段
+  const lines = [
+    { startMs: 500, text: '第一段第一句' },
+    { startMs: 2500, text: '第一段第二句' },
+    { startMs: 4500, text: '第一段第三句' },
+    { startMs: 6500, text: '第一段第四句' },
+    { startMs: 9000, text: '第二段第一句' },
+  ]
+  const mk = (extra) => buildDropData({ title: 'x', durationMs: 12000, lines, rhythm, seed: 1, ...extra })
+  const base = mk({})
+  ok(base.plan.sections.length >= 2, '两段式关卡建成', `sections=${base.plan.sections.length}`)
+  const s1 = base.plan.sections[1].t
+  // 只有一条覆盖（数组下标 0），锚点却指向第二段：必须落在第二段上，证明不再按下标串段
+  const anchored = mk({ sectionEdits: [{ startSec: s1 + 0.3, wall: '#abcdef' }] })
+  ok(anchored.plan.sections[1].wall === '#abcdef' && anchored.plan.sections[0].wall !== '#abcdef',
+    '锚点覆盖落在对应时间段上（不按下标串段）', `sec1=${anchored.plan.sections[1].wall} sec0=${anchored.plan.sections[0].wall}`)
+  ok(anchored.plan.sections[1].auto === false && anchored.plan.sections[0].auto !== false, '只有被覆盖的段标 auto:false')
+  // 拖第二段首句 +1s，段起点跟着漂，覆盖仍跟着这一段走
+  const moved = mk({ lineShifts: [0, 0, 0, 0, 1000], sectionEdits: [{ startSec: s1 + 0.3, wall: '#abcdef' }] })
+  ok(moved.plan.sections[1].wall === '#abcdef', '段落起点漂移后覆盖仍跟随该段', `newStart=${moved.plan.sections[1].t}`)
+  // 段落被合并（歌词变少）→ 锚点失效，不套到别的段上
+  const mergedLines = lines.slice(0, 4)
+  const merged = buildDropData({ title: 'x', durationMs: 12000, lines: mergedLines, rhythm, seed: 1, sectionEdits: [{ startSec: s1 + 0.3, wall: '#abcdef' }] })
+  ok(merged.plan.sections.length === 1 && merged.plan.sections[0].wall !== '#abcdef' && merged.plan.sections[0].auto !== false,
+    '段落被合并后锚点失效、不套到别的段', `sections=${merged.plan.sections.length} wall=${merged.plan.sections[0].wall}`)
+  ok(lostSectionEdits(merged.plan.sections, [{ startSec: s1 + 0.3 }]).length === 1, '失效锚点可被识别（UI 提示用）')
+  // 旧配置（v3.23 无 startSec）仍按下标对齐
+  const legacy = mk({ sectionEdits: [{ wall: '#112233' }] })
+  ok(legacy.plan.sections[0].wall === '#112233', '旧配置无锚点时仍按下标对齐（向后兼容）')
+}
+
+// ---------------- ⑧ 起音缓存载荷 + 低置信度 ----------------
+{
+  const onsets = [{ t: 0.5123, v: 1 }, { t: 1.2, v: 0.4 }, { t: 2.0, v: 1 }]
+  const peaks = {
+    cols: 4,
+    min: Float32Array.from([-1, -0.5, 0, 1]),
+    max: Float32Array.from([0, 0.5, 0.25, 0.75]),
+    rms: Float32Array.from([0.1, 0.2, 0.3, 0.4]),
+  }
+  const payload = onsetsPayload(onsets, peaks)
+  ok(payload && payload.version === ONSET_VERSION, '缓存载荷带算法版本号', `v${payload?.version}`)
+  const back = onsetsFromPayload(payload)
+  ok(back && back.onsets.length === 3 && near(back.onsets[0].t, 0.512, 0.001), '起音表往返一致', `${back?.onsets?.[0]?.t}`)
+  ok(back?.peaks?.cols === 4 && near(back.peaks.min[0], -1, 0.02) && near(back.peaks.rms[3], 0.4, 0.02),
+    '波形缩略 int8 量化往返误差 ≤ 0.02', `${back?.peaks?.min?.[0]} / ${back?.peaks?.rms?.[3]?.toFixed(3)}`)
+  ok(onsetsFromPayload(JSON.stringify({ ...payload, version: ONSET_VERSION + 1 })) === null, '版本不匹配 → 判无效（回退现场分析）')
+  ok(onsetsFromPayload('{bad json') === null, '坏 JSON → null')
+  ok(onsetsPayload([], null) === null, '空起音表不入库')
+  ok(onsetsFromPayload({ version: ONSET_VERSION, onsets: [{ t: 2, v: 1 }, { t: 1, v: 1 }] }) === null, '非递增起音表被拒')
+  ok(onsetsFromPayload({ version: ONSET_VERSION, onsets: [{ t: 3000, v: 1 }] }) === null, '超出时长上限被拒')
+
+  // 低置信度：弱起音（v 很小）吸上了但要被标出来，不静默算「对齐好了」
+  const weak = snapUnits(
+    [{ units: [{ c: '弱', t: 1.2 }] }],
+    [{ t: 1.24, v: 0.05 }, { t: 1.4, v: 1 }],
+    { maxShiftMs: 80 },
+  )
+  ok(weak.stats.snapped === 1 && weak.stats.lowConfidence === 1 && weak.lines[0].units[0].conf < LOW_CONF,
+    '弱起音吸附被标低置信（不静默）', `conf=${weak.lines[0].units[0].conf} low=${weak.stats.lowConfidence}`)
+  const strong = snapUnits(
+    [{ units: [{ c: '强', t: 1.2 }] }],
+    [{ t: 1.21, v: 1 }],
+    { maxShiftMs: 80 },
+  )
+  ok(strong.stats.lowConfidence === 0 && strong.lines[0].units[0].conf >= LOW_CONF,
+    '强起音吸附算高置信', `conf=${strong.lines[0].units[0].conf}`)
 }
 
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : `✓ 全部通过（${pass} 项）`}`)

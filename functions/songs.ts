@@ -7,6 +7,7 @@
 //   POST /api/songs/upload-url 签发直传 URL（R5：ST-125 public 直传；returns uploadId/uploadUrl/path/expiresAt）
 //   POST /api/songs/upload-chunk / upload-complete  分片上传（>45MB）或直传后登记（不带 total，凭 uploadId）
 //   POST /api/songs/rhythm     回写节拍预分析缓存（R8：body { id, rhythm }；只允许归属访客改自己的歌）
+//   POST /api/songs/onsets     回写人声起音缓存（v3.25：body { id, onsets }；同上）
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
 import {
   genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
@@ -23,6 +24,7 @@ import {
   sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
 } from './_shared/uploads'
 import { parseRhythmJson, serializeRhythm } from './_shared/rhythm'
+import { parseOnsetsJson, serializeOnsets } from './_shared/onsets'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
 function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
@@ -52,6 +54,8 @@ function rowToSong(r: Record<string, unknown>) {
     lyrics: jsonParseSafe<{ lines: { startMs: number; text: string }[] }>(r.lyrics_json, { lines: [] }),
     // R8：节拍预分析缓存（上传前本地分析随歌入库）；老歌 / AI 生成歌 / 示例歌无缓存为 null，编辑器回退旧链路
     rhythm: parseRhythmJson(r.rhythm_json),
+    // v3.25：人声起音表缓存（含量化波形缩略）；NULL / 版本不匹配 → null，工作台回退现场分析
+    onsets: parseOnsetsJson(r.onsets_json),
     status: r.status,
     error: r.error,
     createdAt: r.created_at,
@@ -405,12 +409,14 @@ export default async function songs(ctx: AdepContext) {
     // R1-02：只落库与 origin 无关的相对路径
     const url = toStoredUrl((await ctx.cloud.storage.getUrl(path)).url)
 
-    const body = (ctx.body ?? {}) as { title?: string; lyrics?: string; durationMs?: number; rhythm?: unknown }
+    const body = (ctx.body ?? {}) as { title?: string; lyrics?: string; durationMs?: number; rhythm?: unknown; onsets?: unknown }
     const title = normalizeText(body.title || file.name.replace(/\.[^.]+$/, '')) || '未命名歌曲'
     const lines = body.lyrics ? parseLyrics(body.lyrics, body.durationMs ? Number(body.durationMs) : undefined) : []
     const durationMs = body.durationMs ? Number(body.durationMs) : null
     // R8：可选节拍预分析缓存（非法 / 版本不匹配 / 超大 → 静默忽略，不影响上传成功）
     const rhythmJson = serializeRhythm(body.rhythm)
+    // v3.25：可选人声起音缓存（非法 / 超大 → 静默忽略，不影响上传成功）
+    const onsetsJson = serializeOnsets(body.onsets)
 
     await db.insert({
       id,
@@ -423,6 +429,7 @@ export default async function songs(ctx: AdepContext) {
       duration_ms: durationMs,
       lyrics_json: JSON.stringify({ lines }),
       rhythm_json: rhythmJson,
+      onsets_json: onsetsJson,
       status: 'succeeded',
       error: null,
       created_at: now(),
@@ -472,7 +479,7 @@ export default async function songs(ctx: AdepContext) {
 
   if (ctx.method === 'POST' && sub === 'upload-complete') {
     if (!visitor) return visitorRequiredResp()
-    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string; rhythm?: unknown }
+    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string; rhythm?: unknown; onsets?: unknown }
     const uploadId = String(body.uploadId || '')
     const hasTotal = body.total !== undefined && body.total !== null && body.total !== ''
     const filename = String(body.filename || '')
@@ -482,6 +489,7 @@ export default async function songs(ctx: AdepContext) {
     const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
     // R8：可选节拍预分析缓存（非法静默忽略为 null）
     const rhythmJson = serializeRhythm(body.rhythm)
+    const onsetsJson = serializeOnsets(body.onsets)
 
     // R5 直传单文件登记：不带 total、凭 uploadId（uploads 表签发凭证）登记；校验归属 / 路径一致 / 对象已上传
     // R7-01 幂等：凭证已消费且同访客同 uploadId 的歌曲已在库（audio_url 含 up_<uploadId>）→ 直接返回已建记录（already:true），不重复插入
@@ -508,6 +516,7 @@ export default async function songs(ctx: AdepContext) {
         duration_ms: durationMs,
         lyrics_json: JSON.stringify({ lines }),
         rhythm_json: rhythmJson,
+        onsets_json: onsetsJson,
         status: 'succeeded',
         error: null,
         created_at: now(),
@@ -572,6 +581,23 @@ export default async function songs(ctx: AdepContext) {
     return { ok: true, rhythm: parseRhythmJson(fresh?.rhythm_json ?? rhythm) }
   }
 
+  // ---------- 回写人声起音缓存（v3.25）----------
+  // 工作台首次分析完人声后尽力回写（含量化波形缩略），下次打开直接命中；只允许归属访客更新自己的歌。
+  if (ctx.method === 'POST' && sub === 'onsets') {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { id?: string; onsets?: unknown }
+    const id = typeof body.id === 'string' ? body.id : ''
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    const row = await db.where('id', id).first()
+    // 跨访客 / 不存在 / 无主历史数据统一 404（不泄露归属）
+    if (!row || row.visitor_id !== visitor) return notFoundResp()
+    const onsets = serializeOnsets(body.onsets)
+    if (!onsets) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_ONSETS' } } }
+    await db.where('id', id).where('visitor_id', visitor).update({ onsets_json: onsets })
+    const fresh = await db.where('id', id).first()
+    return { ok: true, onsets: parseOnsetsJson(fresh?.onsets_json ?? onsets) }
+  }
+
   // ---------- 登记条目（前端解析后直接入库） ----------
   if (ctx.method === 'POST') {
     const body = (ctx.body ?? {}) as {
@@ -581,6 +607,7 @@ export default async function songs(ctx: AdepContext) {
       lyrics?: { lines: { startMs: number; text: string }[] }
       source?: 'ai' | 'upload'
       rhythm?: unknown
+      onsets?: unknown
     }
     if (!body.audioUrl) return { __adepHttp: { status: 400, body: { ok: false, error: 'AUDIO_URL_REQUIRED' } } }
     if (!visitor) return visitorRequiredResp()
@@ -597,6 +624,7 @@ export default async function songs(ctx: AdepContext) {
       duration_ms: body.durationMs ? Number(body.durationMs) : null,
       lyrics_json: JSON.stringify({ lines: body.lyrics?.lines ?? [] }),
       rhythm_json: serializeRhythm(body.rhythm),
+      onsets_json: serializeOnsets(body.onsets),
       status: 'succeeded',
       error: null,
       created_at: now(),

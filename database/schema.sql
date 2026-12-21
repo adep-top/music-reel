@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS songs (
   duration_ms  INTEGER,                              -- 时长（毫秒，可空）
   lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }
   rhythm_json  TEXT,                                 -- R8 节拍预分析缓存 { version, beats, fast, beatPeriod }（≤32KB；老歌 / AI 歌为 NULL）
+  onsets_json  TEXT,                                 -- v3.25 人声起音缓存 { version, onsets:[{t,v}], peaks? }（≤96KB；没跑过人声分析的歌为 NULL）
   status       TEXT NOT NULL DEFAULT 'succeeded',   -- queued | running | succeeded | failed
   error        TEXT,
   created_at   INTEGER NOT NULL
@@ -107,3 +108,6 @@ CREATE TABLE IF NOT EXISTS points_ledger (
 
 CREATE INDEX IF NOT EXISTS idx_points_ledger_visitor ON points_ledger (visitor_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_order_reason ON points_ledger (order_id, reason);
+
+-- ---------- v3.25：人声起音表缓存（存量库补列；CLI 对 ALTER 自带幂等预检，重复启动不报 duplicate column） ----------
+ALTER TABLE songs ADD COLUMN onsets_json TEXT;

@@ -2,6 +2,32 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 43 轮（v3.25）
+
+**把上一轮的对位六项从「能跑」做到「可靠」**：修掉分段覆盖串段的隐患、把人声起音分析变成可复用的入库缓存、把五步手动流程收成一次点击并给吸附一个可信度。
+
+### 变更
+- `web/src/render/mdPlan.js`：`applySectionEdits()` 改「时间锚点」寻址（`startSec`，`matchAnchor` 取起点最近段、容差 4s；无锚点的旧配置仍按下标），新增 `lostSectionEdits()` 报失效项；`summarizeSections()` 带 `startSec`。
+- `web/src/render/audioAlign.js`：`snapUnits()` 增逐字 `conf` 与 `stats.lowConfidence/lowUnits`（`LOW_CONF=0.35`）；新增 `ONSET_VERSION`、`onsetsPayload()`（起音表 + int8 波形缩略，超 96KB 先丢缩略）、`onsetsFromPayload()`（版本/递增/时长/条数校验）。
+- `functions/_shared/onsets.ts`（新）+ `functions/songs.ts` + `database/schema.sql`：`songs.onsets_json`（CREATE TABLE + 幂等 ALTER）；上传/直传登记/登记三条路径接受可选 `onsets`；新增 `POST /api/songs/onsets`（仅归属访客，跨访客 404）；`rowToSong` 返回 `onsets`。
+- `web/src/api.js`：`songs.onsets(id, onsets)`。
+- `web/src/pages/Drop.vue`：`runVocalAnalysis()` 缓存优先 + 单飞 + 尽力回写（命中缓存 `audioFetches=0`、`analyzeVocalMs=0`）；`applyOnsets()` 统一收尾；「一键自动对位」（歌词 → 起音 → 相位 → 吸附 → 预检）与报告卡、「A/B 试听」（原相位 vs 对齐后，各 1.8s，零重建）；波形琥珀点标低置信字；分段编辑改锚点存储 + 失效提示与「一键清掉」；旧下标配置首建后自动升级；`__dropTiming` 增 `onsetsSource/analyzeVocalMs/audioFetches/peaks/sectionEdits/lostEdits/snap/lowConfidence`，DEV 增 `__dropCfg()/__dropAuto()`。
+- `scripts/verify/align.mjs`：42 → 59 项（锚点落段/漂移/合并失效、旧配置兼容、载荷往返与非法拒绝、低置信度）；`scripts/verify/drop-calib.mjs`：27 → 32 项（段落重切不串段、一键自动对位 + A/B、刷新命中缓存）。
+
+### 关键坑（已修，均留回归）
+1. **锚点匹配方向性**：最初写「最后一个 t ≤ 锚点 +0.5s 的段」，段起点被拖晚后锚点会落到前一段并判失效 → 改「起点最近 + 4s 容差」，两个方向都认。
+2. **E2E 用段文本找段不可靠**：`__dropData.plan` 不下发 `text`，空文本段还互相撞车 → 改按时间段认。
+3. **缓存必须同版本才认**：改算法不递增 `ONSET_VERSION` 会让旧结果静默污染新算法。
+
+### 实测
+| 指标 | 数值 |
+| --- | --- |
+| 锚点跟随 | 段落起点 12.38s → 13.98s，墙色 #654321 仍在原段，第一段未被污染，`lostEdits=0` |
+| 自动对位 | 相位 −16ms · 吸附 23/36 字 · 低置信 6 字 · 空白帧 0 · 首尾差 1 |
+| A/B 试听 | 播完两遍后相位复位到对齐值（−16ms） |
+| 起音缓存 | 刷新后 `onsetsSource=cache`、`audioFetches=0`、`peaks=1400`、`analyzeVocalMs=0` |
+| 回归 | `verify:align` 59 / `verify:drop:calib` 32 / `verify:drop` 16 / `verify:all --no-browser` 全绿 |
+
 ## [Unreleased] · 第 42 轮（v3.23）
 
 **对标开源同类方案，补齐「对位 + 歌词 + 分段 + 出片前质检」四块短板**。用户列出「借鉴来源 + 优先级」清单（来自 [`GordenSun/marble-drop-mv`](https://github.com/GordenSun/marble-drop-mv) 与 JIZURA 的 /reels 惯例），要求调研后逐项落地。调研结论：参考项目的歌词对位靠「中置声道提取 + 90–2800Hz mel 的 REPET 减背景 + superflux 峰值 + DP 起音细化 + 整句平移」，人工校准靠 `click_track.py --offset-ms` 导点击轨跟着听；分段/道具规则上一轮已移植。本轮把「Python 离线调参」搬成「浏览器内实时校准台」，不引入任何模型或 Python 依赖。

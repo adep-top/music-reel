@@ -1,6 +1,7 @@
 // 出一支「对位校准后」的样片 + 一张校准台截图（人工验收/交付用，不是自动门禁）。
 // 流程：建关 → 等人声分析 + 吸附落定 → 按人声建议相位 → 抽帧预检 → 导出 → 落盘 output/
-// 用法：bun scripts/review/drop-calib-sample.mjs [--offset=123] [--no-suggest]
+// 用法：bun scripts/review/drop-calib-sample.mjs [--offset=123] [--no-suggest] [--auto]
+//   --auto：走「一键自动对位」（歌词→起音→相位→吸附→预检），截图里会带上对位报告
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -15,6 +16,7 @@ const arg = (k, d) => {
   return hit ? hit.split('=')[1] : d
 }
 const useSuggest = !process.argv.includes('--no-suggest')
+const useAuto = process.argv.includes('--auto')
 const fixedOffset = arg('offset', '')
 
 await assertDevServer()
@@ -40,7 +42,14 @@ const suggested = await page.evaluate(() => {
   return m ? Number(m[1]) : null
 })
 let offset = 0
-if (fixedOffset !== '') offset = Number(fixedOffset) || 0
+if (useAuto) {
+  await page.evaluate(() => document.querySelector('[data-testid=auto-align]')?.click())
+  const rep = await page.waitForFunction(() => (window.__dropAuto && window.__dropAuto().report) || false, null, { timeout: 240000, polling: 250 })
+    .then((h) => h.jsonValue()).catch(() => null)
+  if (!rep) { console.error('一键自动对位失败'); process.exit(1) }
+  console.log(`一键自动对位：${JSON.stringify(rep)}`)
+  offset = rep.offsetMs
+} else if (fixedOffset !== '') offset = Number(fixedOffset) || 0
 else if (useSuggest && suggested !== null) offset = suggested
 if (offset) {
   await page.evaluate((ms) => {

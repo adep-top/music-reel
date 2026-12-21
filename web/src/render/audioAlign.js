@@ -249,10 +249,12 @@ export function estimateGlobalOffset(lines, onsets, { maxMs = 300, stepMs = 2, p
  * 逐字吸附：每个字在 ±maxShiftMs 内找最强的起音（同句内顺序不能乱、一个起音只给一个字）。
  * 返回新的 lines（深拷贝 units）与统计。找不到起音的字保持原时间。
  */
-export function snapUnits(lines, onsets, { maxShiftMs = 80 } = {}) {
+export function snapUnits(lines, onsets, { maxShiftMs = 80, lowConf = LOW_CONF } = {}) {
   const maxShift = maxShiftMs / 1000
   const cands = (onsets || []).map((o) => ({ t: o.t, v: o.v })).sort((a, b) => a.t - b.t)
   let snapped = 0, total = 0, sumShift = 0, maxShiftSeen = 0
+  let low = 0
+  const lowUnits = []
   const out = []
   for (const ln of lines || []) {
     const units = (ln.units || []).map((u) => ({ ...u }))
@@ -275,12 +277,17 @@ export function snapUnits(lines, onsets, { maxShiftMs = 80 } = {}) {
         u.t1 = +(u.t + Math.max(0.12, (Number(u.t1) || u.t + 0.3) - t0)).toFixed(3)
         u.s = +Math.max(0, u.t - 0.05).toFixed(3)
         u.snapped = true
+        // 置信度：起音越强、离原位越近越可信。低置信（弱起音 / 刚好在窗口边缘）不静默吸走，交给 UI 标出来
+        const conf = Math.max(0, Math.min(1, Math.min(1, Number(c.v) || 0) * (1 - d / maxShift)))
+        u.conf = Math.round(conf * 100) / 100
+        if (conf < lowConf) { low++; if (lowUnits.length < 400) lowUnits.push({ t: u.t, conf: u.conf, c: u.c }) }
         snapped++
         sumShift += d
         if (d > maxShiftSeen) maxShiftSeen = d
         cursor = best + 1
       } else {
         u.snapped = false
+        u.conf = 0
       }
     }
     // 句内顺序修正：同一个起音被两个相邻字抢到时，后来的字顺延 40ms（保证字不会倒着出现）
@@ -299,8 +306,76 @@ export function snapUnits(lines, onsets, { maxShiftMs = 80 } = {}) {
       total, snapped,
       meanShiftMs: snapped ? Math.round((sumShift / snapped) * 1000) : 0,
       maxShiftMs: Math.round(maxShiftSeen * 1000),
+      // 低置信度吸附（弱起音 / 贴着窗口边缘）：UI 用浅色标出来，提示「这几个字可能吸偏」
+      lowConfidence: low,
+      lowUnits,
     },
   }
+}
+
+/** 低置信度阈值（起音强度 × 靠近程度 < 该值就不算可靠吸附） */
+export const LOW_CONF = 0.35
+
+// ── 起音表缓存（v3.25）─────────────────────────────────────────────
+// 人声分析不便宜（整曲 FFT），同一首歌每次打开都重算很浪费。把「起音表 + 波形缩略」随歌曲入库
+// （songs.onsets_json，与 R8 节拍缓存同一条路），打开作品直接命中，跨设备一致、也不必先下载整段音频。
+// 波形缩略按 int8 量化（-1…1 → -127…127），1400 列约 5KB，误差 < 0.01 肉眼无感。
+export const ONSET_VERSION = 1
+const ONSET_MAX_COUNT = 12000
+const ONSET_MAX_BYTES = 96 * 1024
+const PEAK_MAX_COLS = 4000
+
+/** 起音表 + 波形缩略 → 入库载荷；非法 / 过大返回 null（调用方静默跳过缓存，不影响主流程）。 */
+export function onsetsPayload(onsets, peaks = null) {
+  const list = (onsets || [])
+    .filter((o) => o && Number.isFinite(Number(o.t)) && Number(o.t) >= 0)
+    .map((o) => ({ t: +Number(o.t).toFixed(3), v: Math.round(Math.min(2, Math.max(0, Number(o.v) || 0.5)) * 100) / 100 }))
+    .sort((a, b) => a.t - b.t)
+  if (!list.length || list.length > ONSET_MAX_COUNT) return null
+  const out = { version: ONSET_VERSION, onsets: list }
+  if (peaks?.cols > 0 && peaks.cols <= PEAK_MAX_COLS) {
+    const q = (arr) => Array.from(arr, (v) => Math.max(-127, Math.min(127, Math.round((Number(v) || 0) * 127))))
+    out.peaks = { cols: peaks.cols, min: q(peaks.min), max: q(peaks.max), rms: q(peaks.rms) }
+  }
+  try {
+    if (JSON.stringify(out).length > ONSET_MAX_BYTES) {
+      delete out.peaks                       // 超长曲：先丢波形缩略，只保起音表
+      if (JSON.stringify(out).length > ONSET_MAX_BYTES) return null
+    }
+  } catch { return null }
+  return out
+}
+
+/** 入库载荷 → { onsets, peaks }；版本不一致 / 非法一律 null（回退现场分析）。 */
+export function onsetsFromPayload(raw) {
+  if (!raw) return null
+  let obj = raw
+  if (typeof raw === 'string') {
+    if (raw.length > ONSET_MAX_BYTES * 2) return null
+    try { obj = JSON.parse(raw) } catch { return null }
+  }
+  if (!obj || typeof obj !== 'object' || obj.version !== ONSET_VERSION) return null
+  const list = obj.onsets
+  if (!Array.isArray(list) || !list.length || list.length > ONSET_MAX_COUNT) return null
+  const onsets = []
+  let prev = -1
+  for (const o of list) {
+    const t = Number(o?.t)
+    const v = Number(o?.v)
+    if (!Number.isFinite(t) || !Number.isFinite(v) || t < 0 || t > 1800 || t < prev) return null
+    prev = t
+    onsets.push({ t, v: Math.min(2, Math.max(0, v)) })
+  }
+  let peaks = null
+  const pk = obj.peaks
+  if (pk && Number.isInteger(pk.cols) && pk.cols > 0 && pk.cols <= PEAK_MAX_COLS) {
+    const okArr = (a) => Array.isArray(a) && a.length === pk.cols && a.every((x) => Number.isFinite(x))
+    if (okArr(pk.min) && okArr(pk.max) && okArr(pk.rms)) {
+      const d = (arr) => Float32Array.from(arr, (x) => x / 127)
+      peaks = { cols: pk.cols, min: d(pk.min), max: d(pk.max), rms: d(pk.rms) }
+    }
+  }
+  return { onsets, peaks }
 }
 
 /** 整条时间轴平移（歌词行 + 逐字单元）。 */

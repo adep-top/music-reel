@@ -6,6 +6,9 @@
 //   ④分段方案编辑（墙色/道具/节奏，改过的段 auto:false）
 //   ⑤渲染前抽帧预检（7 帧非空白 + 首尾帧差）+ 安全区叠加 + butterchurn 氛围底
 //   ⑥歌词导入（LRC 粘贴）与恢复；lrclib 检索（联网，可用 SKIP_NET=1 跳过）
+//   ⑦分段覆盖按时间锚点：段落边界移动后墙色不串段（v3.25）
+//   ⑧一键自动对位（歌词→起音→相位→吸附→预检）+ A/B 试听（v3.25）
+//   ⑨起音表缓存：刷新命中 songs.onsets_json，不下载整段音频也能画波形（v3.25）
 // 用法：bun run verify:drop:calib
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -169,6 +172,103 @@ if (edited) {
   ok(badge, '分段表出现「手动」徽标')
 }
 
+// ── ④b 分段覆盖按时间锚点（段落边界移动后不串段）─────────────────
+{
+  const plan = await page.evaluate(() => {
+    const secs = window.__dropData?.plan?.sections || []
+    return { n: secs.length, text: secs[1]?.text || '', t: secs[1]?.t || 0 }
+  })
+  ok(plan.n >= 2, '关卡至少两段（便于验证锚点寻址）', `sections=${plan.n}`)
+  if (plan.n >= 2) {
+    const seqA = (await timing()).buildSeq
+    const painted = await page.evaluate(() => {
+      const colors = document.querySelectorAll('.secs input[type=color]')
+      if (colors.length < 2) return false
+      colors[1].value = '#654321'
+      colors[1].dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    })
+    ok(painted, '第二段可改墙色')
+    await waitBuild(seqA)
+    const paintedSec = await page.evaluate(() => {
+      const s = window.__dropData?.plan?.sections?.[1]
+      return s ? { wall: s.wall, auto: s.auto, text: s.text, t: s.t } : null
+    })
+    ok(paintedSec && paintedSec.wall === '#654321' && paintedSec.auto === false,
+      '第二段墙色生效并标手动', JSON.stringify(paintedSec))
+
+    // 把该段第一句往后拖 1.2s：段落起点跟着漂，手动墙色必须仍跟着这一段（而不是按下标串到别段）
+    const spot = await page.evaluate(() => {
+      const secs = window.__dropData?.plan?.sections || []
+      const t = window.__dropTiming
+      const sec = secs[1]
+      if (!sec) return null
+      const lines = window.__dropData?.lyrics?.lines || []
+      const k = lines.findIndex((l) => l.t0 >= sec.t - 0.01)
+      if (k < 0) return null
+      const wave = document.querySelector('.wave').getBoundingClientRect()
+      const x01 = (lines[k].t0 - t.T0) / (t.T1 - t.T0)
+      // 用「这句歌词的文本」标识要跟住的那一段（段文本可能是拼接，空段文本会撞车）
+      return { k, text: sec.text, lineText: lines[k].text, t: sec.t, x: wave.left + x01 * wave.width, y: wave.top + wave.height * 0.4, w: wave.width }
+    })
+    if (spot) {
+      const seqB = (await timing()).buildSeq
+      const dx = spot.w * (1.2 / span)
+      await page.mouse.move(spot.x, spot.y)
+      await page.mouse.down()
+      await page.mouse.move(spot.x + dx * 0.5, spot.y, { steps: 5 })
+      await page.mouse.move(spot.x + dx, spot.y, { steps: 5 })
+      await page.mouse.up()
+      const movedTiming = await waitBuild(seqB)
+      const after = await page.evaluate(() => (window.__dropData?.plan?.sections || []).map((x) => ({ t: x.t, wall: x.wall, auto: x.auto })))
+      // 按「时间段」找回原来那一段（段文本不随 plan 下发，且段落数/下标都可能变）
+      const same = after.find((x) => Math.abs(x.t - spot.t) <= 4)
+      ok(!!same, '段落边界移动后仍能按时间找回该段', `sections=${after.length} t=${after.map((x) => x.t).join(',')}`)
+      ok(same && same.wall === '#654321' && same.auto === false,
+        '段落边界移动后手动墙色仍跟随该段（按时间锚点寻址）', same ? `t ${spot.t}→${same.t} wall=${same.wall}` : '')
+      ok(after[0].wall !== '#654321', '没有串到第一段上', `sec0=${after[0]?.wall}`)
+      ok(movedTiming.lostEdits === 0, '没有产生失效的手动设置', `lostEdits=${movedTiming.lostEdits}`)
+    }
+  }
+}
+
+// ── ④c 一键自动对位 + A/B 试听 ───────────────────────────────────
+{
+  const clicked = await page.evaluate(() => {
+    const b = document.querySelector('[data-testid=auto-align]')
+    if (!b) return false
+    b.click()
+    return true
+  })
+  ok(clicked, '相位卡里有「一键自动对位」按钮')
+  if (clicked) {
+    const got = await page.waitForFunction(() => {
+      const a = window.__dropAuto && window.__dropAuto()
+      return a && a.report ? a.report : false
+    }, null, { timeout: 180000, polling: 250 }).then((h) => h.jsonValue()).catch(() => null)
+    ok(!!got, '自动对位产出报告', got ? `offset=${got.offsetMs}ms snapped=${got.snapped}/${got.total}` : 'timeout')
+    if (got) {
+      const tAuto = await timing()
+      ok(Math.abs(tAuto.offsetMs - got.offsetMs) <= 1, '相位按建议值套用', `${tAuto.offsetMs} vs ${got.offsetMs}`)
+      ok(tAuto.snap === true, '吸附已自动开启')
+      ok(got.snapped > 0, '自动对位完成逐字吸附', `${got.snapped}/${got.total} · 低置信 ${got.lowConfidence}`)
+      ok(got.blank === 0, '自动对位顺带跑完预检（无空白帧）', `blank=${got.blank} loopDiff=${got.loopDiff}`)
+      const report = await page.evaluate(() => document.querySelector('.report')?.textContent.replace(/\s+/g, ' ') || '')
+      ok(/相位/.test(report) && /吸附/.test(report), '页面展示对位报告', report.slice(0, 70))
+
+      const abBefore = await page.evaluate(() => window.__dropAuto().abRuns)
+      await clickText('A/B 试听')
+      const abDone = await page.waitForFunction((before) => {
+        const a = window.__dropAuto && window.__dropAuto()
+        return a && a.abRuns > before ? { runs: a.abRuns } : false
+      }, abBefore, { timeout: 40000, polling: 200 }).then((h) => h.jsonValue()).catch(() => null)
+      ok(!!abDone, 'A/B 试听跑完两遍（原相位 → 对齐后）', `runs=${abDone?.runs}`)
+      const tAb = await timing()
+      ok(Math.abs(tAb.offsetMs - got.offsetMs) <= 1, 'A/B 结束后相位回到对齐后的值', `${tAb.offsetMs}ms`)
+    }
+  }
+}
+
 // ── ⑤ 预检 / 安全区 / 氛围底 ──────────────────────────────────────
 const safeCount = await page.evaluate(() => document.querySelectorAll('.stage-box .safe').length)
 ok(safeCount === 2, '舞台叠加了上 8% / 下 20% 安全区',
@@ -272,6 +372,19 @@ const restored2 = await page.evaluate(() => ({
 }))
 ok(restored2.t.lineShifts >= 1, '刷新后逐句微调仍在（config.drop 持久化）', `lineShifts=${restored2.t.lineShifts}`)
 ok(restored2.wall === '#123456' && restored2.auto === false, '刷新后分段墙色与手动标记仍在', JSON.stringify({ wall: restored2.wall, auto: restored2.auto }))
+
+// ── ⑨ 起音表缓存：命中 songs.onsets_json（不下载整段音频、波形缩略随缓存回来）──
+await page.waitForFunction(() => (window.__dropTiming?.onsets || 0) > 0, null, { timeout: 120000, polling: 200 })
+const cacheInfo = await page.evaluate(() => ({
+  source: window.__dropTiming.onsetsSource,
+  fetches: window.__dropTiming.audioFetches,
+  ms: window.__dropTiming.analyzeVocalMs,
+  peaks: window.__dropTiming.peaks,
+  onsets: window.__dropTiming.onsets,
+}))
+ok(cacheInfo.source === 'cache', '刷新后起音命中 songs.onsets_json 缓存', JSON.stringify(cacheInfo))
+ok(cacheInfo.fetches === 0, '命中缓存不再下载整段音频', `audioFetches=${cacheInfo.fetches}`)
+ok(cacheInfo.peaks > 100, '波形缩略随缓存返回（校准台照常画波形）', `cols=${cacheInfo.peaks}`)
 
 // 截图存档
 const shot = await page.screenshot({ type: 'jpeg', quality: 82, fullPage: false })

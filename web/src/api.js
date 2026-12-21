@@ -649,6 +649,8 @@ export const api = {
     },
     /** R8：回写节拍预分析缓存（旧歌 / 回退路径分析成功后尽力调用；POST 不自动重试，失败由调用方静默） */
     rhythm: (id, rhythm) => request('songs/rhythm', { method: 'POST', json: { id, rhythm } }),
+    /** v3.25：回写人声起音缓存（起音表 + 量化波形缩略；首次分析成功后尽力调用，失败静默） */
+    onsets: (id, onsets) => request('songs/onsets', { method: 'POST', json: { id, onsets } }),
     create: (body) => request('songs', { method: 'POST', json: body }),
     remove: (id) => request('songs', { method: 'DELETE', query: { id } }),
   },

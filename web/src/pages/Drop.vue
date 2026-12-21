@@ -15,9 +15,12 @@ import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
-  DENSITY_OPTIONS, propOptions, propLabel,
+  DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits,
 } from '../render/mdPlan.js'
-import { analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope } from '../render/audioAlign.js'
+import {
+  analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
+  onsetsPayload, onsetsFromPayload, LOW_CONF,
+} from '../render/audioAlign.js'
 import { parseLyricsAny, searchLrclib, linesFromResult } from '../lyricsSources.js'
 import { startAmbient, stopAmbient, disposeAmbient, resizeAmbient } from '../render/ambient.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
@@ -55,10 +58,15 @@ const downloadName = ref('reel.mp4')
 const originLines = ref([])        // 未平移的原始歌词行（与关卡里的行下标一一对应）
 const onsets = ref([])             // 人声起音表（秒 + 强度）
 const vocalStatus = ref('idle')    // idle | analyzing | ready | failed
+const onsetsSource = ref('none')   // none | cache（songs.onsets_json 命中）| computed（现场分析）
+const analyzeVocalMs = ref(0)      // 现场分析耗时（命中缓存为 0）
+const audioFetches = ref(0)        // 整段音频下载次数（命中缓存应为 0）
 const alignStats = ref(null)
 const suggested = ref(null)        // 人声建议的全局相位（毫秒）
 const precheck = reactive({ items: [], loopDiff: null, ok: true, at: 0, running: false })
 const lyricPanel = reactive({ open: false, query: '', results: [], busy: false, text: '', err: '' })
+// 一键自动对位：歌词 → 起音 → 相位 → 吸附 → 预检，跑完留一份报告给用户核对（并支持 A/B 试听）
+const autoAlign = reactive({ running: false, report: null, prevOffsetMs: 0, ab: false, abRuns: 0 })
 const lyricsSource = ref('song')   // song | lrclib | import
 const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
@@ -102,12 +110,16 @@ const exportHint = computed(() => {
 const alignLabel = computed(() => {
   const s = alignStats.value
   if (!s || !s.total) return ''
-  return `吸附 ${s.snapped}/${s.total} 字 · 平均 ${s.meanShiftMs}ms · 最大 ${s.maxShiftMs}ms`
+  const low = s.lowConfidence ? ` · 低置信 ${s.lowConfidence} 字` : ''
+  return `吸附 ${s.snapped}/${s.total} 字 · 平均 ${s.meanShiftMs}ms · 最大 ${s.maxShiftMs}ms${low}`
 })
+const signed = (ms) => `${ms > 0 ? '+' : ''}${Math.round(Number(ms) || 0)}ms`
+// 手动覆盖按「时间锚点」存：段落被重切后锚点找不到归属的会进这里（不串段，只提示）
+const lostEdits = computed(() => lostSectionEdits(sections.value, cfg.sections))
 const vocalLabel = computed(() => ({
   idle: '未分析人声',
   analyzing: '正在听人声…',
-  ready: `人声起音 ${onsets.value.length} 个`,
+  ready: `人声起音 ${onsets.value.length} 个${onsetsSource.value === 'cache' ? '（缓存）' : ''}`,
   failed: '人声分析失败（不影响导出）',
 }[vocalStatus.value] || ''))
 
@@ -245,6 +257,14 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
   alignStats.value = bestData.alignStats
+  // 旧配置（v3.23 按数组下标存）升级成时间锚点：之后段落被重切也不会把手调好的墙色串到别的段
+  if (cfg.sections.some((e) => e && e.startSec === undefined)) {
+    cfg.sections = cfg.sections.map((e, i) => {
+      const sec = sections.value[i]
+      if (!e || e.startSec !== undefined || !sec) return e
+      return { ...e, startSec: sec.t }
+    })
+  }
   stageT0.value = best.T0
   stageT1.value = best.T1
   if (canvasEl.value && !ctx) ctx = canvasEl.value.getContext('2d')
@@ -263,7 +283,19 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       size: `${size.w}x${size.h}`, buildSeq: window.__dropBuildSeq,
       offsetMs: offMs(), snapped: bestData.alignStats?.snapped || 0,
       onsets: onsets.value.length, lineShifts: (cfg.lineShifts || []).filter((v) => v).length,
+      snap: cfg.snap, lowConfidence: bestData.alignStats?.lowConfidence || 0,
+      onsetsSource: onsetsSource.value, analyzeVocalMs: analyzeVocalMs.value,
+      audioFetches: audioFetches.value, peaks: wavePeaks?.cols || 0,
+      sectionEdits: (cfg.sections || []).filter((e) => e && e.startSec !== undefined).length,
+      lostEdits: lostEdits.value.length,
     }
+    window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
+    // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
+    if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
+      offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
+      lyricsCount: cfg.lyrics ? cfg.lyrics.length : null, sections: cfg.sections,
+      onsetsSource: onsetsSource.value,
+    }))
   }
 }
 
@@ -291,33 +323,60 @@ async function rebuildLevel() {
 }
 
 // ── 人声分析（中置声道 + 1–4kHz 强起音）──────────────────────────
-async function analyzeVocalTrack() {
-  if (!song.value?.audioUrl || vocalStatus.value === 'analyzing') return
+let vocalTask = null
+function analyzeVocalTrack() {
+  if (!vocalTask) vocalTask = runVocalAnalysis().finally(() => { vocalTask = null })
+  return vocalTask
+}
+
+async function runVocalAnalysis() {
+  if (vocalStatus.value === 'analyzing') return onsets.value
+  // ① 缓存优先：songs.onsets_json（起音表 + 量化波形缩略）命中就直接用，既不下载整段音频也不跑 FFT
+  const cached = onsetsFromPayload(song.value?.onsets)
+  if (cached?.onsets?.length) {
+    applyOnsets(cached.onsets, cached.peaks, 'cache', 0)
+    return onsets.value
+  }
+  if (!song.value?.audioUrl) return onsets.value
   vocalStatus.value = 'analyzing'
+  const t0 = performance.now()
   try {
+    audioFetches.value++
     const bytes = await fetchAudioBytes(song.value)
     const buf = await decodeAudioBuffer(bytes)
-    wavePeaks = peakEnvelope(buf, 1400)
+    const peaks = peakEnvelope(buf, 1400)
     const res = analyzeVocal(buf)
-    onsets.value = res.onsets || []
-    vocalStatus.value = onsets.value.length ? 'ready' : 'failed'
-    // 用「人声起音」给一句建议相位（不自动套用，用户点了才生效）。
-    // 注意要拿「没吸附过」的时间轴来估：吸附已经把每个字拽到起音上了，再估就是 0，
-    // 而真正要修的是「整句系统性偏早/偏晚」这件事（超过 ±80ms 的那部分吸附管不到）。
-    const built = buildDropData({
-      title: title.value, artist: song.value?.artist || '', durationMs,
-      lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
-      offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections,
-    })
-    const est = estimateGlobalOffset(built.lyrics?.lines || [], onsets.value, { maxMs: MAX_SHIFT_MS })
-    suggested.value = est.offsetMs
-    drawWave()
-    // 首次拿到起音：如果用户开着吸附、还没手动调过，就按人声吸附重建一次
-    if (cfg.snap && onsets.value.length && !alignStats.value) scheduleRebuild(80)
+    if (!res.onsets?.length) { vocalStatus.value = 'failed'; return onsets.value }
+    applyOnsets(res.onsets, peaks, 'computed', Math.round(performance.now() - t0))
+    // 尽力回写缓存（下次打开免分析、跨设备一致；失败静默，不影响当前会话）
+    const payload = onsetsPayload(res.onsets, peaks)
+    if (payload && song.value?.id) api.songs.onsets(song.value.id, payload).catch(() => { /* 忽略 */ })
   } catch (err) {
     console.warn('[drop] 人声分析失败', err)
     vocalStatus.value = 'failed'
   }
+  return onsets.value
+}
+
+/** 拿到起音表后的收尾：波形缩略、建议相位（用未吸附的时间轴估）、必要时按吸附重建一次 */
+function applyOnsets(list, peaks, source, ms) {
+  onsets.value = list
+  onsetsSource.value = source
+  analyzeVocalMs.value = ms
+  if (peaks?.cols) wavePeaks = peaks
+  vocalStatus.value = list.length ? 'ready' : 'failed'
+  // 注意要拿「没吸附过」的时间轴来估：吸附已经把每个字拽到起音上了，再估就是 0，
+  // 而真正要修的是「整句系统性偏早/偏晚」这件事（超过 ±80ms 的那部分吸附管不到）。
+  const built = buildDropData({
+    title: title.value, artist: song.value?.artist || '', durationMs,
+    lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
+    offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections,
+  })
+  const est = estimateGlobalOffset(built.lyrics?.lines || [], onsets.value, { maxMs: MAX_SHIFT_MS })
+  suggested.value = est.offsetMs
+  drawWave()
+  // 首次拿到起音：如果用户开着吸附、还没手动调过，就按人声吸附重建一次
+  if (cfg.snap && onsets.value.length && !alignStats.value) scheduleRebuild(80)
 }
 
 // ── 波形校准台 ────────────────────────────────────────────────────
@@ -388,6 +447,17 @@ function drawWave() {
       const x = xOf(o.t + offSec())
       if (x < 0 || x > w) continue
       g.beginPath(); g.moveTo(x, mid + mid * 0.5); g.lineTo(x, mid + mid * 0.62); g.stroke()
+    }
+  }
+
+  // 低置信度吸附：弱起音 / 贴着窗口边缘吸上的字，用琥珀点标出来（可能吸偏，值得肉眼复核）
+  const lows = alignStats.value?.lowUnits || []
+  if (lows.length) {
+    g.fillStyle = 'rgba(255,176,102,.9)'
+    for (const u of lows) {
+      const x = xOf(u.t + offSec())
+      if (x < 0 || x > w) continue
+      g.beginPath(); g.arc(x, mid - 6, 2.4, 0, Math.PI * 2); g.fill()
     }
   }
 
@@ -479,6 +549,91 @@ function onOffsetChange(ev) {
   drawWave()
 }
 
+// ── 一键自动对位（歌词 → 起音 → 相位 → 吸附 → 预检）+ A/B 试听 ──────
+/**
+ * 把原来要手动点五步的流程收成一个按钮：
+ *   ① 没有逐句同步歌词 → lrclib 找一条带时间轴的（找不到就沿用现有歌词，不打断）
+ *   ② 没有起音表 → 现场分析（或命中 songs.onsets_json 缓存）
+ *   ③ 用「未吸附」的时间轴估全局相位并套用（超过 ±80ms 的系统性偏差只能靠相位修）
+ *   ④ 打开逐字吸附并重建关卡
+ *   ⑤ 跑一遍抽帧预检，把「相位 / 吸附 / 低置信 / 空白帧 / 首尾差 / 用时」写进报告
+ */
+async function runAutoAlign() {
+  if (autoAlign.running || !stage || exporting.value) return
+  autoAlign.running = true
+  autoAlign.report = null
+  autoAlign.prevOffsetMs = offMs()
+  const t0 = performance.now()
+  const notes = []
+  try {
+    if (!cfg.lyrics?.length) {
+      try {
+        const list = await searchLrclib({ title: title.value, artist: song.value?.artist || '', durationMs })
+        const best = list.find((r) => r.synced)
+        if (best) {
+          const { lines } = linesFromResult(best)
+          if (lines?.length) {
+            cfg.lyrics = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+            cfg.lineShifts = []
+            lyricsSource.value = 'lrclib'
+            notes.push(`lrclib 取到 ${cfg.lyrics.length} 句同步歌词`)
+          }
+        } else notes.push('lrclib 没有同步歌词，沿用现有歌词')
+      } catch { notes.push('lrclib 不可用，沿用现有歌词') }
+    }
+    if (!onsets.value.length) {
+      await analyzeVocalTrack()
+      notes.push(onsetsSource.value === 'cache' ? '起音命中缓存' : '起音现场分析')
+    }
+    const target = suggested.value === null ? 0 : suggested.value
+    cfg.offsetMs = Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, target))
+    cfg.snap = true
+    await rebuildLevel()
+    const pc = await runPrecheck({ quiet: true })
+    autoAlign.report = {
+      at: Date.now(),
+      offsetMs: offMs(), prevOffsetMs: autoAlign.prevOffsetMs,
+      snapped: alignStats.value?.snapped || 0, total: alignStats.value?.total || 0,
+      meanShiftMs: alignStats.value?.meanShiftMs || 0, maxShiftMs: alignStats.value?.maxShiftMs || 0,
+      lowConfidence: alignStats.value?.lowConfidence || 0,
+      blank: pc ? pc.items.filter((i) => i.blank).length : 0,
+      loopDiff: pc?.loopDiff ?? null,
+      onsetsSource: onsetsSource.value, analyzeVocalMs: analyzeVocalMs.value,
+      tookMs: Math.round(performance.now() - t0), notes,
+    }
+    toast(`自动对位完成：相位 ${signed(offMs())} · 吸附 ${autoAlign.report.snapped}/${autoAlign.report.total} 字`, 'success')
+  } catch (err) {
+    toast(`自动对位失败：${friendlyError(err)}`, 'error')
+  } finally {
+    autoAlign.running = false
+  }
+}
+
+/** A/B 试听：同一段先按「原相位」播一遍、再按「对齐后相位」播一遍，人耳判断有没有变准。
+ *  相位只改渲染时刻、不重建关卡，所以这里可以边播边切，几乎零开销。 */
+async function playAB() {
+  const r = autoAlign.report
+  if (!r || autoAlign.ab || !stage) return
+  autoAlign.ab = true
+  const start = Math.max(stageT0.value + 0.05, lineTimes()[0] ?? stageT0.value + 0.05)
+  const seg = 1.8
+  try {
+    for (const ms of [r.prevOffsetMs, r.offsetMs]) {
+      cfg.offsetMs = ms
+      drawWave()
+      seekTo(start)
+      play()
+      await new Promise((res) => setTimeout(res, seg * 1000))
+      pause()
+    }
+  } finally {
+    cfg.offsetMs = r.offsetMs
+    autoAlign.abRuns++
+    autoAlign.ab = false
+    drawWave()
+  }
+}
+
 // ── 歌词导入 ──────────────────────────────────────────────────────
 async function openLyrics() {
   lyricPanel.open = !lyricPanel.open
@@ -558,15 +713,30 @@ function themeOfSection(s) {
   return m ? m[1] : 'music'
 }
 
+// 手动覆盖按「段时间锚点」存（startSec = 该段起点秒数）：段落切分随句间隔/句数变化，
+// 用数组下标寻址会在逐句拖拽或换歌词后串到别的段上；锚点找不到归属就原地失效（UI 提示，不乱套）。
 function editSection(i, patch) {
-  const cur = cfg.sections[i] ? { ...cfg.sections[i] } : {}
-  cfg.sections[i] = { ...cur, ...patch }
+  const sec = sections.value[i]
+  if (!sec) return
+  const anchor = Number(sec.t) || 0
+  const at = cfg.sections.findIndex((e) => e && Number(e.startSec) === anchor)
+  const cur = at >= 0 ? { ...cfg.sections[at] } : { startSec: anchor }
+  const next = { ...cur, ...patch, startSec: anchor }
+  if (at >= 0) cfg.sections.splice(at, 1, next)
+  else cfg.sections.push(next)
   scheduleRebuild(300)
 }
 
 function resetSection(i) {
-  cfg.sections[i] = {}
+  const sec = sections.value[i]
+  const anchor = Number(sec?.t) || 0
+  cfg.sections = cfg.sections.filter((e) => !(e && Number(e.startSec) === anchor))
   scheduleRebuild(200)
+}
+
+function clearLostEdits() {
+  const lost = new Set(lostEdits.value.map((e) => e.index))
+  cfg.sections = cfg.sections.filter((_, i) => !lost.has(i))
 }
 
 // ── 渲染前预检 + 安全区 + 循环衔接 ────────────────────────────────
@@ -920,6 +1090,33 @@ onBeforeUnmount(() => {
 
         <div class="card">
           <h2>相位与对位校准</h2>
+          <div class="row wrap tight">
+            <button
+              class="btn primary sm" data-testid="auto-align"
+              :disabled="autoAlign.running || loading || exporting || !stage" @click="runAutoAlign"
+            >
+              <Icon :name="autoAlign.running ? 'loader' : 'sparkles'" :size="14" :class="{ spin: autoAlign.running }" />
+              {{ autoAlign.running ? '正在自动对位…' : '一键自动对位' }}
+            </button>
+            <button class="btn ghost sm" :disabled="!autoAlign.report || autoAlign.ab" @click="playAB">
+              {{ autoAlign.ab ? 'A/B 试听中…' : 'A/B 试听' }}
+            </button>
+          </div>
+          <div v-if="autoAlign.report" class="report">
+            <div>
+              相位 <b>{{ signed(autoAlign.report.offsetMs) }}</b>
+              <span class="dim">（原 {{ signed(autoAlign.report.prevOffsetMs) }}）</span>
+              · 吸附 {{ autoAlign.report.snapped }}/{{ autoAlign.report.total }} 字
+              · 平均 {{ autoAlign.report.meanShiftMs }}ms
+            </div>
+            <div>
+              低置信 {{ autoAlign.report.lowConfidence }} 字 · 空白帧 {{ autoAlign.report.blank }}
+              · 首尾差 {{ autoAlign.report.loopDiff }}
+              · {{ autoAlign.report.onsetsSource === 'cache' ? '起音缓存' : '起音现场分析' }}
+              · 用时 {{ (autoAlign.report.tookMs / 1000).toFixed(1) }}s
+            </div>
+            <p v-if="autoAlign.report.notes?.length" class="hint tight">{{ autoAlign.report.notes.join('；') }}</p>
+          </div>
           <canvas
             ref="waveEl" class="wave"
             @pointerdown="onWaveDown" @pointermove="onWaveMove"
@@ -947,7 +1144,10 @@ onBeforeUnmount(() => {
             人声门控逐字吸附（±{{ SNAP_MS }}ms）
           </label>
           <div class="meta">{{ vocalLabel }}<template v-if="alignLabel"> · {{ alignLabel }}</template></div>
-          <p class="hint">吸附用中置声道 + 1–4kHz 强起音判断“这句到底从哪个音开始”，不加模型、不出网。</p>
+          <p class="hint">
+            吸附用中置声道 + 1–4kHz 强起音判断“这句到底从哪个音开始”，不加模型、不出网；
+            置信度低于 {{ LOW_CONF }} 的字（弱起音 / 贴着窗口边缘）会在波形上用琥珀点标出来，值得复核。
+          </p>
         </div>
 
         <div class="card">
@@ -1016,7 +1216,11 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ul>
-          <p class="hint">墙色 / 道具 / 节奏改过的段会标「手动」，不参与自动轮换；↺ 恢复自动。</p>
+          <p class="hint">墙色 / 道具 / 节奏改过的段会标「手动」，不参与自动轮换；↺ 恢复自动。设置按「该段起点时间」记着，段落被重切也不会串到别的段。</p>
+          <p v-if="lostEdits.length" class="hint warn">
+            {{ lostEdits.length }} 段手动设置因段落边界变化已失效（不会套到别的段上）。
+            <button class="mini" @click="clearLostEdits">清掉失效设置</button>
+          </p>
         </div>
 
         <div class="card">
@@ -1108,6 +1312,10 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 .check input { accent-color: #b79aff; }
 .hint { margin: 8px 0 0; font-size: 11px; line-height: 1.6; opacity: .6; }
 .hint.tight { margin-top: 6px; }
+.hint.warn { color: #ffcf9a; opacity: .9; }
+.row.tight { margin-top: 2px; }
+.report { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(143,212,255,.08); border: 1px solid rgba(143,212,255,.22); font-size: 11.5px; line-height: 1.7; }
+.report .dim { opacity: .6; }
 .err { color: #ffb3b3; }
 .err.small { font-size: 11px; margin: 6px 0 0; }
 .lyric-panel { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
