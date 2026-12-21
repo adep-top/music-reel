@@ -5,10 +5,13 @@
 <title>小球坠落 · 帧渲染宿主</title>
 <style>
   /* 站酷快乐体（OFL）：墙上的手写字；macOS 会优先用系统翩翩体/娃娃体 */
-  @font-face { font-family: "BallHand"; src: url("fonts/ZCOOLKuaiLe-Regular.ttf") format("truetype"); font-display: block; }
+  /* 同一款字：WOFF2 先（870KB），老的浏览器退 TTF（1.5MB）；启动时预取，别等 JS 解析完才开始下 */
+  @font-face { font-family: "BallHand"; src: url("fonts/ZCOOLKuaiLe-Regular.woff2") format("woff2"), url("fonts/ZCOOLKuaiLe-Regular.ttf") format("truetype"); font-display: block; }
   html, body { margin: 0; background: #141210; overflow: hidden; }
   canvas { display: block; }
 </style>
+<link rel="preload" as="font" type="font/woff2" href="fonts/ZCOOLKuaiLe-Regular.woff2" crossorigin>
+<link rel="preload" as="script" href="vendor/three.module.min.js" crossorigin>
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
 </script>

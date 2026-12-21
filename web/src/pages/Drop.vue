@@ -17,6 +17,7 @@ import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits,
 } from '../render/mdPlan.js'
+import { pickBestSeed } from '../render/dropPick.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -215,47 +216,69 @@ function readOriginLines() {
 }
 
 /**
- * 建舞台。`variants` 里依次试几个 seed，取「片头镜头横向摆动最小」的那一版——
- * 标题写在墙上、按预卷时刻的镜头位置定位，镜头一开始就大幅右移会把标题推出画面。
- * 全局相位不在这里做：关卡只按 lineShifts 建一次，相位改在渲染时刻（拖滑杆零延迟）。
+ * 建舞台。先「算」再「建」：
+ * 1) 用纯 JS 关卡模块（public/marble-drop/js/level.js，无 three/WebGL）把候选 seed 的「片头镜头横向摆动」算出来
+ *    （camShift —— 标题按预卷时刻的镜头位置写在墙上，镜头一开场大幅右移就会把标题推出画面，所以取最小的一版）；
+ * 2) 只真建 **1 个** iframe 舞台。
+ * 旧做法是每个候选 seed 都真建一次舞台再销毁（每版都要重下 three + 1.5MB 手写体 + 16 张贴纸），线上冷启动 3 版串行 16s；
+ * 现在候选放宽到 5 版反而更快，冷启动≈单版耗时。选中的 seed 按「作品 + 歌词句数 + 段落数」记在 localStorage，
+ * 复访/重进连比选都跳过。全局相位不在这里做：关卡只按 lineShifts 建一次，相位改在渲染时刻（拖滑杆零延迟）。
  */
-async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true } = {}) {
+const SEED_CACHE_PREFIX = 'mr-drop-seed:'
+
+function readSeedCache(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return 0
+    const sd = Number(JSON.parse(raw)?.seed)
+    return sd >= 1 && sd <= 5 ? sd : 0
+  } catch { return 0 }
+}
+
+function writeSeedCache(key, sd, camShift) {
+  try { localStorage.setItem(key, JSON.stringify({ seed: sd, camShift: Math.round(camShift * 100) / 100 })) } catch { /* 忽略 */ }
+}
+
+async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
+  const buildT0 = performance.now()
   loadingText.value = '正在搭建 3D 舞台…'
   const lines = readOriginLines()
   const rhythm = rhythmCache
   if (!picLib) picLib = await loadPicManifest()
   const manifest = await loadStickerManifest()
-  let best = null
-  let bestData = null
-  const seeds = Array.from({ length: Math.max(1, variants) }, (_, i) => ((nextSeed - 1 + i) % 5) + 1)
-  for (const sd of seeds) {
-    const data = buildDropData({
-      title: title.value,
-      artist: song.value?.artist || '',
-      durationMs, lines, rhythm, seed: sd, pics: picLib,
-      offsetMs: 0,
-      lineShifts: cfg.lineShifts,
-      align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
-      sectionEdits: cfg.sections,
-    })
-    loadingText.value = `正在搭建 3D 舞台${seeds.length > 1 ? `（第 ${seeds.indexOf(sd) + 1}/${seeds.length} 版）` : ''}…`
-    await destroyStage()
-    const s = await DropStage.create({
-      plan: data.plan, beats: data.beats, lyrics: data.lyrics, manifest, pics: data.pics,
-      w: size.w, h: size.h, shadowSize: size.shadow,
-    })
-    if (disposed) { s.dispose(); return }
-    // 换 seed 时优先看镜头稳定；校准触发的重建（variants=1）直接用
-    if (variants === 1 || !best || s.camShift < best.camShift - 0.05) {
-      if (best) best.dispose()
-      best = s
-      bestData = data
-    } else {
-      s.dispose()
-    }
-    if (best.camShift <= 1.2) break
+  // 缓存键带上「歌词句数 + 段落数」：改歌词/重切段落会换布局，旧的 seed 结论不能直接套用
+  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
+  const cached = useCache && variants > 1 ? readSeedCache(cacheKey) : 0
+  const startSeed = cached || nextSeed
+  const count = cached ? 1 : Math.max(1, Math.min(variants, 5))
+  const cands = Array.from({ length: count }, (_, i) => ((startSeed - 1 + i) % 5) + 1)
+  const makeData = (sd) => buildDropData({
+    title: title.value,
+    artist: song.value?.artist || '',
+    durationMs, lines, rhythm, seed: sd, pics: picLib,
+    offsetMs: 0,
+    lineShifts: cfg.lineShifts,
+    align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
+    sectionEdits: cfg.sections,
+  })
+  // 纯数学比选（几毫秒级）；失败（老浏览器/取不到模块）就退化成直接建第一版
+  let picked = null
+  if (count > 1) {
+    loadingText.value = '正在比选镜头最稳的一版…'
+    picked = await pickBestSeed({ makeData, seeds: cands, manifest })
+    if (disposed) return
   }
-  if (!best) return
+  const data = picked?.data || makeData(picked?.seed || cands[0])
+  loadingText.value = '正在搭建 3D 舞台…'
+  await destroyStage()
+  const s = await DropStage.create({
+    plan: data.plan, beats: data.beats, lyrics: data.lyrics, manifest, pics: data.pics,
+    w: size.w, h: size.h, shadowSize: size.shadow,
+  })
+  if (disposed) { s.dispose(); return }
+  const best = s
+  const bestData = data
+  if (count > 1) writeSeedCache(cacheKey, bestData.plan.seed, best.camShift)
   stage = best
   if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
@@ -291,6 +314,9 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       audioFetches: audioFetches.value, peaks: wavePeaks?.cols || 0,
       sectionEdits: (cfg.sections || []).filter((e) => e && e.startSec !== undefined).length,
       lostEdits: lostEdits.value.length,
+      buildMs: Math.round(performance.now() - buildT0),
+      seedFromCache: !!cached,
+      pick: picked?.all || null,
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({
@@ -882,7 +908,7 @@ async function init() {
         writeBack: (id, rhythm) => api.songs.rhythm(id, rhythm),
       }).then((r) => r.rhythm).catch(() => null)
     }
-    await buildStage(PREVIEW, 1)
+    await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
     audio.preload = 'auto'
     if (song.value?.audioUrl) {
