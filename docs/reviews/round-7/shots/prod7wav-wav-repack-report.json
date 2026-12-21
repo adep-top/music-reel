@@ -1,0 +1,304 @@
+{
+  "base": "https://music-reel.adep.top",
+  "isProd": true,
+  "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r7/long-180s-24bit.wav",
+  "srcSize": 51806670,
+  "srcMB": 49.41,
+  "startedAt": "2026-12-21T09:02:39.264Z",
+  "steps": [
+    {
+      "name": "upload-done",
+      "at": "2026-12-21T09:03:16.683Z",
+      "data": {
+        "uploadSec": 32.3,
+        "btnFirst": {
+          "转换中…": 0.2,
+          "上传中 x%": 1.1,
+          "上传并继续": 32.1
+        },
+        "btnTexts": [
+          "转换中…",
+          "上传中 2%",
+          "上传中 3%",
+          "上传中 4%",
+          "上传中 5%",
+          "上传中 6%",
+          "上传中 7%",
+          "上传中 8%",
+          "上传中 9%",
+          "上传中 10%",
+          "上传中 11%",
+          "上传中 12%",
+          "上传中 13%",
+          "上传中 14%",
+          "上传中 15%",
+          "上传中 16%"
+        ],
+        "statuses": [
+          "上传中 91%",
+          "上传中 92%",
+          "上传中 93%",
+          "上传中 94%",
+          "上传中 95%",
+          "上传中 96%",
+          "上传中 97%",
+          "上传中 98%",
+          "上传中 99%",
+          "已就绪：无损大文件 16-bit 重打包实测 180s"
+        ],
+        "notice": "无损大文件已转为 16-bit WAV 直传（32.9 MB）"
+      }
+    },
+    {
+      "name": "api-song-record",
+      "at": "2026-12-21T09:03:18.462Z",
+      "data": {
+        "id": "id_169913b040974562aeac",
+        "status": "succeeded",
+        "audioUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_ef71d0473301e89f21382ce0.wav",
+        "partsCount": 0,
+        "partsMime": "",
+        "uploadMode": "direct-single"
+      }
+    },
+    {
+      "name": "song-listen",
+      "at": "2026-12-21T09:03:19.014Z",
+      "data": {
+        "readySec": 0.6,
+        "srcKind": "https://",
+        "readyState": 3,
+        "duration": 179.9,
+        "paused": false,
+        "currentTime": 0.12
+      }
+    },
+    {
+      "name": "editor-open",
+      "at": "2026-12-21T09:03:20.896Z",
+      "data": {
+        "videoId": "id_557ecf0f582cd6b4fb42"
+      }
+    },
+    {
+      "name": "beat-ready",
+      "at": "2026-12-21T09:06:21.453Z",
+      "data": {
+        "sec": 182.2,
+        "chips": [
+          "正在校验排布…",
+          "节拍已对齐 · 312 拍",
+          "念白 开"
+        ]
+      }
+    },
+    {
+      "name": "export-done",
+      "at": "2026-12-21T09:11:48.815Z",
+      "data": {
+        "firstSeenSec": {
+          "渲染中 x%": 0.2,
+          "上传成片 x%": 294.1,
+          "保存中…": 326.8,
+          "导出视频": 327.2
+        },
+        "uploadMode": "direct-pct",
+        "texts": [
+          "上传成片 0%",
+          "上传成片 1%",
+          "上传成片 2%",
+          "上传成片 3%",
+          "上传成片 6%",
+          "上传成片 7%",
+          "上传成片 8%",
+          "上传成片 9%",
+          "上传成片 10%",
+          "上传成片 11%",
+          "上传成片 12%",
+          "上传成片 13%",
+          "上传成片 14%",
+          "上传成片 15%",
+          "上传成片 16%",
+          "上传成片 17%",
+          "上传成片 18%",
+          "上传成片 19%",
+          "上传成片 20%",
+          "上传成片 21%",
+          "上传成片 22%",
+          "上传成片 23%",
+          "上传成片 24%",
+          "上传成片 25%",
+          "上传成片 26%",
+          "上传成片 27%",
+          "上传成片 28%",
+          "上传成片 29%",
+          "上传成片 30%",
+          "上传成片 31%"
+        ]
+      }
+    },
+    {
+      "name": "export-file",
+      "at": "2026-12-21T09:11:49.338Z",
+      "data": {
+        "size": 34509502,
+        "sizeMB": 32.91,
+        "probe": {
+          "size": 34509502,
+          "duration": 179.853296,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        }
+      }
+    },
+    {
+      "name": "api-video-record",
+      "at": "2026-12-21T09:11:49.381Z",
+      "data": {
+        "id": "id_557ecf0f582cd6b4fb42",
+        "status": "exported",
+        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_557ecf0f582cd6b4fb42.webm",
+        "partsCount": 0,
+        "uploadMode": "direct-single"
+      }
+    },
+    {
+      "name": "gallery-hover",
+      "at": "2026-12-21T09:11:51.568Z",
+      "data": {
+        "hoverReadySec": 0.1
+      }
+    }
+  ],
+  "errors": [],
+  "measurements": {
+    "upload": {
+      "uploadSec": 32.3,
+      "btnFirst": {
+        "转换中…": 0.2,
+        "上传中 x%": 1.1,
+        "上传并继续": 32.1
+      },
+      "btnTexts": [
+        "转换中…",
+        "上传中 2%",
+        "上传中 3%",
+        "上传中 4%",
+        "上传中 5%",
+        "上传中 6%",
+        "上传中 7%",
+        "上传中 8%",
+        "上传中 9%",
+        "上传中 10%",
+        "上传中 11%",
+        "上传中 12%",
+        "上传中 13%",
+        "上传中 14%",
+        "上传中 15%",
+        "上传中 16%"
+      ],
+      "statuses": [
+        "上传中 91%",
+        "上传中 92%",
+        "上传中 93%",
+        "上传中 94%",
+        "上传中 95%",
+        "上传中 96%",
+        "上传中 97%",
+        "上传中 98%",
+        "上传中 99%",
+        "已就绪：无损大文件 16-bit 重打包实测 180s"
+      ],
+      "notice": "无损大文件已转为 16-bit WAV 直传（32.9 MB）"
+    },
+    "songRecord": {
+      "id": "id_169913b040974562aeac",
+      "status": "succeeded",
+      "audioUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_ef71d0473301e89f21382ce0.wav",
+      "partsCount": 0,
+      "partsMime": "",
+      "uploadMode": "direct-single"
+    },
+    "listen": {
+      "readySec": 0.6,
+      "srcKind": "https://",
+      "readyState": 3,
+      "duration": 179.9,
+      "paused": false,
+      "currentTime": 0.12
+    },
+    "beatReadySec": 182.2,
+    "exportSec": 327.2,
+    "exportPhases": {
+      "firstSeenSec": {
+        "渲染中 x%": 0.2,
+        "上传成片 x%": 294.1,
+        "保存中…": 326.8,
+        "导出视频": 327.2
+      },
+      "uploadMode": "direct-pct",
+      "texts": [
+        "上传成片 0%",
+        "上传成片 1%",
+        "上传成片 2%",
+        "上传成片 3%",
+        "上传成片 6%",
+        "上传成片 7%",
+        "上传成片 8%",
+        "上传成片 9%",
+        "上传成片 10%",
+        "上传成片 11%",
+        "上传成片 12%",
+        "上传成片 13%",
+        "上传成片 14%",
+        "上传成片 15%",
+        "上传成片 16%",
+        "上传成片 17%",
+        "上传成片 18%",
+        "上传成片 19%",
+        "上传成片 20%",
+        "上传成片 21%",
+        "上传成片 22%",
+        "上传成片 23%",
+        "上传成片 24%",
+        "上传成片 25%",
+        "上传成片 26%",
+        "上传成片 27%",
+        "上传成片 28%",
+        "上传成片 29%",
+        "上传成片 30%",
+        "上传成片 31%"
+      ]
+    },
+    "exportFile": {
+      "size": 34509502,
+      "sizeMB": 32.91,
+      "probe": {
+        "size": 34509502,
+        "duration": 179.853296,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      }
+    },
+    "videoRecord": {
+      "id": "id_557ecf0f582cd6b4fb42",
+      "status": "exported",
+      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_557ecf0f582cd6b4fb42.webm",
+      "partsCount": 0,
+      "uploadMode": "direct-single"
+    },
+    "gallery": {
+      "hoverReadySec": 0.1
+    },
+    "totalSec": 551.5
+  },
+  "visitorId": "v_67089295d9767f666973feda",
+  "finishedAt": "2026-12-21T09:11:52.184Z",
+  "ok": true
+}

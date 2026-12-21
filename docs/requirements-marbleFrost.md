@@ -544,6 +544,23 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
   - **新旧对比**：14MB 成片上传 14.3s → 13.4–15.1s（持平，带宽封顶；RPC 5 次→1 次 PUT）；悬停首播就绪 82.9s 组装 → **0.7–3.3s** 直链流式；下载（未预组装）82.9s 代理组装 → **35–42s** 直链 fetch（另加 0%–99% 进度）；10MB 歌曲上传 14.6s → 13.9–16.3s（持平，带宽封顶）；试听就绪 → **0s**（直链 `<audio>`，不再拼 Blob）；28.8MB 成片悬停 170.3s → **1.3s**、下载 **73.8s**（原 170.3s）；全链路 `/api/audio` 请求 0 次。
   - 清理：删除本轮 prod 走查与实测产生的 `visitor_id IS NOT NULL` 行（videos 29 / songs 30 / uploads 25）与存储对象（`videos/*.webm|*-cover.jpg` 14 个、`songs/up_*` 10 个，以及历轮遗留的未被任何行引用的孤儿对象 `songs/id_*.m4a` 38 个，共删 62 个；1 个签发未 PUT 的 `songs/up_f98e…m4a` 本就不存在）；清理后 `videos=9 / songs=12 / uploads=0`（videos/songs 均为历史无主行，其 URL 指向站内 `/assets/...` 静态音频，不依赖存储对象），存储仅剩 `site/*` 48 个前端静态发布文件。
 
+### 6.4m 第 7 轮评审修复实测（v3.12 / R7-01~R7-05，2026-12-21）
+
+- **本地单测 / 构建**：
+  - `bun run verify:all -- --no-browser` 全绿（EXIT=0）：verify:ai 42 / **verify:isolation 143**（+15：§6.5/§6.8 重复登记改为幂等成功 already:true 且记录数不增；新增 §9 R7-01 幂等/崩溃恢复 14 项）/ **verify:ux 185**（+85：§6.7 登记重试与 409 回读、§6.8 假时钟 200s 持续进度 + 停滞 45s 看门狗 + 49MiB 边界、§6.9 封面重试、§6.10 encodeWav16/probeWavHeader/repackWav16/prepareLargeWavUpload/uploadFile 集成、§6.11 幂等请求重试）/ tts 14 / voice 12 / marble 13+16+3+8 / rhythm 5/9。
+  - `bunx --bun vite build` 通过：`site/assets/index-CNPlksE5.js`（1,122.14 kB / gzip 321.65 kB）+ `site/assets/index-C6NDloB1.css`（70.88 kB）。
+  - 浏览器导出：`verify:export` 30s **32.5s / 14,057,642 字节（13.41MiB）**，errors none（与第 6 轮 31.9s / 14,043,534 字节持平，6Mbps 封顶未回归）；`verify:export2` 两连导出 31.6s / 31.5s（各 13.5MB，frames=733 pts=733 backwards=0 dups=0 injected=0）。
+- **本地 51.8MB 24-bit 无损 WAV 端到端（`scripts/review/wav-repack-e2e.mjs`，样本 `ffmpeg -i public/assets/audio/long-180s.m4a -c:a pcm_s24le -ar 48000 -ac 2` → 51,806,670 字节 / 49.41MiB / 48kHz 立体声 24-bit / 179.88s；`output/review-r7/local7-wav-repack-report.json`）**：
+  - 重打包：浏览器解码后按 WAV 头原采样率 48000Hz 编码 16-bit → **34,537,756 字节（32.94MiB）**，按钮文案「转换中…」（0.2s 起）→「无损大文件已转为 16-bit WAV 直传（32.9 MB）」；本地 dev 平台模拟存储不支持直传（`DIRECT_UPLOAD_UNAVAILABLE`）→ 自动回退「改用分片上传 1/11（0%）…11/11（100%）」（不静默跳变），11 片、`partsMime=audio/wav`。
+  - 试听直链/Blob 就绪 **0.6s**（duration 179.9s）；节拍 **3.1s**「节拍已对齐 · 312 拍」。
+  - 导出 **186.0s**（渲染 184.4s + 本地上传 ≈1.3s；「渲染中 0…100%」→「上传成片 0%」→「改用分片上传 1/11…11/11」→完成）；成片 **34,573,973 字节（32.97MiB）**，179.82s，**1080×1920 VP9 / Opus**（未降分辨率，1.83Mbps 自适应码率下抽帧清晰）；作品库悬停首播 **0.3s**。
+- **线上 `https://music-reel.adep.top`（发布后复验）**：
+  - 发布：`adep publish --only functions` → songs **v9** / videos **v9**（assets v7 / audio v8 / lyrics v7 / repo v4 / tts v11，DB 无漂移）；`--only frontend` 静态直通 7 文件 + SPA 回退。
+  - `functional.mjs` **34/34 PASS** errors []；`capture.mjs` **20 图** overflow [] / errors [] / transient []。
+  - `prod-e2e --case=export` **ok=true errors []**（`docs/reviews/round-7/shots/prod7-e2e-export-report.json`）：导出 **47.5s** = 渲染 32.0s + 直传 **15.5s**（「上传成片 0…100%」）→「保存中…」（46.9s，登记 ≈0.5s）→完成；成片 **14,182,457 字节（13.53MiB）**，29.94s，1080×1920 vp9/opus；`uploadMode=direct-single`、`resultUrl=https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm`；作品库 `audioReqsOnOpen=0`；`<video src>` adep.top 直链，悬停首播就绪 **0.7s**（第 6 轮 1.4s / 第 7 轮基线 1.9s）；下载 `fetch(直链)` **37.9s**（字节一致，第 6 轮 40.6s）；`/api/audio` 0 次。
+  - `prod7wav` 线上 51.8MB 24bit/48kHz 立体声 180s WAV 端到端（`docs/reviews/round-7/shots/prod7wav-wav-repack-report.json`，ok=true errors []）：上传 **32.3s**（「转换中…」0.2s 起 →「上传中 2%…99%」→「无损大文件已转为 16-bit WAV 直传（32.9 MB）」；歌曲 `id_169913b040974562aeac`，`audioUrl=https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fup_ef71d0473301e89f21382ce0.wav`，`partsCount=0`、`uploadMode=direct-single`，全程无「改用分片上传」）；试听直链就绪 **0.6s**（`srcKind=https`，duration 179.9s）；节拍「节拍已对齐 · 312 拍」耗时 **182.2s**（32.9MB WAV 节拍分析需整段经直链 fetch 解码，走查机弱网下行 ≈0.18MB/s 决定，属带宽现象）；导出 **327.2s** = 渲染 294.1s + 直传 **32.7s**（「上传成片 0…100%」）→「保存中…」0.4s →完成；成片 **34,509,502 字节（32.91MiB）**，179.85s，1080×1920 VP9/Opus，`uploadMode=direct-single`、`resultUrl=https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_557ecf0f582cd6b4fb42.webm`、`partsCount=0`；作品库悬停首播 **0.1s**；全程 `/api/audio` 0 次。
+- **已知限制更新**：§7 删除「>~270s 曲目仍走分片」这条不成立限制（支持域 30–180s，`MARBLE_LIMITS.maxDurationMs=180000`）；收敛为「仅 >49MiB 且无法 16-bit 重打包的音频仍走分片」，并记录 16-bit 重打包的有损降位取舍、登记重试/幂等恢复边界、45s 停滞看门狗、封面重试与幂等请求重试边界。
+
 ### 6.4l 第 6 轮评审修复实测（v3.11，2026-12-21）
 
 - **本地（最终代码）**：

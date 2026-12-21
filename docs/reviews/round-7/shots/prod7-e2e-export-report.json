@@ -1,21 +1,21 @@
 {
   "case": "export",
   "base": "https://music-reel.adep.top",
-  "startedAt": "2026-12-21T08:18:41.332Z",
+  "startedAt": "2026-12-21T08:55:19.796Z",
   "steps": [
     {
       "name": "editor-open",
-      "at": "2026-12-21T08:18:51.211Z",
+      "at": "2026-12-21T08:55:23.339Z",
       "data": {
-        "videoId": "id_d71be47e5f597a189d1f",
-        "url": "https://music-reel.adep.top/#/editor/id_d71be47e5f597a189d1f"
+        "videoId": "id_394fe5e915f77fe8db5d",
+        "url": "https://music-reel.adep.top/#/editor/id_394fe5e915f77fe8db5d"
       }
     },
     {
       "name": "editor-ready",
-      "at": "2026-12-21T08:19:31.729Z",
+      "at": "2026-12-21T08:55:26.729Z",
       "data": {
-        "sec": 43,
+        "sec": 5,
         "chips": [
           "拨片 36 / 36 片已就位",
           "节拍已对齐 · 52 拍",
@@ -25,16 +25,17 @@
     },
     {
       "name": "export-phases",
-      "at": "2026-12-21T08:20:33.076Z",
+      "at": "2026-12-21T08:56:14.445Z",
       "data": {
         "firstSeenSec": {
-          "渲染中 x%": 6.8,
-          "上传成片 x%": 40.6,
-          "导出视频": 56.3
+          "渲染中 x%": 0.2,
+          "上传成片 x%": 32,
+          "保存中…": 46.9,
+          "导出视频": 47.4
         },
-        "uploadStartSec": 40.6,
-        "uploadSec": 16.3,
-        "renderSec": 40.6,
+        "uploadStartSec": 32,
+        "uploadSec": 15.5,
+        "renderSec": 32,
         "uploadMode": "direct-pct",
         "texts": [
           "渲染中 0%",
@@ -43,49 +44,50 @@
           "渲染中 75%",
           "渲染中 100%",
           "上传成片 0%",
+          "上传成片 2%",
           "上传成片 6%",
+          "上传成片 7%",
+          "上传成片 8%",
           "上传成片 10%",
+          "上传成片 11%",
+          "上传成片 12%",
+          "上传成片 13%",
+          "上传成片 15%",
           "上传成片 16%",
           "上传成片 17%",
+          "上传成片 18%",
           "上传成片 19%",
           "上传成片 21%",
           "上传成片 22%",
+          "上传成片 23%",
           "上传成片 24%",
-          "上传成片 25%",
+          "上传成片 26%",
           "上传成片 27%",
           "上传成片 28%",
-          "上传成片 30%",
+          "上传成片 29%",
           "上传成片 31%",
-          "上传成片 33%",
-          "上传成片 34%",
-          "上传成片 36%",
-          "上传成片 37%",
-          "上传成片 38%",
-          "上传成片 40%",
-          "上传成片 41%",
-          "上传成片 42%",
-          "上传成片 43%",
-          "上传成片 45%",
-          "上传成片 46%"
+          "上传成片 32%",
+          "上传成片 33%"
         ],
         "uploadBudgetSec": 45
       }
     },
     {
       "name": "export-done",
-      "at": "2026-12-21T08:20:33.486Z",
+      "at": "2026-12-21T08:56:14.459Z",
       "data": {
-        "exportSec": 56.9,
+        "exportSec": 47.5,
         "hrefKind": "blob:",
         "phases": {
           "firstSeenSec": {
-            "渲染中 x%": 6.8,
-            "上传成片 x%": 40.6,
-            "导出视频": 56.3
+            "渲染中 x%": 0.2,
+            "上传成片 x%": 32,
+            "保存中…": 46.9,
+            "导出视频": 47.4
           },
-          "uploadStartSec": 40.6,
-          "uploadSec": 16.3,
-          "renderSec": 40.6,
+          "uploadStartSec": 32,
+          "uploadSec": 15.5,
+          "renderSec": 32,
           "uploadMode": "direct-pct",
           "texts": [
             "渲染中 0%",
@@ -94,30 +96,30 @@
             "渲染中 75%",
             "渲染中 100%",
             "上传成片 0%",
+            "上传成片 2%",
             "上传成片 6%",
+            "上传成片 7%",
+            "上传成片 8%",
             "上传成片 10%",
+            "上传成片 11%",
+            "上传成片 12%",
+            "上传成片 13%",
+            "上传成片 15%",
             "上传成片 16%",
             "上传成片 17%",
+            "上传成片 18%",
             "上传成片 19%",
             "上传成片 21%",
             "上传成片 22%",
+            "上传成片 23%",
             "上传成片 24%",
-            "上传成片 25%",
+            "上传成片 26%",
             "上传成片 27%",
             "上传成片 28%",
-            "上传成片 30%",
+            "上传成片 29%",
             "上传成片 31%",
-            "上传成片 33%",
-            "上传成片 34%",
-            "上传成片 36%",
-            "上传成片 37%",
-            "上传成片 38%",
-            "上传成片 40%",
-            "上传成片 41%",
-            "上传成片 42%",
-            "上传成片 43%",
-            "上传成片 45%",
-            "上传成片 46%"
+            "上传成片 32%",
+            "上传成片 33%"
           ],
           "uploadBudgetSec": 45
         }
@@ -125,12 +127,12 @@
     },
     {
       "name": "export-downloaded",
-      "at": "2026-12-21T08:21:02.792Z",
+      "at": "2026-12-21T08:56:15.123Z",
       "data": {
-        "size": 12564340,
+        "size": 14182457,
         "probe": {
-          "size": 12564340,
-          "duration": 29.9289,
+          "size": 14182457,
+          "duration": 29.937599,
           "format": "matroska,webm",
           "video": "vp9",
           "width": 1080,
@@ -141,11 +143,11 @@
     },
     {
       "name": "api-video-record",
-      "at": "2026-12-21T08:21:03.751Z",
+      "at": "2026-12-21T08:56:15.187Z",
       "data": {
         "status": "exported",
-        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
-        "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f-cover.jpg",
+        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
+        "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d-cover.jpg",
         "partsCount": 0,
         "partsMime": "",
         "firstUrl": "",
@@ -154,27 +156,27 @@
     },
     {
       "name": "gallery-lazy-check",
-      "at": "2026-12-21T08:21:08.946Z",
+      "at": "2026-12-21T08:56:17.240Z",
       "data": {
         "audioReqsOnOpen": 0,
         "openState": {
-          "srcAttr": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
-          "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f-cover.jpg",
+          "srcAttr": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
+          "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d-cover.jpg",
           "cards": 1
         }
       }
     },
     {
       "name": "gallery-play",
-      "at": "2026-12-21T08:21:13.707Z",
+      "at": "2026-12-21T08:56:19.659Z",
       "data": {
-        "hoverReadySec": 1.9,
-        "src": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
+        "hoverReadySec": 0.7,
+        "src": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
         "srcKind": "https://",
         "readyState": 3,
         "duration": 29.9,
         "paused": false,
-        "currentTime": 2.585451,
+        "currentTime": 1.677437,
         "w": 1080,
         "h": 1920,
         "audioReqsAfterHover": 0
@@ -182,24 +184,24 @@
     },
     {
       "name": "gallery-net-baseline",
-      "at": "2026-12-21T08:21:19.982Z",
+      "at": "2026-12-21T08:56:23.742Z",
       "data": {
-        "sec": 5.43,
+        "sec": 4.01,
         "bytes": 524288,
         "status": 206,
-        "bps": 96529
+        "bps": 130745
       }
     },
     {
       "name": "gallery-download",
-      "at": "2026-12-21T08:22:06.510Z",
+      "at": "2026-12-21T08:57:01.838Z",
       "data": {
-        "sec": 44.5,
-        "size": 12564340,
+        "sec": 37.9,
+        "size": 14182457,
         "suggested": "reel.webm",
         "probe": {
-          "size": 12564340,
-          "duration": 29.9289,
+          "size": 14182457,
+          "duration": 29.937599,
           "format": "matroska,webm",
           "video": "vp9",
           "width": 1080,
@@ -208,7 +210,6 @@
         },
         "sizeMatchesExport": true,
         "labels": [
-          "下载",
           "下载中…",
           "下载中 1%",
           "下载中 2%",
@@ -222,6 +223,8 @@
           "下载中 10%",
           "下载中 11%",
           "下载中 12%",
+          "下载中 13%",
+          "下载中 14%",
           "下载中 15%",
           "下载中 16%",
           "下载中 17%",
@@ -229,6 +232,7 @@
           "下载中 19%",
           "下载中 20%",
           "下载中 21%",
+          "下载中 22%",
           "下载中 23%",
           "下载中 24%",
           "下载中 25%",
@@ -251,6 +255,7 @@
           "下载中 42%",
           "下载中 43%",
           "下载中 44%",
+          "下载中 45%",
           "下载中 46%",
           "下载中 47%",
           "下载中 48%",
@@ -266,6 +271,8 @@
           "下载中 58%",
           "下载中 59%",
           "下载中 60%",
+          "下载中 61%",
+          "下载中 62%",
           "下载中 63%",
           "下载中 64%",
           "下载中 65%",
@@ -285,18 +292,29 @@
           "下载中 79%",
           "下载中 80%",
           "下载中 81%",
+          "下载中 82%",
+          "下载中 83%",
+          "下载中 84%",
           "下载中 85%",
+          "下载中 86%",
+          "下载中 87%",
           "下载中 88%",
           "下载中 89%",
           "下载中 90%",
           "下载中 91%",
           "下载中 92%",
           "下载中 93%",
-          "下载中 94%"
+          "下载中 94%",
+          "下载中 95%",
+          "下载中 96%",
+          "下载中 97%",
+          "下载中 98%",
+          "下载中 99%",
+          "下载"
         ],
-        "netBaselineSec": 5.43,
-        "overheadSec": 39.1,
-        "budgetSec": 114.2,
+        "netBaselineSec": 4.01,
+        "overheadSec": 33.9,
+        "budgetSec": 128.9,
         "budgetBps": 110000
       }
     }
@@ -304,17 +322,18 @@
   "errors": [],
   "transient": [],
   "measurements": {
-    "videoId": "id_d71be47e5f597a189d1f",
-    "exportSec": 56.9,
+    "videoId": "id_394fe5e915f77fe8db5d",
+    "exportSec": 47.5,
     "exportPhases": {
       "firstSeenSec": {
-        "渲染中 x%": 6.8,
-        "上传成片 x%": 40.6,
-        "导出视频": 56.3
+        "渲染中 x%": 0.2,
+        "上传成片 x%": 32,
+        "保存中…": 46.9,
+        "导出视频": 47.4
       },
-      "uploadStartSec": 40.6,
-      "uploadSec": 16.3,
-      "renderSec": 40.6,
+      "uploadStartSec": 32,
+      "uploadSec": 15.5,
+      "renderSec": 32,
       "uploadMode": "direct-pct",
       "texts": [
         "渲染中 0%",
@@ -323,52 +342,52 @@
         "渲染中 75%",
         "渲染中 100%",
         "上传成片 0%",
+        "上传成片 2%",
         "上传成片 6%",
+        "上传成片 7%",
+        "上传成片 8%",
         "上传成片 10%",
+        "上传成片 11%",
+        "上传成片 12%",
+        "上传成片 13%",
+        "上传成片 15%",
         "上传成片 16%",
         "上传成片 17%",
+        "上传成片 18%",
         "上传成片 19%",
         "上传成片 21%",
         "上传成片 22%",
+        "上传成片 23%",
         "上传成片 24%",
-        "上传成片 25%",
+        "上传成片 26%",
         "上传成片 27%",
         "上传成片 28%",
-        "上传成片 30%",
+        "上传成片 29%",
         "上传成片 31%",
-        "上传成片 33%",
-        "上传成片 34%",
-        "上传成片 36%",
-        "上传成片 37%",
-        "上传成片 38%",
-        "上传成片 40%",
-        "上传成片 41%",
-        "上传成片 42%",
-        "上传成片 43%",
-        "上传成片 45%",
-        "上传成片 46%"
+        "上传成片 32%",
+        "上传成片 33%"
       ],
       "uploadBudgetSec": 45
     },
     "exportFile": {
       "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-7/shots/prod7-export-exported.webm",
-      "size": 12564340,
+      "size": 14182457,
       "suggested": "reel.webm",
       "probe": {
-        "size": 12564340,
-        "duration": 29.9289,
+        "size": 14182457,
+        "duration": 29.937599,
         "format": "matroska,webm",
         "video": "vp9",
         "width": 1080,
         "height": 1920,
         "audio": "opus"
       },
-      "sizeMB": 11.98
+      "sizeMB": 13.53
     },
     "videoRecord": {
       "status": "exported",
-      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
-      "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f-cover.jpg",
+      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
+      "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d-cover.jpg",
       "partsCount": 0,
       "partsMime": "",
       "firstUrl": "",
@@ -377,36 +396,36 @@
     "galleryLazy": {
       "audioReqsOnOpen": 0,
       "openState": {
-        "srcAttr": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
-        "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f-cover.jpg",
+        "srcAttr": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
+        "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d-cover.jpg",
         "cards": 1
       }
     },
     "galleryPlay": {
-      "hoverReadySec": 1.9,
-      "src": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_d71be47e5f597a189d1f.webm",
+      "hoverReadySec": 0.7,
+      "src": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_394fe5e915f77fe8db5d.webm",
       "srcKind": "https://",
       "readyState": 3,
       "duration": 29.9,
       "paused": false,
-      "currentTime": 2.585451,
+      "currentTime": 1.677437,
       "w": 1080,
       "h": 1920,
       "audioReqsAfterHover": 0
     },
     "galleryNetBaseline": {
-      "sec": 5.43,
+      "sec": 4.01,
       "bytes": 524288,
       "status": 206,
-      "bps": 96529
+      "bps": 130745
     },
     "galleryDownload": {
-      "sec": 44.5,
-      "size": 12564340,
+      "sec": 37.9,
+      "size": 14182457,
       "suggested": "reel.webm",
       "probe": {
-        "size": 12564340,
-        "duration": 29.9289,
+        "size": 14182457,
+        "duration": 29.937599,
         "format": "matroska,webm",
         "video": "vp9",
         "width": 1080,
@@ -415,7 +434,6 @@
       },
       "sizeMatchesExport": true,
       "labels": [
-        "下载",
         "下载中…",
         "下载中 1%",
         "下载中 2%",
@@ -429,6 +447,8 @@
         "下载中 10%",
         "下载中 11%",
         "下载中 12%",
+        "下载中 13%",
+        "下载中 14%",
         "下载中 15%",
         "下载中 16%",
         "下载中 17%",
@@ -436,6 +456,7 @@
         "下载中 19%",
         "下载中 20%",
         "下载中 21%",
+        "下载中 22%",
         "下载中 23%",
         "下载中 24%",
         "下载中 25%",
@@ -458,6 +479,7 @@
         "下载中 42%",
         "下载中 43%",
         "下载中 44%",
+        "下载中 45%",
         "下载中 46%",
         "下载中 47%",
         "下载中 48%",
@@ -473,6 +495,8 @@
         "下载中 58%",
         "下载中 59%",
         "下载中 60%",
+        "下载中 61%",
+        "下载中 62%",
         "下载中 63%",
         "下载中 64%",
         "下载中 65%",
@@ -492,22 +516,33 @@
         "下载中 79%",
         "下载中 80%",
         "下载中 81%",
+        "下载中 82%",
+        "下载中 83%",
+        "下载中 84%",
         "下载中 85%",
+        "下载中 86%",
+        "下载中 87%",
         "下载中 88%",
         "下载中 89%",
         "下载中 90%",
         "下载中 91%",
         "下载中 92%",
         "下载中 93%",
-        "下载中 94%"
+        "下载中 94%",
+        "下载中 95%",
+        "下载中 96%",
+        "下载中 97%",
+        "下载中 98%",
+        "下载中 99%",
+        "下载"
       ],
-      "netBaselineSec": 5.43,
-      "overheadSec": 39.1,
-      "budgetSec": 114.2,
+      "netBaselineSec": 4.01,
+      "overheadSec": 33.9,
+      "budgetSec": 128.9,
       "budgetBps": 110000
     }
   },
-  "visitorId": "v_2f8f71dc75d48f29e5c5d8a9",
-  "finishedAt": "2026-12-21T08:22:07.092Z",
+  "visitorId": "v_627f2faf43604bec4d74bcfa",
+  "finishedAt": "2026-12-21T08:57:01.847Z",
   "ok": true
 }
