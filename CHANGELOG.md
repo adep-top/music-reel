@@ -16,6 +16,7 @@
 ### 关键坑
 - **清 query 不能用 `router.replace`**：`RouterView` 以 `route.fullPath` 为 key，换 query 会重挂载组件，正在跑的 `onExport()` 被卸载成静默不跑（实测 117s 无进度）；改用 `window.history.replaceState`。
 - **桥接不能丢 query**：`auto-mv-e2e` 的自动出片全靠 `?autoExport=1`，桥接时原样带上（20/21 → 21/21）。
+- **线上 stage 未就绪会永久不出片**：固定 700ms 后只判一次 `stage`，线上引擎 iframe 冷启动慢时判空即放弃；改为 250ms×40 轮轮询（`exporting` 已 true 即退出，10s 仍空才 `warn`），并把判定从 `route.query` 改为 `location.hash`（首帧 query 可能未同步）。线上复验：42s 出报告卡、1005 帧 / 24.25MiB。
 
 ### 实测
 - `bun run verify:align` 75 项、`bun run verify:drop` 22 项、`bun run verify:auto:e2e` 21 项、`bunx --bun vite build` 全绿。
