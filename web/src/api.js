@@ -684,7 +684,7 @@ export const api = {
   },
   points: {
     me: () => request('points'),
-    createOrder: (packageId) => request('points/order', { method: 'POST', json: { packageId } }),
+    createOrder: (packageId, channel) => request('points/order', { method: 'POST', json: channel ? { packageId, channel } : { packageId } }),
     syncOrder: (orderId) => request('points/order-status', { method: 'POST', json: { orderId } }),
   },
 }

@@ -4,6 +4,20 @@ import { api } from '../api.js'
 import { closePointsCenter, pointsState, pointsUi, refreshPoints } from '../points.js'
 
 const PAY_ORIGIN = 'https://adep.top'
+const PAY_CHANNELS = [
+  { id: 'wechatpay', label: '微信支付', hint: '扫码即时到账' },
+  { id: 'alipay', label: '支付宝', hint: '跳转收银台' },
+]
+const CHANNEL_STORAGE_KEY = 'music-reel:pay-channel'
+function readSavedChannel() {
+  try {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(CHANNEL_STORAGE_KEY) : ''
+    return saved === 'alipay' ? 'alipay' : 'wechatpay'
+  } catch {
+    return 'wechatpay'
+  }
+}
+const payChannel = ref(readSavedChannel())
 const creatingId = ref('')
 const errorText = ref('')
 const notice = ref('')
@@ -17,6 +31,24 @@ let pollCount = 0
 
 const packages = computed(() => pointsState.packages)
 const orders = computed(() => pointsState.orders)
+const isAlipayRedirect = computed(() => {
+  if (!pay.value || pay.value.channel !== 'alipay') return false
+  try {
+    return /(^|\.)alipay\.com$/i.test(new URL(pay.value.payUrl).hostname)
+  } catch {
+    return false
+  }
+})
+
+function selectChannel(channel) {
+  if (creatingId.value) return
+  payChannel.value = channel === 'alipay' ? 'alipay' : 'wechatpay'
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(CHANNEL_STORAGE_KEY, payChannel.value)
+  } catch {
+    /* 本地存储不可用时只在本次会话生效 */
+  }
+}
 
 function stopPoll() {
   if (pollTimer) {
@@ -41,7 +73,7 @@ function startPay(order) {
   errorText.value = ''
   notice.value = ''
   payStatusText.value = '等待支付…'
-  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points }
+  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || payChannel.value }
   pollCount = 0
   stopPoll()
   pollTimer = setInterval(() => {
@@ -119,7 +151,7 @@ async function buy(pkg) {
   errorText.value = ''
   notice.value = ''
   try {
-    const res = await api.points.createOrder(pkg.id)
+    const res = await api.points.createOrder(pkg.id, payChannel.value)
     if (res?.order) startPay(res.order)
     await reload()
   } catch (e) {
@@ -254,7 +286,22 @@ onBeforeUnmount(() => {
             <button type="button" class="points-close pay-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
           </div>
         </div>
+        <div v-if="isAlipayRedirect" class="pay-alipay" data-testid="pay-alipay-panel">
+          <span class="pay-alipay-mark" aria-hidden="true">支</span>
+          <p class="pay-alipay-title">使用支付宝完成支付</p>
+          <p class="pay-alipay-hint">点击下方按钮前往支付宝收银台；支付成功后返回本页即可看到积分到账，当前弹窗也会自动确认入账。</p>
+          <a
+            class="pay-alipay-btn"
+            :href="pay.payUrl"
+            target="_blank"
+            rel="noopener"
+            data-testid="pay-alipay-link"
+          >
+            打开支付宝收银台
+          </a>
+        </div>
         <iframe
+          v-else
           :src="pay.payUrl"
           class="pay-iframe"
           title="adep 平台收银台"
@@ -266,6 +313,25 @@ onBeforeUnmount(() => {
       <template v-else>
         <section class="pkg-section">
           <h3>购买积分</h3>
+          <div class="channel-row" role="radiogroup" aria-label="支付方式">
+            <button
+              v-for="ch in PAY_CHANNELS"
+              :key="ch.id"
+              type="button"
+              role="radio"
+              class="channel-option"
+              :class="{ active: payChannel === ch.id }"
+              :aria-checked="payChannel === ch.id ? 'true' : 'false'"
+              :data-testid="'channel-' + ch.id"
+              :disabled="creatingId !== ''"
+              @click="selectChannel(ch.id)"
+            >
+              {{ ch.label }}<small>{{ ch.hint }}</small>
+            </button>
+          </div>
+          <p v-if="payChannel === 'alipay'" class="channel-note" data-testid="channel-note">
+            支付宝会打开平台收银台后跳转支付宝完成支付，支付结果仍会自动核验入账。
+          </p>
           <div class="pkg-grid">
             <article v-for="pkg in packages" :key="pkg.id" class="pkg-card" :data-testid="'pkg-' + pkg.id">
               <span class="pkg-label">{{ pkg.label }}</span>
@@ -338,6 +404,13 @@ onBeforeUnmount(() => {
 .points-error { background: rgba(255, 120, 140, 0.12); border: 1px solid rgba(255, 120, 140, 0.32); color: #ffb3c0; }
 .pkg-section, .orders-section { margin-top: 18px; }
 .pkg-section h3, .orders-section h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--text, #eef0ff); }
+.channel-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.channel-option { display: inline-flex; align-items: baseline; gap: 6px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05); color: var(--text-2, #c3c8e6); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.channel-option small { font-size: 10.5px; font-weight: 500; color: var(--text-3, #99a0c0); }
+.channel-option.active { border-color: rgba(255, 215, 138, 0.6); background: rgba(255, 215, 138, 0.14); color: #fff; }
+.channel-option.active small { color: #ffd78a; }
+.channel-option:disabled { opacity: 0.55; cursor: default; }
+.channel-note { margin: -2px 0 12px; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
 .orders-sub { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--text-3, #99a0c0); }
 .pkg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .pkg-card { position: relative; padding: 16px 14px 14px; border-radius: 15px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.11); display: flex; flex-direction: column; gap: 4px; }
@@ -384,6 +457,15 @@ onBeforeUnmount(() => {
 .pay-close { width: 30px; height: 30px; font-size: 12px; flex: 0 0 auto; }
 .pay-iframe { width: 100%; height: 500px; border: 0; border-radius: 12px; background: #fff; display: block; }
 .points-panel.is-pay .pay-iframe { flex: 1 1 0; height: auto; min-height: 0; }
+.pay-alipay {
+  flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 24px; border-radius: 12px; background: #fff; color: #0f172a; text-align: center;
+}
+.pay-alipay-mark { display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 54px; border-radius: 15px; background: #1677ff; color: #fff; font-size: 28px; font-weight: 800; line-height: 1; }
+.pay-alipay-title { margin: 4px 0 0; font-size: 19px; font-weight: 800; }
+.pay-alipay-hint { margin: 0; max-width: 390px; font-size: 13px; line-height: 1.7; color: #64748b; }
+.pay-alipay-btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 4px; padding: 12px 26px; border-radius: 12px; background: #1677ff; color: #fff; font-size: 15px; font-weight: 700; text-decoration: none; box-shadow: 0 8px 22px rgba(22, 119, 255, 0.28); }
+.pay-alipay-btn:hover { background: #0f65e0; }
 @media (max-width: 640px) {
   .points-overlay { padding: 10px; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }

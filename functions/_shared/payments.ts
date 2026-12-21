@@ -88,6 +88,19 @@ export interface PlatformOrder {
 export interface PlatformCreatedOrder {
   order: PlatformOrder
   payUrl: string
+  checkoutUrl: string | null
+  checkoutMode: string | null
+  qrCode: string | null
+}
+
+/** 用户可选的支付渠道（项目 env 为 sandbox 时后端会强制走沙盒，不开放真实渠道）。 */
+export const CLIENT_PAYMENT_CHANNELS = ['wechatpay', 'alipay'] as const
+export type ClientPaymentChannel = (typeof CLIENT_PAYMENT_CHANNELS)[number]
+
+export function normalizeClientPaymentChannel(raw: unknown): ClientPaymentChannel | null {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim().toLowerCase()
+  return value === 'wechatpay' || value === 'alipay' ? value : null
 }
 
 async function readError(resp: { json(): Promise<unknown> }, fallback: string): Promise<string> {
@@ -144,11 +157,21 @@ export async function platformCreateOrder(
     const message = await readError(resp, `支付平台下单失败（HTTP ${resp.status}）`)
     throw new PaymentGatewayError(message)
   }
-  const data = (await resp.json()) as { order?: PlatformOrder; payUrl?: string }
+  const data = (await resp.json()) as {
+    order?: PlatformOrder
+    payUrl?: string
+    checkout?: { checkoutUrl?: unknown; checkoutMode?: unknown; qrCode?: unknown }
+  }
   if (!data?.order?.orderNo || !data?.payUrl) {
     throw new PaymentGatewayError('支付平台返回异常（缺少订单或收银台地址）')
   }
-  return { order: data.order, payUrl: data.payUrl }
+  return {
+    order: data.order,
+    payUrl: data.payUrl,
+    checkoutUrl: typeof data.checkout?.checkoutUrl === 'string' ? data.checkout.checkoutUrl : null,
+    checkoutMode: typeof data.checkout?.checkoutMode === 'string' ? data.checkout.checkoutMode : null,
+    qrCode: typeof data.checkout?.qrCode === 'string' ? data.checkout.qrCode : null,
+  }
 }
 
 export async function platformFindOrder(

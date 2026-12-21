@@ -5,6 +5,7 @@ import { genId, now, pathSegments, visitorIdOf, visitorRequiredResp } from './_s
 import {
   POINTS_PACKAGES,
   PaymentGatewayError,
+  normalizeClientPaymentChannel,
   packageById,
   platformCreateOrder,
   resolvePaymentConfig,
@@ -45,16 +46,24 @@ export default async function points(ctx: AdepContext) {
   // ---------- POST /api/points/order ----------
   if (ctx.method === 'POST' && segs[0] === 'order' && segs.length === 1) {
     if (!visitor) return visitorRequiredResp()
-    const body = (ctx.body ?? {}) as { packageId?: unknown }
+    const body = (ctx.body ?? {}) as { packageId?: unknown; channel?: unknown }
     const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : ''
     const pkg = packageById(packageId)
     if (!pkg) return json(400, { ok: false, error: 'INVALID_PACKAGE', message: '请选择有效的积分套餐' })
+    const rawChannel = typeof body.channel === 'string' ? body.channel.trim() : ''
+    const requestedChannel = normalizeClientPaymentChannel(rawChannel)
+    if (rawChannel !== '' && !requestedChannel) {
+      return json(400, { ok: false, error: 'INVALID_CHANNEL', message: '请选择微信支付或支付宝' })
+    }
 
     const resolved = resolvePaymentConfig(ctx)
     if (!resolved.config) {
       return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
     }
-    const cfg = resolved.config
+    const baseCfg = resolved.config
+    // 项目 env 显式配成 sandbox 时强制走沙盒，避免前端选渠道绕过联调配置。
+    const effectiveChannel = baseCfg.channel === 'sandbox' ? 'sandbox' : requestedChannel ?? baseCfg.channel
+    const cfg = { ...baseCfg, channel: effectiveChannel }
     const orderId = genId()
     const ts = now()
     const orders = ctx.cloud.db.table('points_orders')
@@ -83,19 +92,26 @@ export default async function points(ctx: AdepContext) {
         callbackUrl: `${cfg.appPublicUrl}/api/points-pay-notify`,
       })
       const updatedTs = now()
+      const channel = created.order.channel || cfg.channel
+      // 支付宝当面付未签约时平台返回跳转收银台（checkoutMode=redirect + checkoutUrl）；
+      // 直接保存渠道收银台地址，前端新窗口打开可少经一跳；二维码/沙盒仍走托管收银页 payUrl。
+      const payUrl =
+        channel === 'alipay' && created.checkoutMode === 'redirect' && created.checkoutUrl
+          ? created.checkoutUrl
+          : created.payUrl
       await ctx.cloud.db
         .table('points_orders')
         .where('id', orderId)
         .update({
           platform_order_no: created.order.orderNo,
-          pay_url: created.payUrl,
-          channel: created.order.channel || cfg.channel,
+          pay_url: payUrl,
+          channel,
           updated_at: updatedTs,
         })
       const fresh = await findOwnOrder(ctx, orderId, visitor)
       return json(200, {
         ok: true,
-        order: orderView(fresh ?? { id: orderId, package_id: pkg.id, points: pkg.points, amount_fen: pkg.amountFen, status: 'pending', pay_url: created.payUrl, platform_order_no: created.order.orderNo, channel: created.order.channel, created_at: ts, paid_at: null }),
+        order: orderView(fresh ?? { id: orderId, package_id: pkg.id, points: pkg.points, amount_fen: pkg.amountFen, status: 'pending', pay_url: payUrl, platform_order_no: created.order.orderNo, channel, created_at: ts, paid_at: null }),
         balance: await getBalance(ctx, visitor),
       })
     } catch (error) {
