@@ -43,8 +43,33 @@ const INSP_TABS = [
 const CONFETTI_COLORS = ['#ff9bc8', '#b79aff', '#8fd4ff', '#8be8c0', '#ffd08a', '#ffffff']
 
 const ready = ref(false)
+const stageReady = ref(false)
+const bootStep = ref(0)
+const bootPhaseText = ref('正在读取作品与音频信息…')
+const oneClickFlow = ref(!!route.query?.autoExport)
 const errorText = ref('')
 const title = ref('')
+const bootMask = computed(() => !errorText.value && (!ready.value || !stageReady.value || oneClickFlow.value))
+const bootTitle = computed(() => {
+  if (oneClickFlow.value) {
+    if (exporting.value) return exportPhase.value === 'upload' ? '正在保存并上传成片' : '正在生成你的 MV 成片'
+    return '正在准备一键生成 MV'
+  }
+  if (!ready.value) return '正在读取作品'
+  return '正在搭建霜玻风铃舞台'
+})
+const bootSub = computed(() => {
+  if (oneClickFlow.value && exporting.value) {
+    if (exportPhase.value === 'upload') return isChunkPhase.value ? `上传成片 ${Math.max(1, uploadDone.value)}/${uploadTotal.value}` : (uploadSaving.value ? '保存中…' : `上传成片 ${uploadPct.value}%`)
+    return `逐帧渲染并离线混音 ${Math.round(exportProgress.value * 100)}% · 请稍候，完成后会自动保存到作品库`
+  }
+  if (oneClickFlow.value) return '载入完成后将自动渲染成片，无需手动点击导出'
+  return bootPhaseText.value
+})
+const bootPct = computed(() => {
+  if (!(oneClickFlow.value && exporting.value)) return null
+  return Math.min(100, Math.round(exportPhase.value === 'upload' ? exportBarPct.value : exportProgress.value * 100))
+})
 const config = reactive({})
 const lines = reactive([])
 
@@ -626,14 +651,16 @@ function scheduleAutoExport() {
     }
     autoExportPending = false
     if (renderLyricsEnabled.value && frostInputBlocked.value) {
+      oneClickFlow.value = false
       toast(`未能自动生成：${frostInputSummary.value}`, 'error')
       return
     }
     if (renderLyricsEnabled.value && frostBlocked.value) {
+      oneClickFlow.value = false
       toast(`未能自动生成：只能排下 ${frostGuard.placed} / ${frostGuard.expected} 字，请删减歌词或恢复推荐值`, 'error')
       return
     }
-    if (exporting.value) return
+    if (exporting.value) { oneClickFlow.value = false; return }
     toast('已载入作品，正在自动生成 MV 成片…')
     onExport()
   }
@@ -788,10 +815,25 @@ async function onExport() {
   } finally {
     exporting.value = false
     exportPhase.value = ''
+    if (oneClickFlow.value) {
+      // 一键生成完成/失败后撤掉 loading 遮罩，露出编辑器（成功时右上角已有「下载成片」）
+      await nextPaint()
+      oneClickFlow.value = false
+    }
   }
 }
 
 // ---------- 初始化 / 清理 ----------
+function nextPaint() {
+  if (typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(r, 0))
+  return new Promise((resolve) => {
+    let done = false
+    const fin = () => { if (!done) { done = true; resolve() } }
+    requestAnimationFrame(() => setTimeout(fin, 0))
+    setTimeout(fin, 160)
+  })
+}
+
 async function init() {
   durMs = song?.durationMs || 30000
   durationMs.value = durMs
@@ -832,6 +874,12 @@ async function init() {
   }
   // 无歌词歌曲（纯音乐 / 未粘贴歌词）：在引擎创建前先自动生成一版可完整排下的氛围歌词
   maybeAutoFillLyrics()
+  // v3.19：先把「正在搭建舞台」的 loading 画面绘制出来，再执行引擎初始化 / 首帧渲染，避免白屏直面卡顿
+  bootStep.value = 2
+  bootPhaseText.value = '正在搭建霜玻风铃舞台与首帧画面…'
+  await nextTick()
+  await nextPaint()
+  if (disposed) return
   const __engineStart = typeof performance !== 'undefined' ? performance.now() : 0
   engine = new ReelEngine(canvasRef.value, { song, config })
   engine.setMarbleBlocked(frostInputBlocked.value)
@@ -849,8 +897,22 @@ async function init() {
   lastNow = performance.now()
   loop()
   restart() // 首次进入画布即自动从头播放
+  // 等首帧真正上屏后再撤掉 loading，避免用户看到未绘制的空画布
+  await nextTick()
+  await nextPaint()
+  if (disposed) return
+  window.__editorTiming = { ...(window.__editorTiming || {}), stageReadyAt: performance.now() }
+  window.__editorProbe = () => ({
+    stageReady: stageReady.value,
+    bootMask: bootMask.value,
+    renderLyrics: config.renderLyrics !== false,
+    lines: lines.length,
+    paddles: engine?.lastMarble?.paddles?.length || 0,
+    ball: engine?.lastMarble ? { x: Math.round(engine.lastMarble.bx), y: Math.round(engine.lastMarble.by) } : null,
+  })
+  stageReady.value = true
   // 一键生成：去掉地址里的 autoExport 标记（刷新不重复触发），并等待排布就绪后自动开始导出
-  if (route.query.autoExport) {
+  if (oneClickFlow.value) {
     try { window.history.replaceState(null, '', `#/editor/${props.id}`) } catch { /* 忽略 */ }
     scheduleAutoExport()
   }
@@ -861,6 +923,8 @@ onMounted(async () => {
     errorText.value = '缺少作品 ID，请从音乐台或作品库进入。'
     return
   }
+  bootStep.value = 0
+  bootPhaseText.value = '正在读取作品与音频信息…'
   try {
     const res = await api.videos.get(props.id)
     video = res.video
@@ -894,15 +958,21 @@ onMounted(async () => {
   if (config.autoLyrics == null) config.autoLyrics = false
   lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
   title.value = video.title
+  bootStep.value = 1
+  bootPhaseText.value = '正在对齐音乐节拍…'
   ready.value = true
   await nextTick()
   autoGrowTitle()
+  // 让 loading 动画先画出至少一帧，再进行后续节拍/引擎初始化（主线程重活不会让页面看起来像卡死）
+  await nextPaint()
+  if (disposed) return
 
   await init()
 })
 
 onBeforeUnmount(() => {
   disposed = true
+  if (typeof window !== 'undefined') delete window.__editorProbe
   // R8-04：离开编辑器释放同会话原始音频交接缓存（切换 / 导出完成后的单条 Blob 引用）
   if (song?.audioUrl) releaseSessionAudio(song.audioUrl)
   cancelAnimationFrame(rafId)
@@ -1034,10 +1104,10 @@ onBeforeUnmount(() => {
           <ToggleSwitch :model-value="config.genLyrics === true" label="自动生成歌词（无歌词时）" @update:model-value="bindGenLyrics($event)" />
         </div>
         <p v-if="!renderLyricsEnabled" class="hint lyric-pure-note" style="margin:2px 12px 6px">
-          已关闭歌词渲染：当前为纯音乐氛围画面（不显示歌词与弹珠拨片），成片导出同样不渲染歌词。打开「渲染歌词」即可恢复。
+          已关闭歌词渲染：当前为纯音乐氛围画面（不显示歌词，保留玻璃球与钢琴拨片弹跳），成片导出同样不渲染歌词。打开「渲染歌词」即可恢复。
         </p>
         <p v-else-if="!lines.length" class="hint lyric-pure-note" style="margin:2px 12px 6px">
-          暂无歌词：当前为纯音乐氛围画面。可打开「自动生成歌词」按节拍生成氛围短句，或在下方直接填写歌词。
+          暂无歌词：当前为纯音乐氛围画面（保留玻璃球与钢琴拨片弹跳）。可打开「自动生成歌词」按节拍生成氛围短句，或在下方直接填写歌词。
         </p>
         <div ref="lyricListRef" class="lyric-list">
           <div
@@ -1440,5 +1510,60 @@ onBeforeUnmount(() => {
       ></i>
     </div>
   </template>
+
+  <!-- v3.19 进入编排台 / 一键生成时的 loading 过渡：先展示数据分析 SVG 动画，避免直面初始化与渲染卡顿 -->
+  <Transition name="boot-fade">
+    <div v-if="bootMask" class="boot-overlay" role="status" aria-live="polite" data-testid="editor-boot-loading">
+      <div class="boot-card">
+        <div class="boot-anim" aria-hidden="true">
+          <svg viewBox="0 0 260 150" width="260" height="150">
+            <defs>
+              <radialGradient id="bootBall" cx="35%" cy="30%" r="75%">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98" />
+                <stop offset="45%" stop-color="#cfe8ff" stop-opacity="0.88" />
+                <stop offset="100%" stop-color="#7fb6ff" stop-opacity="0.55" />
+              </radialGradient>
+              <linearGradient id="bootKey" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#eaf6ff" stop-opacity="0.95" />
+                <stop offset="100%" stop-color="#8fc3ff" stop-opacity="0.35" />
+              </linearGradient>
+              <filter id="bootGlow" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="4" result="b" />
+                <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+              </filter>
+            </defs>
+            <g class="boot-wave" fill="none" stroke="#9fd2ff" stroke-width="2.2" stroke-linecap="round" opacity="0.65">
+              <path d="M18 124 C 52 102, 70 144, 100 122 S 148 102, 178 124 S 222 142, 244 120" />
+              <path d="M28 138 C 60 122, 82 150, 112 134 S 158 122, 188 138 S 224 148, 240 136" opacity="0.45" />
+            </g>
+            <g class="boot-paddles">
+              <rect x="46" y="82" width="46" height="16" rx="8" fill="url(#bootKey)" transform="rotate(-12 69 90)" />
+              <rect x="106" y="96" width="52" height="17" rx="8" fill="url(#bootKey)" transform="rotate(9 132 104)" />
+              <rect x="170" y="78" width="48" height="16" rx="8" fill="url(#bootKey)" transform="rotate(-7 194 86)" />
+              <circle cx="69" cy="80" r="3" fill="#e6f4ff" opacity="0.8" />
+              <circle cx="132" cy="94" r="3" fill="#e6f4ff" opacity="0.8" />
+              <circle cx="194" cy="76" r="3" fill="#e6f4ff" opacity="0.8" />
+            </g>
+            <circle class="boot-ball-svg" cx="16" cy="30" r="15" fill="url(#bootBall)" filter="url(#bootGlow)" />
+            <g class="boot-nodes" fill="#bfe0ff">
+              <circle cx="34" cy="60" r="2.4" opacity="0.8" />
+              <circle cx="92" cy="42" r="2.2" opacity="0.55" />
+              <circle cx="152" cy="58" r="2.6" opacity="0.7" />
+              <circle cx="220" cy="44" r="2.2" opacity="0.5" />
+            </g>
+          </svg>
+        </div>
+        <h3 class="boot-title">{{ bootTitle }}</h3>
+        <p class="boot-sub">{{ bootSub }}</p>
+        <div v-if="bootPct != null" class="boot-bar"><i :style="{ width: `${Math.max(2, bootPct)}%` }"></i></div>
+        <div v-if="!oneClickFlow" class="boot-steps" aria-hidden="true">
+          <span :class="{ active: bootStep === 0, done: bootStep > 0 }"><i>1</i>读取作品</span>
+          <span :class="{ active: bootStep === 1, done: bootStep > 1 }"><i>2</i>对齐节拍</span>
+          <span :class="{ active: bootStep === 2 }"><i>3</i>搭建霜玻舞台</span>
+        </div>
+        <p v-else-if="bootPct != null" class="boot-tip">生成期间请保持本页在前台，完成后会自动保存并展示下载入口</p>
+      </div>
+    </div>
+  </Transition>
   </div>
 </template>

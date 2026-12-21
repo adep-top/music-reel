@@ -215,9 +215,11 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
         try {
           const elapsed = performance.now() - t0
           if (elapsed - last >= frameMs) {
-            last = elapsed
             const t = Math.min(elapsed, total)
             engine.render(t)
+            // v3.19：按「渲染完成后的时刻」计算下一帧间隔，重帧渲染后主动让出主线程呼吸时间，
+            // 避免 rAF 与 interval 连续无间隙追帧把页面拖死（导出仍由真实时钟 timeline 对齐音频）。
+            last = performance.now() - t0
             if (canRequestFrame) videoTrack?.requestFrame?.()
             onProgress?.(total ? t / total : 0)
           }

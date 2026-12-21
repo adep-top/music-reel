@@ -2,6 +2,19 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 38 轮（v3.19）
+
+**编排台 loading 过渡 + 纯音乐恢复玻璃球/钢琴拨片**：进入编排台/一键生成先展示数据分析 SVG loading 动画；关闭歌词渲染时仍保留弹珠与拨片氛围画面（不显示任何歌词文字）。
+
+### 变更
+- `web/src/autoLyrics.js`：新增 `buildAmbientLines()`，用零宽占位拨片复用节拍排片算法（不产生可见歌词、不影响歌词 UI / 守卫）。
+- `web/src/render/engine.js`：`_ambientMarbleLines()` 让霜玻风铃纯音乐模式继续走 `_drawMarble` 玻璃层（玻璃球 + 钢琴拨片正常显示/运动）；`simulateAll` 使用氛围拨片产出命中事件；`_drawFrostChars` 跳过零宽占位字符。
+- `web/src/pages/Editor.vue`：新增全屏 `boot-overlay`（SVG 弹珠/拨片/声波 + 三步进度），覆盖读取作品、首帧未上屏与一键生成全流程（含渲染/上传进度）；`nextPaint()` 在重活前让帧；纯音乐提示改为保留玻璃球与钢琴拨片弹跳；新增 `window.__editorProbe` 只读探针。
+- `web/src/render/exporter.js`：逐帧渲染完成后记录 `last`，让出主线程呼吸时间，避免重帧连续追帧拖死预览。
+- `web/src/style.css`：loading 遮罩与动画样式。
+- `scripts/verify/auto-mv-e2e.mjs`：扩至 21 项（loading 遮罩出现/撤掉、默认纯音乐 0 句下拨片 >0、玻璃球持续运动、关闭渲染提示更新）。
+- 文档回写：`docs/requirements-marbleFrost.md` v3.19、`docs/plan-marbleFrost.md` v1.28、`README.md`、`AGENTS.md`。
+
 ## [Unreleased] · 第 37 轮（v3.18）
 
 **移除 TTS 单字念白（不再自动朗读歌词）**：用户反馈 TTS 念出来的字和音乐很不搭，成片只保留歌曲原声 + 瓷片叮当声。

@@ -27,6 +27,7 @@
 - `marbleFrost`：一字一片、片片必被撞、不静默丢字；排不下由编辑器容量守卫拦截预览与导出；弹珠 240Hz 子步穿透单步 ≤2px 且 >2px 帧数为 0；默认 demo 36 字 36/36 命中、时序 ≤40ms。
 - 弹簧击退回弹只作用于渲染姿态（`state().paddles[].recoil`），不改变物理 OBB / 弹道 / 时序；固定轨道支架为零位移静态 OBB。
 - **禁止 TTS 朗读歌词（v3.18）**：成片音轨只保留歌曲原声 + 瓷片叮当声，不得引入 `/api/tts` 或自动念字（除非歌曲本身有人声演唱）；`verify:no-tts` 守护。
+- **纯音乐默认不开歌词但保留球/拨片（v3.17 / v3.19）**：上传后 `config.renderLyrics=false`、`genLyrics=false` 默认 0 句；霜玻风铃关闭歌词渲染时走 `buildAmbientLines` 零宽氛围拨片 + `_drawMarble`，必须保留玻璃球与墙上钢琴拨片（无可见歌词文字）；进入编排台/一键生成必须先显示 `boot-overlay` loading 动画，不得让用户直面白屏/卡顿。
 - 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
 - 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
 - **AI 配置必须前端可配**：项目涉及 AI 配置（如 `MUSIC_*`）时，必须支持用户在前端弹窗里配置（存本机浏览器、随请求转发，不落库），每个字段旁带「如何申请 / 获取」跳转链接与 `?` 帮助按钮（悬浮/点按显示教程），字段标题标明对应环境变量名；用户自带 API 地址时绝不混用站点 env 密钥（`functions/_shared/aiConfig.ts` + `web/src/aiConfig.js` + `web/src/components/AiConfigDialog.vue`）。
@@ -39,7 +40,7 @@ bun run patrol:prod:quick                  # 线上快速巡检（本地约 3 �
 bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export/export2）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/旁字/多频段节拍 硬门槛
 bun run verify:auto                        # 无歌词自动氛围歌词（38 项：校验通过 + buildRunNodes 完整排片 + 确定性）
-bun run verify:auto:e2e                    # 一键生成 MV 端到端（需 dev server：无歌词上传 → 一键生成 → 自动歌词/拨片/自动导出）
+bun run verify:auto:e2e                    # 一键生成 MV 端到端 21 项（需 dev server：loading 遮罩 → 纯音乐默认保留球/拨片 → 自动导出；再开自动歌词拨片就位）
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）

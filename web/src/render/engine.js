@@ -3,6 +3,7 @@ import { PALETTES } from './themes.js'
 import { ParticleSystem } from './particles.js'
 import { buildMarbleNodes, nodeGeometry } from './marbleLayout.js'
 import { buildRunNodes } from './marbleRun.js'
+import { buildAmbientLines } from '../autoLyrics.js'
 
 // 节拍对象身份编号：分析结果替换对象即视为变化，避免逐帧序列化整张节拍表
 const RHYTHM_IDS = new WeakMap()
@@ -190,8 +191,13 @@ export class ReelEngine {
     const renderLyrics = cfg.renderLyrics !== false
     const hasLyrics = renderLyrics && lines.some((l) => String(l?.text || '').trim())
     if (tpl === 'marbleFrost' && !hasLyrics) {
-      this.lastMarble = null
-      this._drawFrostAmbient(ms)
+      // v3.19：纯音乐 / 关闭歌词渲染时仍保留玻璃球 + 钢琴拨片的弹跳画面（无任何可见文字）
+      const ambient = this._ambientMarbleLines()
+      if (ambient.length) this._drawMarble(ms, palette, ambient)
+      else {
+        this.lastMarble = null
+        this._drawFrostAmbient(ms)
+      }
     } else if ((tpl === 'marble' || tpl === 'marbleGlass') && !hasLyrics) {
       this.lastMarble = null
       this._drawMarbleWall(0, 0)
@@ -380,9 +386,30 @@ export class ReelEngine {
     return out
   }
 
+  /** v3.19：纯音乐霜玻模式的不可见氛围拨片（无可见文字，只保留球与拨片）；非霜玻或仍有歌词渲染时返回 null。 */
+  _ambientMarbleLines() {
+    const cfg = this.config || {}
+    const tpl = cfg.template || 'mist'
+    if (tpl !== 'marbleFrost') return []
+    if (cfg.renderLyrics !== false && this._lines().some((l) => String(l?.text || '').trim())) return []
+    const total = Number(this.song?.durationMs) || 30000
+    const ballRadius = ((Number(cfg.ball?.size) || 200) / 2) * 0.62
+    const gravity = Number(cfg.physics?.gravity) || 680
+    const rhythm = cfg.rhythm || null
+    const key = `${total}|${ballRadius.toFixed(2)}|${gravity}|${rhythmId(rhythm)}`
+    if (this._ambientCache?.key === key) return this._ambientCache.lines
+    let lines = []
+    try {
+      lines = buildAmbientLines({ durationMs: total, rhythm, ballRadius, gravity }).lines
+    } catch { lines = [] }
+    this._ambientCache = { key, lines }
+    return lines
+  }
+
   /** 预先跑完整条时间轴，返回全部命中事件（导出时离线合成叮当声用）；跑完后复位准备逐帧渲染。 */
   simulateAll(totalMs) {
-    const sim = this._ensureMarbleSim(this._lines())
+    const ambient = this._ambientMarbleLines()
+    const sim = this._ensureMarbleSim(ambient.length ? ambient : this._lines())
     sim.reset()
     if (totalMs > 0) sim.advanceTo(totalMs)
     const hits = sim.hits.map((h) => ({ ...h }))
@@ -1046,7 +1073,7 @@ export class ReelEngine {
   _drawFrostChars(n, i, color, { isLand, cw, ch }, hit, text, ms, sx, sy) {
     if (text.scatter === false || !n.text) return
     const glyph = Array.from(n.text.replace(/\s/g, ''))[0]
-    if (!glyph) return
+    if (!glyph || glyph === '\u200b') return
     const ctx = this.ctx
     const litAt = n.hitAtMs
     const since = litAt == null ? -1 : ms - litAt

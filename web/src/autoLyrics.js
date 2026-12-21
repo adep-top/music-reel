@@ -151,3 +151,17 @@ export function buildAutoLyrics({ durationMs, rhythm = null, ballRadius = 49.6, 
   const chars = fallbackLines.reduce((a, l) => a + countLineChars(l.text), 0)
   return { lines: fallbackLines, ok: false, chars, attempts }
 }
+/**
+ * v3.19 纯音乐氛围模式：不生成也不渲染任何歌词文字，只沿用同一套节拍排片算法
+ * 生成「不可见占位拨片」（零宽字符，不显示旁字、不触发守卫/歌词 UI），
+ * 让霜玻风铃在关闭歌词渲染时依然有玻璃球 + 钢琴拨片的弹跳画面。
+ */
+export function buildAmbientLines(opts = {}) {
+  const auto = buildAutoLyrics(opts)
+  const lines = (auto.lines || []).map((l) => ({
+    startMs: Number(l.startMs) || 0,
+    text: '\u200b'.repeat(Array.from(String(l.text || '')).length || 1),
+  }))
+  const chars = lines.reduce((a, l) => a + Array.from(l.text).length, 0)
+  return { lines, ok: !!auto.ok && lines.length > 0, chars, attempts: auto.attempts || 0 }
+}

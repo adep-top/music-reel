@@ -39,6 +39,11 @@ ok(uploadOpts.switches.length === 2 && uploadOpts.switches.every((v) => v === 'f
 await page.getByTestId('one-click-mv').click()
 await page.waitForFunction(() => location.hash.startsWith('#/editor/'), null, { timeout: 60000 })
 ok(true, '点击后自动上传、新建作品并进入编排台')
+let sawBoot = true
+try {
+  await page.waitForSelector('[data-testid="editor-boot-loading"]', { state: 'visible', timeout: 8000 })
+} catch { sawBoot = false }
+ok(sawBoot, '进入编排台 / 一键生成期间先显示 loading SVG 动画遮罩')
 await page.waitForTimeout(2500)
 
 const state = await page.evaluate(() => ({
@@ -65,6 +70,18 @@ try {
   await page.waitForSelector('.download-btn:visible', { timeout: 120000 })
 } catch { exported = false }
 ok(exported, '默认纯音乐一键流程自动完成渲染 + 上传 + 作品库保存，出现「下载成片」')
+let bootClosed = true
+try {
+  await page.waitForSelector('[data-testid="editor-boot-loading"]', { state: 'detached', timeout: 5000 })
+} catch { bootClosed = false }
+ok(bootClosed, '一键生成完成后撤掉 loading 遮罩并露出编辑器')
+const pureVisualA = await page.evaluate(() => (typeof window.__editorProbe === 'function' ? window.__editorProbe() : null))
+await page.waitForTimeout(700)
+const pureVisualB = await page.evaluate(() => (typeof window.__editorProbe === 'function' ? window.__editorProbe() : null))
+ok(!!pureVisualA && pureVisualA.lines === 0 && pureVisualA.paddles > 0 && !!pureVisualA.ball,
+  `纯音乐默认模式仍渲染玻璃球与钢琴拨片（拨片 ${pureVisualA?.paddles || 0} 片）`)
+ok(!!pureVisualA?.ball && !!pureVisualB?.ball && (pureVisualA.ball.x !== pureVisualB.ball.x || pureVisualA.ball.y !== pureVisualB.ball.y),
+  `纯音乐默认模式玻璃球持续运动（${pureVisualA?.ball?.x},${pureVisualA?.ball?.y} → ${pureVisualB?.ball?.x},${pureVisualB?.ball?.y}）`)
 
 // 编辑器内用户显式开启「自动生成歌词」→ 生成氛围歌词并自动打开渲染歌词 → 拨片全部就位
 await page.locator('[data-testid="editor-lyric-options"] [role="switch"]').nth(1).click()
@@ -89,8 +106,8 @@ const afterOff = await page.evaluate(() => ({
   pureNote: document.querySelector('.lyric-pure-note')?.textContent || '',
   exportDisabled: document.querySelector('.export-btn')?.disabled,
 }))
-ok(afterOff.chips.some((c) => /纯音乐/.test(c) && /不渲染歌词/.test(c)) && /不显示歌词与弹珠拨片/.test(afterOff.pureNote) && afterOff.exportDisabled === false,
-  '关闭「渲染歌词」后回到纯音乐模式，导出按钮可用')
+ok(afterOff.chips.some((c) => /纯音乐/.test(c) && /不渲染歌词/.test(c)) && /不显示歌词/.test(afterOff.pureNote) && /玻璃球与钢琴拨片/.test(afterOff.pureNote) && afterOff.exportDisabled === false,
+  '关闭「渲染歌词」后回到纯音乐模式（保留玻璃球与拨片），导出按钮可用')
 
 ok(ttsRequests.length === 0, `预览与导出全程 0 次 TTS 念白请求（${ttsRequests.length}）`)
 ok(errors.length === 0, `控制台无错误（${errors.length}）`)
