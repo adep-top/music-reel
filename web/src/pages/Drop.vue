@@ -65,6 +65,13 @@ const vocalStatus = ref('idle')    // idle | analyzing | ready | failed
 const onsetsSource = ref('none')   // none | cache（songs.onsets_json 命中）| computed（现场分析）
 const analyzeVocalMs = ref(0)      // 现场分析耗时（命中缓存为 0）
 const audioFetches = ref(0)        // 整段音频下载次数（命中缓存应为 0）
+// 节拍来源与计时（v3.36）：线上巡检要从默认路径（纸墙）直接读 R8 指标，
+// 不能再用 bridgeLegacy 绕去旧版编排台。口径与 __editorTiming 对齐：setupAt → rhythmResolvedAt。
+const rhythmFrom = ref('none')     // cache | analyzed | none
+const beatsCount = ref(0)
+const rhythmResolveMs = ref(0)     // 解析节拍耗时（命中缓存为个位数毫秒）
+const setupAt = typeof performance !== 'undefined' ? performance.now() : 0
+let rhythmResolvedAt = 0
 const alignStats = ref(null)
 const suggested = ref(null)        // 人声建议的全局相位（毫秒）
 const precheck = reactive({ items: [], loopDiff: null, ok: true, at: 0, running: false })
@@ -118,6 +125,14 @@ const alignLabel = computed(() => {
   return `吸附 ${s.snapped}/${s.total} 字 · 平均 ${s.meanShiftMs}ms · 最大 ${s.maxShiftMs}ms${low}`
 })
 const signed = (ms) => `${ms > 0 ? '+' : ''}${Math.round(Number(ms) || 0)}ms`
+// 节拍来源标签（v3.36）：命中入库缓存时明确标「缓存 · 零下载」，现场分析标「本次分析」，
+// 方便用户与巡检都一眼看出这首歌这次有没有重新下载整段音频（R8 的可视化入口）。
+const rhythmLabel = computed(() => {
+  const n = beatsCount.value
+  if (!n) return rhythmFrom.value === 'none' ? '节拍待解析' : '节拍解析中…'
+  const src = rhythmFrom.value === 'cache' ? '缓存 · 零下载' : (rhythmFrom.value === 'analyzed' ? '本次分析' : '无节拍')
+  return `节拍 ${n} 拍 · ${src}`
+})
 // 手动覆盖按「时间锚点」存：段落被重切后锚点找不到归属的会进这里（不串段，只提示）
 const lostEdits = computed(() => lostSectionEdits(sections.value, cfg.sections))
 const vocalLabel = computed(() => ({
@@ -282,6 +297,7 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   stage = best
   if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
+  beatsCount.value = bestData.beats?.beats?.length || 0
   alignStats.value = bestData.alignStats
   // 旧配置（v3.23 按数组下标存）升级成时间锚点：之后段落被重切也不会把手调好的墙色串到别的段
   if (cfg.sections.some((e) => e && e.startSec === undefined)) {
@@ -317,6 +333,11 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       buildMs: Math.round(performance.now() - buildT0),
       seedFromCache: !!cached,
       pick: picked?.all || null,
+      // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台
+      rhythmSource: rhythmFrom.value,
+      rhythmResolveMs: rhythmResolveMs.value,
+      setupAt: Math.round(setupAt),
+      rhythmResolvedAt: rhythmResolvedAt ? Math.round(rhythmResolvedAt) : 0,
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({
@@ -880,7 +901,8 @@ function saveCfg() {
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck,
     }
-    api.videos.update(video.value.id, { config: { ...(video.value.config || {}), drop } })
+    // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
+    api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
       .then((res) => { if (res?.video) video.value = res.video })
       .catch(() => { /* 保存失败不打断编辑 */ })
   }, 700)
@@ -902,11 +924,18 @@ async function init() {
     loadCfgFrom(video.value)
     loadingText.value = '正在对齐音乐节拍…'
     if (song.value) {
+      const rhythmT0 = performance.now()
       rhythmCache = await resolveSongRhythm(song.value, {
         fetchBytes: fetchAudioBytes,
         decodeAndAnalyze: decodeAndAnalyzeRhythm,
         writeBack: (id, rhythm) => api.songs.rhythm(id, rhythm),
-      }).then((r) => r.rhythm).catch(() => null)
+      }).then((r) => {
+        rhythmFrom.value = r.from || 'none'
+        return r.rhythm
+      }).catch(() => null)
+      // 无论命中缓存还是现场分析，都在这里落一个「节拍就绪」时刻（R8 的 mountToRhythmResolvedMs 口径）
+      rhythmResolveMs.value = Math.round(performance.now() - rhythmT0)
+      rhythmResolvedAt = performance.now()
     }
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
@@ -1165,6 +1194,10 @@ onBeforeUnmount(() => {
       <div class="drop-title">
         <h1>{{ title || '小球坠落' }}</h1>
         <span class="tag">默认方案 · 3D 纸墙</span>
+        <span
+          class="tag rhythm" :class="{ cache: rhythmFrom === 'cache' }"
+          :data-rhythm-source="rhythmFrom" :title="`节拍表来源：${rhythmFrom === 'cache' ? '歌曲入库缓存（未下载整段音频）' : '本次现场解码分析'} · 解析耗时 ${rhythmResolveMs}ms`"
+        >{{ rhythmLabel }}</span>
       </div>
       <div class="drop-actions">
         <div class="export-bar">
@@ -1184,10 +1217,10 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </label>
-          <a v-if="downloadUrl" class="btn ghost dl" :href="downloadUrl" :download="downloadName" title="下载成片">
+          <a v-if="downloadUrl" class="btn ghost dl download-btn" data-testid="download-btn" :href="downloadUrl" :download="downloadName" title="下载成片">
             <Icon name="download" :size="15" />下载
           </a>
-          <button class="btn primary go" :disabled="exporting || loading || !stage" @click="onExport">
+          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
           </button>
@@ -1444,6 +1477,9 @@ onBeforeUnmount(() => {
 .drop-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
 .drop-title h1 { font-size: 20px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); color: #d8d2ff; white-space: nowrap; }
+/* 节拍来源标签（v3.36）：命中入库缓存给绿色底，提醒这次没有重下整段音频 */
+.tag.rhythm { color: #cfd6ff; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.055); font-variant-numeric: tabular-nums; }
+.tag.rhythm.cache { color: #b9f2d8; border-color: rgba(139,232,192,.42); background: rgba(139,232,192,.1); }
 /* 导出工具条：一条胶囊装下「氛围底 / 格式 / 下载 / 导出」，避免全局 select{width:100%} 把按钮挤成三行 */
 .drop-actions { margin-left: auto; display: flex; min-width: 0; }
 .export-bar {

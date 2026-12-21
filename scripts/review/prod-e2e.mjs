@@ -2,7 +2,7 @@
 //   --case=export  线上导出默认 30s 示例（~14MB webm）→ 直传单文件（「上传成片 x%」）→ 下载校验
 //                  → 作品库打开无 /api/audio 预取 → <video src=adep.top 直链> 秒开播放 → fetch(直链) 下载校验
 //   --case=big     线上上传 10MB 音频（60s WAV）或长曲（--file=public/assets/audio/long-180s.m4a，2.9MB/180s）→ 直传（「上传中 x%」）
-//                  → 试听（直链 <audio>）→ 编辑器打开：R8 命中入库节拍缓存（零整段音频下载、秒出「节拍已对齐」）→ 导出（R6-04：>120s 成片 ≤45MiB 走直传单文件）
+//                  → 试听（直链 <audio>）→ 编排台打开（默认 3D 纸墙）：R8 命中入库节拍缓存（零整段音频下载、__dropTiming.rhythmSource=cache）→ 导出（R6-04：>120s 成片 ≤45MiB 走直传单文件）
 // 用法：bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync, statSync, copyFileSync, existsSync } from 'node:fs'
@@ -19,13 +19,9 @@ const args = Object.fromEntries(
 )
 const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
 
-// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言/截图的是旧版编排台，
-// 落到 drop 后显式转到 /editor-legacy/:id 继续，断言口径不变（prod-e2e 的指标迁移见 P2-24）。
-async function bridgeLegacy(p) {
-  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
-  if (!m) return
-  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
-}
+// v3.36：指标口径迁到默认路径（3D 纸墙）的 window.__dropTiming（P2-24 落地）。
+// 旧实现会在这里把页面转到 #/editor-legacy/:id 去读 __editorTiming —— 等于每日巡检测的是已停用的旧编排台，
+// 真正的默认路径（纸墙）节拍缓存/建台耗时没有任何守护。现在直接在纸墙页读，桥接不再需要。
 const CASE = args.case || 'export'
 const OUT = resolve(args.out || 'output/prod-e2e')
 const TAG = args.tag || 'prod'
@@ -119,42 +115,43 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
   const videoId = page.url().match(/#\/(?:editor|drop)\/([^/?#]+)/)?.[1] || ''
   step('editor-open', { videoId, url: page.url() })
   report.measurements.videoId = videoId
-  // v3.28：默认落点已是 3D 纸墙；本脚本的节拍缓存 / 排布指标仍取自旧版编排台，先转过去再继续
-  await bridgeLegacy(page)
-
-  // 2) 等排布 / 节拍就绪
-  await page.waitForFunction(
-    () => /拨片\s*36\s*\/\s*36\s*片已就位/.test(document.body.innerText) || /已对齐/.test(document.body.innerText),
-    null,
-    { timeout: 60000 }
-  )
-  await page.waitForFunction(
-    () => /节拍已对齐/.test(document.body.innerText),
-    null,
-    { timeout: 240000 }
-  ).catch(() => fail('节拍未对齐（等待超时）'))
+  // 2) 等关卡建成（默认路径 = 3D 纸墙）：__dropTiming 一到就说明节拍解析 + 比选 + 建台都完成了
+  await page.waitForFunction(() => {
+    const t = window.__dropTiming
+    return !!(t && t.buildSeq >= 1 && t.hits > 0 && t.rhythmResolvedAt)
+  }, null, { timeout: 240000 }).catch(() => fail('纸墙关卡未在 240s 内建成（等待超时）'))
+  // 舞台遮罩撤掉 = 用户真的可以点了
+  await page.waitForSelector('.stage-mask', { state: 'detached', timeout: 60000 }).catch(() => fail('舞台加载遮罩 60s 内未撤下'))
   const ready = await page.evaluate(() => {
-    const txt = [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' '))
+    const txt = [...document.querySelectorAll('.drop-title .tag')].map((e) => e.textContent.trim().replace(/\s+/g, ' '))
     return { chips: txt }
   })
   const beatReadySec = Math.round((Date.now() - t0) / 100) / 10
   const rhythmInfo = await page.evaluate(() => {
-    const chip = document.querySelector('.status-chip[data-rhythm-source]')
-    return { rhythmSource: chip?.getAttribute('data-rhythm-source') || '', rhythmChip: chip ? chip.textContent.trim().replace(/\s+/g, ' ') : '' }
+    const t = window.__dropTiming || {}
+    const chip = document.querySelector('[data-rhythm-source]')
+    return {
+      rhythmSource: t.rhythmSource || chip?.getAttribute('data-rhythm-source') || '',
+      rhythmChip: chip ? chip.textContent.trim().replace(/\s+/g, ' ') : '',
+      beats: Number(t.beats) || 0,
+    }
   })
   const audioByteFetches = songByteFetchLog.length - bytesMark
   // R8：页面内 timing 分解（点击去编排 → 取到视频/歌曲 → 节拍缓存解析 → 引擎/排布初始化）
   const timing = await page.evaluate(() => {
-    const t = window.__editorTiming || {}
+    const t = window.__dropTiming || {}
     const clickAt = typeof window.__editorClickAt === 'number' ? window.__editorClickAt : 0
     const rel = (v) => (typeof v === 'number' ? Math.round(v - clickAt) : null)
-    const mountToFetchedMs = (typeof t.setupAt === 'number' && typeof t.fetchedAt === 'number') ? Math.round(t.fetchedAt - t.setupAt) : null
-    const mountToRhythmResolvedMs = (typeof t.setupAt === 'number' && typeof t.rhythmResolvedAt === 'number') ? Math.round(t.rhythmResolvedAt - t.setupAt) : null
+    const mountToRhythmResolvedMs = (typeof t.setupAt === 'number' && typeof t.rhythmResolvedAt === 'number' && t.rhythmResolvedAt > 0)
+      ? Math.round(t.rhythmResolvedAt - t.setupAt)
+      : null
     return {
-      // click→setup 包含「去编排 MV」里的 POST /api/videos（新建作品等），与编辑器自身打开无关
-      clickToSetupMs: rel(t.setupAt), clickToFetchedMs: rel(t.fetchedAt), clickToRhythmResolvedMs: rel(t.rhythmResolvedAt), rhythmResolveMs: t.rhythmResolveMs ?? null,
-      mountToFetchedMs, mountToRhythmResolvedMs,
-      clickToBeforeEngineMs: rel(t.beforeEngineAt), engineMs: t.engineMs ?? null, clickToInitDoneMs: rel(t.initDoneAt),
+      // click→setup 包含「去编排 MV」里的 POST /api/videos（新建作品等），与编排台自身打开无关
+      clickToSetupMs: rel(t.setupAt), clickToRhythmResolvedMs: rel(t.rhythmResolvedAt), rhythmResolveMs: t.rhythmResolveMs ?? null,
+      mountToRhythmResolvedMs,
+      // 纸墙口径：建台耗时 / 比选结论 / 命中 seed 缓存（旧版编排台的 engineMs 在纸墙里对应 buildMs）
+      buildMs: t.buildMs ?? null, pick: t.pick || null, seed: t.seed ?? null, camShift: t.camShift ?? null,
+      seedFromCache: !!t.seedFromCache, hits: t.hits ?? null, sections: t.sections ?? null,
     }
   })
   report.measurements.editorReady = { beatReadySec, ...rhythmInfo, audioByteFetches, timing, audioFetchList: songByteFetchLog.slice(bytesMark).slice(0, 6) }
@@ -169,13 +166,17 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     report.measurements.editorReady.rhythmReadySec = typeof openToRhythmMs === 'number' ? Math.round(openToRhythmMs) / 1000 : null
     if (!(typeof openToRhythmMs === 'number' && openToRhythmMs <= 2000)) fail(`编辑器打开→节拍就绪非秒级（R8 目标 <2s）：mountToRhythmResolvedMs=${openToRhythmMs}ms，timing=${JSON.stringify(timing)}`)
     if (typeof timing.clickToSetupMs === 'number' && timing.clickToSetupMs > 1000) {
-      report.measurements.editorReady.note = `点击去编排→编辑器挂载 ${timing.clickToSetupMs}ms（含 POST /api/videos 新建作品）；编辑器挂载→节拍就绪 ${openToRhythmMs}ms（缓存解析 ${timing.rhythmResolveMs}ms）；引擎初始化 ${timing.engineMs}ms`
+      report.measurements.editorReady.note = `点击去编排→编排台挂载 ${timing.clickToSetupMs}ms（含 POST /api/videos 新建作品）；编排台挂载→节拍就绪 ${openToRhythmMs}ms（缓存解析 ${timing.rhythmResolveMs}ms）；建台 ${timing.buildMs}ms（seed ${timing.seed} · camShift ${timing.camShift}）`
       console.log('NOTE', report.measurements.editorReady.note)
     }
-    const m = /节拍已对齐\s*·\s*(\d+)\s*拍/.exec(rhythmInfo.rhythmChip || '')
-    report.measurements.editorReady.beats = m ? Number(m[1]) : 0
-    if (!m || !(Number(m[1]) > 0)) fail(`未出现「节拍已对齐 · N 拍」：${rhythmInfo.rhythmChip}`)
-    if (args.expectBeats && Number(args.expectBeats) !== Number(m?.[1])) fail(`节拍数与预期不一致：期望 ${args.expectBeats} 拍，实际 ${m?.[1] ?? '无'} 拍`)
+    // 纸墙专属：一字一片、片片必被撞的硬门槛（旧口径靠「拨片 36/36」文案，现在直接从关卡统计读）
+    const beats = rhythmInfo.beats || 0
+    report.measurements.editorReady.beats = beats
+    if (!(beats > 0)) fail(`纸墙关卡没有吃到节拍（__dropTiming.beats=${beats}）：${JSON.stringify(rhythmInfo)}`)
+    if (!(Number(timing.hits) > 0)) fail(`纸墙关卡没有任何碰撞事件（__dropTiming.hits=${timing.hits}）`)
+    if (!(Number(timing.sections) >= 1)) fail(`纸墙关卡没有分段（__dropTiming.sections=${timing.sections}）`)
+    if (!(typeof timing.buildMs === 'number' && timing.buildMs <= 12000)) fail(`纸墙建台耗时异常（应 ≤12s）：buildMs=${timing.buildMs}ms`)
+    if (args.expectBeats && Number(args.expectBeats) !== Number(beats)) fail(`节拍数与预期不一致：期望 ${args.expectBeats} 拍，实际 ${beats} 拍`)
     if (args.expectBeats) report.measurements.editorReady.expectBeats = Number(args.expectBeats)
   }
 

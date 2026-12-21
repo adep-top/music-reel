@@ -301,6 +301,9 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 6px; }
   background: rgba(255, 255, 255, 0.07); color: var(--muted); border: 1px solid var(--line);
 }
 .badge.exported { color: #b6f5da; background: rgba(139, 232, 192, 0.12); border-color: rgba(139, 232, 192, 0.3); }
+/* v3.37：纸墙卡面是浅色纸背景，草稿徽标沿用深底配色会糊在纸上（对比度不足） */
+.g-card .thumb .draft-thumb.paper ~ .thumb-tag .badge { color: #4a3b53; background: rgba(255, 255, 255, 0.72); border-color: rgba(74, 59, 83, 0.22); }
+.g-card .thumb .draft-thumb.paper ~ .thumb-tag .badge.exported { color: #0f6b47; background: rgba(255, 255, 255, 0.8); border-color: rgba(15, 107, 71, 0.28); }
 
 .progress { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .progress > i { display: block; height: 100%; width: 0; background: var(--grad); border-radius: 99px; transition: width 0.15s linear; }
@@ -773,6 +776,8 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
 .form-actions .btn.primary { padding: 12px 24px; font-size: 14px; border-radius: 15px; }
 .demo-link { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+/* v3.37：示例作品入口的长文案在窄屏不要把按钮撑出容器（原本 390 屏溢出 8px） */
+.demo-link .btn { max-width: 100%; white-space: normal; text-align: left; line-height: 1.45; }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -1153,8 +1158,9 @@ kbd {
   .hero-wrap { grid-template-columns: 1fr; gap: 18px; padding-top: 12px; }
   .hero-visual { min-height: 470px; order: 2; }
   .feature-strip { grid-template-columns: 1fr; }
-  .composer-layout { grid-template-columns: 1fr; }
-  .editor-layout { grid-template-columns: 1fr; }
+  /* v3.37：1fr 的最小宽度是内容最小宽度，面板内部的双按钮行会把 390px 屏撑出横向滚动 */
+  .composer-layout { grid-template-columns: minmax(0, 1fr); }
+  .editor-layout { grid-template-columns: minmax(0, 1fr); }
   .stage-col { order: -1; }
   .lyric-list { max-height: 320px; }
   .insp-body { max-height: none; }
@@ -1177,12 +1183,33 @@ kbd {
   .studio-actions .export-btn { flex: 1; }
   .hero-copy h1 { font-size: 34px; }
   .float-chip.c1 { left: 0; top: 10px; }
+  /* v3.37：窄屏浮签的绝对定位盒（含已隐藏的 c2/c3）会把 hero 的滚动宽度撑出 24px，
+     移动端因此把布局视口算成 370px（整页轻微缩放）。装饰性溢出一律裁掉。 */
+  .hero-visual { overflow: clip; }
   /* R3-04：移动端隐藏右下浮签，避免压住样机底部曲名「月光落在旧窗台 / MUSIC REEL」 */
   .float-chip.c2 { display: none; }
   .float-chip.c3 { display: none; }
   .page { padding: 18px 14px 36px; }
   .composer-main { padding: 18px; }
+  /* v3.37：390 屏上「人声 / 纯音乐」两个按钮（图标 + 文字）比容器宽 8px，收一档内边距即可放下 */
+  .seg button { padding: 8px 11px; }
+  .seg.block button { padding: 8px 7px; }
   .toast-host { right: 12px; bottom: 14px; max-width: calc(100vw - 24px); }
+}
+@media (max-width: 420px) {
+  .composer-main { padding: 15px 13px; }
+  .seg button { padding: 7px 9px; font-size: 12.5px; }
+  .topbar-right { gap: 6px; }
+  .nav a { padding: 6px 7px; }
+}
+/* v3.37：≤380 屏上顶栏（导航 + 积分 + AI + 开源 Star）一行放不下（360 屏差 27px）。
+   折成两行：品牌一行、操作区一行，比裁掉入口稳妥；--topbar-h 由 ResizeObserver 跟随。 */
+@media (max-width: 380px) {
+  .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .topbar-right { width: 100%; justify-content: space-between; gap: 4px; }
+  .nav { flex: 1 1 auto; justify-content: space-between; }
+  .nav a { padding: 6px 4px; font-size: 11.5px; }
+  .points-entry-btn, .ai-cfg-btn { padding: 6px 8px; }
 }
 
 /* R3-03：桌面编排台 toast 固定在顶栏下方、工作条中间空白区（不遮标题 / 导出按钮 / 舞台 / 底部状态条） */

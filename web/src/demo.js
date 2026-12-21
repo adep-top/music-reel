@@ -23,6 +23,8 @@ export const DEMO_RHYTHM = {"version":1,"beats":[410,1210,2010,2810,3620,4300,45
 
 export const DEMO_VIDEO_CONFIG = {
   template: 'marbleFrost',
+  // v3.37：默认编排台是 3D 纸墙 → 作品库卡面也要走纸墙那一套视觉（DraftThumb 看 stage 判定）
+  stage: 'drop',
   palette: 'pink',
   background: { kind: 'gradient', color: '#2b2740', mist: 0.55 },
   particles: { enabled: true, kind: 'leaf', count: 18, speed: 1 },

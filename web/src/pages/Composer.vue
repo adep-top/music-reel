@@ -360,7 +360,7 @@ async function upload(autoGenerate = false) {
       },
     )
     // 上传页的歌词开关随作品配置入库：默认两项都关（纯音乐：不生成歌词、不渲染歌词）
-    pendingVideoConfig = { renderLyrics: !!up.renderLyrics, genLyrics: !!up.genLyrics, autoLyrics: false }
+    pendingVideoConfig = { renderLyrics: !!up.renderLyrics, genLyrics: !!up.genLyrics, autoLyrics: false, stage: 'drop' }
     showSong(created)
     if (autoGenerate) {
       // 傻瓜式一键生成：上传完成直接新建作品并进入编排台自动导出，无需再点「去编排 MV」与「导出视频」
@@ -377,7 +377,7 @@ async function upload(autoGenerate = false) {
 
 function showSong(created) {
   song.value = created
-  if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false }
+  if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
   aiBusy.value = false
   uploadBusy.value = false
   setStatus(`已就绪：${created.title}`, 'success')
@@ -391,7 +391,7 @@ function showSong(created) {
 
 async function goEditor() {
   try {
-    const config = pendingVideoConfig || { renderLyrics: true, genLyrics: false, autoLyrics: false }
+    const config = pendingVideoConfig || { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
     const res = await api.videos.create({ title: song.value.title, songId: song.value.id, config })
     router.push(`/drop/${res.video.id}`)
   } catch (err) {
