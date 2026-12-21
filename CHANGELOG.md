@@ -2,6 +2,36 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 42 轮（v3.23）
+
+**对标开源同类方案，补齐「对位 + 歌词 + 分段 + 出片前质检」四块短板**。用户列出「借鉴来源 + 优先级」清单（来自 [`GordenSun/marble-drop-mv`](https://github.com/GordenSun/marble-drop-mv) 与 JIZURA 的 /reels 惯例），要求调研后逐项落地。调研结论：参考项目的歌词对位靠「中置声道提取 + 90–2800Hz mel 的 REPET 减背景 + superflux 峰值 + DP 起音细化 + 整句平移」，人工校准靠 `click_track.py --offset-ms` 导点击轨跟着听；分段/道具规则上一轮已移植。本轮把「Python 离线调参」搬成「浏览器内实时校准台」，不引入任何模型或 Python 依赖。
+
+### 变更
+- `web/src/render/audioAlign.js`（新，零依赖纯函数）：自写迭代 radix-2 FFT（512 点 / 256 跳、分析采样率降到 ~22kHz）→ 16 个对数子带（1–4kHz）→ 按「中置声道能量占比」加权（人声居中、伴奏多在两侧）、`log1p(300·E·w/ref)` 压动态 → superflux + 相对 dB 门槛 + 自适应峰值 + 50ms 不应期得人声起音表；`estimateGlobalOffset` 用 20ms 三角核做「逐字时间 ↔ 最近起音」加权重合（2ms 步进 + 偏移惩罚）；`snapUnits` 在 ±80ms 内把每个字吸到最强起音（同歌字序守卫、返回 `total/snapped/meanShiftMs/maxShiftMs`）；`shiftLines` / `peakEnvelope` / `decodeAudioBuffer`。
+- `web/src/lyricsSources.js`（新）：LRC（多时间戳、`[ar/ti/al/offset]`、`[offset:+500]` 按「提前」语义、卡拉 OK 标签清理、去重排序）/ SRT / VTT（支持省略小时）/ 纯文本自动识别；`searchLrclib` 免 key 多轮降级（歌名+歌手 → q → 时长 → q），有同步歌词优先、时长最接近优先；`linesFromResult` 无同步歌词按 4s 铺。
+- `web/src/render/mdPlan.js`：`buildDropData` 接受 `offsetMs`（−1000…1000 夹紧）/ `lineShifts[]` / `align` / `sectionEdits[]`，新增 `shiftRhythm`（拍点与强拍标记一起平移、负时间丢弃）、段落覆盖（只认 `wall/prop/fx/density/rail/name`，改过的段 `auto:false`）、`DENSITY_OPTIONS` / `propOptions` / `propLabel`（44 个道具中文名）/ `themeWall`；`summarizeSections` 增 `index/density/rail/auto`。
+- `web/src/pages/Drop.vue`（重写）：波形校准台（峰值 + 起音刻度 + 段落线 + 逐句可拖竖线 + 播放头）、全局相位滑杆 −300…+300ms（**只改渲染时刻、不重建关卡**）、「按人声建议」/「撤销逐句微调」/ 逐字吸附开关、歌词面板（lrclib 检索 / 粘贴 / 选文件 / 恢复歌曲歌词）、分段编辑器（墙色 / 道具 / 密度 + 「手动」徽标 + `↺` 恢复自动）、渲染前预检（7 帧 + 亮度 σ + 首尾帧差）、平台安全区叠加（上 8% / 下 20%）、首尾无缝循环、页面级氛围底；全部编辑项防抖 700ms 写回 `video.config.drop`。
+- `web/src/render/marbleDrop.js`：`asExportEngine(..., { loopFadeMs, durationMs })` 缓存片头帧、末尾 0.5s 按 `k²` 叠回（循环位不跳）；导出 `audioPadMs = max(0, offset − T0)`。
+- `web/src/render/ambient.js`（新）：`butterchurn@2.6.7` + `butterchurnPresetsMinimal`（均 MIT，动态 `import()`，不进首屏包、关闭即不下载），`createMediaElementSource → AnalyserNode → destination`，22s 换预设。
+- `scripts/verify/align.mjs`（新，42 项）+ `bun run verify:align`；`scripts/verify/drop-calib.mjs`（新，27 项）+ `bun run verify:drop:calib`；`scripts/review/drop-calib-sample.mjs`（出校准样片与校准台截图）；两步接入 `verify:all`。
+
+### 关键坑（已修，均留回归）
+1. **相位估计混叠**：原 5ms 栅格 + ±1 bin 窗口让「偏 5ms 也满分」，等间隔起音上会给出 −240ms 而非 −120ms（−240 也是合法对齐点，但用户拖到哪就该显示哪）→ 改 20ms 三角核精确加权 + 2ms 步进 + `pull`。
+2. **吸附后估相位恒为 0**：先吸附再用「已对齐的轴」估等于循环论证 → 改用未吸附时间轴估（吸附只管 ±80ms 残差），样片随即给出建议 −16ms。
+3. **相位滑杆若走重建会 1–3s 卡一次** → 改为时间换算 `stageTimeAt(v) = v − offset/1000`，断言「偏移 +N 的一帧 == 提前 N 播放的一帧」像素级一致（哈希相等）。
+4. **`shiftLines` 缺 `t1`/`s` 时被算成 0 再平移** → 按「字长 0.3s / 开口前 0.05s」推导。
+5. **新增依赖后 dev 页面模块 500**：`bun add butterchurn` 后 vite 需重新 optimize，重启 `bun run dev` 即恢复。
+
+### 实测
+| 指标 | 数值 |
+| --- | --- |
+| 人声起音（30s 示例曲） | 56 个；逐字吸附 35/36 字，平均 19ms、最大 31ms |
+| 相位建议 | −16ms（样片按建议相位导出） |
+| 校准台等价性 | 偏移 +268ms 一帧哈希 == 提前 268ms 播放一帧（4656398536） |
+| 预检 | 7 帧 0 空白（σ ≥ 3.5），首尾帧差 3 |
+| 氛围底 | 开关开启后 `__ambientFrames` 147 且持续增长 |
+| 回归 | `verify:align` 42 / `verify:drop:calib` 27 / `verify:drop` 16 / `verify:all --no-browser` 全绿 |
+
 ## [Unreleased] · 第 41 轮（v3.22）
 
 **成片改成参考项目同款：内置 `GordenSun/marble-drop-mv` 的 3D 纸墙引擎**。用户明确「喜欢 marble-drop-mv 的效果，希望本项目生成的效果和它一样」——上一轮只吸收了对方的导出思路，本轮把参考渲染引擎（MIT）原样内置，用同一份 `buildLevel` + `Stage` 逐帧出片：米/紫纸墙、玻璃弹珠在墙上 3D 道具间弹跳、手写体歌词 + 黄色马克笔划线、白描边贴纸、雨丝/花瓣/星星氛围、片头标题、片尾落回轨道口首尾相接。

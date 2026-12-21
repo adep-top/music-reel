@@ -5,6 +5,7 @@
 // 说明：渲染内核来自 GordenSun/marble-drop-mv（MIT），见 web/public/marble-drop/LICENSE-marble-drop-mv.txt。
 
 import { buildRunNodes } from './marbleRun.js'
+import { snapUnits } from './audioAlign.js'
 
 // 主题 → 道具轮换 / 墙色 / 光线 / 氛围（照搬参考项目 auto_plan.py 的 THEMES 表）
 const THEMES = {
@@ -340,6 +341,21 @@ function splitSections(lines, beats, durationS) {
   return out
 }
 
+/** 节拍表整体平移（全局相位偏移）：拍点、快拍标记一起挪，早于 0 的丢掉。 */
+export function shiftRhythm(rhythm, offsetMs) {
+  const d = Number(offsetMs) || 0
+  if (!d || !rhythm?.beats) return rhythm
+  const beats = []
+  const fast = []
+  ;(rhythm.beats || []).forEach((b, i) => {
+    const t = Math.round((Number(b) || 0) + d)
+    if (t < 0) return
+    beats.push(t)
+    fast.push(!!(rhythm.fast || [])[i])
+  })
+  return { ...rhythm, beats, fast }
+}
+
 /**
  * 生成参考引擎的关卡输入。
  * @param {object} o
@@ -349,10 +365,30 @@ function splitSections(lines, beats, durationS) {
  * @param {Array<{startMs:number,text:string}>} o.lines
  * @param {{beats:number[],fast:boolean[]}} o.rhythm
  * @param {number} [o.seed]  换一套道具轮换顺序与球色（1–5）
+ * @param {number} [o.offsetMs]  全局相位偏移（-300…+300）：歌词与节拍一起挪，用于校准音画对位
+ * @param {Array<number>} [o.lineShifts]  逐句微调（毫秒），键 = 歌词行下标
+ * @param {{onsets:Array<{t:number,v:number}>, maxShiftMs?:number, snap?:boolean}} [o.align]
+ *        人声起音表：给了就把每个字在 ±maxShiftMs 内吸到元音起音上
+ * @param {Array<object>} [o.sectionEdits]  逐段手动覆盖（墙色/道具/节奏），改过的段标 auto:false
  */
-export function buildDropData({ title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null }) {
-  const beats = toDropBeats(rhythm, durationMs)
-  const lyrics = toDropLyrics(lines, durationMs, rhythm)
+export function buildDropData({
+  title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
+  offsetMs = 0, lineShifts = null, align = null, sectionEdits = null,
+}) {
+  const offset = Math.max(-1000, Math.min(1000, Number(offsetMs) || 0))
+  const shiftedRhythm = shiftRhythm(rhythm, offset)
+  const shiftedLines = (lines || []).map((l, i) => ({
+    ...l,
+    startMs: Math.max(0, Math.round((Number(l.startMs) || 0) + offset + (Number(lineShifts?.[i]) || 0))),
+  }))
+  const beats = toDropBeats(shiftedRhythm, durationMs)
+  let lyrics = toDropLyrics(shiftedLines, durationMs, shiftedRhythm)
+  let alignStats = null
+  if (lyrics?.lines?.length && align?.onsets?.length && align.snap !== false) {
+    const snapped = snapUnits(lyrics.lines, align.onsets, { maxShiftMs: align.maxShiftMs ?? 80 })
+    lyrics = { ...lyrics, lines: snapped.lines }
+    alignStats = snapped.stats
+  }
   const durS = beats.duration
   const sd = Math.max(1, Math.floor(Number(seed) || 1))
   const segs = splitSections(lyrics?.lines || [], beats, durS)
@@ -419,6 +455,27 @@ export function buildDropData({ title = '', artist = '', durationMs = 30000, lin
     sections.push({ t: 0, name: '第 1 段（music）', prop: 'bar', wall: THEMES.music.wall, light: 1.0, fx: 'note', fxAmt: 0.6, stickers: ['music'] })
   }
 
+  // 逐段手动覆盖：只认墙色/道具/氛围/节奏四项 + 明显改过的标记 auto:false（参考项目同一口径）
+  if (Array.isArray(sectionEdits)) {
+    sectionEdits.forEach((ed, i) => {
+      const sec = sections[i]
+      if (!sec || !ed) return
+      let touched = false
+      for (const key of ['wall', 'prop', 'fx', 'density', 'rail']) {
+        if (ed[key] === undefined || ed[key] === null || ed[key] === '') continue
+        if (key === 'prop') {
+          const v = Array.isArray(ed.prop) ? ed.prop : [ed.prop]
+          sec.prop = v.length === 1 ? v[0] : v
+        } else {
+          sec[key] = ed[key]
+        }
+        touched = true
+      }
+      if (ed.name) { sec.name = String(ed.name); touched = true }
+      if (touched) sec.auto = false
+    })
+  }
+
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     stickerEvery: 1.5,
@@ -427,10 +484,53 @@ export function buildDropData({ title = '', artist = '', durationMs = 30000, lin
   }
   // 图片立牌：`pic:*` 展开成整组（缺图库时退化成普通道具，不让关卡直接崩）
   const usedPics = pics ? expandPicProps(sections, pics) : {}
-  return { plan, beats, lyrics, pics: usedPics }
+  // 手动改过墙色/道具时，贴纸图集要覆盖到所有出现的主题，否则新主题的贴纸会缺图
+  return { plan, beats, lyrics, pics: usedPics, alignStats, offsetMs: offset }
 }
 
 /** 段落摘要（UI 展示用） */
 export function summarizeSections(plan) {
-  return (plan?.sections || []).map((s) => ({ t: s.t, name: s.name, prop: s.prop, wall: s.wall, fx: s.fx }))
+  return (plan?.sections || []).map((s, i) => ({
+    index: i, t: s.t, name: s.name, prop: s.prop, wall: s.wall, fx: s.fx,
+    density: s.density || 'auto', rail: !!s.rail, auto: s.auto !== false,
+  }))
+}
+
+/** 可选的节奏（密度）档位：与参考引擎 selectHits 的 density 字段一致。 */
+export const DENSITY_OPTIONS = [
+  { key: 'auto', label: '自动（按 BPM）' },
+  { key: 'beat', label: '每拍一碰' },
+  { key: 'half', label: '半拍一碰' },
+  { key: 'quarter', label: '四分之一拍' },
+  { key: 'beatonly', label: '只碰正拍' },
+]
+
+/** 主题可用的道具（含图片立牌组）+ 乐器道具，给分段编辑器下拉用。 */
+export function propOptions(theme) {
+  const th = THEMES[theme] || THEMES.music
+  return [...th.props, ...INSTRUMENTAL]
+}
+
+// 道具的中文名（分段编辑器的下拉用；引擎里的 id 是英文，直接摆给用户看不出是什么）
+const PROP_LABELS = {
+  bar: '琴键条', piano: '钢琴', note: '音符', vinyl: '黑胶', cassette: '磁带',
+  drum: '鼓面', cymbal: '镲片', mic: '麦克风', tamb: '铃鼓', tile: '瓷片',
+  heart: '爱心', balloon: '气球', strawberry: '草莓', lollipop: '棒棒糖',
+  cloud: '云朵', umbrella: '雨伞', leaf: '落叶', moon: '月亮', lotus: '荷花',
+  sun: '太阳', flower: '小花', star: '星星', planet: '星球', lantern: '灯笼',
+  fish: '小鱼', duck: '小鸭', snowflake: '雪花', bell: '铃铛', mushroom: '蘑菇',
+  book: '书本', bunny: '兔兔', keycap: '键帽', bear: '小熊', cat: '猫猫',
+  donut: '甜甜圈', macaron: '马卡龙',
+  'pic:beats': '节奏图集', 'pic:pets': '团子动物', 'pic:sky': '天空图集', 'pic:sweets': '甜点图集',
+}
+
+/** 道具 id → 中文名（没有收录的原样返回） */
+export function propLabel(id) {
+  const k = String(id || '')
+  return PROP_LABELS[k] || k.replace('pic:', '图 ')
+}
+
+/** 主题名 → 墙色（分段编辑器「恢复自动」用） */
+export function themeWall(theme) {
+  return (THEMES[theme] || THEMES.music).wall
 }

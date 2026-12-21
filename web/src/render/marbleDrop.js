@@ -89,9 +89,33 @@ export class DropStage {
  * 而 3D 舞台的时间是秒、且从片头预卷 T0 开始（可能为负）。这里做单位与原点换算，
  * 成片第 i 帧 = 舞台时间 T0 + i/fps。
  */
-export function asExportEngine(stage, ctx, w, h, startSec = stage.T0) {
+export function asExportEngine(stage, ctx, w, h, startSec = stage.T0, { loopFadeMs = 0, durationMs = 0 } = {}) {
+  // 首尾无缝循环：把片头那一帧缓存下来，最后 loopFadeMs 内按平方曲线叠回去，
+  // 循环播放时首尾不会「跳一下」（抖音/Reels 的循环位很显眼）
+  let head = null
+  const headFrame = () => {
+    if (head) return head
+    head = document.createElement('canvas')
+    head.width = w
+    head.height = h
+    stage.drawTo(head.getContext('2d'), startSec, w, h)
+    return head
+  }
   return {
     canvas: ctx.canvas,
-    render(tMs) { stage.drawTo(ctx, startSec + (Number(tMs) || 0) / 1000, w, h) },
+    render(tMs) {
+      const ms = Number(tMs) || 0
+      stage.drawTo(ctx, startSec + ms / 1000, w, h)
+      if (loopFadeMs > 0 && durationMs > 0) {
+        const left = durationMs - ms
+        if (left <= loopFadeMs) {
+          const k = Math.min(1, Math.max(0, 1 - left / loopFadeMs))
+          ctx.save()
+          ctx.globalAlpha = k * k
+          ctx.drawImage(headFrame(), 0, 0, w, h)
+          ctx.restore()
+        }
+      }
+    },
   }
 }

@@ -1,24 +1,40 @@
 <script setup>
 // 小球坠落（3D 纸墙）编排台：用参考项目同款渲染内核（内置 3D 引擎）把当前歌曲做成「小球沿墙弹跳下落」的卡点 MV。
 // 数据全部来自本项目已有资产：入库歌词 + 入库节拍表；导出走 WebCodecs 精确帧通道（exporter.exportVideo）。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+//
+// 本轮对标 GordenSun/marble-drop-mv 补的四件事：
+//   1）全局相位偏移 + 波形拖拽校准台（滑杆只改「渲染时刻」，不重建关卡，拖起来零延迟；逐句拖拽才重建）
+//   2）人声门控的逐字吸附（中置声道 + 1–4kHz 强起音，±80ms 内吸到元音起音，不加任何模型）
+//   3）歌词自动获取（lrclib 免 key）/ LRC · SRT · VTT 导入
+//   4）分段方案可编辑（每段墙色 / 道具 / 节奏，改过的段标 auto:false）
+//   5）渲染前抽帧预检 + 平台安全区叠加 + 首尾无缝循环 + butterchurn 氛围底
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
-import { buildDropData, loadStickerManifest, loadPicManifest, summarizeSections } from '../render/mdPlan.js'
+import {
+  buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
+  DENSITY_OPTIONS, propOptions, propLabel,
+} from '../render/mdPlan.js'
+import { analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope } from '../render/audioAlign.js'
+import { parseLyricsAny, searchLrclib, linesFromResult } from '../lyricsSources.js'
+import { startAmbient, stopAmbient, disposeAmbient, resizeAmbient } from '../render/ambient.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import Icon from '../components/Icon.vue'
 
 const props = defineProps({ id: { type: String, default: '' } })
-const route = useRoute()
 
 const PREVIEW = { w: 720, h: 1280, shadow: 1024 }
 const EXPORT = { w: 1080, h: 1920, shadow: 3072 }
+const MAX_SHIFT_MS = 300          // 全局相位滑杆范围：-300…+300ms（参考项目 click_track 的人工校准量级）
+const SNAP_MS = 80                // 逐字吸附窗口：±80ms（只吸到元音起音，不硬拽整句）
 
 const canvasEl = ref(null)
+const waveEl = ref(null)
+const ambientCanvas = ref(null)
 const video = ref(null)
 const song = ref(null)
 const title = ref('')
@@ -35,6 +51,20 @@ const exportPhase = ref('')
 const downloadUrl = ref('')
 const downloadName = ref('reel.mp4')
 
+// 校准台 / 歌词 / 分段 / 预检状态
+const originLines = ref([])        // 未平移的原始歌词行（与关卡里的行下标一一对应）
+const onsets = ref([])             // 人声起音表（秒 + 强度）
+const vocalStatus = ref('idle')    // idle | analyzing | ready | failed
+const alignStats = ref(null)
+const suggested = ref(null)        // 人声建议的全局相位（毫秒）
+const precheck = reactive({ items: [], loopDiff: null, ok: true, at: 0, running: false })
+const lyricPanel = reactive({ open: false, query: '', results: [], busy: false, text: '', err: '' })
+const lyricsSource = ref('song')   // song | lrclib | import
+const cfg = reactive({
+  offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
+  safe: true, loop: true, ambient: false, ignorePrecheck: false,
+})
+
 let stage = null
 let ctx = null
 let audio = null
@@ -47,9 +77,19 @@ let rafId = 0
 let durationMs = 30000
 let audioSrcUrl = ''
 let rhythmCache = null
+let picLib = null
+let wavePeaks = null
+let dragging = { idx: -1, active: false }
+let rebuildTimer = 0
+let saveTimer = 0
+let cfgLoaded = false
 const currentT = ref(0)
 const exportFormat = ref('mp4')
 const fmtOptions = exportFormats()
+
+const offMs = () => Number(cfg.offsetMs) || 0
+const offSec = () => offMs() / 1000
+const stageTimeAt = (videoSec) => videoSec - offSec()
 
 const totalSec = computed(() => Math.max(0.1, stageT1.value - stageT0.value))
 const timeLabel = computed(() => `${fmtTime(Math.round(currentT.value * 1000))} / ${fmtTime(Math.round(totalSec.value * 1000))}`)
@@ -59,13 +99,26 @@ const exportHint = computed(() => {
   if (exportPhase.value === 'upload') return `上传成片 ${Math.round(exportPct.value)}%`
   return `逐帧渲染 ${Math.round(exportPct.value)}%`
 })
+const alignLabel = computed(() => {
+  const s = alignStats.value
+  if (!s || !s.total) return ''
+  return `吸附 ${s.snapped}/${s.total} 字 · 平均 ${s.meanShiftMs}ms · 最大 ${s.maxShiftMs}ms`
+})
+const vocalLabel = computed(() => ({
+  idle: '未分析人声',
+  analyzing: '正在听人声…',
+  ready: `人声起音 ${onsets.value.length} 个`,
+  failed: '人声分析失败（不影响导出）',
+}[vocalStatus.value] || ''))
 
 function drawAt(t) {
   if (!stage || !ctx) return
   currentT.value = t
-  stage.drawTo(ctx, t, EXPORT.w, EXPORT.h)
+  stage.drawTo(ctx, stageTimeAt(t), EXPORT.w, EXPORT.h)
+  if (playing) scheduleWave()
 }
 
+// ── 播放 ──────────────────────────────────────────────────────────
 function stopLoop() {
   if (rafId) cancelAnimationFrame(rafId)
   rafId = 0
@@ -73,16 +126,19 @@ function stopLoop() {
 
 function loop() {
   if (disposed || !playing || !stage) return
-  const t = audioStarted && audio ? audio.currentTime : clockT0 + (performance.now() - clockStart) / 1000
+  const t = audioStarted && audio ? audio.currentTime + offSec() : clockT0 + (performance.now() - clockStart) / 1000
   if (t >= stageT1.value) {
     pause()
     drawAt(stageT0.value)
     return
   }
-  if (!audioStarted && t >= 0 && audio) {
-    try { audio.currentTime = Math.max(0, t) } catch { /* 元数据未就绪 */ }
-    audioStarted = true
-    audio.play().catch(() => { audioStarted = false })
+  if (!audioStarted && audio) {
+    const a = stageTimeAt(t)
+    if (a >= 0) {
+      try { audio.currentTime = a } catch { /* 元数据未就绪 */ }
+      audioStarted = true
+      audio.play().catch(() => { audioStarted = false })
+    }
   }
   drawAt(t)
   rafId = requestAnimationFrame(loop)
@@ -96,7 +152,9 @@ function play() {
   clockStart = performance.now()
   audioStarted = false
   if (audio) {
-    if (currentT.value >= 0) { try { audio.currentTime = currentT.value } catch { /* 忽略 */ } audioStarted = true }
+    const a = Math.max(0, stageTimeAt(currentT.value))
+    try { audio.currentTime = a } catch { /* 忽略 */ }
+    audioStarted = true
     audio.play().catch(() => { audioStarted = false })
   }
   rafId = requestAnimationFrame(loop)
@@ -118,8 +176,12 @@ function seekTo(value) {
   if (!Number.isFinite(t) || !stage) return
   const wasPlaying = playing
   pause()
-  if (audio && t >= 0) { try { audio.currentTime = Math.min(t, audio.duration || t) } catch { /* 忽略 */ } }
+  if (audio) {
+    const a = Math.max(0, stageTimeAt(t))
+    try { audio.currentTime = Math.min(a, audio.duration || a) } catch { /* 忽略 */ }
+  }
   drawAt(t)
+  drawWave()
   if (wasPlaying) play()
 }
 
@@ -127,25 +189,39 @@ async function destroyStage() {
   if (stage) { try { stage.dispose() } catch { /* 忽略 */ } stage = null }
 }
 
+/** 原始歌词行（过滤空行 + 按时间排序）：行下标要和关卡里的歌词行一一对应，拖拽才有意义 */
+function readOriginLines() {
+  const src = (cfg.lyrics?.length ? cfg.lyrics : (song.value?.lyrics?.lines || []))
+    .map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+    .filter((l) => l.text.trim())
+    .sort((a, b) => a.startMs - b.startMs)
+  originLines.value = src
+  return src
+}
+
 /**
  * 建舞台。`variants` 里依次试几个 seed，取「片头镜头横向摆动最小」的那一版——
  * 标题写在墙上、按预卷时刻的镜头位置定位，镜头一开始就大幅右移会把标题推出画面。
+ * 全局相位不在这里做：关卡只按 lineShifts 建一次，相位改在渲染时刻（拖滑杆零延迟）。
  */
-async function buildStage(size = PREVIEW, nextSeed = seed.value, variants = 3) {
+async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true } = {}) {
   loadingText.value = '正在搭建 3D 舞台…'
-  const lines = song.value?.lyrics?.lines || []
+  const lines = readOriginLines()
   const rhythm = rhythmCache
+  if (!picLib) picLib = await loadPicManifest()
+  const manifest = await loadStickerManifest()
   let best = null
   let bestData = null
   const seeds = Array.from({ length: Math.max(1, variants) }, (_, i) => ((nextSeed - 1 + i) % 5) + 1)
-  // 墙上的贴纸：只取这一套方案用到的主题（每组 16 张，懒加载，模块内缓存索引）
-  const manifest = await loadStickerManifest()
-  const picLib = await loadPicManifest()
   for (const sd of seeds) {
     const data = buildDropData({
       title: title.value,
       artist: song.value?.artist || '',
       durationMs, lines, rhythm, seed: sd, pics: picLib,
+      offsetMs: 0,
+      lineShifts: cfg.lineShifts,
+      align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
+      sectionEdits: cfg.sections,
     })
     loadingText.value = `正在搭建 3D 舞台${seeds.length > 1 ? `（第 ${seeds.indexOf(sd) + 1}/${seeds.length} 版）` : ''}…`
     await destroyStage()
@@ -154,7 +230,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, variants = 3) {
       w: size.w, h: size.h, shadowSize: size.shadow,
     })
     if (disposed) { s.dispose(); return }
-    if (!best || s.camShift < best.camShift - 0.05) {
+    // 换 seed 时优先看镜头稳定；校准触发的重建（variants=1）直接用
+    if (variants === 1 || !best || s.camShift < best.camShift - 0.05) {
       if (best) best.dispose()
       best = s
       bestData = data
@@ -165,25 +242,448 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, variants = 3) {
   }
   if (!best) return
   stage = best
-  seed.value = bestData.plan.seed
+  if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
+  alignStats.value = bestData.alignStats
   stageT0.value = best.T0
   stageT1.value = best.T1
   if (canvasEl.value && !ctx) ctx = canvasEl.value.getContext('2d')
   if (canvasEl.value) { canvasEl.value.width = EXPORT.w; canvasEl.value.height = EXPORT.h }
   drawAt(best.T0)
+  drawWave()
   // 诊断/巡检用（与 __editorTiming 同口径）：visitor 可在控制台核对关卡统计
   if (typeof window !== 'undefined') {
+    window.__dropBuildSeq = (window.__dropBuildSeq || 0) + 1
     window.__dropData = import.meta.env.DEV ? bestData : undefined
     window.__dropTiming = {
       seed: bestData.plan.seed, beats: bestData.beats.beats.length, grid: bestData.beats.grid.length,
       bpm: Math.round(bestData.beats.bpm * 10) / 10, hits: best.hits, secs: best.secs,
       T0: best.T0, T1: best.T1, camShift: Math.round(best.camShift * 100) / 100,
       sections: bestData.plan.sections.length, lyrics: bestData.lyrics?.lines?.length || 0,
-      size: `${size.w}x${size.h}`,
+      size: `${size.w}x${size.h}`, buildSeq: window.__dropBuildSeq,
+      offsetMs: offMs(), snapped: bestData.alignStats?.snapped || 0,
+      onsets: onsets.value.length, lineShifts: (cfg.lineShifts || []).filter((v) => v).length,
     }
   }
 }
+
+/** 校准类的改动（逐句拖拽 / 分段编辑 / 吸附开关）要重建关卡：合并成一次，避免连点连建 */
+function scheduleRebuild(delay = 260) {
+  if (rebuildTimer) clearTimeout(rebuildTimer)
+  rebuildTimer = setTimeout(() => { rebuildTimer = 0; rebuildLevel() }, delay)
+}
+
+async function rebuildLevel() {
+  if (exporting.value || !stage) return
+  const wasPlaying = playing
+  pause()
+  loading.value = true
+  loadingText.value = '正在按新的对位重建…'
+  try {
+    await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false })
+    precheck.at = 0
+  } catch (err) {
+    toast(`重建失败：${friendlyError(err)}`, 'error')
+  } finally {
+    loading.value = false
+    if (wasPlaying) play()
+  }
+}
+
+// ── 人声分析（中置声道 + 1–4kHz 强起音）──────────────────────────
+async function analyzeVocalTrack() {
+  if (!song.value?.audioUrl || vocalStatus.value === 'analyzing') return
+  vocalStatus.value = 'analyzing'
+  try {
+    const bytes = await fetchAudioBytes(song.value)
+    const buf = await decodeAudioBuffer(bytes)
+    wavePeaks = peakEnvelope(buf, 1400)
+    const res = analyzeVocal(buf)
+    onsets.value = res.onsets || []
+    vocalStatus.value = onsets.value.length ? 'ready' : 'failed'
+    // 用「人声起音」给一句建议相位（不自动套用，用户点了才生效）。
+    // 注意要拿「没吸附过」的时间轴来估：吸附已经把每个字拽到起音上了，再估就是 0，
+    // 而真正要修的是「整句系统性偏早/偏晚」这件事（超过 ±80ms 的那部分吸附管不到）。
+    const built = buildDropData({
+      title: title.value, artist: song.value?.artist || '', durationMs,
+      lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
+      offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections,
+    })
+    const est = estimateGlobalOffset(built.lyrics?.lines || [], onsets.value, { maxMs: MAX_SHIFT_MS })
+    suggested.value = est.offsetMs
+    drawWave()
+    // 首次拿到起音：如果用户开着吸附、还没手动调过，就按人声吸附重建一次
+    if (cfg.snap && onsets.value.length && !alignStats.value) scheduleRebuild(80)
+  } catch (err) {
+    console.warn('[drop] 人声分析失败', err)
+    vocalStatus.value = 'failed'
+  }
+}
+
+// ── 波形校准台 ────────────────────────────────────────────────────
+let waveRaf = 0
+function scheduleWave() {
+  if (waveRaf) return
+  waveRaf = requestAnimationFrame(() => { waveRaf = 0; drawWave() })
+}
+
+/** 每句的当前落点（秒，视频时间）：原时间 + 逐句微调 + 全局相位 */
+function lineTimes() {
+  return originLines.value.map((l, i) => (l.startMs + (Number(cfg.lineShifts[i]) || 0)) / 1000 + offSec())
+}
+
+function drawWave() {
+  const c = waveEl.value
+  if (!c || !c.clientWidth) return
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  const w = Math.max(200, Math.round(c.clientWidth))
+  const h = Math.max(64, Math.round(c.clientHeight || 92))
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr)
+    c.height = Math.round(h * dpr)
+  }
+  const g = c.getContext('2d')
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  g.clearRect(0, 0, w, h)
+  const t0 = stageT0.value
+  const span = Math.max(0.001, stageT1.value - t0)
+  const xOf = (t) => ((t - t0) / span) * w
+  const mid = h / 2
+
+  // 底：卡片色
+  g.fillStyle = 'rgba(255,255,255,.04)'
+  g.fillRect(0, 0, w, h)
+
+  // 段落分界（编辑过的段标一条亮线）
+  for (const s of sections.value) {
+    const x = xOf(s.t + offSec())
+    if (x < 0 || x > w) continue
+    g.strokeStyle = s.auto ? 'rgba(255,255,255,.12)' : 'rgba(143,212,255,.45)'
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke()
+  }
+
+  // 波形（中置声道峰值）
+  if (wavePeaks?.cols) {
+    const dur = Math.max(0.001, durationMs / 1000)
+    g.fillStyle = 'rgba(183,154,255,.55)'
+    for (let px = 0; px < w; px++) {
+      const t = t0 + (px / w) * span + offSec()
+      if (t < 0 || t > dur) continue
+      const ci = Math.min(wavePeaks.cols - 1, Math.floor((t / dur) * wavePeaks.cols))
+      const lo = wavePeaks.min[ci]
+      const hi = wavePeaks.max[ci]
+      const y0 = mid - hi * (mid * 0.92)
+      const y1 = mid - lo * (mid * 0.92)
+      g.fillRect(px, y0, 1, Math.max(1, y1 - y0))
+    }
+  } else {
+    g.strokeStyle = 'rgba(255,255,255,.18)'
+    g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke()
+  }
+
+  // 人声起音（细刻度）：看得出「字该落在哪」
+  if (onsets.value.length) {
+    g.strokeStyle = 'rgba(255,214,138,.30)'
+    for (const o of onsets.value) {
+      const x = xOf(o.t + offSec())
+      if (x < 0 || x > w) continue
+      g.beginPath(); g.moveTo(x, mid + mid * 0.5); g.lineTo(x, mid + mid * 0.62); g.stroke()
+    }
+  }
+
+  // 逐句标记（可拖）
+  const times = lineTimes()
+  times.forEach((t, i) => {
+    const x = xOf(t)
+    if (x < -2 || x > w + 2) return
+    const active = dragging.idx === i
+    g.strokeStyle = active ? '#8fd4ff' : 'rgba(255,255,255,.62)'
+    g.lineWidth = active ? 2 : 1
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke()
+    g.fillStyle = active ? '#8fd4ff' : 'rgba(255,255,255,.75)'
+    g.beginPath(); g.arc(x, 7, active ? 4 : 3, 0, Math.PI * 2); g.fill()
+    g.fillStyle = 'rgba(255,255,255,.5)'
+    g.font = '9px ui-sans-serif, system-ui'
+    g.fillText(String(i + 1), x + 3, h - 4)
+  })
+  g.lineWidth = 1
+
+  // 播放头
+  const px = xOf(currentT.value)
+  g.strokeStyle = '#ffd68a'
+  g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke()
+}
+
+function canvasX(ev) {
+  const r = waveEl.value.getBoundingClientRect()
+  return Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)))
+}
+function timeAtX(ev) {
+  return stageT0.value + canvasX(ev) * Math.max(0.001, stageT1.value - stageT0.value)
+}
+
+function onWaveDown(ev) {
+  if (!stage || loading.value) return
+  const x = canvasX(ev)
+  const times = lineTimes()
+  let best = -1
+  let bd = 10 / Math.max(1, waveEl.value.clientWidth)
+  times.forEach((t, i) => {
+    const d = Math.abs((t - stageT0.value) / Math.max(0.001, stageT1.value - stageT0.value) - x)
+    if (d < bd) { bd = d; best = i }
+  })
+  try { waveEl.value.setPointerCapture(ev.pointerId) } catch { /* 忽略 */ }
+  if (best >= 0) {
+    pause()
+    dragging = { idx: best, active: true }
+    drawWave()
+  } else {
+    dragging = { idx: -1, active: false }
+    seekTo(timeAtX(ev))
+  }
+}
+
+function onWaveMove(ev) {
+  if (!dragging.active) return
+  const i = dragging.idx
+  const origin = originLines.value[i]
+  if (!origin) return
+  const t = timeAtX(ev)
+  cfg.lineShifts[i] = Math.round(t * 1000 - origin.startMs - offMs())
+  drawWave()
+}
+
+function onWaveUp() {
+  if (dragging.active) {
+    dragging = { idx: -1, active: false }
+    scheduleRebuild(120)
+  }
+}
+
+function resetLineShifts() {
+  cfg.lineShifts = []
+  scheduleRebuild(0)
+}
+
+function applySuggested() {
+  if (suggested.value === null) return
+  cfg.offsetMs = Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, suggested.value))
+  drawWave()
+}
+
+function onOffsetChange(ev) {
+  const v = Number(ev.target.value) || 0
+  cfg.offsetMs = v
+  if (typeof window !== 'undefined' && window.__dropTiming) window.__dropTiming.offsetMs = v
+  if (stage) drawAt(currentT.value)
+  drawWave()
+}
+
+// ── 歌词导入 ──────────────────────────────────────────────────────
+async function openLyrics() {
+  lyricPanel.open = !lyricPanel.open
+  if (lyricPanel.open && !lyricPanel.query) lyricPanel.query = title.value || song.value?.title || ''
+}
+
+async function doSearch() {
+  const q = lyricPanel.query.trim()
+  if (!q) return
+  lyricPanel.busy = true
+  lyricPanel.err = ''
+  lyricPanel.results = []
+  try {
+    const list = await searchLrclib({
+      title: q, artist: song.value?.artist || '', durationMs,
+    })
+    lyricPanel.results = list
+    if (!list.length) lyricPanel.err = 'lrclib 没找到这首歌的歌词，可以试试只留歌名，或直接粘贴 LRC。'
+  } catch (err) {
+    lyricPanel.err = `检索失败：${friendlyError(err)}（可直接粘贴 LRC/SRT/VTT）`
+  } finally {
+    lyricPanel.busy = false
+  }
+}
+
+async function applyResult(item) {
+  const { lines } = linesFromResult(item)
+  if (!lines?.length) { toast('这首歌没有可用歌词', 'error'); return }
+  applyImported(lines, 'lrclib')
+}
+
+async function applyImported(lines, from = 'import') {
+  cfg.lyrics = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+  cfg.lineShifts = []
+  lyricsSource.value = from
+  lyricPanel.open = false
+  lyricPanel.text = ''
+  toast(`已套用 ${cfg.lyrics.length} 句歌词（${from === 'lrclib' ? 'lrclib' : '本地导入'}）`, 'success')
+  await rebuildLevel()
+}
+
+function importPasted() {
+  const text = lyricPanel.text.trim()
+  if (!text) return
+  try {
+    const r = parseLyricsAny(text)
+    if (!r.lines?.length) throw new Error('没有解析出歌词行')
+    applyImported(r.lines, 'import')
+  } catch (err) {
+    lyricPanel.err = `解析失败：${friendlyError(err)}`
+  }
+}
+
+function onLyricFile(ev) {
+  const file = ev.target.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    lyricPanel.text = String(reader.result || '')
+    importPasted()
+  }
+  reader.readAsText(file, 'utf-8')
+  ev.target.value = ''
+}
+
+async function clearLyrics() {
+  cfg.lyrics = null
+  cfg.lineShifts = []
+  lyricsSource.value = 'song'
+  lyricPanel.open = false
+  await rebuildLevel()
+}
+
+// ── 分段编辑 ──────────────────────────────────────────────────────
+function themeOfSection(s) {
+  const m = /（([a-z]+)）\s*$/.exec(String(s?.name || ''))
+  return m ? m[1] : 'music'
+}
+
+function editSection(i, patch) {
+  const cur = cfg.sections[i] ? { ...cfg.sections[i] } : {}
+  cfg.sections[i] = { ...cur, ...patch }
+  scheduleRebuild(300)
+}
+
+function resetSection(i) {
+  cfg.sections[i] = {}
+  scheduleRebuild(200)
+}
+
+// ── 渲染前预检 + 安全区 + 循环衔接 ────────────────────────────────
+function lumaStats(g, w, h) {
+  const d = g.getImageData(0, 0, w, h).data
+  let sum = 0, sum2 = 0
+  const n = w * h
+  for (let i = 0; i < d.length; i += 4) {
+    const y = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+    sum += y
+    sum2 += y * y
+  }
+  const mean = sum / n
+  return { mean, sd: Math.sqrt(Math.max(0, sum2 / n - mean * mean)) }
+}
+
+async function runPrecheck({ quiet = false } = {}) {
+  if (!stage) return null
+  precheck.running = true
+  precheck.items = []
+  precheck.loopDiff = null
+  const tmp = document.createElement('canvas')
+  tmp.width = 320
+  tmp.height = 568
+  const g = tmp.getContext('2d')
+  const ratios = [0.01, 0.14, 0.3, 0.46, 0.62, 0.8, 0.97]
+  const items = []
+  try {
+    for (const r of ratios) {
+      const vt = stageT0.value + totalSec.value * r
+      stage.drawTo(g, stageTimeAt(vt), 320, 568)
+      const st = lumaStats(g, 320, 568)
+      items.push({
+        r, t: vt, sd: Math.round(st.sd * 10) / 10,
+        blank: st.sd < 3.5,
+        url: tmp.toDataURL('image/jpeg', 0.7),
+      })
+    }
+    // 首尾衔接：第一帧 vs 最后一帧（循环位是否「跳一下」）
+    const a = document.createElement('canvas'); a.width = 160; a.height = 284
+    const b = document.createElement('canvas'); b.width = 160; b.height = 284
+    const ga = a.getContext('2d'); const gb = b.getContext('2d')
+    stage.drawTo(ga, stageTimeAt(stageT0.value), 160, 284)
+    stage.drawTo(gb, stageTimeAt(stageT1.value - 1 / 30), 160, 284)
+    const da = ga.getImageData(0, 0, 160, 284).data
+    const db = gb.getImageData(0, 0, 160, 284).data
+    let diff = 0
+    for (let i = 0; i < da.length; i += 4) {
+      diff += Math.abs((da[i] + da[i + 1] + da[i + 2]) - (db[i] + db[i + 1] + db[i + 2])) / 3
+    }
+    precheck.loopDiff = Math.round(diff / (160 * 284))
+    precheck.items = items
+    precheck.ok = !items.some((i) => i.blank)
+    precheck.at = Date.now()
+    if (!quiet) {
+      if (precheck.ok) toast('预检通过：7 帧都有画面', 'success')
+      else toast('预检发现问题：有帧几乎是空白，先检查道具/主题再导出', 'error')
+    }
+  } finally {
+    precheck.running = false
+    drawAt(currentT.value)
+  }
+  return precheck
+}
+
+// ── 氛围底 ────────────────────────────────────────────────────────
+async function toggleAmbient() {
+  if (cfg.ambient) {
+    stopAmbient()
+    cfg.ambient = false
+    return
+  }
+  try {
+    await startAmbient(ambientCanvas.value, audio)
+    cfg.ambient = true
+  } catch (err) {
+    console.warn('[drop] 氛围底启动失败', err)
+    toast('氛围底启动失败（浏览器不支持 WebGL2 时不可用）', 'error')
+  }
+}
+
+// ── 初始化 ────────────────────────────────────────────────────────
+function loadCfgFrom(videoRow) {
+  const d = videoRow?.config?.drop || {}
+  if (Number.isFinite(Number(d.offsetMs))) cfg.offsetMs = Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, Number(d.offsetMs)))
+  if (Array.isArray(d.lineShifts)) cfg.lineShifts = d.lineShifts.map((v) => Number(v) || 0)
+  if (typeof d.snap === 'boolean') cfg.snap = d.snap
+  if (Array.isArray(d.lyrics) && d.lyrics.length) {
+    cfg.lyrics = d.lyrics.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+    lyricsSource.value = d.lyricsSource || 'import'
+  }
+  if (Array.isArray(d.sections)) cfg.sections = d.sections.map((s) => ({ ...s }))
+  if (typeof d.safe === 'boolean') cfg.safe = d.safe
+  if (typeof d.loop === 'boolean') cfg.loop = d.loop
+  if (typeof d.ambient === 'boolean') cfg.ambient = d.ambient
+  if (typeof d.ignorePrecheck === 'boolean') cfg.ignorePrecheck = d.ignorePrecheck
+  cfgLoaded = true
+}
+
+function saveCfg() {
+  if (!cfgLoaded || !video.value?.id) return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = 0
+    const drop = {
+      offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
+      lyrics: cfg.lyrics, lyricsSource: lyricsSource.value,
+      sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
+      ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck,
+    }
+    api.videos.update(video.value.id, { config: { ...(video.value.config || {}), drop } })
+      .then((res) => { if (res?.video) video.value = res.video })
+      .catch(() => { /* 保存失败不打断编辑 */ })
+  }, 700)
+}
+
+watch(cfg, saveCfg, { deep: true })
 
 async function init() {
   try {
@@ -196,6 +696,7 @@ async function init() {
     title.value = video.value.title || '未命名作品'
     durationMs = Number(song.value?.durationMs) || Number(video.value?.durationMs) || 30000
     document.title = `${title.value} · 小球坠落`
+    loadCfgFrom(video.value)
     loadingText.value = '正在对齐音乐节拍…'
     if (song.value) {
       rhythmCache = await resolveSongRhythm(song.value, {
@@ -213,6 +714,10 @@ async function init() {
       audio.load()
     }
     loading.value = false
+    requestAnimationFrame(drawWave)
+    // 人声分析放后台，别挡首屏
+    analyzeVocalTrack()
+    if (cfg.ambient) startAmbient(ambientCanvas.value, audio).catch(() => { cfg.ambient = false })
   } catch (err) {
     loading.value = false
     errorText.value = err?.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err?.message || ''))
@@ -222,13 +727,14 @@ async function init() {
 }
 
 async function rebuild() {
-  if (exporting.value) return
+  if (exporting.value || loading.value) return
   pause()
   loading.value = true
   loadingText.value = '正在换一套道具与墙面…'
   downloadUrl.value = ''
   try {
-    await buildStage(PREVIEW, (seed.value % 5) + 1, 1)
+    await buildStage(PREVIEW, (seed.value % 5) + 1, { variants: 1 })
+    precheck.at = 0
   } catch (err) {
     toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
@@ -238,22 +744,39 @@ async function rebuild() {
 
 async function onExport() {
   if (!stage || exporting.value) return
+  pause()
+  // 渲染前抽帧预检：先确认每一段都有画面，别把空帧渲染成 30 秒成片
+  if (!cfg.ignorePrecheck) {
+    exporting.value = true
+    exportPct.value = 0
+    exportPhase.value = 'render'
+    const pc = await runPrecheck({ quiet: true })
+    exporting.value = false
+    exportPhase.value = ''
+    if (pc && !pc.ok) {
+      toast('预检未通过：有帧几乎是空白。可以看预检缩略图排查，或勾选「忽略预检」再导出。', 'error')
+      return
+    }
+  }
   exporting.value = true
   exportPct.value = 0
   exportPhase.value = 'render'
   downloadUrl.value = ''
-  pause()
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
-    await buildStage(EXPORT, seed.value, 1)
-    const totalMs = Math.max(1000, Math.round((stageT1.value - stageT0.value) * 1000))
-    const adapter = asExportEngine(stage, ctx, EXPORT.w, EXPORT.h)
+    await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
+    const totalMs = Math.max(1000, Math.round(totalSec.value * 1000))
+    const startSec = stageT0.value - offSec()
+    const adapter = asExportEngine(stage, ctx, EXPORT.w, EXPORT.h, startSec, {
+      loopFadeMs: cfg.loop ? 500 : 0,
+      durationMs: totalMs,
+    })
     const blob = await exportVideo({
       engine: adapter,
       audioUrl: song.value?.audioUrl,
       audioParts: song.value?.audioParts || null,
       durationMs: totalMs,
-      audioPadMs: Math.max(0, -stageT0.value * 1000),
+      audioPadMs: Math.max(0, -startSec * 1000),
       hits: [],
       format: exportFormat.value,
       onProgress: (p) => { exportPct.value = p * 100 },
@@ -276,7 +799,7 @@ async function onExport() {
   } finally {
     exporting.value = false
     exportPhase.value = ''
-    try { await buildStage(PREVIEW, seed.value, 1) } catch { /* 忽略 */ }
+    try { await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false }) } catch { /* 忽略 */ }
   }
 }
 
@@ -287,7 +810,7 @@ async function snapshotCover() {
     c.width = EXPORT.w
     c.height = EXPORT.h
     const g = c.getContext('2d')
-    stage.drawTo(g, stageT0.value, EXPORT.w, EXPORT.h)
+    stage.drawTo(g, stageTimeAt(stageT0.value), EXPORT.w, EXPORT.h)
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
     return blob
   } catch { return null }
@@ -298,23 +821,35 @@ function onKey(e) {
   if (e.code === 'Space') { e.preventDefault(); togglePlay() }
 }
 
+function onResize() {
+  drawWave()
+  if (cfg.ambient) resizeAmbient()
+}
+
 onMounted(() => {
   init()
   window.addEventListener('keydown', onKey)
+  window.addEventListener('resize', onResize)
 })
 
 onBeforeUnmount(() => {
   disposed = true
   pause()
+  if (rebuildTimer) clearTimeout(rebuildTimer)
+  if (saveTimer) clearTimeout(saveTimer)
+  saveCfg()
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('resize', onResize)
   if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
   if (audio) { audio.pause(); audio.src = '' }
+  disposeAmbient()
   destroyStage()
 })
 </script>
 
 <template>
   <div class="drop-page">
+    <canvas ref="ambientCanvas" class="ambient" :class="{ on: cfg.ambient }" />
     <header class="drop-head">
       <RouterLink class="btn ghost" :to="video ? `/editor/${video.id}` : '/gallery'">
         <Icon name="chevron-left" :size="16" />{{ video ? '回到编排台' : '作品库' }}
@@ -324,6 +859,9 @@ onBeforeUnmount(() => {
         <span class="tag">3D 纸墙 · 小球坠落</span>
       </div>
       <div class="drop-actions">
+        <button class="btn ghost" :class="{ on: cfg.ambient }" :disabled="loading" @click="toggleAmbient">
+          <Icon name="sparkles" :size="15" />氛围底
+        </button>
         <select v-model="exportFormat" class="fmt" :disabled="exporting">
           <option v-for="f in fmtOptions" :key="f.key" :value="f.key" :disabled="!f.supported">
             {{ f.key.toUpperCase() }}{{ f.supported ? '' : '（不支持）' }}
@@ -340,19 +878,28 @@ onBeforeUnmount(() => {
     </header>
 
     <main class="drop-main">
-      <div class="stage-box">
-        <canvas ref="canvasEl" class="stage-canvas" />
-        <div v-if="loading || errorText" class="stage-mask">
-          <template v-if="errorText">
-            <p class="err">{{ errorText }}</p>
-            <RouterLink class="btn ghost" to="/gallery">回作品库</RouterLink>
+      <div class="stage-col">
+        <div class="stage-box">
+          <canvas ref="canvasEl" class="stage-canvas" />
+          <template v-if="cfg.safe">
+            <div class="safe top"><span>上 8% 安全区（平台状态栏/标题）</span></div>
+            <div class="safe bottom"><span>下 20% 安全区（平台按钮/文案）</span></div>
           </template>
-          <template v-else>
-            <span class="spin-ring"></span>
-            <p>{{ loadingText }}</p>
-          </template>
+          <div v-if="loading || errorText" class="stage-mask">
+            <template v-if="errorText">
+              <p class="err">{{ errorText }}</p>
+              <RouterLink class="btn ghost" to="/gallery">回作品库</RouterLink>
+            </template>
+            <template v-else>
+              <span class="spin-ring"></span>
+              <p>{{ loadingText }}</p>
+            </template>
+          </div>
+          <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportPct}%` }"></i></div>
         </div>
-        <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportPct}%` }"></i></div>
+        <p class="stage-hint">
+          安全区只是叠加提示，不进成片；氛围底也只铺在页面上，成片仍是纯代码渲染的纸墙画面。
+        </p>
       </div>
 
       <aside class="drop-side">
@@ -368,20 +915,140 @@ onBeforeUnmount(() => {
             :value="pct * 10" :disabled="loading || !stage"
             @input="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)"
           >
-          <div class="meta">{{ timeLabel }} · {{ sections.length }} 段</div>
+          <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句</div>
+        </div>
+
+        <div class="card">
+          <h2>相位与对位校准</h2>
+          <canvas
+            ref="waveEl" class="wave"
+            @pointerdown="onWaveDown" @pointermove="onWaveMove"
+            @pointerup="onWaveUp" @pointercancel="onWaveUp"
+          />
+          <p class="hint tight">拖竖线可以把这一句往前/往后挪（松手重建）；点空白处跳转播放头。</p>
+          <label class="slider-row">
+            <span>全局相位</span>
+            <b :class="{ warn: Math.abs(offMs()) > 120 }">{{ offMs() > 0 ? '+' : '' }}{{ offMs() }}ms</b>
+          </label>
+          <input
+            class="seek" type="range" :min="-MAX_SHIFT_MS" :max="MAX_SHIFT_MS" step="1"
+            :value="offMs()" :disabled="loading || !stage"
+            @input="onOffsetChange"
+          >
+          <div class="row wrap">
+            <button class="btn ghost sm" :disabled="suggested === null" @click="applySuggested">
+              按人声建议 {{ suggested === null ? '—' : `${suggested > 0 ? '+' : ''}${suggested}ms` }}
+            </button>
+            <button class="btn ghost sm" :disabled="!offMs()" @click="cfg.offsetMs = 0; drawAt(currentT)">归零</button>
+            <button class="btn ghost sm" :disabled="!cfg.lineShifts.length" @click="resetLineShifts">撤销逐句微调</button>
+          </div>
+          <label class="check">
+            <input type="checkbox" v-model="cfg.snap" @change="scheduleRebuild(0)">
+            人声门控逐字吸附（±{{ SNAP_MS }}ms）
+          </label>
+          <div class="meta">{{ vocalLabel }}<template v-if="alignLabel"> · {{ alignLabel }}</template></div>
+          <p class="hint">吸附用中置声道 + 1–4kHz 强起音判断“这句到底从哪个音开始”，不加模型、不出网。</p>
+        </div>
+
+        <div class="card">
+          <div class="row between">
+            <h2>歌词</h2>
+            <button class="btn ghost sm" @click="openLyrics">{{ lyricPanel.open ? '收起' : '换歌词 / 自动获取' }}</button>
+          </div>
+          <div class="meta">
+            当前：{{ lyricsSource === 'song' ? '歌曲自带歌词' : lyricsSource === 'lrclib' ? 'lrclib 同步歌词' : '本地导入' }}
+            · {{ originLines.length }} 句
+          </div>
+          <div v-if="lyricPanel.open" class="lyric-panel">
+            <div class="row">
+              <input v-model="lyricPanel.query" class="txt" placeholder="歌名 或 歌名 歌手" @keydown.enter="doSearch">
+              <button class="btn ghost sm" :disabled="lyricPanel.busy" @click="doSearch">
+                {{ lyricPanel.busy ? '检索中…' : 'lrclib 检索' }}
+              </button>
+            </div>
+            <ul v-if="lyricPanel.results.length" class="results">
+              <li v-for="r in lyricPanel.results" :key="r.id">
+                <button class="link" @click="applyResult(r)">
+                  <b>{{ r.title }}</b>
+                  <span>{{ r.artist || '未知歌手' }} · {{ fmtTime(r.durationMs) }}</span>
+                  <i :class="{ good: r.synced }">{{ r.synced ? '逐句同步' : '纯文本' }}</i>
+                </button>
+              </li>
+            </ul>
+            <p v-if="lyricPanel.err" class="err small">{{ lyricPanel.err }}</p>
+            <textarea v-model="lyricPanel.text" class="txt area" placeholder="也可以直接粘贴 LRC / SRT / VTT / 纯歌词文本…" />
+            <div class="row wrap">
+              <button class="btn ghost sm" :disabled="!lyricPanel.text.trim()" @click="importPasted">导入文本</button>
+              <label class="btn ghost sm file">
+                选择文件
+                <input type="file" accept=".lrc,.srt,.vtt,.txt" @change="onLyricFile">
+              </label>
+              <button v-if="lyricsSource !== 'song'" class="btn ghost sm" @click="clearLyrics">恢复歌曲歌词</button>
+            </div>
+          </div>
         </div>
 
         <div class="card">
           <h2>分段方案</h2>
           <ul class="secs">
-            <li v-for="(s, i) in sections" :key="i" :class="{ off: stageT0 + (s.t - stageT0) > currentT }">
-              <span class="dot" :style="{ background: s.wall }"></span>
-              <span class="t">{{ fmtTime(Math.round(s.t * 1000)) }}</span>
-              <span class="n">{{ s.name }}</span>
-              <span class="p">{{ s.prop }}</span>
+            <li
+              v-for="(s, i) in sections" :key="i"
+              :class="{ off: s.t + offSec() > currentT, manual: !s.auto }"
+            >
+              <div class="head">
+                <span class="dot" :style="{ background: s.wall }"></span>
+                <span class="t">{{ fmtTime(Math.round((s.t + offSec()) * 1000)) }}</span>
+                <span class="n">{{ s.name }}</span>
+                <span v-if="!s.auto" class="badge">手动</span>
+                <button v-if="!s.auto" class="mini" title="恢复自动" @click="resetSection(i)">↺</button>
+              </div>
+              <div class="edits">
+                <input
+                  type="color" class="color" :value="s.wall"
+                  @change="editSection(i, { wall: $event.target.value })"
+                >
+                <select class="sel" :value="Array.isArray(s.prop) ? s.prop[0] : s.prop" @change="editSection(i, { prop: $event.target.value })">
+                  <option v-for="p in propOptions(themeOfSection(s))" :key="p" :value="p">{{ propLabel(p) }}</option>
+                </select>
+                <select class="sel" :value="s.density || 'auto'" @change="editSection(i, { density: $event.target.value })">
+                  <option v-for="d in DENSITY_OPTIONS" :key="d.key" :value="d.key">{{ d.label }}</option>
+                </select>
+              </div>
             </li>
           </ul>
-          <p class="hint">道具/墙色/氛围由歌词关键词自动搭配；点「换一套」换另一套轮换与墙面。</p>
+          <p class="hint">墙色 / 道具 / 节奏改过的段会标「手动」，不参与自动轮换；↺ 恢复自动。</p>
+        </div>
+
+        <div class="card">
+          <div class="row between">
+            <h2>渲染前预检</h2>
+            <button class="btn ghost sm" :disabled="precheck.running || loading || !stage" @click="runPrecheck()">
+              {{ precheck.running ? '抽帧中…' : '抽 7 帧' }}
+            </button>
+          </div>
+          <div v-if="precheck.items.length" class="thumbs">
+            <figure v-for="(it, i) in precheck.items" :key="i" :class="{ bad: it.blank }">
+              <img :src="it.url" :alt="`第 ${i + 1} 帧`">
+              <figcaption>{{ Math.round(it.r * 100) }}% · σ{{ it.sd }}</figcaption>
+            </figure>
+          </div>
+          <div v-if="precheck.loopDiff !== null" class="meta">
+            首尾帧差 {{ precheck.loopDiff }} / 255
+            <span :class="{ good: precheck.loopDiff < 24 }">{{ precheck.loopDiff < 24 ? '· 衔接顺滑' : '· 循环位会跳' }}</span>
+          </div>
+          <label class="check">
+            <input type="checkbox" v-model="cfg.loop">
+            成片末尾 0.5s 淡回首帧（循环播放无缝）
+          </label>
+          <label class="check">
+            <input type="checkbox" v-model="cfg.safe">
+            显示平台安全区（上 8% / 下 20%）
+          </label>
+          <label class="check">
+            <input type="checkbox" v-model="cfg.ignorePrecheck">
+            忽略预检（有空白帧也导出）
+          </label>
+          <p class="hint">导出前会自动跑一遍抽帧预检：任何一帧几乎空白就拦下来，避免白渲染 30 秒。</p>
         </div>
       </aside>
     </main>
@@ -389,41 +1056,87 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.drop-page { min-height: 100vh; padding: 18px clamp(14px, 3vw, 40px) 40px; color: var(--fg, #f4f1ff); }
+.drop-page { position: relative; min-height: 100vh; padding: 18px clamp(14px, 3vw, 40px) 40px; color: var(--fg, #f4f1ff); }
+.ambient { position: fixed; inset: 0; width: 100vw; height: 100vh; opacity: 0; pointer-events: none; z-index: 0; transition: opacity .6s; filter: saturate(.9) blur(2px); }
+.ambient.on { opacity: .5; }
+.drop-head, .drop-main { position: relative; z-index: 1; }
 .drop-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
 .drop-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .drop-title h1 { font-size: 20px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); color: #d8d2ff; }
 .drop-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fmt { background: rgba(255,255,255,.08); color: inherit; border: 1px solid rgba(255,255,255,.16); border-radius: 9px; padding: 7px 9px; font-size: 12px; }
-.drop-main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
-@media (max-width: 900px) { .drop-main { grid-template-columns: minmax(0, 1fr); } }
-.stage-box { position: relative; justify-self: center; width: min(100%, 380px); aspect-ratio: 9 / 16; border-radius: 20px; overflow: hidden; background: #14121c; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+.drop-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 980px) { .drop-main { grid-template-columns: minmax(0, 1fr); } }
+.stage-col { display: flex; flex-direction: column; align-items: center; gap: 10px; position: sticky; top: 12px; }
+@media (max-width: 980px) { .stage-col { position: static; } }
+.stage-box { position: relative; justify-self: center; width: min(100%, 360px); aspect-ratio: 9 / 16; border-radius: 20px; overflow: hidden; background: #14121c; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
 .stage-canvas { display: block; width: 100%; height: 100%; }
+.stage-hint { max-width: 380px; margin: 0; font-size: 11px; line-height: 1.6; opacity: .55; text-align: center; }
+.safe { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; border: 1px dashed rgba(255,120,120,.6); background: rgba(255,80,80,.10); }
+.safe span { font-size: 10px; color: #ffd9d9; background: rgba(0,0,0,.35); padding: 2px 6px; border-radius: 6px; }
+.safe.top { top: 0; height: 8%; align-items: flex-start; padding-top: 4px; }
+.safe.bottom { bottom: 0; height: 20%; align-items: flex-end; padding-bottom: 6px; }
 .stage-mask { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(12,10,20,.72); backdrop-filter: blur(6px); text-align: center; padding: 24px; font-size: 13px; }
 .stage-mask .err { color: #ffb3b3; line-height: 1.6; }
 .spin-ring { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: #b79aff; animation: spin 900ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .export-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255,255,255,.12); }
 .export-strip i { display: block; height: 100%; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .2s; }
-.drop-side { display: flex; flex-direction: column; gap: 14px; }
+.drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; }
 .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
-.row { display: flex; gap: 8px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row.wrap { flex-wrap: wrap; margin-top: 8px; }
+.row.between { justify-content: space-between; }
 .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 10px; border: 1px solid transparent; padding: 8px 12px; font-size: 13px; cursor: pointer; text-decoration: none; color: inherit; background: rgba(255,255,255,.08); }
 .btn.primary { background: linear-gradient(135deg, #8f7bff, #59c2ff); color: #0d0a18; font-weight: 600; }
 .btn.ghost { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); }
+.btn.sm { padding: 5px 9px; font-size: 12px; }
+.btn.on { border-color: #8fd4ff; color: #bfeaff; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.wide { flex: 1; justify-content: center; }
-.seek { width: 100%; margin-top: 12px; accent-color: #b79aff; }
-.meta { margin-top: 6px; font-size: 12px; opacity: .72; }
-h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; opacity: .9; }
-.secs { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
-.secs li { display: grid; grid-template-columns: 10px 42px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; opacity: .9; }
-.secs li.off { opacity: .45; }
+.btn.file { position: relative; overflow: hidden; }
+.btn.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.seek { width: 100%; margin-top: 10px; accent-color: #b79aff; }
+.meta { margin-top: 6px; font-size: 12px; opacity: .72; line-height: 1.6; }
+h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
+.wave { display: block; width: 100%; height: 92px; border-radius: 10px; background: rgba(0,0,0,.22); cursor: crosshair; touch-action: none; }
+.slider-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; font-size: 12px; }
+.slider-row b { font-variant-numeric: tabular-nums; }
+.slider-row b.warn { color: #ffd68a; }
+.check { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12px; opacity: .86; cursor: pointer; }
+.check input { accent-color: #b79aff; }
+.hint { margin: 8px 0 0; font-size: 11px; line-height: 1.6; opacity: .6; }
+.hint.tight { margin-top: 6px; }
+.err { color: #ffb3b3; }
+.err.small { font-size: 11px; margin: 6px 0 0; }
+.lyric-panel { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.txt { flex: 1; min-width: 0; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.14); border-radius: 9px; color: inherit; padding: 7px 9px; font-size: 12px; }
+.txt.area { min-height: 92px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.5; }
+.results { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.results .link { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; text-align: left; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 9px; padding: 7px 9px; color: inherit; cursor: pointer; font-size: 12px; }
+.results .link b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.results .link span { grid-column: 1; font-size: 11px; opacity: .6; }
+.results .link i { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-style: normal; font-size: 10px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.08); opacity: .7; }
+.results .link i.good { background: rgba(120,220,170,.18); color: #b6f2d2; opacity: 1; }
+.secs { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.secs li { font-size: 12px; opacity: .92; padding: 7px 8px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid transparent; }
+.secs li.off { opacity: .5; }
+.secs li.manual { border-color: rgba(143,212,255,.35); }
+.secs .head { display: grid; grid-template-columns: 10px 42px minmax(0, 1fr) auto auto; gap: 7px; align-items: center; }
 .secs .dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
 .secs .t { opacity: .65; font-variant-numeric: tabular-nums; }
 .secs .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.secs .p { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.08); }
-.hint { margin: 10px 0 0; font-size: 11px; line-height: 1.6; opacity: .6; }
+.badge { font-size: 10px; padding: 1px 5px; border-radius: 6px; background: rgba(143,212,255,.2); color: #bfeaff; }
+.mini { background: none; border: 0; color: #bfeaff; cursor: pointer; font-size: 12px; padding: 0 2px; }
+.edits { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-top: 6px; }
+.color { width: 100%; height: 24px; padding: 0; border: 1px solid rgba(255,255,255,.16); border-radius: 6px; background: none; }
+.sel { background: rgba(0,0,0,.28); color: inherit; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 4px 6px; font-size: 11px; min-width: 0; }
+.thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+.thumbs figure { margin: 0; }
+.thumbs img { display: block; width: 100%; border-radius: 6px; border: 1px solid rgba(255,255,255,.12); }
+.thumbs figure.bad img { border-color: #ff8f8f; box-shadow: 0 0 0 1px rgba(255,120,120,.5); }
+.thumbs figcaption { font-size: 9px; opacity: .6; margin-top: 2px; text-align: center; }
+.good { color: #b6f2d2; }
 .spin { animation: spin 1s linear infinite; }
 </style>

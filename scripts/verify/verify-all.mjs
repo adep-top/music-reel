@@ -32,6 +32,7 @@ steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['sc
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
+steps.push(['小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）', 'bun', ['scripts/verify/align.mjs']])
 if (spawnSync('ffmpeg', ['-version']).status === 0) {
   steps.push(['T3 真实歌曲节拍回归', 'bun', ['scripts/verify/rhythm-samples.mjs', '--strict']])
 } else {
@@ -58,5 +59,8 @@ if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm
 }
 if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export2 失败'); process.exit(1)
+}
+if (!run('小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:drop:calib 失败'); process.exit(1)
 }
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')

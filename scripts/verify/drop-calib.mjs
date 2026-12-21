@@ -1,0 +1,284 @@
+// 小球坠落「对位校准台」端到端验证（需先 bun run dev）。
+// 覆盖本轮对标 GordenSun/marble-drop-mv 的五件事：
+//   ①全局相位滑杆只改渲染时刻、不重建关卡（同一舞台时间的两帧像素必须一致）
+//   ②人声门控的逐字吸附（起音数 > 0，吸附统计回填）
+//   ③波形拖拽逐句微调（松手重建，lineShifts 生效且歌词行真的挪了）
+//   ④分段方案编辑（墙色/道具/节奏，改过的段 auto:false）
+//   ⑤渲染前抽帧预检（7 帧非空白 + 首尾帧差）+ 安全区叠加 + butterchurn 氛围底
+//   ⑥歌词导入（LRC 粘贴）与恢复；lrclib 检索（联网，可用 SKIP_NET=1 跳过）
+// 用法：bun run verify:drop:calib
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { ensureDemoVideo } from './fixture-video.mjs'
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const outDir = join(ROOT, 'output', 'calib')
+mkdirSync(outDir, { recursive: true })
+const fails = []
+const ok = (cond, msg, extra = '') => {
+  if (cond) console.log(`✓ ${msg}${extra ? `  ${extra}` : ''}`)
+  else { console.log(`✗ ${msg}${extra ? `  ${extra}` : ''}`); fails.push(msg) }
+}
+const SKIP_NET = process.env.SKIP_NET === '1'
+
+await assertDevServer()
+const browser = await launchBrowser()
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+
+await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
+await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+await page.evaluate((id) => { location.hash = `#/drop/${id}` }, VIDEO_ID)
+await page.waitForFunction(() => {
+  const b = document.querySelector('.drop-actions button.btn.primary')
+  return !!b && !b.disabled && window.__dropTiming
+}, null, { timeout: 180000 })
+
+const hashStage = () => page.evaluate(() => {
+  const c = document.querySelector('.stage-canvas')
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+  let h = 0, sum = 0
+  for (let i = 0; i < d.length; i += 4) {
+    sum += d[i] + d[i + 1] * 3 + d[i + 2] * 7
+    if ((i & 4095) === 0) h = (h * 31 + d[i]) % 2147483647
+  }
+  return { h, sum }
+})
+const setSeek = (v) => page.evaluate((v) => {
+  const el = document.querySelectorAll('input.seek')[0]
+  el.value = String(v)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}, v)
+const setOffset = (ms) => page.evaluate((ms) => {
+  const el = document.querySelectorAll('input.seek')[1]
+  el.value = String(ms)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}, ms)
+const timing = () => page.evaluate(() => window.__dropTiming || null)
+const clickText = (txt, sel = 'button') => page.evaluate(({ txt, sel }) => {
+  const el = [...document.querySelectorAll(sel)].find((e) => (e.textContent || '').trim().includes(txt))
+  if (!el) return false
+  el.click()
+  return true
+}, { txt, sel })
+const waitBuild = async (prev, timeout = 90000) => {
+  await page.waitForFunction((prev) => (window.__dropTiming?.buildSeq || 0) > prev, prev, { timeout, polling: 120 })
+  return timing()
+}
+
+// 先等人声分析 + 首次吸附重建全部落定，否则下面「不重建」的断言会被后台重建打断
+await page.waitForFunction(() => {
+  const t = window.__dropTiming
+  return t && t.onsets > 0 && t.snapped > 0
+}, null, { timeout: 120000, polling: 200 })
+await page.waitForTimeout(1500)
+const seqSettled = (await timing()).buildSeq
+
+// ── ① 全局相位只改渲染时刻：同一舞台时间 → 同一画面，且不重建 ─────────────
+const t0 = await timing()
+const span = t0.T1 - t0.T0
+console.log(`关卡：T0=${t0.T0}s T1=${t0.T1}s span=${span.toFixed(2)}s lyrics=${t0.lyrics} hits=${t0.hits}`)
+const seekV = 320
+const steps = Math.max(4, Math.min(9, Math.floor(300 / span)))   // 与 seek 步长对齐：steps/1000 的时长
+const offMs = Math.round(span * steps)
+ok(offMs > 0 && offMs <= 300, '相位偏移量落在滑杆范围内', `${offMs}ms`)
+await setSeek(seekV - steps)
+await page.waitForTimeout(120)
+const frameShifted = await hashStage()
+const beforeSeq = (await timing()).buildSeq
+await setOffset(offMs)
+await page.waitForTimeout(80)
+await setSeek(seekV)
+await page.waitForTimeout(120)
+const frameAtOffset = await hashStage()
+const afterTiming = await timing()
+ok(afterTiming.buildSeq === beforeSeq && beforeSeq === seqSettled,
+  '拖相位滑杆不重建关卡（零延迟）', `buildSeq=${beforeSeq}→${afterTiming.buildSeq}`)
+ok(frameShifted.sum === frameAtOffset.sum, '相位 +N 与提前 N 播放同一帧（渲染时刻换算正确）',
+  `${frameShifted.sum} vs ${frameAtOffset.sum}`)
+await setOffset(0)
+await page.waitForTimeout(120)
+const frameNoOffset = await hashStage()
+ok(frameNoOffset.sum !== frameAtOffset.sum, '相位变化真的换了画面', `${frameNoOffset.sum} vs ${frameAtOffset.sum}`)
+await setOffset(0)
+
+// ── ② 人声门控吸附 ────────────────────────────────────────────────
+await page.waitForFunction(() => (window.__dropTiming?.onsets || 0) > 0, null, { timeout: 90000, polling: 200 })
+const vocalTiming = await timing()
+ok(vocalTiming.onsets >= 20, '人声起音已提取（≥20 个）', `onsets=${vocalTiming.onsets}`)
+ok(vocalTiming.snapped >= 0 && vocalTiming.snapped <= 999, '吸附统计已回填', `snapped=${vocalTiming.snapped}`)
+const alignText = await page.evaluate(() => {
+  const el = [...document.querySelectorAll('.card')].find((c) => c.textContent.includes('相位与对位校准'))
+  return el ? el.textContent.replace(/\s+/g, ' ').slice(0, 160) : ''
+})
+ok(/吸附\s*\d+\/\d+\s*字/.test(alignText) || /人声起音 \d+ 个/.test(alignText), '校准台显示人声统计', alignText.slice(0, 80))
+
+// ── ③ 波形拖拽逐句微调 ────────────────────────────────────────────
+const dragInfo = await page.evaluate(() => {
+  const t = window.__dropTiming
+  const lines = window.__dropData?.lyrics?.lines || []
+  const k = lines.findIndex((l) => l.t0 > t.T0 + 0.5 && l.t0 < t.T1 - 2)
+  if (k < 0) return null
+  const wave = document.querySelector('.wave').getBoundingClientRect()
+  const x01 = (lines[k].t0 - t.T0) / (t.T1 - t.T0)
+  return { k, t0: lines[k].t0, x: wave.left + x01 * wave.width, y: wave.top + wave.height * 0.4, w: wave.width }
+})
+ok(!!dragInfo, '找到可拖的歌词行', dragInfo ? `第 ${dragInfo.k + 1} 句 @ ${dragInfo.t0.toFixed(2)}s` : '')
+if (dragInfo) {
+  const seqBeforeDrag = (await timing()).buildSeq
+  const dx = dragInfo.w * (0.35 / span)     // 往右拖 0.35s
+  await page.mouse.move(dragInfo.x, dragInfo.y)
+  await page.mouse.down()
+  await page.mouse.move(dragInfo.x + dx * 0.5, dragInfo.y, { steps: 4 })
+  await page.mouse.move(dragInfo.x + dx, dragInfo.y, { steps: 4 })
+  await page.mouse.up()
+  const afterDrag = await waitBuild(seqBeforeDrag)
+  ok(afterDrag.lineShifts >= 1, '松手后重建，逐句微调写入', `lineShifts=${afterDrag.lineShifts}`)
+  const moved = await page.evaluate((k) => {
+    const l = window.__dropData?.lyrics?.lines?.[k]
+    return l ? l.t0 : null
+  }, dragInfo.k)
+  ok(moved !== null && Math.abs(moved - dragInfo.t0 - 0.35) < 0.12, '这一句真的往后挪了约 0.35s',
+    `${dragInfo.t0.toFixed(3)} → ${Number(moved).toFixed(3)}`)
+}
+
+// ── ④ 分段方案编辑（墙色 / 节奏 → auto:false）──────────────────────
+const seqBeforeEdit = (await timing()).buildSeq
+const edited = await page.evaluate(() => {
+  const color = document.querySelector('.secs input[type=color]')
+  if (!color) return false
+  color.value = '#123456'
+  color.dispatchEvent(new Event('change', { bubbles: true }))
+  return true
+})
+ok(edited, '分段表里有墙色编辑控件')
+if (edited) {
+  await waitBuild(seqBeforeEdit)
+  const sec = await page.evaluate(() => {
+    const s = window.__dropData?.plan?.sections?.[0]
+    return s ? { wall: s.wall, auto: s.auto, density: s.density || 'auto' } : null
+  })
+  ok(sec && sec.wall === '#123456', '第一段墙色改成 #123456', JSON.stringify(sec))
+  ok(sec && sec.auto === false, '改过的段标 auto:false', JSON.stringify(sec))
+  const badge = await page.evaluate(() => !!document.querySelector('.secs .badge'))
+  ok(badge, '分段表出现「手动」徽标')
+}
+
+// ── ⑤ 预检 / 安全区 / 氛围底 ──────────────────────────────────────
+const safeCount = await page.evaluate(() => document.querySelectorAll('.stage-box .safe').length)
+ok(safeCount === 2, '舞台叠加了上 8% / 下 20% 安全区',
+  await page.evaluate(() => [...document.querySelectorAll('.stage-box .safe')].map((e) => e.className).join('|')))
+
+await clickText('抽 7 帧')
+await page.waitForFunction(() => document.querySelectorAll('.thumbs figure').length >= 7, null, { timeout: 60000 })
+const pc = await page.evaluate(() => ({
+  n: document.querySelectorAll('.thumbs figure').length,
+  bad: document.querySelectorAll('.thumbs figure.bad').length,
+  loop: /首尾帧差\s*(\d+)/.exec(document.querySelector('.drop-side').textContent)?.[1] || '',
+}))
+ok(pc.n === 7 && pc.bad === 0, '预检抽 7 帧且没有空白帧', `n=${pc.n} bad=${pc.bad}`)
+ok(pc.loop !== '', '预检给出首尾帧差', `loopDiff=${pc.loop}`)
+
+await clickText('氛围底')
+await page.waitForTimeout(2500)
+const ambient = await page.evaluate(() => {
+  const c = document.querySelector('canvas.ambient')
+  if (!c) return { on: false }
+  return { on: c.classList.contains('on'), frames: window.__ambientFrames || 0, hasGL: !!c.getContext('webgl2') }
+})
+ok(ambient.on, '氛围底已开启（canvas 进入 on 状态）', JSON.stringify(ambient))
+ok(ambient.frames > 20, '氛围底逐帧在渲染（butterchurn 未停摆）', `frames=${ambient.frames}`)
+await clickText('氛围底')
+
+// ── ⑥ 歌词导入 / lrclib 检索 ──────────────────────────────────────
+const seqBeforeLyrics = (await timing()).buildSeq
+await clickText('换歌词 / 自动获取')
+await page.waitForTimeout(200)
+const pasted = await page.evaluate(() => {
+  const ta = document.querySelector('.lyric-panel textarea')
+  if (!ta) return false
+  const lrc = ['[00:01.00]第一句测试歌词', '[00:05.50]第二句测试歌词', '[00:09.00]第三句测试歌词', '[00:13.00]第四句测试歌词', '[00:17.00]第五句测试歌词'].join('\n')
+  ta.value = lrc
+  ta.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+})
+ok(pasted, '歌词面板有粘贴框')
+if (pasted) {
+  await clickText('导入文本')
+  const afterImport = await waitBuild(seqBeforeLyrics)
+  ok(afterImport.lyrics === 5, 'LRC 导入后关卡只有 5 句歌词', `lyrics=${afterImport.lyrics}`)
+  const firstLine = await page.evaluate(() => window.__dropData?.lyrics?.lines?.[0]?.text || '')
+  ok(/第一句测试歌词/.test(firstLine), '导入的第一句真的上了墙', firstLine)
+  // 恢复歌曲歌词
+  const seqRestore = (await timing()).buildSeq
+  await clickText('换歌词 / 自动获取')
+  await page.waitForTimeout(150)
+  await clickText('恢复歌曲歌词')
+  const restored = await waitBuild(seqRestore)
+  const firstRestored = await page.evaluate(() => window.__dropData?.lyrics?.lines?.[0]?.text || '')
+  ok(restored.lyrics >= 1 && !/第一句测试歌词/.test(firstRestored), '能恢复歌曲自带歌词',
+    `lyrics=${restored.lyrics} first=${firstRestored}`)
+}
+
+if (!SKIP_NET) {
+  await clickText('换歌词 / 自动获取')
+  await page.waitForTimeout(200)
+  await page.evaluate(() => {
+    const inp = document.querySelector('.lyric-panel input.txt')
+    if (!inp) return
+    inp.value = '晴天'
+    inp.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await clickText('lrclib 检索')
+  const got = await page.waitForFunction(() => {
+    const items = document.querySelectorAll('.results li').length
+    const err = document.querySelector('.lyric-panel .err')?.textContent || ''
+    return items > 0 ? { items } : (err ? { err } : false)
+  }, null, { timeout: 40000 }).then((h) => h.jsonValue()).catch(() => ({ items: 0, err: 'timeout' }))
+  ok(got.items >= 1, 'lrclib 免 key 检索返回结果（浏览器直连 CORS 可用）', `results=${got.items} ${got.err || ''}`)
+}
+
+// ── ⑦ 配置持久化：刷新后逐句微调 / 分段编辑还在 ──────────────────
+// （前面导入歌词时把逐句微调清空过，这里再拖一次，验证写入后端后刷新还在）
+const pre = (await timing()).buildSeq
+const again = await page.evaluate(() => {
+  const t = window.__dropTiming
+  const lines = window.__dropData?.lyrics?.lines || []
+  const k = lines.findIndex((l) => l.t0 > t.T0 + 0.5 && l.t0 < t.T1 - 2)
+  if (k < 0) return null
+  const wave = document.querySelector('.wave').getBoundingClientRect()
+  return { x: wave.left + ((lines[k].t0 - t.T0) / (t.T1 - t.T0)) * wave.width, y: wave.top + wave.height * 0.4, w: wave.width }
+})
+if (again) {
+  const dx = again.w * (0.3 / span)
+  await page.mouse.move(again.x, again.y)
+  await page.mouse.down()
+  await page.mouse.move(again.x + dx, again.y, { steps: 6 })
+  await page.mouse.up()
+  await waitBuild(pre)
+}
+await page.waitForTimeout(1200)   // 等 700ms 的防抖保存落库
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForFunction(() => !!window.__dropTiming, null, { timeout: 180000, polling: 200 })
+const restored2 = await page.evaluate(() => ({
+  t: window.__dropTiming,
+  wall: window.__dropData?.plan?.sections?.[0]?.wall || '',
+  auto: window.__dropData?.plan?.sections?.[0]?.auto,
+}))
+ok(restored2.t.lineShifts >= 1, '刷新后逐句微调仍在（config.drop 持久化）', `lineShifts=${restored2.t.lineShifts}`)
+ok(restored2.wall === '#123456' && restored2.auto === false, '刷新后分段墙色与手动标记仍在', JSON.stringify({ wall: restored2.wall, auto: restored2.auto }))
+
+// 截图存档
+const shot = await page.screenshot({ type: 'jpeg', quality: 82, fullPage: false })
+writeFileSync(join(outDir, 'calib.jpg'), shot)
+
+ok(errors.length === 0, '页面没有 JS 报错', errors.slice(0, 3).join(' | '))
+await browser.close()
+
+console.log(fails.length ? `\n✗ 失败 ${fails.length} 项：${fails.join('；')}` : '\n✓ 全部通过')
+process.exit(fails.length ? 1 : 0)

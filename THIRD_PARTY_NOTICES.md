@@ -8,6 +8,8 @@
 | [three](https://threejs.org/)（`public/marble-drop/vendor/three.module.min.js`） | 见 `public/marble-drop/vendor/THREE-LICENSE` | MIT | 3D 纸墙场景渲染（独立副本，供 iframe 宿主页 importmap 使用，不进主包） | |
 | [站酷快乐体 ZCOOL KuaiLe](https://github.com/googlefonts/zcool-kuaile) | 见 `public/marble-drop/fonts/OFL.txt` | SIL Open Font License 1.1 | 墙上手写体标题与歌词 | 未修改字体文件 |
 | [mediabunny](https://mediabunny.dev/) | 1.66.8 | MPL-2.0 | 浏览器内 WebCodecs 逐帧编码 + MP4/WebM 封装（精确帧导出通道） | 以未修改的 npm 依赖形式使用，仅动态 `import()`，不进入首屏包 |
+| [butterchurn](https://github.com/jberg/butterchurn) | 2.6.7 | MIT | 3D 纸墙工作台页面级「氛围底」（WebGL 音乐可视化背景，22s 换预设） | 以未修改的 npm 依赖形式使用，仅在工作台开启氛围底时动态 `import()`，不进入首屏包，不进成片 |
+| [butterchurn-presets](https://github.com/jberg/butterchurn-presets) | 2.4.7 | MIT | 氛围底预设集（仅用 `butterchurnPresetsMinimal`） | 同上，动态加载 |
 | [three](https://threejs.org/) | 见 `package.json` | MIT | 玻璃折射层渲染 | |
 | [planck](https://piqnt.com/planck.js/) | 见 `package.json` | MIT | 刚体物理（240Hz 子步） | |
 | [vue](https://vuejs.org/) | 见 `package.json` | MIT | 前端框架 | |
