@@ -5,6 +5,7 @@ import { api } from '../api.js'
 import { fmtDate, toast } from '../ui.js'
 import Icon from '../components/Icon.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import DraftThumb from '../components/DraftThumb.vue'
 
 const videos = ref([])
 const error = ref('')
@@ -131,7 +132,7 @@ onMounted(load)
             preload="metadata"
           ></video>
           <img v-else-if="v.coverUrl" :src="v.coverUrl" :alt="v.title" loading="lazy" />
-          <div v-else class="thumb-fallback"><Icon name="music" :size="34" /></div>
+          <DraftThumb v-else :video="v" />
           <span class="thumb-tag">
             <span class="badge" :class="{ exported: v.status === 'exported' }">{{ v.status === 'exported' ? '已导出' : '草稿' }}</span>
           </span>

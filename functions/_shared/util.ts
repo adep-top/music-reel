@@ -143,3 +143,46 @@ export function withTimeout<T>(p: Promise<T>, ms = 9000): Promise<T> {
     )
   })
 }
+
+// ---------- 匿名访客归属（R1-01） ----------
+// 访客 id 由浏览器生成并持久化（localStorage），每次请求随 x-visitor-id 头带上；
+// 云函数按它隔离歌曲 / 作品 / 素材：列表只返回自己的，跨访客读写删一律按 404 处理。
+export const VISITOR_HEADER = 'x-visitor-id'
+const VISITOR_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+
+export function visitorIdOf(ctx: AdepContext): string {
+  const raw = ctx.headers?.[VISITOR_HEADER]
+  const id = Array.isArray(raw) ? raw[0] : raw
+  return typeof id === 'string' && VISITOR_ID_RE.test(id) ? id : ''
+}
+
+export function visitorRequiredResp() {
+  return { __adepHttp: { status: 400, body: { ok: false, error: 'VISITOR_REQUIRED', message: '缺少访客标识（x-visitor-id），请刷新页面后重试' } } }
+}
+
+export function notFoundResp() {
+  return { __adepHttp: { status: 404, body: { ok: false, error: 'NOT_FOUND' } } }
+}
+
+// ---------- 存储 URL 归一化（R1-02） ----------
+// 项目存储 getUrl() 返回的是绑定当时 host:port 的绝对地址；落库只存与 origin 无关的相对路径，
+// 读取时自动把历史绝对地址（任意域名/端口）改写成相对路径，由当前页面 origin 解析。
+const STORAGE_PATH_RE = /^\/api\/v1\/projects\/[^/]+\/files\//
+
+/** 落库前：项目存储绝对地址 → 相对路径（协议+主机剥离）；外部地址 / 已是相对路径则原样保留。 */
+export function toStoredUrl(url: string | null | undefined): string | null {
+  if (!url) return url ?? null
+  if (url.startsWith('/')) return url
+  try {
+    const u = new URL(url)
+    if (STORAGE_PATH_RE.test(u.pathname)) return u.pathname + u.search
+    if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost') && u.pathname.startsWith('/api/')) return u.pathname + u.search
+  } catch { /* 非合法绝对地址：原样返回 */ }
+  return url
+}
+
+/** 返回给前端前：统一走一遍归一化（兼容历史数据里带旧端口的绝对地址）。 */
+export function fromStoredUrl(url: unknown): string | null {
+  if (url === null || url === undefined || url === '') return (url as null | undefined) ?? null
+  return typeof url === 'string' ? toStoredUrl(url) : String(url)
+}

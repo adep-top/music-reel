@@ -1,0 +1,107 @@
+{
+  "base": "http://127.0.0.1:5173",
+  "tag": "fix",
+  "shots": [
+    {
+      "name": "d-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-home.png"
+    },
+    {
+      "name": "d-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-composer-ai.png"
+    },
+    {
+      "name": "d-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-ai-dialog.png"
+    },
+    {
+      "name": "d-composer-upload",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-composer-upload.png"
+    },
+    {
+      "name": "d-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-gallery.png"
+    },
+    {
+      "name": "d-editor-play",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-play.png"
+    },
+    {
+      "name": "d-editor-tab-1",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-tab-1.png"
+    },
+    {
+      "name": "d-editor-tab-2",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-tab-2.png"
+    },
+    {
+      "name": "d-editor-tab-3",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-tab-3.png"
+    },
+    {
+      "name": "d-editor-tab-4",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-tab-4.png"
+    },
+    {
+      "name": "d-editor-later",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-editor-later.png"
+    },
+    {
+      "name": "d-gallery-after-demo",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-d-gallery-after-demo.png"
+    },
+    {
+      "name": "m-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-home.png"
+    },
+    {
+      "name": "m-home-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-home-full.png"
+    },
+    {
+      "name": "m-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-composer-ai.png"
+    },
+    {
+      "name": "m-composer-ai-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-composer-ai-full.png"
+    },
+    {
+      "name": "m-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-ai-dialog.png"
+    },
+    {
+      "name": "m-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-gallery.png"
+    },
+    {
+      "name": "m-editor",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-editor.png"
+    },
+    {
+      "name": "m-editor-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/output/review-r1fix/fix-m-editor-full.png"
+    }
+  ],
+  "checks": [
+    {
+      "label": "editor 36/36",
+      "ok": true,
+      "snippet": [
+        "36 / 150",
+        "04 / 0",
+        "36 / 36"
+      ]
+    },
+    {
+      "label": "export formats",
+      "ok": true,
+      "snippet": [
+        "MP4",
+        "WEBM"
+      ]
+    }
+  ],
+  "errors": [],
+  "overflow": []
+}

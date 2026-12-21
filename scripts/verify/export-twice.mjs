@@ -1,17 +1,17 @@
 // 同页连续导出回归（按需跑）：修复「导出结束后残留 rAF 循环把共享画布重绘成终帧、导致同页第二次导出成片随机穿插终帧」。
-// 流程：打开 #/editor/id_demo_frost → 第 1 次导出（WebM）→ 不刷新页面 → 第 2 次导出（MP4，若浏览器不支持则 WebM）
+// 流程：为当前访客现建一份样板作品并打开 → 第 1 次导出（WebM）→ 不刷新页面 → 第 2 次导出（MP4，若浏览器不支持则 WebM）
 // → ffmpeg 抽帧：断言没有早于片尾 1s 的终帧副本、帧时间戳非递减；同时验收导出耗时 ≤1.5×曲长。
-// 用法：先 bun run dev（且本地库里有 id_demo_frost），再 bun run verify:export2
+// 用法：先 bun run dev，再 bun run verify:export2
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { ensureDemoVideo, currentVisitorId } from './fixture-video.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const outDir = join(ROOT, 'output')
 mkdirSync(outDir, { recursive: true })
-const VIDEO_ID = process.env.VIDEO_ID || 'id_demo_frost'
 const DURATION_S = 30
 const FPS = 30
 const W = 54, H = 96, FS = W * H * 3
@@ -22,17 +22,20 @@ const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } })
 const errors = []
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(`[${m.type()}] ${m.text()}`) })
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
+await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
+const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
 await page.goto(`${DEV_URL}/#/editor/${VIDEO_ID}`, { waitUntil: 'networkidle' })
 await page.waitForSelector('canvas', { timeout: 15000 })
 let rhythmInfo = null
 for (let k = 0; k < 80; k++) {
   await page.waitForTimeout(250)
-  rhythmInfo = await page.evaluate(async (id) => {
-    const r = await fetch('/api/videos?id=' + encodeURIComponent(id)).then((x) => x.json())
+  const visitorId = await currentVisitorId(page)
+  rhythmInfo = await page.evaluate(async ({ id, visitorId }) => {
+    const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': visitorId } }).then((x) => x.json())
     const v = r.video || r
     const c = v?.config || {}
     return c.rhythm?.beats?.length ? { beats: c.rhythm.beats.length, sourceUrl: !!c.rhythm.sourceUrl } : null
-  }, VIDEO_ID)
+  }, { id: VIDEO_ID, visitorId })
   if (rhythmInfo?.sourceUrl) break
 }
 console.log('rhythm persisted:', JSON.stringify(rhythmInfo))

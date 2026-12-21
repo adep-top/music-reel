@@ -1,0 +1,126 @@
+{
+  "base": "http://127.0.0.1:5173",
+  "tag": "r1",
+  "shots": [
+    {
+      "name": "d-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-home.png"
+    },
+    {
+      "name": "d-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-composer-ai.png"
+    },
+    {
+      "name": "d-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-ai-dialog.png"
+    },
+    {
+      "name": "d-composer-upload",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-composer-upload.png"
+    },
+    {
+      "name": "d-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-gallery.png"
+    },
+    {
+      "name": "d-editor-play",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-play.png"
+    },
+    {
+      "name": "d-editor-tab-1",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-tab-1.png"
+    },
+    {
+      "name": "d-editor-tab-2",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-tab-2.png"
+    },
+    {
+      "name": "d-editor-tab-3",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-tab-3.png"
+    },
+    {
+      "name": "d-editor-tab-4",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-tab-4.png"
+    },
+    {
+      "name": "d-editor-later",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-editor-later.png"
+    },
+    {
+      "name": "d-gallery-after-demo",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-d-gallery-after-demo.png"
+    },
+    {
+      "name": "m-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-home.png"
+    },
+    {
+      "name": "m-home-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-home-full.png"
+    },
+    {
+      "name": "m-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-composer-ai.png"
+    },
+    {
+      "name": "m-composer-ai-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-composer-ai-full.png"
+    },
+    {
+      "name": "m-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-ai-dialog.png"
+    },
+    {
+      "name": "m-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-gallery.png"
+    },
+    {
+      "name": "m-editor",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-editor.png"
+    },
+    {
+      "name": "m-editor-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-1/shots/r1-m-editor-full.png"
+    }
+  ],
+  "checks": [
+    {
+      "label": "editor 36/36",
+      "ok": true,
+      "snippet": [
+        "36 / 150",
+        "04 / 0",
+        "36 / 36"
+      ]
+    },
+    {
+      "label": "export formats",
+      "ok": true,
+      "snippet": [
+        "MP4",
+        "WEBM"
+      ]
+    }
+  ],
+  "errors": [
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost.mp4 net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:8787/api/v1/projects/local/files/videos%2Fid_1dcc36ce1214ad48af13.webm net::ERR_ABORTED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[desktop][reqfail] http://127.0.0.1:62069/api/v1/projects/local/files/videos%2Fid_demo_frost.mp4 net::ERR_CONNECTION_REFUSED",
+    "[desktop][console] Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "[mobile][reqfail] http://127.0.0.1:60213/api/v1/projects/local/files/videos%2Fid_demo_frost-cover.jpg net::ERR_BLOCKED_BY_ORB",
+    "[mobile][reqfail] http://127.0.0.1:60213/api/v1/projects/local/files/videos%2Fid_demo_frost.webm net::ERR_BLOCKED_BY_ORB",
+    "[mobile][reqfail] http://127.0.0.1:8787/api/v1/projects/local/files/videos%2Fid_1dcc36ce1214ad48af13.webm net::ERR_ABORTED"
+  ],
+  "overflow": []
+}

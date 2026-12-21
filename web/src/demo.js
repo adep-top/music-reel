@@ -39,19 +39,34 @@ function looksLikeDemo(video) {
     && lines.every((l, i) => l?.text === DEMO_LYRICS[i].text)
 }
 
-/** 复用上次创建的示例作品（没被删改时）；否则新建一条，并把 id 记在本机。返回 video id。 */
+/** 复用当前访客已有的示例作品（先看本机缓存 id，再看名下有无比对一致的示例）；否则新建一条，并把 id 记在本机。返回 video id。 */
 export async function openDemoProject() {
-  let cachedId = ''
-  try { cachedId = localStorage.getItem(DEMO_VIDEO_ID_KEY) || '' } catch { /* 忽略 */ }
-  if (cachedId) {
+  const available = async (id) => {
+    if (!id) return false
     try {
-      const { video } = await api.videos.get(cachedId)
+      const { video } = await api.videos.get(id)
       if (looksLikeDemo(video) && video.songId) {
         const { song } = await api.songs.get(video.songId)
-        if (song?.audioUrl) return video.id
+        return !!(song?.audioUrl)
       }
-    } catch { /* 已删除或不可用：继续新建 */ }
+    } catch { /* 已删除或不可用 */ }
+    return false
   }
+  const remember = (id) => { try { localStorage.setItem(DEMO_VIDEO_ID_KEY, id) } catch { /* 忽略 */ } }
+
+  let cachedId = ''
+  try { cachedId = localStorage.getItem(DEMO_VIDEO_ID_KEY) || '' } catch { /* 忽略 */ }
+  if (await available(cachedId)) return cachedId
+
+  // 同访客复用一条：本机缓存被清过（或换了标签页）也先找自己名下已有的示例作品（R1-01）
+  try {
+    const { videos } = await api.videos.list()
+    const mine = (videos || []).find((v) => looksLikeDemo(v) && v.songId)
+    if (mine && await available(mine.id)) {
+      remember(mine.id)
+      return mine.id
+    }
+  } catch { /* 离线或接口异常：继续新建 */ }
 
   const { song } = await api.songs.create({
     title: DEMO_TITLE,
@@ -65,6 +80,6 @@ export async function openDemoProject() {
     songId: song.id,
     config: DEMO_VIDEO_CONFIG,
   })
-  try { localStorage.setItem(DEMO_VIDEO_ID_KEY, video.id) } catch { /* 忽略 */ }
+  remember(video.id)
   return video.id
 }

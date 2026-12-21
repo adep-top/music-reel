@@ -1,0 +1,102 @@
+{
+  "results": [
+    {
+      "name": "A1 路由切换后滚动回顶",
+      "ok": false,
+      "detail": "scrollY=447"
+    },
+    {
+      "name": "A2 编辑器 1440×900 一屏无滚动",
+      "ok": false,
+      "detail": {
+        "sh": 1045,
+        "ih": 900,
+        "barBottom": 152,
+        "chipsBottom": 901,
+        "stageBtns": 0
+      }
+    },
+    {
+      "name": "A2 编辑器 1366×768 一屏无滚动",
+      "ok": false,
+      "detail": {
+        "sh": 1045,
+        "ih": 768,
+        "barBottom": 152,
+        "chipsBottom": 901,
+        "stageBtns": 0
+      }
+    },
+    {
+      "name": "A4 上传音乐→创建成功",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "A5 超长单句被拦截且有提示",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "name": "A6 切换模板（雾感毛玻璃）无报错",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "A7 空格切换播放/暂停",
+      "ok": true,
+      "detail": "aria-label=播放"
+    },
+    {
+      "name": "A8 切换配色无报错",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "A9 作品库搜索过滤",
+      "ok": true,
+      "detail": {
+        "total": 15,
+        "filtered": 0,
+        "emptyHint": [
+          "没有匹配的作品"
+        ]
+      }
+    },
+    {
+      "name": "A10 AI 弹窗帮助提示悬浮可见",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "A10b AI 弹窗非法地址校验",
+      "ok": true,
+      "detail": [
+        "填写你自己的 AI API 地址与密钥；配置只保存在当前浏览器，生成时随请求转发，不写入站点数据库。",
+        "API 地址（含路由前缀）",
+        "接口地址格式说明"
+      ]
+    },
+    {
+      "name": "B1 移动端路由切换后滚动回顶",
+      "ok": false,
+      "detail": "scrollY=600"
+    },
+    {
+      "name": "B2 移动端首页→示例作品落地在页面顶部",
+      "ok": false,
+      "detail": "scrollY=225"
+    },
+    {
+      "name": "B3 移动端编辑器标题不被截断",
+      "ok": false,
+      "detail": {
+        "w": 150,
+        "sw": 177,
+        "cw": 126,
+        "value": "示例作品 · 月光落在旧窗台"
+      }
+    }
+  ],
+  "errors": []
+}

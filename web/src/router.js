@@ -4,8 +4,9 @@ import Home from './pages/Home.vue'
 import Composer from './pages/Composer.vue'
 import Editor from './pages/Editor.vue'
 import Gallery from './pages/Gallery.vue'
+import { clearToasts } from './ui.js'
 
-export default createRouter({
+const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', component: Home },
@@ -16,3 +17,18 @@ export default createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
+
+// R1-03 / R1-11：路由切换后回到页面顶部，并清理上一页遗留的轻提示（带 hash 锚点的跳转交给浏览器默认行为）
+router.afterEach((to, _from, failure) => {
+  if (failure) return
+  clearToasts()
+  if (to.hash) return
+  if (typeof window === 'undefined') return
+  window.scrollTo(0, 0)
+  // 页面切换有 out-in 过渡：下一帧再兜一次，避免新页面挂载后仍停在中段
+  requestAnimationFrame(() => {
+    if (!to.hash) window.scrollTo(0, 0)
+  })
+})
+
+export default router

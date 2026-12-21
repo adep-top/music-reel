@@ -5,6 +5,7 @@ import { api } from '../api.js'
 import { toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
+import AudioPlayer from '../components/AudioPlayer.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
 import { openDemoProject } from '../demo.js'
 
@@ -325,7 +326,7 @@ onBeforeUnmount(stopPoll)
           <div class="field-block" style="flex:1">
             <label class="f-label" for="ai-dur">时长（秒，可选）</label>
             <input id="ai-dur" v-model="ai.duration" type="number" min="30" max="300" placeholder="30 – 300" />
-            <div class="chips-row">
+            <div class="chips-row dur-chips">
               <button
                 v-for="d in DURATIONS"
                 :key="d"
@@ -478,7 +479,7 @@ onBeforeUnmount(stopPoll)
       <div class="song-info">
         <h3>{{ song.title }}</h3>
         <p class="hint">歌曲已就绪，试听一下，满意就进编排台。</p>
-        <audio controls :src="song.audioUrl"></audio>
+        <AudioPlayer :src="song.audioUrl" label="试听" />
       </div>
       <button class="btn primary" style="padding:12px 22px" @click="goEditor">
         <Icon name="film" :size="17" />去编排 MV<Icon name="arrowRight" :size="16" />

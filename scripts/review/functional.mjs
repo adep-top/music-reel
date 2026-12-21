@@ -1,0 +1,435 @@
+// 评审用功能走查：把「真用户会点的路径」都跑一遍并记录证据（截图 + JSON 结果）。
+// 用法：bun scripts/review/functional.mjs --out=docs/reviews/round-1/shots --tag=r1 [--base=http://127.0.0.1:5173]
+import { chromium } from 'playwright-core'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { findChrome } from '../verify/browser.mjs'
+
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const m = a.match(/^--([^=]+)(?:=(.*))?$/)
+    return m ? [m[1], m[2] ?? '1'] : [a, '1']
+  })
+)
+const BASE = args.base || 'http://127.0.0.1:5173'
+const OUT = resolve(args.out || 'output/review-func')
+const TAG = args.tag || 'local'
+mkdirSync(OUT, { recursive: true })
+const ROOT = resolve(import.meta.dir, '../..')
+const results = []
+const errors = []
+const add = (name, ok, detail) => results.push({ name, ok: !!ok, detail })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const browser = await chromium.launch({
+  executablePath: findChrome(),
+  headless: true,
+  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
+})
+
+async function newPage(ctx, scope, opts = {}) {
+  const page = await ctx.newPage()
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    // C7 刻意用访客 B 直访访客 A 的作品链接，预期产生一次 404 资源日志
+    if (opts.expect404 && /Failed to load resource.*404/.test(m.text())) return
+    errors.push(`[${scope}] ${m.text()}`)
+  })
+  page.on('pageerror', (e) => errors.push(`[${scope}][pageerror] ${e.message}`))
+  return page
+}
+
+// ---------- A. 桌面功能走查 ----------
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+const page = await newPage(ctx, 'A')
+try {
+  // A1. 路由切换后滚动位置是否重置
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(500)
+  await page.evaluate(() => window.scrollTo(0, 900))
+  await sleep(200)
+  await page.locator('.entry-card').first().click()
+  await sleep(900)
+  const scrollAfterNav = await page.evaluate(() => window.scrollY)
+  add('A1 路由切换后滚动回顶', scrollAfterNav < 10, `scrollY=${scrollAfterNav}`)
+
+  // A2. 编辑器在 1440×900 / 1366×768 下是否需要滚动才能看到底部状态与时间轴
+  for (const vp of [{ width: 1440, height: 900 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(vp)
+    await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+    await sleep(400)
+    await page.locator('button:has-text("一键体验示例作品")').click()
+    await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+    await sleep(5000)
+    const m = await page.evaluate(() => {
+      const chips = [...document.querySelectorAll('.stage-status, .status-chips, .stage-chips')].pop()
+      const bar = document.querySelector('.studio-bar')?.getBoundingClientRect()
+      const btns = document.querySelectorAll('.editor-stage button, .stage-toolbar button')
+      return {
+        sh: document.documentElement.scrollHeight,
+        ih: window.innerHeight,
+        barBottom: bar ? Math.round(bar.bottom) : null,
+        chipsBottom: chips ? Math.round(chips.getBoundingClientRect().bottom) : null,
+        stageBtns: btns.length,
+      }
+    })
+    add(`A2 编辑器 ${vp.width}×${vp.height} 一屏无滚动`, m.sh <= m.ih + 1, m)
+    await page.screenshot({ path: join(OUT, `${TAG}-editor-${vp.width}x${vp.height}.png`) })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  // A3. 预览舞台元素级高清截图（检查拨片/文字/轨道/阴影细节）
+  await page.goto(BASE + '/#/editor', { waitUntil: 'networkidle' })
+  await sleep(1200)
+  const stage = page.locator('.stage, .preview-stage, .stage-wrap').first()
+  if (await stage.count()) {
+    await stage.screenshot({ path: join(OUT, `${TAG}-stage-crop.png`) }).catch((e) => add('A3 stage crop', false, e.message))
+  }
+
+  // A4. 导入上传音乐流程（歌曲 + 纯文本歌词）
+  await page.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+  await sleep(600)
+  await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
+  await sleep(600)
+  await page.locator('#up-title').fill('评审走查 · 上传成片')
+  await page.locator('#up-lyrics').fill('月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白')
+  await page.screenshot({ path: join(OUT, `${TAG}-upload-filled.png`), fullPage: true })
+  await page.locator('button:has-text("上传并继续")').click()
+  await sleep(3500)
+  const afterUpload = await page.evaluate(() => ({ hash: location.hash, body: document.body.innerText.slice(0, 300) }))
+  const uploadedText = await page.locator('body').innerText()
+  add('A4 上传音乐→创建成功', /去编排/.test(uploadedText), /去编排/.test(uploadedText))
+  await page.screenshot({ path: join(OUT, `${TAG}-after-upload.png`), fullPage: true })
+  const goEdit = page.locator('button:has-text("去编排")')
+  if (await goEdit.count()) { await goEdit.click(); await sleep(1500) }
+  if (/#\/editor/.test(afterUpload.hash)) {
+    await sleep(4500)
+    await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
+    const body = await page.locator('.page-root').innerText()
+    add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+\s*片/.test(body) || /已就位/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
+  } else {
+    // 可能停在预览卡，点“进入编排台”
+    const go = page.locator('button:has-text("进入编排")')
+    if (await go.count()) {
+      await go.click()
+      await sleep(5000)
+      await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
+      const body = await page.locator('.page-root').innerText()
+      add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
+    }
+  }
+
+  // A5. 超长单句歌词拦截
+  await page.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+  await sleep(500)
+  await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
+  await sleep(500)
+  await page.locator('#up-lyrics').fill('一二三四五六七八九十一二三四五六七八九十一二三四五六')
+  await page.locator('button:has-text("上传并继续")').click()
+  await sleep(3500)
+  await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
+  const goEdit2 = page.locator('button:has-text("去编排")')
+  if (await goEdit2.count()) { await goEdit2.click(); await sleep(1500) }
+  if (/#\/editor/.test(page.url())) {
+    await sleep(4000)
+    const banner = await page.locator('.alert-banner').innerText().catch(() => '')
+    await page.screenshot({ path: join(OUT, `${TAG}-blocked-banner.png`) })
+    add('A5 超长单句被拦截且有提示', /超出|拦截/.test(banner), banner.slice(0, 120))
+  } else {
+    add('A5 超长单句被拦截且有提示', false, '上传阶段未进入编辑器：' + (await page.locator('.toast, .toast-host').innerText().catch(() => '')) + ' url=' + page.url())
+  }
+
+  // A6. 编辑器模板切换（非 frost 模板）+ 播放无报错
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(400)
+  await page.locator('button:has-text("一键体验示例作品")').click()
+  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await sleep(4500)
+  const before = errors.length
+  await page.locator('.template-card:has-text("雾感毛玻璃"), button:has-text("雾感毛玻璃")').first().click()
+  await sleep(1500)
+  await page.screenshot({ path: join(OUT, `${TAG}-tpl-mist.png`) })
+  add('A6 切换模板（雾感毛玻璃）无报错', errors.length === before, errors.slice(before))
+  await page.locator('.template-card:has-text("弹珠落片 · 霜玻风铃"), button:has-text("霜玻风铃")').first().click()
+  await sleep(2000)
+
+  // A7. 键盘快捷键：空格暂停/播放、R 重播
+  await page.locator('body').click({ position: { x: 700, y: 500 } })
+  await page.keyboard.press('Space')
+  await sleep(400)
+  const pausedLabel = await page.locator('button[aria-label="播放"], button[aria-label="暂停"]').first().getAttribute('aria-label').catch(() => null)
+  add('A7 空格切换播放/暂停', pausedLabel === '播放', `aria-label=${pausedLabel}`)
+  await page.keyboard.press('Space')
+  await sleep(300)
+
+  // A8. 切换配色 + 换一换 无报错
+  const beforeColor = errors.length
+  await page.locator('.palette-card:has-text("薄荷"), button:has-text("薄荷")').first().click()
+  await sleep(1200)
+  await page.screenshot({ path: join(OUT, `${TAG}-palette-mint.png`) })
+  add('A8 切换配色无报错', errors.length === beforeColor, errors.slice(beforeColor))
+
+  // A9. 作品库搜索与筛选
+  await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+  await sleep(800)
+  const total = await page.locator('.g-card').count()
+  await page.locator('input[type=search], input[placeholder*="搜索"]').first().fill('不存在的标题xyz')
+  await sleep(500)
+  const filtered = await page.locator('.g-card').count()
+  const emptyText = await page.locator('.page-root').innerText()
+  add('A9 作品库搜索过滤', total > 0 && filtered === 0 && /没有|未找到|暂无|空/.test(emptyText), { total, filtered, emptyHint: (emptyText.match(/[^\n]*(没有|未找到|暂无)[^\n]*/g) || []).slice(0, 2) })
+  await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+
+  // A10. AI 配置弹窗：帮助悬浮 + 保存/清空校验
+  await page.locator('.topbar .ai-cfg-btn').click()
+  await sleep(500)
+  await page.locator('.ai-cfg-dialog, .ai-dialog, [role=dialog]').first().waitFor({ timeout: 3000 }).catch(() => {})
+  const helpBtn = page.locator('.ai-help-btn').first()
+  if (await helpBtn.count()) {
+    await helpBtn.hover()
+    await sleep(400)
+    await page.screenshot({ path: join(OUT, `${TAG}-ai-help-hover.png`) })
+    const tipVisible = await page.locator('.ai-tip').first().isVisible()
+    add('A10 AI 弹窗帮助提示悬浮可见', tipVisible, tipVisible)
+  } else add('A10 AI 弹窗帮助提示悬浮可见', false, '.ai-help-btn 不存在')
+  // 填错误地址保存
+  const apiBaseInput = page.locator('input[placeholder*="bridge"]').first()
+  if (await apiBaseInput.count()) {
+    await apiBaseInput.fill('ftp://bad')
+    await page.locator('.ai-save').click()
+    await sleep(500)
+    const dlgText = await page.locator('.ai-cfg-dialog, .ai-dialog, [role=dialog]').first().innerText().catch(() => '')
+    add('A10b AI 弹窗非法地址校验', /http|地址|格式|无效|正确/.test(dlgText), (dlgText.match(/[^\n]*(http|地址|格式|无效|正确)[^\n]*/g) || []).slice(0, 3))
+    await page.screenshot({ path: join(OUT, `${TAG}-ai-invalid.png`) })
+  }
+} catch (e) {
+  errors.push('[A][fatal] ' + (e.stack || e.message))
+}
+
+// ---------- B. 移动端走查 ----------
+const mctx = await browser.newContext({
+  viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'zh-CN',
+})
+const mp = await newPage(mctx, 'B')
+try {
+  // B1. 首页滚动到中段点击 CTA → 进入编辑器后滚动位置
+  await mp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(700)
+  await mp.evaluate(() => window.scrollTo(0, 600))
+  await sleep(200)
+  await mp.locator('.entry-card').first().scrollIntoViewIfNeeded()
+  await mp.locator('.entry-card').first().tap()
+  await sleep(1200)
+  const mScroll = await mp.evaluate(() => window.scrollY)
+  add('B1 移动端路由切换后滚动回顶', mScroll < 10, `scrollY=${mScroll}`)
+  await mp.screenshot({ path: join(OUT, `${TAG}-m-after-nav-scroll.png`) })
+
+  // B2. 移动端编辑器点击一键体验后落点
+  await mp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(500)
+  await mp.locator('button:has-text("一键体验示例作品")').tap()
+  await mp.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await sleep(3000)
+  const mEditorScroll = await mp.evaluate(() => window.scrollY)
+  add('B2 移动端首页→示例作品落地在页面顶部', mEditorScroll < 10, `scrollY=${mEditorScroll}`)
+  await mp.screenshot({ path: join(OUT, `${TAG}-m-editor-landing.png`) })
+
+  // B3. 移动端编辑器顶部标题可读性（input 宽度）
+  const titleInfo = await mp.evaluate(() => {
+    const el = document.querySelector('.title-input')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { w: Math.round(r.width), sw: el.scrollWidth, cw: el.clientWidth, value: el.value }
+  })
+  add('B3 移动端编辑器标题不被截断', titleInfo && titleInfo.sw <= titleInfo.cw + 1, titleInfo)
+} catch (e) {
+  errors.push('[B][fatal] ' + (e.stack || e.message))
+}
+
+// ---------- C. 第 1 轮问题修复复核（R1-01 / R1-02 / R1-05 / R1-07 / R1-08 / R1-12） ----------
+// 辅助：吉祥物若可见则不得与任何可点击控件矩形相交
+async function mascotCheck(p) {
+  return p.evaluate(() => {
+    const wrap = document.querySelector('.mascot')
+    const btn = document.querySelector('.mascot-btn')
+    if (!wrap || !btn) return { skip: true }
+    const st = getComputedStyle(btn)
+    const visible = st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05 && !wrap.classList.contains('dodge')
+    if (!visible) return { visible: false, hits: [] }
+    const r = btn.getBoundingClientRect()
+    const hits = []
+    for (const el of document.querySelectorAll('a, button, input, textarea, select, [role="button"], .entry-card, .g-card')) {
+      if (wrap.contains(el)) continue
+      const b = el.getBoundingClientRect()
+      if (b.width < 2 || b.height < 2) continue
+      if (b.bottom <= 0 || b.top >= innerHeight || b.right <= 0 || b.left >= innerWidth) continue
+      if (b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top) {
+        hits.push(`${el.tagName}.${String(el.className || '').split(' ')[0]}:${String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 16)}`)
+      }
+    }
+    return { visible: true, hits: [...new Set(hits)].slice(0, 6) }
+  })
+}
+
+let visitorAEditorUrl = ''
+let visitorADemoId = ''
+{
+  const cctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  const cp = await newPage(cctx, 'C1')
+  try {
+    // C1. 吉祥物避让：1440×900 与 1280×800 下首页 / 音乐台两模式 / 编排台，顶部与滚动到底部均检查
+    const overlapLog = []
+    for (const vp of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+      await cp.setViewportSize(vp)
+      for (const target of [
+        { name: 'home', url: '/#/' },
+        { name: 'composer-ai', url: '/#/composer?mode=ai' },
+        { name: 'composer-upload', url: '/#/composer?mode=upload' },
+      ]) {
+        await cp.goto(BASE + target.url, { waitUntil: 'networkidle' })
+        await sleep(900)
+        for (const pos of ['top', 'mid', 'bottom']) {
+          await cp.evaluate((i) => {
+            const max = document.documentElement.scrollHeight - innerHeight
+            window.scrollTo(0, i === 0 ? 0 : i === 1 ? Math.round(max * 0.5) : max)
+          }, pos === 'top' ? 0 : pos === 'mid' ? 1 : 2)
+          await sleep(750)
+          const r = await mascotCheck(cp)
+          if (r.hits?.length) overlapLog.push(`${vp.width}x${vp.height} ${target.name}@${pos}: ${r.hits.join(', ')}`)
+        }
+      }
+    }
+
+    // C2. 音乐台上传后：深色试听播放器替换原生 audio；记录示例作品地址供 C3 使用
+    await cp.setViewportSize({ width: 1440, height: 900 })
+    await cp.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+    await sleep(500)
+    await cp.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
+    await sleep(500)
+    await cp.locator('#up-title').fill('评审走查 · 播放器与封面')
+    await cp.locator('#up-lyrics').fill('月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白')
+    await cp.locator('button:has-text("上传并继续")').click()
+    await sleep(3500)
+    const playerInfo = await cp.evaluate(() => {
+      const card = document.querySelector('.song-card')
+      return {
+        hasCard: !!card,
+        customPlayer: !!card?.querySelector('.audio-player'),
+        nativeControls: card ? card.querySelectorAll('audio[controls]').length : -1,
+        audioSrc: card?.querySelector('audio')?.getAttribute('src') || '',
+        playBtn: !!card?.querySelector('.ap-btn'),
+      }
+    })
+    add('C2 上传结果使用深色试听播放器（无原生白底 audio）', playerInfo.hasCard && playerInfo.customPlayer && playerInfo.playBtn && playerInfo.nativeControls === 0 && playerInfo.audioSrc.startsWith('/api/'), playerInfo)
+    await cp.screenshot({ path: join(OUT, `${TAG}-composer-upload-result.png`), fullPage: true })
+    await cp.locator('button:has-text("去编排")').click().catch(() => {})
+    await sleep(4500)
+
+    // C3. 编排台：吉祥物避让 + 模板卡排版（R1-12）+ 物理页文案折叠（R1-08）
+    for (const pos of ['top', 'bottom']) {
+      await cp.evaluate((i) => window.scrollTo(0, i ? document.documentElement.scrollHeight : 0), pos === 'bottom' ? 1 : 0)
+      await sleep(750)
+      const r = await mascotCheck(cp)
+      if (r.hits?.length) overlapLog.push(`1440x900 editor@${pos}: ${r.hits.join(', ')}`)
+    }
+    add('C1 桌面端吉祥物不与可点击控件重叠（1440×900 / 1280×800，首页/音乐台两模式/编排台）', overlapLog.length === 0, overlapLog)
+    const tplInfo = await cp.evaluate(() => {
+      const cards = [...document.querySelectorAll('.tpl-card')]
+      const bad = []
+      for (const c of cards) {
+        const cr = c.getBoundingClientRect()
+        const name = c.querySelector('.tpl-name')
+        const rec = c.querySelector('.rec')
+        if (!name) { bad.push('no-name:' + c.innerText); continue }
+        const nr = name.getBoundingClientRect()
+        const nr2 = name.cloneNode(true)
+        // 单行检测：名称文本 scrollWidth <= clientWidth+1，且高度在单行范围
+        if (name.scrollWidth > name.clientWidth + 1) bad.push('ellipsis:' + name.innerText)
+        if (nr.height > 22) bad.push('wrap:' + name.innerText)
+        if (nr.right > cr.right + 0.5 || nr.left < cr.left - 0.5) bad.push('overflow:' + name.innerText)
+        if (rec) {
+          const rr = rec.getBoundingClientRect()
+          if (rr.left < nr.right - 0.5) bad.push('rec-overlap:' + name.innerText)
+          if (rr.right > cr.right + 0.5) bad.push('rec-outside:' + name.innerText)
+        }
+        void nr2
+      }
+      return { count: cards.length, bad }
+    })
+    add('C4 模板卡标题单行且「推荐」角标不压字（R1-12）', tplInfo.count >= 8 && tplInfo.bad.length === 0, tplInfo)
+    await cp.locator('.insp-tab:has-text("物理"), button:has-text("物理")').first().click().catch(() => {})
+    await sleep(500)
+    const inspInfo = await cp.evaluate(() => {
+      const note = document.querySelector('.insp-note')
+      const more = document.querySelector('.insp-more')
+      return {
+        noteText: (note?.innerText || '').slice(0, 60),
+        noteHeight: note ? Math.round(note.getBoundingClientRect().height) : -1,
+        hasMore: !!more,
+        moreOpenByDefault: more?.hasAttribute('open') ?? null,
+      }
+    })
+    add('C5 物理页说明精简为 2–3 行 + 「了解更多」折叠（R1-08）', inspInfo.hasMore && inspInfo.moreOpenByDefault === false && inspInfo.noteHeight > 0 && inspInfo.noteHeight < 70, inspInfo)
+    await cp.screenshot({ path: join(OUT, `${TAG}-editor-insp-motion.png`) })
+
+    // C6. 首页示例作品（访客 A）→ 记录URL，并校验接口返回的都是相对地址（R1-02）
+    await cp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+    await sleep(500)
+    await cp.locator('button:has-text("一键体验示例作品")').click()
+    await cp.waitForURL(/#\/editor\//, { timeout: 30000 })
+    visitorAEditorUrl = cp.url()
+    visitorADemoId = (visitorAEditorUrl.match(/#\/editor\/([^/?]+)/) || [])[1] || ''
+    await sleep(4500)
+    const apiUrls = await cp.evaluate(async () => {
+      const vid = (localStorage.getItem('music-reel-demo-video-id') || '')
+      const headers = { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
+      const list = await fetch('/api/videos', { headers }).then((r) => r.json())
+      const songs = await fetch('/api/songs', { headers }).then((r) => r.json())
+      return {
+        vid,
+        videos: (list.videos || []).length,
+        videoUrls: (list.videos || []).flatMap((v) => [v.resultUrl, v.coverUrl]).filter(Boolean),
+        songUrls: (songs.songs || []).map((s) => s.audioUrl).filter(Boolean),
+      }
+    })
+    const absoluteUrls = [...apiUrls.videoUrls, ...apiUrls.songUrls].filter((u) => /^https?:\/\//i.test(u))
+    add('C6 接口返回的作品/歌曲地址均为相对路径（R1-02）', apiUrls.videos >= 1 && absoluteUrls.length === 0, { ...apiUrls, absoluteUrls })
+  } catch (e) {
+    errors.push('[C1][fatal] ' + (e.stack || e.message))
+  }
+
+  // C7. 访客隔离（R1-01）：新浏览器上下文（访客 B）看不到访客 A 的示例作品，直接打开 A 的编辑器链接被拒
+  try {
+    const dctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+    const dp = await newPage(dctx, 'C2', { expect404: true })
+    await dp.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+    await sleep(900)
+    const bGalleryCards = await dp.locator('.g-card').count()
+    const bHomeText = await dp.evaluate(async () => {
+      const headers = { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
+      const list = await fetch('/api/videos', { headers }).then((r) => r.json())
+      return { visitor: localStorage.getItem('music-reel-visitor-id'), videos: (list.videos || []).length }
+    })
+    await dp.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+    await sleep(600)
+    await dp.screenshot({ path: join(OUT, `${TAG}-visitor-b-gallery.png`) })
+    // 访客 B 直接访问访客 A 的作品链接
+    let bEditorShowsNotFound = false
+    if (visitorAEditorUrl) {
+      await dp.goto(visitorAEditorUrl, { waitUntil: 'networkidle' })
+      await sleep(1800)
+      const txt = await dp.locator('body').innerText()
+      bEditorShowsNotFound = /不存在|已删除|未找到|无法打开|404/.test(txt) && !/36\s*\/\s*36/.test(txt)
+      await dp.screenshot({ path: join(OUT, `${TAG}-visitor-b-open-a-url.png`) })
+    }
+    add('C7 访客隔离（浏览器端）：B 看不到 A 的作品，直访 A 的链接被拒、无数据泄露', bGalleryCards === 0 && bHomeText.videos === 0 && bEditorShowsNotFound && bHomeText.visitor !== '', { bGalleryCards, bVideos: bHomeText.videos, bEditorShowsNotFound })
+    await dctx.close()
+  } catch (e) {
+    errors.push('[C2][fatal] ' + (e.stack || e.message))
+  }
+  await cctx.close()
+}
+
+await browser.close()
+writeFileSync(join(OUT, `${TAG}-functional.json`), JSON.stringify({ results, errors }, null, 2))
+console.log(JSON.stringify({ results: results.map((r) => `${r.ok ? 'PASS' : 'FAIL'} ${r.name} ${typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail)}`), errors }, null, 2))

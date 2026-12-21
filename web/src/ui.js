@@ -50,6 +50,12 @@ function dismissToast(id) {
   }, 220)
 }
 
+/** 立即清空所有轻提示并取消它们的定时器（路由切换时调用，避免上一页的 toast 残留到新页面，R1-11）。 */
+export function clearToasts() {
+  for (const t of toastState.items) clearTimeout(t.timer)
+  toastState.items.splice(0, toastState.items.length)
+}
+
 // ---------- 弹珠吉祥物（全局状态，由 MarbleMascot.vue 消费） ----------
 export const mascotState = reactive({
   mood: 'idle', // idle | excited | happy | dizzy

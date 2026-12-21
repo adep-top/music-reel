@@ -1,16 +1,55 @@
 <script setup>
 // 弹珠吉祥物「小弹珠」：会眨眼、盯着鼠标看、跟着音乐开心、排不下时晕乎乎。
 // 纯 SVG + CSS 动画，不占渲染预算（不进入 canvas / 导出）。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { mascotState, mascotSay, setMascotMood } from '../ui.js'
 
 const rootRef = ref(null)
+const route = useRoute()
 const lookX = ref(0)
 const lookY = ref(0)
 const spinning = ref(false)
+// R1-05：吉祥物不得遮挡可点击控件——与交互元素矩形相交时自动让位（缩小淡出），离开后恢复
+const dodging = ref(false)
 let raf = 0
 let pending = null
 let spinTimer = 0
+let dodgeRaf = 0
+let dodgeTimer = 0
+const DODGE_SELECTOR = 'a, button, input, textarea, select, [role="button"], [role="slider"], [role="tab"], .entry-card, .g-card'
+
+function computeDodge() {
+  dodgeRaf = 0
+  const wrap = rootRef.value?.closest('.mascot')
+  if (!wrap) return
+  const r = wrap.getBoundingClientRect()
+  if (!r.width || !r.height) return
+  const pad = 8
+  const box = { l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad }
+  let hit = false
+  for (const node of document.querySelectorAll(DODGE_SELECTOR)) {
+    if (wrap.contains(node)) continue
+    const b = node.getBoundingClientRect()
+    if (b.width < 2 || b.height < 2) continue
+    if (b.bottom <= 0 || b.top >= window.innerHeight || b.right <= 0 || b.left >= window.innerWidth) continue
+    const st = getComputedStyle(node)
+    if (st.visibility === 'hidden' || st.display === 'none' || st.pointerEvents === 'none' || Number(st.opacity) === 0) continue
+    if (b.left < box.r && b.right > box.l && b.top < box.b && b.bottom > box.t) { hit = true; break }
+  }
+  dodging.value = hit
+}
+
+function scheduleDodge() {
+  if (dodgeRaf) return
+  dodgeRaf = requestAnimationFrame(computeDodge)
+}
+
+// 路由切换：新页面会在 out-in 过渡后挂载，切后 60ms / 320ms 各检查一次
+watch(() => route.fullPath, () => {
+  setTimeout(scheduleDodge, 60)
+  setTimeout(scheduleDodge, 320)
+})
 
 const LINES = [
   '嗨～我是小弹珠，每一片拨片我都会撞到哦！',
@@ -53,16 +92,28 @@ function poke() {
 const mood = computed(() => mascotState.mood)
 const bubbleOn = computed(() => !!mascotState.text)
 
-onMounted(() => window.addEventListener('pointermove', onMove, { passive: true }))
+onMounted(() => {
+  window.addEventListener('pointermove', onMove, { passive: true })
+  window.addEventListener('scroll', scheduleDodge, { passive: true, capture: true })
+  window.addEventListener('resize', scheduleDodge, { passive: true })
+  scheduleDodge()
+  // 页面内容异步渲染（路由过渡 / 列表加载 / 编辑器就绪）：低频轮询兜底，开销可忽略
+  dodgeTimer = setInterval(scheduleDodge, 450)
+  setTimeout(scheduleDodge, 300)
+})
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onMove)
+  window.removeEventListener('scroll', scheduleDodge, { capture: true })
+  window.removeEventListener('resize', scheduleDodge)
   cancelAnimationFrame(raf)
+  cancelAnimationFrame(dodgeRaf)
   clearTimeout(spinTimer)
+  clearInterval(dodgeTimer)
 })
 </script>
 
 <template>
-  <div class="mascot" :class="[mood, { spinning }]" aria-live="off">
+  <div class="mascot" :class="[mood, { spinning, dodge: dodging }]" :aria-hidden="dodging ? 'true' : undefined" aria-live="off">
     <Transition name="bubble">
       <div v-if="bubbleOn" class="mascot-bubble">{{ mascotState.text }}</div>
     </Transition>

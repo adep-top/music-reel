@@ -5,6 +5,7 @@ import { api } from '../api.js'
 import { fmtDate, toast } from '../ui.js'
 import { openDemoProject } from '../demo.js'
 import Icon from '../components/Icon.vue'
+import DraftThumb from '../components/DraftThumb.vue'
 
 const router = useRouter()
 const recent = ref([])
@@ -156,7 +157,7 @@ onMounted(async () => {
       <RouterLink v-for="v in recent" :key="v.id" class="g-card" :to="`/editor/${v.id}`">
         <div class="thumb">
           <img v-if="v.coverUrl" :src="v.coverUrl" :alt="v.title" loading="lazy" />
-          <div v-else class="thumb-fallback"><Icon name="music" :size="34" /></div>
+          <DraftThumb v-else :video="v" />
           <span class="thumb-tag">
             <span class="badge" :class="{ exported: v.status === 'exported' }">{{ v.status === 'exported' ? '已导出' : '草稿' }}</span>
           </span>

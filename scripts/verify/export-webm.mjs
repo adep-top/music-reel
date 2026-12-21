@@ -5,12 +5,12 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { ensureDemoVideo, currentVisitorId } from './fixture-video.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const outDir = join(ROOT, 'output')
 const framesDir = join(outDir, 'verify-frames')
 mkdirSync(framesDir, { recursive: true })
-const VIDEO_ID = process.env.VIDEO_ID || 'id_demo_frost'
 const DURATION_S = 30
 await assertDevServer()
 const browser = await launchBrowser()
@@ -18,18 +18,21 @@ const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } })
 const errors = []
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(`[${m.type()}] ${m.text()}`) })
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
+await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
+const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
 await page.goto(`${DEV_URL}/#/editor/${VIDEO_ID}`, { waitUntil: 'networkidle' })
 await page.waitForSelector('canvas', { timeout: 15000 })
 // 等编辑器自动分析节奏并保存（config.rhythm 写回，带 sourceUrl）
 let rhythmInfo = null
 for (let k = 0; k < 80; k++) {
   await page.waitForTimeout(250)
-  rhythmInfo = await page.evaluate(async (id) => {
-    const r = await fetch('/api/videos?id=' + encodeURIComponent(id)).then((x) => x.json())
+  const visitorId = await currentVisitorId(page)
+  rhythmInfo = await page.evaluate(async ({ id, visitorId }) => {
+    const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': visitorId } }).then((x) => x.json())
     const v = r.video || r
     const c = v?.config || {}
     return c.rhythm?.beats?.length ? { beats: c.rhythm.beats.length, fast: (c.rhythm.fast || []).reduce((a, b) => a + b, 0), sourceUrl: !!c.rhythm.sourceUrl } : null
-  }, VIDEO_ID)
+  }, { id: VIDEO_ID, visitorId })
   if (rhythmInfo?.sourceUrl) break
 }
 console.log('rhythm persisted:', JSON.stringify(rhythmInfo))

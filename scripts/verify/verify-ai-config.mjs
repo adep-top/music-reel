@@ -51,7 +51,9 @@ function makeDb() {
   }
 }
 
-function makeCtx({ method = 'POST', path = '/api/songs', body = {}, env = {}, files = [], fetchImpl, cloudFetchThrows = true } = {}) {
+const TEST_VISITOR = 'v_verify_ai_0001'
+
+function makeCtx({ method = 'POST', path = '/api/songs', body = {}, env = {}, files = [], fetchImpl, cloudFetchThrows = true, visitor = TEST_VISITOR } = {}) {
   const db = makeDb()
   const uploads = []
   const calls = []
@@ -59,7 +61,7 @@ function makeCtx({ method = 'POST', path = '/api/songs', body = {}, env = {}, fi
     method,
     path,
     query: {},
-    headers: {},
+    headers: visitor ? { 'x-visitor-id': visitor } : {},
     body,
     files,
     env,
@@ -214,7 +216,7 @@ console.log('\n== 5. 云函数 songs.ts：provider-test / status 续查 ==')
 
   // status 续查：running 歌曲带用户配置 → 向后端查询并完成
   const seed = [{
-    id: 'id_running', title: '进行中', source: 'ai', prompt: 'p', external_id: 'ext_run',
+    id: 'id_running', visitor_id: TEST_VISITOR, title: '进行中', source: 'ai', prompt: 'p', external_id: 'ext_run',
     audio_url: null, duration_ms: 30000, lyrics_json: null, status: 'running', error: null, created_at: 1,
   }]
   const { ctx: sctx, db } = makeCtx({ path: '/api/songs/status', body: { id: 'id_running', aiConfig: body.aiConfig }, env: {} })

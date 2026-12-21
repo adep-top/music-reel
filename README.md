@@ -120,6 +120,7 @@ docker compose up --build     # http://localhost:8108
 ```bash
 bun run verify:all       # 一键：verify:ai + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
+bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化单测（42 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化）
 bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
 bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
@@ -130,9 +131,11 @@ bun run verify:long      # P1-3 长时间轴：180s / 150 字冷布局、物理�
 bun run verify:long:real # 同上 + 真实 180s m4a（先用 ffmpeg 由 piano-slow-fast.m4a 循环生成 public/assets/audio/long-180s.m4a，该文件不入库）
 bun run dev              # 另开终端起 dev server 后：
 bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，打印 WebGL 背景/帧耗时/弹珠屏幕范围；并自动跑 2D 回退 + night 配色抽帧与方差检查（空帧/误走 WebGL 退出码 1）
-bun run verify:export    # 浏览器按需：打开 #/editor/id_demo_frost 走完整导出（门槛 ≤1.5×曲长）
+bun run verify:export    # 浏览器按需：为当前访客现建样板作品（scripts/verify/fixture-video.mjs）后走完整导出（门槛 ≤1.5×曲长）
 bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
 bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（33 项，需先 build + serve；BASE_URL 可指线上/本地）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
+bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C7：回顶/一屏/吉祥物避让/访客隔离/深色播放器/模板卡/说明折叠）
+bun scripts/review/capture.mjs --out=output/review-r2 --tag=r2      # 评审全页截图（桌面 + 移动 + 溢出/报错报告）
 ```
 
 口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。
@@ -188,20 +191,21 @@ music-reel/
 
 | 函数 | 方法 / 路径 | 职责 |
 |---|---|---|
-| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/status`、`POST /api/songs/provider-test`、`POST /api/songs/upload`、`POST /api/songs`、`DELETE /api/songs?id=` | 歌曲元数据与音频文件；`generate` 可带 `aiConfig` 覆盖站点配置；`status` 带用户配置续查；`provider-test` 测试用户 AI 地址可达性/鉴权初判 |
+| `songs` | `GET /api/songs`、`GET /api/songs?id=`、`POST /api/songs/generate`、`POST /api/songs/status`、`POST /api/songs/provider-test`、`POST /api/songs/upload`、`POST /api/songs`、`DELETE /api/songs?id=` | 歌曲元数据与音频文件（按 `x-visitor-id` 归属隔离，跨访客 404）；`generate` 可带 `aiConfig` 覆盖站点配置；`status` 带用户配置续查；`provider-test` 测试用户 AI 地址可达性/鉴权初判 |
 | `videos` | `GET /api/videos`、`GET /api/videos?id=`、`POST /api/videos`、`PUT /api/videos/:id`、`DELETE /api/videos/:id`、`POST /api/videos/:id/result`、`POST /api/videos/:id/upload-result` | 视频项目与配置、成片上传 |
 | `assets` | `GET /api/assets`、`POST /api/assets` | 项目素材 |
 | `lyrics` | `POST /api/lyrics/parse` | 歌词结构化 |
 
 ### 数据模型（SQLite，见 `database/schema.sql`）
 
-- **songs**：id / title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / duration_ms / lyrics_json / status / error / created_at。
-- **videos**：id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。`config_json` 存视觉配置（模板 / 配色 / 背景 / 粒子 / 卡片 / 文字 / 气泡球 / 歌词模式）与 `overrideLines`（覆盖原曲的时间戳歌词 `[{ startMs, text }]`）。
-- **assets**：id / kind / name / url / created_at。
+- **songs**：id / visitor_id（匿名访客归属）/ title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / duration_ms / lyrics_json / status / error / created_at。
+- **videos**：id / visitor_id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。`config_json` 存视觉配置（模板 / 配色 / 背景 / 粒子 / 卡片 / 文字 / 气泡球 / 歌词模式）与 `overrideLines`（覆盖原曲的时间戳歌词 `[{ startMs, text }]`）。
+- **assets**：id / visitor_id / kind / name / url / created_at。
+- **存储 URL**：`audio_url` / `result_url` / `cover_url` / `url` 只存与 origin 无关的相对路径（`/api/v1/projects/<id>/files/...`）；读取时自动把历史绝对地址归一化，外部 CDN 直链保持不变。
 
 ## 数据与鉴权说明
 
-当前版本为**开放调用**：作品与成片存入项目库，未接平台 OIDC 登录，不区分用户。涉及多设备同步 / 私有作品的场景，后续按平台 OIDC 登录教程接入（静态站开 SPA 回退、未登录放显性登录入口、登录前匿名数据并入）。
+当前版本为**匿名访客级隔离**：浏览器首次访问生成随机访客 id（`localStorage['music-reel-visitor-id']`），每次请求带 `x-visitor-id` 头；`songs` / `videos` / `assets` 的列表只返回本访客数据，详情/更新/删除/成片登记对非归属访客一律 404，历史无主（`visitor_id IS NULL`）数据不再对外可见；「一键体验示例作品」按访客复用一条。清缓存 / 换浏览器即视为新访客（旧作品不可见、不可恢复），请求头可伪造，因此这是「防止作品互相串看/误删」的产品隔离而非安全鉴权。涉及多设备同步 / 私有作品的场景，后续按平台 OIDC 登录教程接入（静态站开 SPA 回退、未登录放显性登录入口、登录前匿名数据并入）。
 
 ## 后续可扩展
 

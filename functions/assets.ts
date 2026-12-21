@@ -1,25 +1,31 @@
-// 素材：背景图 / 装饰图上传与列表
+// 素材：背景图 / 装饰图上传与列表（按访客归属隔离，R1-01；URL 相对路径落库，R1-02）
 //   GET  /api/assets?kind=background
 //   POST /api/assets   multipart 图片（字段：file，可选 kind / name）
-import { genId, now, extOf, normalizeText } from './_shared/util'
+import {
+  genId, now, extOf, normalizeText,
+  visitorIdOf, visitorRequiredResp, toStoredUrl, fromStoredUrl,
+} from './_shared/util'
 
 export default async function assets(ctx: AdepContext) {
   const db = ctx.cloud.db.table('assets')
+  const visitor = visitorIdOf(ctx)
 
   if (ctx.method === 'GET') {
+    if (!visitor) return { ok: true, assets: [] }
     const kind = typeof ctx.query.kind === 'string' ? ctx.query.kind : ''
-    let q = db.select().orderBy('created_at', 'desc').limit(50)
+    let q = db.where('visitor_id', visitor).orderBy('created_at', 'desc').limit(50)
     if (kind) q = q.where('kind', kind)
     const rows = await q.get()
     return {
       ok: true,
-      assets: rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, url: r.url, createdAt: r.created_at })),
+      assets: rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, url: fromStoredUrl(r.url), createdAt: r.created_at })),
     }
   }
 
   if (ctx.method === 'POST') {
     const file = ctx.files[0]
     if (!file) return { __adepHttp: { status: 400, body: { ok: false, error: 'FILE_REQUIRED' } } }
+    if (!visitor) return visitorRequiredResp()
 
     const id = genId()
     const ext = extOf(file.name)
@@ -28,7 +34,7 @@ export default async function assets(ctx: AdepContext) {
       visibility: 'public',
       contentType: file.type || 'image/*',
     })
-    const { url } = await ctx.cloud.storage.getUrl(path)
+    const url = toStoredUrl((await ctx.cloud.storage.getUrl(path)).url) as string
 
     const body = (ctx.body ?? {}) as { kind?: string; name?: string }
     const kind = body.kind === 'decoration' ? 'decoration' : 'background'
@@ -36,6 +42,7 @@ export default async function assets(ctx: AdepContext) {
 
     await db.insert({
       id,
+      visitor_id: visitor,
       kind,
       name,
       url,

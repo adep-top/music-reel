@@ -46,6 +46,7 @@ const config = reactive({})
 const lines = reactive([])
 
 const canvasRef = ref(null)
+const titleRef = ref(null)
 const lyricListRef = ref(null)
 const tlRef = ref(null)
 const bgFileRef = ref(null)
@@ -236,18 +237,35 @@ function onKeydown(e) {
   if (e.key === 'f' || e.key === 'F') toggleImmersive()
 }
 
-// 歌词当前句自动滚入可视区（仅在播放时跟随，避免编辑时抢滚动）
+// 歌词当前句自动滚入可视区（仅在播放时跟随，且只滚动歌词列表容器，不带动整页滚动，B2/R1-03）
 watch(activeLine, async (idx) => {
   if (!playing.value || idx < 0) return
   await nextTick()
-  const el = lyricListRef.value?.querySelector(`[data-idx="${idx}"]`)
-  el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  const list = lyricListRef.value
+  const el = list?.querySelector(`[data-idx="${idx}"]`)
+  if (!list || !el) return
+  const lr = list.getBoundingClientRect()
+  const er = el.getBoundingClientRect()
+  if (er.top < lr.top) list.scrollTo({ top: list.scrollTop + (er.top - lr.top) - 6, behavior: 'smooth' })
+  else if (er.bottom > lr.bottom) list.scrollTo({ top: list.scrollTop + (er.bottom - lr.bottom) + 6, behavior: 'smooth' })
 })
 
 // ---------- 配置保存 ----------
 function syncOverride() {
   config.overrideLines = lines
   preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
+}
+
+// 标题输入框自适应高度（窄屏换行显示全称，不再截断，R1-06）
+function autoGrowTitle() {
+  const el = titleRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 72)}px`
+}
+function onTitleInput() {
+  autoGrowTitle()
+  scheduleSave()
 }
 
 function scheduleSave() {
@@ -628,6 +646,7 @@ async function init() {
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', autoGrowTitle)
 
   lastNow = performance.now()
   loop()
@@ -646,7 +665,12 @@ onMounted(async () => {
       try { song = (await api.songs.get(video.songId)).song } catch { /* 歌曲缺失 */ }
     }
   } catch (err) {
-    errorText.value = `加载作品失败：${err.message}`
+    // 跨访客 / 已删除 / 无主历史作品统一按 404 处理（R1-01）：给出可操作的友好提示
+    if (err.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err.message || ''))) {
+      errorText.value = '作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。'
+    } else {
+      errorText.value = `加载作品失败：${err.message}`
+    }
     return
   }
 
@@ -661,6 +685,8 @@ onMounted(async () => {
   lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
   title.value = video.title
   ready.value = true
+  await nextTick()
+  autoGrowTitle()
   // 提前预取所有歌词单字的发音，首次命中即可即时念出
   preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
 
@@ -676,6 +702,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', unlock)
   window.removeEventListener('keydown', unlock)
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', autoGrowTitle)
   if (audio) {
     audio.removeEventListener('play', refreshPlayer)
     audio.removeEventListener('pause', refreshPlayer)
@@ -692,7 +719,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page-root">
-  <div v-if="errorText" class="panel error">{{ errorText }}</div>
+  <div v-if="errorText" class="panel error editor-error">
+    <span class="ee-ico"><Icon name="layers" :size="22" /></span>
+    <div class="ee-main">
+      <strong>无法打开这个作品</strong>
+      <p>{{ errorText }}</p>
+    </div>
+    <div class="ee-actions">
+      <RouterLink to="/gallery" class="btn primary">返回作品库</RouterLink>
+      <RouterLink to="/" class="btn">回到首页</RouterLink>
+    </div>
+  </div>
 
   <template v-else-if="ready">
     <!-- 顶部工作条 -->
@@ -700,7 +737,16 @@ onBeforeUnmount(() => {
       <RouterLink to="/gallery" class="icon-btn" title="返回作品库" aria-label="返回作品库">
         <Icon name="arrowLeft" :size="17" />
       </RouterLink>
-      <input v-model="title" class="title-input" type="text" aria-label="作品标题" @input="scheduleSave" />
+      <textarea
+        ref="titleRef"
+        v-model="title"
+        class="title-input"
+        rows="1"
+        aria-label="作品标题"
+        :title="title"
+        @input="onTitleInput"
+        @keydown.enter.prevent="$event.target.blur()"
+      ></textarea>
       <button
         class="save-state"
         :class="{ saving: saveState === 'saving' }"
@@ -938,13 +984,12 @@ onBeforeUnmount(() => {
                   :key="key"
                   type="button"
                   class="tpl-card"
-                  :class="{ active: config.template === key }"
+                  :class="{ active: config.template === key, featured: key === 'marbleFrost' }"
                   :title="tpl.name"
                   @click="bindConfig({ template: key })"
                 >
-                  <span v-if="key === 'marbleFrost'" class="rec">推荐</span>
                   <span class="tpl-ico"><Icon :name="TEMPLATE_ICONS[key] || 'layers'" :size="14" /></span>
-                  <span>{{ tpl.name }}</span>
+                  <span class="tpl-label"><span class="tpl-name">{{ tpl.name }}</span><span v-if="key === 'marbleFrost'" class="rec">推荐</span></span>
                 </button>
               </div>
             </div>
@@ -1082,7 +1127,7 @@ onBeforeUnmount(() => {
                 :model-value="config.ball.size"
                 @update:model-value="bindBall({ size: $event })"
               />
-              <p v-if="isFrost" class="insp-note">霜玻风铃已开放球 80–260 全范围：拨片会按球径等比例缩放（球越大越占地方、越难排下）。排不下时上方会拦截并提示，调小「球大小」或调高「重力」通常就能恢复。</p>
+              <p v-if="isFrost" class="insp-note">球越大越占地方、越难排下；排不下时调小球或调高重力即可恢复。</p>
             </div>
 
             <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="group">
@@ -1094,7 +1139,11 @@ onBeforeUnmount(() => {
               </div>
               <RangeField label="重力" :min="300" :max="1400" :step="20" :reset-value="680" :model-value="config.physics.gravity" @update:model-value="bindPhysics({ gravity: $event })" />
               <template v-if="isFrost">
-                <p class="insp-note">霜玻风铃（按字落片）：每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力已开放 300–1400（低重力弧线更平、更占横向空间，高重力下落更快更紧凑）；推荐档位为球 160 / 重力 680，排不下时可先点上方「恢复推荐值」。</p>
+                <p class="insp-note">被弹珠撞到会轻弹一下再回位；重力越大下落越快、越省地方。排不下时先点「恢复推荐值」（球 160 / 重力 680）。</p>
+                <details class="insp-more">
+                  <summary>了解更多</summary>
+                  <div>每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力开放 300–1400：低重力弧线更平、更占横向空间，高重力下落更快更紧凑。</div>
+                </details>
               </template>
               <template v-else>
                 <RangeField label="弹珠弹性" :min="0" :max="0.9" :step="0.02" :reset-value="0.56" :model-value="config.physics.restitution" @update:model-value="bindPhysics({ restitution: $event })" />

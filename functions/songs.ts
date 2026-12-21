@@ -5,7 +5,10 @@
 //   POST /api/songs/provider-test  测试用户填写的 AI 服务地址是否可达 / 鉴权是否通过
 //   POST /api/songs/upload     multipart 上传音频
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
-import { genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout } from './_shared/util'
+import {
+  genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
+  visitorIdOf, visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
+} from './_shared/util'
 import {
   resolveMusicConfig,
   friendlyMusicHttpError,
@@ -20,7 +23,7 @@ function rowToSong(r: Record<string, unknown>) {
     source: r.source,
     prompt: r.prompt,
     externalId: r.external_id ?? null,
-    audioUrl: r.audio_url,
+    audioUrl: fromStoredUrl(r.audio_url),
     durationMs: r.duration_ms,
     lyrics: jsonParseSafe<{ lines: { startMs: number; text: string }[] }>(r.lyrics_json, { lines: [] }),
     status: r.status,
@@ -153,7 +156,8 @@ async function downloadAudioToStorage(
   const buf = await resp.arrayBuffer()
   const path = `songs/${externalId}.mp3`
   await ctx.cloud.storage.upload(path, buf, { visibility: 'public', contentType: 'audio/mpeg' })
-  return (await ctx.cloud.storage.getUrl(path)).url
+  // R1-02：只落库与 origin 无关的相对路径
+  return toStoredUrl((await ctx.cloud.storage.getUrl(path)).url) as string
 }
 
 /** 任务完成：下载回存并落库 succeeded。标题 / 歌词仅在原条目为空、且服务端返回了内容时才补，不覆盖用户已填内容。 */
@@ -190,9 +194,11 @@ async function getSongDetail(
   db: AdepCloudDbTable,
   id: string,
   cfg: MusicRuntimeConfig,
+  visitor: string,
 ) {
   let row = await db.where('id', id).first()
-  if (!row) return null
+  // R1-01：只允许归属访客读取（无主历史数据 / 别人的歌曲一律视为不存在）
+  if (!row || !visitor || row.visitor_id !== visitor) return null
 
   if (row.status === 'running' && row.external_id && cfg.enabled && cfg.base) {
     try {
@@ -220,17 +226,19 @@ export default async function songs(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'songs')
   const sub = segs[0] || ''
   const db = ctx.cloud.db.table('songs')
+  const visitor = visitorIdOf(ctx)
 
   // ---------- 列表 / 详情 ----------
   if (ctx.method === 'GET') {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (id) {
       const { config: cfg } = resolveMusicConfig(ctx.env, null)
-      const row = await getSongDetail(ctx, db, id, cfg)
-      if (!row) return { __adepHttp: { status: 404, body: { ok: false, error: 'NOT_FOUND' } } }
+      const row = await getSongDetail(ctx, db, id, cfg, visitor)
+      if (!row) return notFoundResp()
       return { ok: true, song: rowToSong(row) }
     }
-    const rows = await db.select().orderBy('created_at', 'desc').limit(50).get()
+    if (!visitor) return { ok: true, songs: [] }
+    const rows = await db.where('visitor_id', visitor).orderBy('created_at', 'desc').limit(50).get()
     return { ok: true, songs: rows.map(rowToSong) }
   }
 
@@ -241,8 +249,8 @@ export default async function songs(ctx: AdepContext) {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
     if (error) return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
-    const row = await getSongDetail(ctx, db, id, cfg)
-    if (!row) return { __adepHttp: { status: 404, body: { ok: false, error: 'NOT_FOUND' } } }
+    const row = await getSongDetail(ctx, db, id, cfg, visitor)
+    if (!row) return notFoundResp()
     return { ok: true, song: rowToSong(row) }
   }
 
@@ -302,12 +310,14 @@ export default async function songs(ctx: AdepContext) {
       return { __adepHttp: { status: 400, body: { ok: false, code: 'AI_CONFIG_INVALID', message: '缺少 API 地址（MUSIC_API_BASE / 前端 AI 配置）' } } }
     }
 
+    if (!visitor) return visitorRequiredResp()
     const makeInstrumental = body.vocal === 'instrumental'
     const externalLyrics = makeInstrumental ? '' : (body.lyrics || '')
     const id = genId()
     const title = normalizeText(body.title || prompt.slice(0, 20)) || '未命名歌曲'
     await db.insert({
       id,
+      visitor_id: visitor,
       title,
       source: 'ai',
       prompt,
@@ -356,6 +366,7 @@ export default async function songs(ctx: AdepContext) {
   if (ctx.method === 'POST' && sub === 'upload') {
     const file = ctx.files[0]
     if (!file) return { __adepHttp: { status: 400, body: { ok: false, error: 'FILE_REQUIRED' } } }
+    if (!visitor) return visitorRequiredResp()
 
     const id = genId()
     const ext = extOf(file.name)
@@ -364,7 +375,8 @@ export default async function songs(ctx: AdepContext) {
       visibility: 'public',
       contentType: file.type || 'audio/*',
     })
-    const { url } = await ctx.cloud.storage.getUrl(path)
+    // R1-02：只落库与 origin 无关的相对路径
+    const url = toStoredUrl((await ctx.cloud.storage.getUrl(path)).url)
 
     const body = (ctx.body ?? {}) as { title?: string; lyrics?: string; durationMs?: number }
     const title = normalizeText(body.title || file.name.replace(/\.[^.]+$/, '')) || '未命名歌曲'
@@ -373,6 +385,7 @@ export default async function songs(ctx: AdepContext) {
 
     await db.insert({
       id,
+      visitor_id: visitor,
       title,
       source: 'upload',
       prompt: null,
@@ -399,15 +412,17 @@ export default async function songs(ctx: AdepContext) {
       source?: 'ai' | 'upload'
     }
     if (!body.audioUrl) return { __adepHttp: { status: 400, body: { ok: false, error: 'AUDIO_URL_REQUIRED' } } }
+    if (!visitor) return visitorRequiredResp()
     const id = genId()
     const title = normalizeText(body.title || '未命名歌曲')
     await db.insert({
       id,
+      visitor_id: visitor,
       title,
       source: body.source || 'upload',
       prompt: null,
       external_id: null,
-      audio_url: body.audioUrl,
+      audio_url: toStoredUrl(body.audioUrl),
       duration_ms: body.durationMs ? Number(body.durationMs) : null,
       lyrics_json: JSON.stringify({ lines: body.lyrics?.lines ?? [] }),
       status: 'succeeded',
@@ -422,7 +437,10 @@ export default async function songs(ctx: AdepContext) {
   if (ctx.method === 'DELETE') {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
-    await db.where('id', id).delete()
+    if (!visitor) return notFoundResp()
+    const row = await db.where('id', id).first()
+    if (!row || row.visitor_id !== visitor) return notFoundResp()
+    await db.where('id', id).where('visitor_id', visitor).delete()
     return { ok: true }
   }
 

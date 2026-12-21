@@ -4,6 +4,7 @@
 -- 歌曲：AI 生成或用户上传的音频及其歌词结构化数据。
 CREATE TABLE IF NOT EXISTS songs (
   id           TEXT PRIMARY KEY,
+  visitor_id   TEXT,                                 -- 匿名访客归属（R1-01；历史无主数据为 NULL，不再对外可见）
   title        TEXT NOT NULL,
   source       TEXT NOT NULL DEFAULT 'upload',      -- ai | upload
   prompt       TEXT,                                 -- AI 生成提示词
@@ -17,10 +18,12 @@ CREATE TABLE IF NOT EXISTS songs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_songs_created_at ON songs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_songs_visitor ON songs (visitor_id, created_at DESC);
 
 -- 视频项目：一次 MV 编排的配置、状态与成片。
 CREATE TABLE IF NOT EXISTS videos (
   id           TEXT PRIMARY KEY,
+  visitor_id   TEXT,                                 -- 匿名访客归属（R1-01；历史无主数据为 NULL，不再对外可见）
   title        TEXT NOT NULL,
   song_id      TEXT,
   config_json  TEXT NOT NULL DEFAULT '{}',           -- 视觉配置（模板/配色/背景/粒子/卡片/文字）
@@ -32,10 +35,12 @@ CREATE TABLE IF NOT EXISTS videos (
 );
 
 CREATE INDEX IF NOT EXISTS idx_videos_created_at ON videos (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_videos_visitor ON videos (visitor_id, created_at DESC);
 
 -- 素材：可复用的背景图 / 装饰图。
 CREATE TABLE IF NOT EXISTS assets (
   id           TEXT PRIMARY KEY,
+  visitor_id   TEXT,                                 -- 匿名访客归属（R1-01）
   kind         TEXT NOT NULL DEFAULT 'background', -- background | decoration
   name         TEXT NOT NULL,
   url          TEXT NOT NULL,
@@ -43,3 +48,4 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets (kind);
+CREATE INDEX IF NOT EXISTS idx_assets_visitor ON assets (visitor_id, created_at DESC);

@@ -1,0 +1,200 @@
+// 评审用截图采集：按真实用户路径走一遍首页 / 音乐台 / 编排台 / 作品库，
+// 输出桌面（1440×900）与移动端（390×844）截图、console 错误、横向溢出与关键文本检查。
+// 用法：bun scripts/review/capture.mjs --out=docs/reviews/round-1/shots [--base=http://127.0.0.1:5173] [--tag=local]
+import { chromium } from 'playwright-core'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { findChrome } from '../verify/browser.mjs'
+
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const m = a.match(/^--([^=]+)(?:=(.*))?$/)
+    return m ? [m[1], m[2] ?? '1'] : [a, '1']
+  })
+)
+const BASE = args.base || 'http://127.0.0.1:5173'
+const OUT = resolve(args.out || 'output/review-shots')
+const TAG = args.tag || 'local'
+mkdirSync(OUT, { recursive: true })
+
+const report = { base: BASE, tag: TAG, shots: [], checks: [], errors: [], overflow: [] }
+const shot = async (page, name, opts = {}) => {
+  const file = join(OUT, `${TAG}-${name}.png`)
+  await page.screenshot({ path: file, ...opts })
+  report.shots.push({ name, file })
+}
+const recordErrors = (page, scope) => {
+  page.on('console', (m) => {
+    if (m.type() === 'error') report.errors.push(`[${scope}][console] ${m.text()}`)
+  })
+  page.on('pageerror', (e) => report.errors.push(`[${scope}][pageerror] ${e.message}`))
+  page.on('requestfailed', (r) => {
+    const u = r.url()
+    if (!u.includes('baidutts') && !u.includes('dictvoice')) report.errors.push(`[${scope}][reqfail] ${u} ${r.failure()?.errorText}`)
+  })
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const checkOverflow = async (page, label) => {
+  const r = await page.evaluate(() => ({
+    sw: document.documentElement.scrollWidth,
+    iw: window.innerWidth,
+    offenders: [...document.querySelectorAll('body *')]
+      .filter((el) => {
+        const b = el.getBoundingClientRect()
+        return b.width > 0 && (b.right > window.innerWidth + 1 || b.left < -1) && getComputedStyle(el).position !== 'fixed'
+      })
+      .slice(0, 6)
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.className || '').split(' ')[0]}:${Math.round(el.getBoundingClientRect().left)}..${Math.round(el.getBoundingClientRect().right)}`),
+  }))
+  if (r.sw > r.iw + 1) report.overflow.push({ label, ...r })
+  return r
+}
+
+const browser = await chromium.launch({
+  executablePath: findChrome(),
+  headless: true,
+  args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
+})
+
+async function runDesktop() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' })
+  const page = await ctx.newPage()
+  recordErrors(page, 'desktop')
+
+  // 1. 首页
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await page.evaluate(() => localStorage.clear())
+  await page.reload({ waitUntil: 'networkidle' })
+  await sleep(900)
+  await page.mouse.move(1000, 420)
+  await shot(page, 'd-home')
+  await checkOverflow(page, 'd-home')
+
+  // 2. 音乐台 · AI 模式
+  await page.goto(BASE + '/#/composer', { waitUntil: 'networkidle' })
+  await sleep(700)
+  await shot(page, 'd-composer-ai')
+  await checkOverflow(page, 'd-composer-ai')
+
+  // 2b. AI 配置弹窗
+  await page.locator('.topbar .ai-cfg-btn').click()
+  await sleep(500)
+  await shot(page, 'd-ai-dialog')
+  const helpBtn = page.locator('.ai-cfg-dialog [aria-label*="帮助"], .ai-cfg-dialog .help-btn, .ai-cfg-dialog button:has-text("?")').first()
+  if (await helpBtn.count()) {
+    await helpBtn.hover()
+    await sleep(350)
+    await shot(page, 'd-ai-dialog-help')
+  }
+  await page.keyboard.press('Escape')
+  await sleep(350)
+
+  // 3. 音乐台 · 上传模式
+  await page.locator('.seg button:has-text("上传音乐")').click()
+  await sleep(500)
+  await shot(page, 'd-composer-upload')
+  await checkOverflow(page, 'd-composer-upload')
+
+  // 4. 作品库
+  await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+  await sleep(700)
+  await shot(page, 'd-gallery')
+  await checkOverflow(page, 'd-gallery')
+
+  // 5. 首页 → 一键体验示例作品 → 编排台
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(500)
+  await page.locator('button:has-text("一键体验示例作品")').click()
+  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await sleep(5500)
+  await shot(page, 'd-editor-play')
+  await checkOverflow(page, 'd-editor')
+  const editorText = await page.locator('.page-root').innerText()
+  report.checks.push({ label: 'editor 36/36', ok: /36\s*\/\s*36/.test(editorText), snippet: (editorText.match(/\d+\s*\/\s*\d+/g) || []).slice(0, 5) })
+
+  // 5b. 各检查器标签
+  const tabs = page.locator('.insp-tab')
+  const tabCount = await tabs.count()
+  for (let i = 0; i < tabCount; i++) {
+    await tabs.nth(i).click()
+    await sleep(450)
+    await shot(page, `d-editor-tab-${i + 1}`)
+  }
+  // 5c. 回到风格页，停留到中段播放再截一张
+  await tabs.first().click()
+  await sleep(4000)
+  await shot(page, 'd-editor-later')
+  // 5d. 悬停导出格式下拉
+  const fmt = page.locator('.fmt-select')
+  const fmtOptions = await fmt.locator('option').allInnerTexts().catch(() => [])
+  report.checks.push({ label: 'export formats', ok: fmtOptions.length > 0, snippet: fmtOptions })
+  // 5e. 回到作品库（应出现示例作品）
+  await page.locator('.studio-bar a[title="返回作品库"]').click()
+  await sleep(1200)
+  await shot(page, 'd-gallery-after-demo')
+  await ctx.close()
+}
+
+async function runMobile() {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale: 'zh-CN',
+  })
+  const page = await ctx.newPage()
+  recordErrors(page, 'mobile')
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(800)
+  await shot(page, 'm-home')
+  await shot(page, 'm-home-full', { fullPage: true })
+  await checkOverflow(page, 'm-home')
+
+  await page.goto(BASE + '/#/composer', { waitUntil: 'networkidle' })
+  await sleep(700)
+  await shot(page, 'm-composer-ai')
+  await shot(page, 'm-composer-ai-full', { fullPage: true })
+  await checkOverflow(page, 'm-composer-ai')
+  // 移动端 AI 弹窗 + 帮助
+  await page.locator('.topbar .ai-cfg-btn').click()
+  await sleep(500)
+  await shot(page, 'm-ai-dialog')
+  await checkOverflow(page, 'm-ai-dialog')
+  const mHelp = page.locator('.ai-cfg-dialog [aria-label*="帮助"], .ai-cfg-dialog .help-btn').first()
+  if (await mHelp.count()) {
+    await mHelp.click()
+    await sleep(350)
+    await shot(page, 'm-ai-dialog-help')
+  }
+  await page.keyboard.press('Escape')
+  await sleep(300)
+
+  await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+  await sleep(600)
+  await shot(page, 'm-gallery')
+
+  await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
+  await sleep(400)
+  await page.locator('button:has-text("一键体验示例作品")').tap()
+  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await sleep(5000)
+  await shot(page, 'm-editor')
+  await shot(page, 'm-editor-full', { fullPage: true })
+  await checkOverflow(page, 'm-editor')
+  await ctx.close()
+}
+
+try {
+  await runDesktop()
+} catch (e) {
+  report.errors.push('[desktop][fatal] ' + (e.stack || e.message))
+}
+try {
+  await runMobile()
+} catch (e) {
+  report.errors.push('[mobile][fatal] ' + (e.stack || e.message))
+}
+await browser.close()
+writeFileSync(join(OUT, `${TAG}-report.json`), JSON.stringify(report, null, 2))
+console.log(JSON.stringify({ shots: report.shots.length, checks: report.checks, overflow: report.overflow, errors: report.errors }, null, 2))

@@ -1,6 +1,6 @@
 <script setup>
-import { computed } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 import ToastHost from './components/ToastHost.vue'
 import RepoStar from './components/RepoStar.vue'
 import MarbleMascot from './components/MarbleMascot.vue'
@@ -9,6 +9,32 @@ import Icon from './components/Icon.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
+
+// 编排台是「一屏工作台」：桌面端由 body.app-editor 切换为固定视口高度布局（R1-04）
+const route = useRoute()
+const isEditor = computed(() => route.path.startsWith('/editor'))
+watchEffect(() => {
+  if (typeof document !== 'undefined') document.body.classList.toggle('app-editor', isEditor.value)
+})
+
+// 顶栏实际高度写入 CSS 变量，编排台可用高度按它扣减（顶栏折行/字号变化也准确）
+const topbarRef = ref(null)
+let topbarRO = null
+onMounted(() => {
+  const el = topbarRef.value
+  if (!el) return
+  const setH = () => document.documentElement.style.setProperty('--topbar-h', `${Math.round(el.getBoundingClientRect().height)}px`)
+  setH()
+  if (typeof ResizeObserver !== 'undefined') {
+    topbarRO = new ResizeObserver(setH)
+    topbarRO.observe(el)
+  }
+  window.addEventListener('resize', setH)
+})
+onBeforeUnmount(() => {
+  topbarRO?.disconnect()
+  document.body.classList.remove('app-editor')
+})
 </script>
 
 <template>
@@ -21,7 +47,7 @@ const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
     <i class="grain"></i>
   </div>
 
-  <header class="topbar">
+  <header ref="topbarRef" class="topbar">
     <RouterLink class="brand" to="/">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 40 40" width="34" height="34">
