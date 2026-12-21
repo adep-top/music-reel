@@ -1,10 +1,14 @@
-// 3D 纸墙引擎的静态资源缓存（/marble-drop/：宿主页 + three + 手写体 + 贴纸 + 道具）。
+// 静态资源缓存（/marble-drop/ 引擎 + /assets/ 打包产物）。
 // 为什么要它：站点静态资源没有下发 cache-control / etag，浏览器每次进编排台都要重下 1.5MB 字体 + 16 张贴纸，
-// 线上冷启动实测 16s（第二次进还是 20s，等于完全没有缓存）。这里只在**自己的命中范围**里做 cache-first：
-// 不碰 /api、不碰 /assets 里的应用包，所以换版本不会卡住页面。
-// 引擎文件变了要递增 CACHE_VERSION，否则老访客会一直用旧引擎。
+// 线上冷启动实测 16s；连应用自己的 index-xxxx.js（365KB）二次进站也要再下 1 秒。
+// 只在这两个前缀里做 cache-first：
+//   - /marble-drop/ 引擎文件不带指纹，改了要手动递增 CACHE_VERSION（否则老访客一直用旧引擎）；
+//   - /assets/ 是 vite 带 hash 的产物，文件名变了自然是新 URL，不会读到旧的；
+//   - index.html 不在范围内，所以换版本时新 HTML 会指向新 hash 的资源，不会卡住页面。
+// 不碰 /api、不碰 /uploads：业务数据必须实时。
 const CACHE_VERSION = 'md-v1'
-const SCOPE = /^\/marble-drop\//
+const SCOPE = /^\/(marble-drop|assets)\//
+const MAX_ENTRIES = 120      // 每次发版会换一批 hash 文件，做个上限，超出删最早的（Cache.keys 保持插入顺序）
 
 self.addEventListener('install', () => self.skipWaiting())
 
@@ -16,6 +20,12 @@ self.addEventListener('activate', (e) => {
   })())
 })
 
+async function trim(cache) {
+  const keys = await cache.keys()
+  if (keys.length <= MAX_ENTRIES) return
+  await Promise.all(keys.slice(0, keys.length - MAX_ENTRIES).map((k) => cache.delete(k)))
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET') return
@@ -26,7 +36,9 @@ self.addEventListener('fetch', (e) => {
     const hit = await cache.match(req)
     if (hit) return hit
     const res = await fetch(req)
-    if (res.ok && res.status === 200) cache.put(req, res.clone())
+    if (res.ok && res.status === 200) {
+      cache.put(req, res.clone()).then(() => trim(cache)).catch(() => {})
+    }
     return res
   })())
 })
