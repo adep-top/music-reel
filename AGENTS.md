@@ -34,6 +34,8 @@
 ## 4. 必跑验证
 
 ```bash
+bun run patrol:prod                        # 线上巡检（全量，约 4–5 分钟）：线上 prod 跑 functional 34 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据
+bun run patrol:prod:quick                  # 线上快速巡检（约 3 分钟）：functional + capture；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档（失败且配置 FEISHU_WEBHOOK secret 时推飞书）
 bun run verify:all -- --no-browser          # 一键：AI 配置 + tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
@@ -46,5 +48,6 @@ bun run verify:long -- --export=0          # 180s / 150 字长曲验收
 bunx --bun vite build                      # 生产构建
 ```
 
-- 提交前只 `git add` 代码、脚本、测试与文档，**不要 add `output/`**（验证截图目录，未跟踪）。
+- 提交前只 `git add` 代码、脚本、测试与文档，**不要 add `output/`**（验证截图/巡检报告目录，未跟踪）。
 - 本地 dev server 默认 `bun run dev`（`http://127.0.0.1:5173/`）；改动 `vite.config.js` 后需重启生效。
+- 发版物料刷新：`bun scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top`（重截 `docs/screenshots/` 6 张 1440×900、重录 `preview.webp`、重制 `docs/social-preview.png`，结束清理走查访客数据）；线上巡检脚本与清理工具在 `scripts/review/{patrol,cleanup,functional,capture,prod-e2e}.mjs`，发版说明在 `CHANGELOG.md` + `docs/releases/`，版本号见 `package.json`。

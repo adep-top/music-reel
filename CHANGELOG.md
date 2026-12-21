@@ -1,0 +1,54 @@
+# 更新日志（CHANGELOG）
+
+本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
+
+## [v0.2.0] - 2026-12-21
+
+**「直传直取与稳定性大版本」**：第 1–7 轮严格评审修复收尾 + 自动化巡检常驻回归。完整发布说明见 [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md)。
+
+### 新增
+
+- **平台 ST-125 直传直取（第 5 轮）**：≤49MiB 的歌曲/成片由云函数签发公开直传 URL（`POST /api/songs/upload-url`、`POST /api/videos/:id/upload-url`），浏览器 XHR `PUT` 直传到存储（`uploads` 表记归属/用途/路径，登记时校验归属与对象存在）；成片/封面/歌曲直链直取——作品库 `<video src=直链>` 悬停秒开、`fetch(直链)` 下载/试听/节拍分析/离线混音；直传不可用/失败自动回退单次/分片上传。
+- **超大无损 WAV 客户端 16-bit 重打包（第 7 轮 R7-04）**：新增 `web/src/audioRepack.js`。>49MiB 的 `.wav`（如 48kHz/24bit 立体声 180s ≈51.8MB）在浏览器解码后按原采样率/声道/时长重打包为 16-bit PCM WAV（≈32.9MB）→ 走直传单文件，UI 明示「无损大文件已转为 16-bit WAV 直传（xx MB）」；重打包后仍 >49MiB（如 ≥96kHz）/ 解码失败 / 非 WAV → 原样分片并提示「大文件改用分片上传」。
+- **长曲码率自适应（第 6 轮 R6-04）**：`web/src/render/exporter.js` 的 `pickVideoBitrate(durationSec)` 按曲长自适应，目标单文件 ≤42MiB（30s 封顶 6Mbps 不回归；180s ≈1.83Mbps）；保持 1080×1920 / VP9 / Opus / 念白 / 混音 / 音画同步不变。180s 成片 ≈33MiB 走直传单文件。
+- **存储回收与 `uploads` 惰性清扫（第 6 轮 R6-02 / R6-03）**：`DELETE /api/videos/:id`、`DELETE /api/songs` 删行后 best-effort `storage.remove()` 清理单文件、封面、全部分片、`videos/<id>.*` 前缀残留与关联 `uploads` 行（站内 `/assets/...` 不删，单对象失败不阻断响应）；`POST .../upload-url` 签发前惰性清扫 `sweepUploads`：未消费 >24h 先删对象再删行、已消费 >7 天只删行，每次最多 20 行，异常吞掉不阻塞签发。
+- **自动化巡检（v0.2.0）**：新增 `scripts/review/patrol.mjs`（`bun run patrol:prod` / `bun run patrol:prod:quick`）依次跑线上 `functional.mjs` + `capture.mjs` + `prod-e2e.mjs --case=export`，任一失败或 `errors` 非空即非零退出；报告输出 `output/patrol/<时间戳>/`（不入库）；走查自动注入独立访客 id 并在结束后清理 prod 访客数据（`scripts/review/cleanup.mjs`）。新增 GitHub Actions `.github/workflows/patrol.yml`：每日 09:17（北京时间）定时 + 手动触发，ubuntu 上装 bun + playwright-core chromium，跑 `verify:all -- --no-browser` 与线上 `--quick`；失败时若配置了 `FEISHU_WEBHOOK` secret 则推送飞书通知（未配置静默跳过）；巡检报告作为 artifact 保留 14 天。
+- **发版物料刷新（v0.2.0）**：新增 `scripts/review/refresh-assets.mjs` 按线上新 UI 重截 `docs/screenshots/` 6 张（1440×900）、重录 `preview.webp`（640×1136 动画 WebP，约 13s）、重制 `docs/social-preview.png`（1280×640）；新增 `CHANGELOG.md`、`docs/releases/v0.2.0.md`。
+
+### 健壮性（第 6–7 轮）
+
+- **直传 PUT 有界重试（R6-01）**：`NETWORK_ERROR`/`TIMEOUT`/HTTP 5xx 最多重试 2 次（退避 1s/2s），每次重试重新 `POST upload-url` 拿新凭证；4xx 确定性拒绝不重试直接回退；`ABORTED` 不重试不回退；重试中进度不归零（「上传中 44% · 网络波动重试 1/2」「上传成片 44% · 网络波动重试 1/2」），回退分片提示「改用分片上传 1/n」不静默跳变。
+- **停滞看门狗 + 49MiB 直传阈值（R7-02）**：`xhrPut` 去掉固定 180s 总超时（`xhr.timeout = 0`），改 45s 进度看门狗（连续 45s 无进度才 abort 并走重签重试；持续有进度不超时）；`DIRECT_UPLOAD_LIMIT` 45MiB → **49MiB**（平台 50MiB 对象上限内留 1MiB 余量）。
+- **直传登记重试 + 幂等恢复（R7-01）**：登记 POST（`songs/upload-complete`、`videos/:id/result`）对 `NETWORK_ERROR`/`TIMEOUT`/5xx 最多重试 2 次（退避 1s/2s，只重发同一 uploadId 的登记 POST、不重传文件本体；UI「保存中… · 网络波动重试 i/2」）；首次登记实际成功但响应丢失（409 `UPLOAD_USED`）时按 uploadId/path 回读恢复（`{via:'direct', already:true}`）；服务端 `claimDirectUpload` 幂等（`already:true` 不插行/不覆盖/不写 parts，产物不存在允许重新登记，不同访客仍 403/404）。
+- **封面 PUT 有界重试（R7-03）**：封面复用同一 URL 最多重试 2 次（退避 500ms/1000ms，4xx 立即跳过；不重发成片 PUT、不重新签发），仍失败才跳过封面。
+- **幂等 HTTP 请求重试（R7-05）**：`request()` 对 GET/PUT/DELETE 遇 `NETWORK_ERROR` 或 HTTP 502/503/504 自动重试 1 次（延迟 600ms），仍失败再抛；POST 不自动重试。
+- **访客隔离与跨域存储（第 1–2 轮）**：匿名访客 id（`x-visitor-id`）归属隔离，跨访客读/改/删/登记 403/404，历史无主数据隐藏；本机回环存储 URL 相对化、线上平台存储保持绝对；`/api/repo` 同源 Star 计数代理（KV 6h 缓存 + 陈旧回退）。
+- **分片上传 / 成片与 Range 代理兼容（第 3–4 轮）**：≤3MB 单次上传、>3MB 分片并发 3 路（单片网络/5xx 重试 2 次、4xx 不重试）；`/api/audio` 128KB Range 代理保留兜底与旧 `.partN` 分片记录兼容；`friendlyError` 统一中文错误；作品库分片懒加载；导出阶段文案（渲染中 x% → 上传成片 x% → 保存中…）。
+
+### 修复/优化（第 1–7 轮要点）
+
+- 修复线上 14MB 成片触发 8MB RPC 帧上限 / 128MB OOM（改分片 + 后续直传直取）。
+- 修复「上传/导出失败即永久降级分片」「响应丢失重复登记 409 丢记录」「慢速大文件被 180s 总超时误杀重传」「封面一次失败即丢失」。
+- 修复 180s 长曲固定 6Mbps ≈78MB 超 50MiB 无法直传（自适应码率后 ≈33MiB）。
+- 修复删除作品/歌曲后存储对象与 `uploads` 行残留。
+- 全站界面重构「Aurora Glass」（v3.2），顶栏「开源 + Star」与页脚「源码已开源」常驻。
+
+### 验证指标（v0.2.0）
+
+| 指标 | 实测 |
+| --- | --- |
+| 14MB 成片直传上传 | 13.8–15.5s（线上单次 PUT，带宽封顶） |
+| 作品库悬停首播就绪 | 0.7–1.9s（patrol 首跑 0.5s；第 4 轮未直传时 82.9s） |
+| 14MB 成片下载（未预组装） | 37.9–40.6s |
+| 180s 长曲成片 | 1.83Mbps / 1080×1920 VP9 / ≈33.16MiB，`direct-single` 直传单文件 |
+| 51.8MB 24bit/48kHz 立体声 180s WAV | 客户端重打包 32.9MB → 直传单文件（上传 32.3s、试听 0.6s、成片 32.91MiB 直传、悬停 0.1s） |
+| 单元测试 / 构建 | `verify:all -- --no-browser` 全绿；isolation 143 / ux 185 / ai 42 / tts 14 / voice 12；`vite build` 通过 |
+| 巡检首跑（全量） | 266.8s：functional 34/34、capture 20 图无错、prod-e2e export 45.2s（上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；清理 10 videos / 10 songs，删后 prod 零残留 |
+
+### 已知限制
+
+见 README「已知限制（v3.12 / 第 7 轮后）」与 [`docs/requirements-marbleFrost.md`](docs/requirements-marbleFrost.md) §7：仅 >49MiB 且无法 16-bit 重打包的音频（重打包后仍 >49MiB 如 ≥96kHz、解码失败、非 `.wav` 超大音频）或直传连续失败/登记 3 次都失败且回读不到时走分片 + `/api/audio` 代理；16-bit 重打包为有损降位（听感无影响，非位精确原件）；`uploads` 清扫为惰性（下次 `upload-url` 签发时触发）；走查机带宽决定上传/下载绝对耗时。
+
+## [v0.1.0] - 2026-12-20
+
+**首次开源**：Music Reel 音乐情绪卡片 MV 生成器（Vue 3 + Vite + ADEP 云函数 + planck.js 刚体物理 + Three.js 玻璃折射 + 单字念白 + 代码合成导出）；9 套视觉模板（主打 `marbleFrost` 弹珠落片 · 霜玻风铃）、AI 音乐前端可配、一键体验示例作品、全站「Aurora Glass」界面、GitHub 开源入口与社交预览。

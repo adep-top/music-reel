@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { findChrome } from '../verify/browser.mjs'
+import { cleanupVisitors } from './cleanup.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -15,6 +16,11 @@ const args = Object.fromEntries(
 const BASE = args.base || 'http://127.0.0.1:5173'
 const OUT = resolve(args.out || 'output/review-shots')
 const TAG = args.tag || 'local'
+// 巡检/清理：--cleanup 或 --visitor-prefix=<prefix> 时注入唯一访客 id 并在结束时经 API 删除其作品/歌曲
+const CLEANUP = !!args.cleanup
+const VISITOR_PREFIX = args['visitor-prefix'] || (CLEANUP ? `mr-cap-${Date.now().toString(36)}` : '')
+const trackedVisitors = new Set()
+let ctxSeq = 0
 mkdirSync(OUT, { recursive: true })
 
 const report = { base: BASE, tag: TAG, shots: [], checks: [], errors: [], overflow: [], transient: [] }
@@ -69,8 +75,20 @@ const browser = await chromium.launch({
   args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
 })
 
+async function newContext(opts = {}) {
+  const c = await browser.newContext(opts)
+  if (VISITOR_PREFIX) {
+    const vid = `${VISITOR_PREFIX}-${++ctxSeq}`
+    trackedVisitors.add(vid)
+    await c.addInitScript((v) => {
+      try { if (!localStorage.getItem('music-reel-visitor-id')) localStorage.setItem('music-reel-visitor-id', v) } catch { /* ignore */ }
+    }, vid)
+  }
+  return c
+}
+
 async function runDesktop() {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' })
+  const ctx = await newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' })
   const page = await ctx.newPage()
   recordErrors(page, 'desktop')
 
@@ -149,7 +167,7 @@ async function runDesktop() {
 }
 
 async function runMobile() {
-  const ctx = await browser.newContext({
+  const ctx = await newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     isMobile: true,
@@ -209,5 +227,12 @@ try {
   report.errors.push('[mobile][fatal] ' + (e.stack || e.message))
 }
 await browser.close()
+if (CLEANUP) {
+  const cleanup = await cleanupVisitors(BASE, [...trackedVisitors])
+  report.cleanup = { visitors: cleanup.visitors, videosDeleted: cleanup.videosDeleted, songsDeleted: cleanup.songsDeleted, failed: cleanup.failed }
+  for (const f of cleanup.failed) report.errors.push('[cleanup] ' + f)
+  console.log('CLEANUP', JSON.stringify(report.cleanup))
+}
 writeFileSync(join(OUT, `${TAG}-report.json`), JSON.stringify(report, null, 2))
-console.log(JSON.stringify({ shots: report.shots.length, checks: report.checks, overflow: report.overflow, errors: report.errors, transient: report.transient }, null, 2))
+console.log(JSON.stringify({ shots: report.shots.length, checks: report.checks, overflow: report.overflow, errors: report.errors, transient: report.transient, ...(report.cleanup ? { cleanup: report.cleanup } : {}) }, null, 2))
+process.exit(report.errors.length === 0 && report.overflow.length === 0 ? 0 : 1)

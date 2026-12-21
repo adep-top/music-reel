@@ -87,3 +87,34 @@
 - 第 7 轮目标全部达成：R7-01~R7-05 均已落地、单测覆盖并通过，本地 `verify:all` 全绿 + `vite build` 通过，线上 `functional 34/34`、`capture 20 图无错`、`prod-e2e --case=export` 与 51.8MB 24bit WAV `wav-repack-e2e` 均 **ok=true errors []**。
 - 观察（带宽相关，非功能缺陷）：>30MB 级无损 WAV 的节拍分析需整段 fetch 音频（线上 182.2s）；成片 32.9MiB 悬停 0.1s、上传 32.7s。
 - 已知限制（已写入 README v3.12 与需求 §7）：仅 >49MiB 且无法 16-bit 重打包的音频（重打包后仍 >49MiB 如 ≥96kHz、解码失败、非 `.wav` 超大音频）或直传连续失败时仍走分片 + `/api/audio` 代理；16-bit 重打包为有损降位（听感无影响，非位精确原件）；登记 3 次都失败且回读不到会保守回退分片重复上传一次（罕见）；`uploads` 清扫仍为惰性；走查机带宽决定上传/下载绝对耗时。
+
+## 8. 收尾：v0.2.0 发版 + 自动化巡检（2026-12-21）
+
+### 8.1 版本与发布说明
+
+- `package.json` 版本 `0.1.0` → **0.2.0**；新增 `CHANGELOG.md`（v0.2.0 / v0.1.0）与 `docs/releases/v0.2.0.md`（第 1–7 轮成果表、验证指标、已知限制 v3.12 口径、巡检说明、发布记录）。
+- GitHub `adep-top/music-reel`：tag **`v0.2.0`** + Release **「v0.2.0 · 直传直取与稳定性大版本」**（https://github.com/adep-top/music-reel/releases/tag/v0.2.0；发布记录见 `docs/releases/v0.2.0.md`「发布记录」）。
+
+### 8.2 视觉物料刷新（`scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top`）
+
+- 退出码 0、`errors: []`；报告 `output/assets-refresh/report.json`（不入库）。
+- `docs/screenshots/` 6 张均 **1440×900**：`home.png`（顶栏「开源 + Star」+ 顶栏星数）、`composer.png`、`gallery.png`（3 条新草稿 + 示例作品共 4 条）、`editor-marbleFrost-hit.png`（0:04 / 0:30，风格检查器，52 节拍）、`editor-marbleFrost-late.png`（0:06 / 0:30，声音检查器）、`star-hover.png`（整屏含「喜欢就点个 Star ⭐」悬停气泡）。
+- `preview.webp`：640×1136 动画 WebP，**77 帧 / 13,066ms / 3,264,766 字节**（实时采样 13s，按 `performance.now()` 帧间隔写 `img2webp -d`；首轮固定 100ms 编码导致 73 帧/7.3s 已重录修正）。
+- `docs/social-preview.png`：1280×640（416,899 字节，新编排台截图 + 新文案「弹珠落片 × 单字念白 × 真实刚体物理 × 直传直取」/ v0.2.0）。
+- 检查：`repoLink: 1`、`footerOpenSource: true`、`starTipVisible: '1'`（顶栏「开源 + Star」与页脚「源码已开源」仍在）；清理 `mr-assets-mxx2nyz8`（4 videos / 1 song，`failed: []`）。
+
+### 8.3 自动化巡检
+
+- **本地一条命令**：`bun run patrol:prod`（全量：functional + capture + prod-e2e `--case=export`）/ `bun run patrol:prod:quick`（functional + capture）。入口 `scripts/review/patrol.mjs`；报告写 `output/patrol/<时间戳>/`（不入库）；任一步失败、`errors` 非空、capture `overflow` 非空、prod-e2e `ok !== true` 或非 `direct-single` 即非零退出。
+- **清理**：`scripts/review/cleanup.mjs`（`cleanupVisitor` / `cleanupVisitors`）+ `functional.mjs` / `capture.mjs` / `prod-e2e.mjs` 的 `--cleanup` 与独立访客注入；走查结束按访客删除作品/歌曲（含存储对象与 `uploads` 行）。
+- **首跑（全量，2026-12-21 09:19:47–09:24:14 UTC，`output/patrol/20261221-091947/patrol-summary.json` 不入库）**：`ok: true`，总耗时 **266.8s**。
+  - functional：**34/34 PASS**、`errors: []`、133.7s；清理 8 访客 7 videos / 7 songs。
+  - capture：**20 图**、`errors: []`、`overflow: []`、`transient: []`、32.8s；清理 2 访客 2 videos / 2 songs。
+  - prod-e2e export：**ok=true**、`errors: []`、97.3s；`exportSec 45.2`（渲染 30.8s + 直传 14.4s，`uploadMode: direct-single`）、`hoverReadySec 0.5`、`downloadSec 35.8`、`sizeMB 13.35`、`audioReqsOnOpen 0`；清理 `v_1747a20aa98393cab2391b5f`（1 video / 1 song）。
+  - 清理后 prod：`videos` / `songs` 中 `visitor_id IS NOT NULL` 均 **0**、`uploads` **0**、`storage ls --prefix videos|songs|uploads` 均无文件。
+- **GitHub Actions**：`.github/workflows/patrol.yml`（每日 09:17 北京时间 `schedule` + `workflow_dispatch`；ubuntu-latest 安装 bun + `playwright-core install chromium`；跑 `verify:all -- --no-browser` + 线上 `--quick`；artifact `patrol-report` 保留 14 天；失败时若有 `FEISHU_WEBHOOK` secret 则 POST 飞书，未配置静默跳过）；`scripts/verify/browser.mjs` 的 `findChrome()` 增补 Linux / `~/.cache/ms-playwright` 路径。首跑结果见 `docs/releases/v0.2.0.md`「发布记录」。
+
+### 8.4 文档回写与收尾
+
+- `docs/requirements-marbleFrost.md` → **v3.13**（v3.13 变更摘要、§4.0.3 代码映射、§6.4n 实测、§7 巡检边界、§8 交付物、时间线第 34 轮）；`docs/plan-marbleFrost.md` → **v1.22**（状态行 + P2-10 行）；`README.md`（v0.2.0 亮点、实测指标表、已知限制 v3.12 口径、`patrol:prod` / `patrol:prod:quick` / `refresh-assets.mjs` 验证命令、目录结构）；`AGENTS.md`（必跑验证加巡检命令与物料刷新说明）；`CHANGELOG.md`、`docs/releases/v0.2.0.md`。
+- 只改 music-reel；平台仓库未动；本轮无云函数/前端逻辑改动（线上 functions songs v9 / videos v9 等与前端构建保持第 7 轮发布版本）。

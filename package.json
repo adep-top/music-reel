@@ -1,6 +1,6 @@
 {
   "name": "music-reel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Music Reel · 音乐情绪卡片 MV 生成器（ADEP：云函数 + 项目库 + 存储 + 静态托管；前端 Vue 3 + Vite）",
@@ -29,7 +29,9 @@
     "verify:voice": "bun scripts/verify/verify-voice.mjs",
     "verify:rhythm": "bun scripts/verify/rhythm-samples.mjs",
     "verify:long:real": "bun scripts/verify/verify-long.mjs --audio=/assets/audio/long-180s.m4a",
-    "verify:all": "bun scripts/verify/verify-all.mjs"
+    "verify:all": "bun scripts/verify/verify-all.mjs",
+    "patrol:prod": "bun scripts/review/patrol.mjs",
+    "patrol:prod:quick": "bun scripts/review/patrol.mjs --quick"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

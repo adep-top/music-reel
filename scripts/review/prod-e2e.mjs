@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync, statSync, copyFileSync, existsSync } from 'no
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { findChrome } from '../verify/browser.mjs'
+import { cleanupVisitor } from './cleanup.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -390,7 +391,15 @@ try {
 report.visitorId = await page.evaluate(() => localStorage.getItem('music-reel-visitor-id')).catch(() => '')
 report.finishedAt = new Date().toISOString()
 report.ok = report.errors.length === 0
-writeFileSync(join(OUT, `${TAG}-e2e-${CASE}-report.json`), JSON.stringify(report, null, 2))
-console.log(JSON.stringify({ ok: report.ok, errors: report.errors, measurements: report.measurements }, null, 2))
 await browser.close()
+if (args.cleanup && report.visitorId) {
+  // 巡检/清理：删掉本次走查访客名下的作品/歌曲（R6-02 同步清理对象与 uploads 行）
+  const c = await cleanupVisitor(BASE, report.visitorId)
+  report.cleanup = { visitorId: c.visitorId, videosDeleted: c.videos, songsDeleted: c.songs, failed: c.failed }
+  for (const f of c.failed) report.errors.push('[cleanup] ' + f)
+  report.ok = report.errors.length === 0
+  console.log('CLEANUP', JSON.stringify(report.cleanup))
+}
+writeFileSync(join(OUT, `${TAG}-e2e-${CASE}-report.json`), JSON.stringify(report, null, 2))
+console.log(JSON.stringify({ ok: report.ok, errors: report.errors, measurements: report.measurements, ...(report.cleanup ? { cleanup: report.cleanup } : {}) }, null, 2))
 process.exit(report.ok ? 0 : 1)

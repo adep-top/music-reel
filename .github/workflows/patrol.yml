@@ -1,0 +1,89 @@
+name: patrol
+
+# 线上自动化巡检（把人工评审判定变成常驻回归）：每日定时 + 手动触发。
+#   1) 无浏览器门槛 verify:all --no-browser（与 verify.yml 相同的本地硬门槛）
+#   2) 线上快速巡检 bun run patrol:prod -- --quick（functional 34 项 + capture 20 图，走查结束自动清理 prod 访客数据）
+#   3) 失败时若仓库配置了 FEISHU_WEBHOOK secret 则推送飞书通知（未配置静默跳过，不报错）
+#   4) 巡检报告（output/patrol/<时间戳>/）作为 artifact 上传，保留 14 天
+on:
+  schedule:
+    - cron: '17 1 * * *' # 每日 01:17 UTC = 09:17 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: patrol-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install deps
+        run: bun install
+
+      - name: Install Chromium (playwright-core)
+        run: bunx --bun playwright-core install chromium
+
+      - name: Verify (no browser)
+        run: bun run verify:all -- --no-browser
+
+      - name: "Prod patrol (quick: functional + capture)"
+        id: patrol
+        run: bun run patrol:prod -- --quick --base=https://music-reel.adep.top
+
+      - name: Upload patrol report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patrol-report
+          path: output/patrol/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Notify Feishu on failure
+        if: failure()
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+        run: |
+          if [ -z "$FEISHU_WEBHOOK" ]; then
+            echo "FEISHU_WEBHOOK secret 未配置，跳过飞书通知"
+            exit 0
+          fi
+          python3 - <<'PY' > /tmp/feishu-payload.json
+          import glob, json, os
+          summary = ""
+          files = sorted(glob.glob("output/patrol/*/patrol-summary.json"))
+          if files:
+              try:
+                  s = json.load(open(files[-1], encoding="utf-8"))
+                  lines = []
+                  for st in s.get("steps", []):
+                      tag = "OK" if st.get("ok") else "FAIL"
+                      errs = st.get("errors") or []
+                      lines.append(f"- [{tag}] {st.get('name')} ({st.get('sec')}s, exit={st.get('exitCode')})" + (f" errors={errs[:2]}" if errs else ""))
+                  summary = f"\nquick={s.get('quick')} total={s.get('totalSec')}s\n" + "\n".join(lines)
+              except Exception as e:
+                  summary = f"\n(读取 patrol-summary 失败: {e})"
+          else:
+              summary = "\n（未生成 patrol 报告：可能失败在 verify:all 或更早步骤）"
+          text = (
+              "🚨 Music Reel 线上巡检失败\n"
+              f"仓库: {os.environ.get('GITHUB_REPOSITORY')} · 分支: {os.environ.get('GITHUB_REF_NAME')}\n"
+              f"运行: {os.environ.get('GITHUB_SERVER_URL')}/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}"
+              f"{summary}"
+          )
+          print(json.dumps({"msg_type": "text", "content": {"text": text}}, ensure_ascii=False))
+          PY
+          curl -sS -X POST -H 'Content-Type: application/json' --data @/tmp/feishu-payload.json "$FEISHU_WEBHOOK"
+          echo

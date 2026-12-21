@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { findChrome } from '../verify/browser.mjs'
+import { cleanupVisitors } from './cleanup.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -14,6 +15,12 @@ const args = Object.fromEntries(
 const BASE = args.base || 'http://127.0.0.1:5173'
 const OUT = resolve(args.out || 'output/review-func')
 const TAG = args.tag || 'local'
+// 巡检/清理：--cleanup 或 --visitor-prefix=<prefix> 时给每个浏览器上下文注入唯一访客 id 并记录，
+// 结束时经 API 删除这些访客名下的作品/歌曲（不触碰历史无主数据）。不传时保持原行为（由应用自动生成访客 id）。
+const CLEANUP = !!args.cleanup
+const VISITOR_PREFIX = args['visitor-prefix'] || (CLEANUP ? `mr-func-${Date.now().toString(36)}` : '')
+const trackedVisitors = new Set()
+let ctxSeq = 0
 mkdirSync(OUT, { recursive: true })
 const ROOT = resolve(import.meta.dir, '../..')
 const results = []
@@ -26,6 +33,18 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'],
 })
+
+async function newContext(opts = {}) {
+  const c = await browser.newContext(opts)
+  if (VISITOR_PREFIX) {
+    const vid = `${VISITOR_PREFIX}-${++ctxSeq}`
+    trackedVisitors.add(vid)
+    await c.addInitScript((v) => {
+      try { if (!localStorage.getItem('music-reel-visitor-id')) localStorage.setItem('music-reel-visitor-id', v) } catch { /* ignore */ }
+    }, vid)
+  }
+  return c
+}
 
 async function newPage(ctx, scope, opts = {}) {
   const page = await ctx.newPage()
@@ -45,7 +64,7 @@ async function newPage(ctx, scope, opts = {}) {
 }
 
 // ---------- A. 桌面功能走查 ----------
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+const ctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
 const page = await newPage(ctx, 'A')
 try {
   // A1. 路由切换后滚动位置是否重置
@@ -217,7 +236,7 @@ try {
 }
 
 // ---------- B. 移动端走查 ----------
-const mctx = await browser.newContext({
+const mctx = await newContext({
   viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'zh-CN',
 })
 const mp = await newPage(mctx, 'B')
@@ -284,7 +303,7 @@ async function mascotCheck(p) {
 let visitorAEditorUrl = ''
 let visitorADemoId = ''
 {
-  const cctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  const cctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   const cp = await newPage(cctx, 'C1')
   try {
     // C1. 吉祥物避让：1440×900 与 1280×800 下首页 / 音乐台两模式 / 编排台，顶部与滚动到底部均检查
@@ -423,7 +442,7 @@ let visitorADemoId = ''
 
   // C7. 访客隔离（R1-01）：新浏览器上下文（访客 B）看不到访客 A 的示例作品，直接打开 A 的编辑器链接被拒
   try {
-    const dctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+    const dctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
     const dp = await newPage(dctx, 'C2', { expect404: true })
     await dp.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
     await sleep(900)
@@ -456,7 +475,7 @@ let visitorADemoId = ''
 // ---------- D. 第 3 轮 UI 细节回归（R3-03..R3-07） ----------
 {
   // D1/D2：移动端首页 —— 浮签不压曲名、顶栏 AI 配置带短标签且不溢出（R3-04 / R3-05）
-  const mctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
+  const mctx2 = await newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
   const mp2 = await newPage(mctx2, 'D1')
   try {
     await mp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
@@ -488,7 +507,7 @@ let visitorADemoId = ''
   await mctx2.close()
 
   // D3/D4：桌面编排台 —— 画面 tab 渐变模式无重复上传行；toast 不压播放控件 / 状态条（R3-06 / R3-03）
-  const dctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  const dctx2 = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   const dp2 = await newPage(dctx2, 'D2')
   try {
     await dp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
@@ -537,7 +556,7 @@ let visitorADemoId = ''
 // ---------- E. 第 4 轮优化回归（R4-02 作品库懒加载 / R4-05 下载进度 / R4-06 AI 按钮失焦） ----------
 // 用本地拦截 /api/videos 与 /api/audio 构造「访客有 2 条已导出分片成片」的场景，不依赖真实 14MB 成片与弱网。
 {
-  const ectx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+  const ectx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
   const ep = await newPage(ectx, 'E')
   const PROJ = '0e8976ca-11fb-4201-a78c-ed517de12335'
   const partUrl = (name) => `https://adep.top/api/v1/projects/${PROJ}/files/${encodeURIComponent(name)}`
@@ -637,7 +656,7 @@ let visitorADemoId = ''
 // 通过拦截 /api/videos、/api/songs/upload-url|upload-complete 与 adep.top 存储请求（PUT 201 / GET 200），
 // 在本地不依赖真实平台即可验证前端直传直取链路。
 {
-  const fctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+  const fctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
   const fp = await newPage(fctx, 'F')
   const PROJ = '0e8976ca-11fb-4201-a78c-ed517de12335'
   const DIRECT_URL = `https://adep.top/api/v1/projects/${PROJ}/files/${encodeURIComponent('videos/id_direct_f.webm')}`
@@ -768,7 +787,7 @@ let visitorADemoId = ''
     let pfRes = null
     let pfOk = true
     if (IS_LOCAL) {
-      const pctx = await browser.newContext()
+      const pctx = await newContext()
       const pfp = await pctx.newPage()
       await pfp.goto(BASE + '/', { waitUntil: 'domcontentloaded' })
       const pfUrl = lastUploadUrl.replace('up_uplocalf0123456789.m4a', 'up_preflight_check.m4a')
@@ -795,5 +814,12 @@ let visitorADemoId = ''
 }
 
 await browser.close()
-writeFileSync(join(OUT, `${TAG}-functional.json`), JSON.stringify({ results, errors }, null, 2))
+let cleanup = null
+if (CLEANUP) {
+  cleanup = await cleanupVisitors(BASE, [...trackedVisitors])
+  for (const f of cleanup.failed) errors.push('[cleanup] ' + f)
+  console.log('CLEANUP', JSON.stringify({ visitors: cleanup.visitors, videosDeleted: cleanup.videosDeleted, songsDeleted: cleanup.songsDeleted, failed: cleanup.failed }))
+}
+writeFileSync(join(OUT, `${TAG}-functional.json`), JSON.stringify({ results, errors, ...(cleanup ? { cleanup: { visitors: cleanup.visitors, videosDeleted: cleanup.videosDeleted, songsDeleted: cleanup.songsDeleted, failed: cleanup.failed } } : {}) }, null, 2))
 console.log(JSON.stringify({ results: results.map((r) => `${r.ok ? 'PASS' : 'FAIL'} ${r.name} ${typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail)}`), errors }, null, 2))
+process.exit(results.every((r) => r.ok) && errors.length === 0 ? 0 : 1)

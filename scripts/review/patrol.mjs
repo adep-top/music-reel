@@ -1,0 +1,114 @@
+// 线上巡检入口（把人工评审判定变成常驻回归）：
+//   bun run patrol:prod                 # 全量：functional + capture + prod-e2e --case=export
+//   bun run patrol:prod -- --quick      # 快速：只跑 functional + capture
+// 用法：bun scripts/review/patrol.mjs [--quick] [--base=https://music-reel.adep.top] [--out=output/patrol/<时间戳>] [--tag=patrol]
+// 规则：三步脚本都带 --cleanup（走查结束按访客 id 经 API 删除其作品/歌曲，R6-02 同步清存储对象与 uploads 行）；
+//       任一子步骤非零退出、或报告 errors 非空 / overflow 非空 / functional 有 FAIL / prod-e2e ok!==true → 本脚本非零退出。
+// 报告输出到 output/patrol/<时间戳>/（不入库）：各步 *.log + 原始报告 json + patrol-summary.json。
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const m = a.match(/^--([^=]+)(?:=(.*))?$/)
+    return m ? [m[1], m[2] ?? '1'] : [a, '1']
+  })
+)
+const ROOT = resolve(import.meta.dir, '../..')
+const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
+const QUICK = !!args.quick || args.quick === '1'
+const TAG = args.tag || 'patrol'
+const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+const OUT = resolve(args.out || join(ROOT, 'output/patrol', stamp))
+mkdirSync(OUT, { recursive: true })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const summary = { base: BASE, quick: QUICK, out: OUT, startedAt: new Date().toISOString(), steps: [], reports: {} }
+
+function runStep(name, script, extra, timeoutMs) {
+  const t0 = Date.now()
+  console.log(`\n[patrol] ▶ ${name}: ${script} ${extra.join(' ')}`)
+  const r = spawnSync(process.execPath, [join(ROOT, script), ...extra], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    maxBuffer: 128 * 1024 * 1024,
+    env: { ...process.env },
+  })
+  const sec = +((Date.now() - t0) / 1000).toFixed(1)
+  const stdout = r.stdout || ''
+  const stderr = r.stderr || ''
+  writeFileSync(join(OUT, `${name}.log`), stdout + (stderr ? `\n--- stderr ---\n${stderr}` : ''))
+  const tail = (stdout.trim().split('\n').slice(-3).join('\n') + (stderr.trim() ? '\n' + stderr.trim().split('\n').slice(-3).join('\n') : '')).slice(0, 900)
+  console.log(`[patrol] ${r.status === 0 ? 'exit 0' : `exit ${r.status ?? 'null'}${r.signal ? ' signal ' + r.signal : ''}${r.error ? ' error ' + r.error.message : ''}`} · ${sec}s`)
+  if (tail) console.log(tail.split('\n').map((l) => '  ' + l.slice(0, 300)).join('\n'))
+  const step = { name, script, args: extra, exitCode: r.status, signal: r.signal || null, error: r.error ? String(r.error.message || r.error) : null, sec }
+  summary.steps.push(step)
+  return step
+}
+
+function readJson(file) {
+  try { return JSON.parse(readFileSync(join(OUT, file), 'utf8')) } catch { return null }
+}
+
+// 1) functional（prod）
+{
+  const step = runStep('functional', 'scripts/review/functional.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 12 * 60 * 1000)
+  const rep = readJson(`${TAG}-functional.json`)
+  const results = rep?.results || []
+  const pass = results.filter((r) => r.ok).length
+  const fail = results.length - pass
+  step.pass = pass
+  step.fail = fail
+  step.errors = rep?.errors || []
+  step.cleanup = rep?.cleanup || null
+  step.ok = step.exitCode === 0 && !!rep && fail === 0 && step.errors.length === 0
+  summary.reports.functional = { results: { pass, fail, failed: results.filter((r) => !r.ok).map((r) => r.name) }, errors: step.errors, cleanup: step.cleanup }
+  console.log(`[patrol] functional: ${pass} PASS / ${fail} FAIL · errors ${step.errors.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
+  await sleep(1500)
+}
+
+// 2) capture（prod）
+{
+  const step = runStep('capture', 'scripts/review/capture.mjs', [`--base=${BASE}`, `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 10 * 60 * 1000)
+  const rep = readJson(`${TAG}-report.json`)
+  step.shots = rep?.shots?.length || 0
+  step.errors = rep?.errors || []
+  step.overflow = rep?.overflow || []
+  step.cleanup = rep?.cleanup || null
+  step.ok = step.exitCode === 0 && !!rep && step.errors.length === 0 && step.overflow.length === 0
+  summary.reports.capture = { shots: step.shots, errors: step.errors, overflow: step.overflow, transient: rep?.transient || [], cleanup: step.cleanup }
+  console.log(`[patrol] capture: ${step.shots} shots · errors ${step.errors.length} · overflow ${step.overflow.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
+  await sleep(1500)
+}
+
+// 3) prod-e2e --case=export（prod，非 --quick）
+if (!QUICK) {
+  const step = runStep('prod-e2e-export', 'scripts/review/prod-e2e.mjs', [`--base=${BASE}`, '--case=export', `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 12 * 60 * 1000)
+  const rep = readJson(`${TAG}-e2e-export-report.json`)
+  const m = rep?.measurements || {}
+  step.ok = step.exitCode === 0 && !!rep && rep.ok === true && (rep.errors || []).length === 0
+  step.errors = rep?.errors || []
+  step.cleanup = rep?.cleanup || null
+  step.metrics = {
+    exportSec: m.exportSec ?? null,
+    renderSec: m.exportPhases?.renderSec ?? null,
+    uploadSec: m.exportPhases?.uploadSec ?? null,
+    uploadMode: m.videoRecord?.uploadMode ?? null,
+    hoverReadySec: m.galleryPlay?.hoverReadySec ?? null,
+    downloadSec: m.galleryDownload?.sec ?? null,
+    sizeMB: m.exportFile?.sizeMB ?? null,
+    audioReqsOnOpen: m.galleryLazy?.audioReqsOnOpen ?? null,
+  }
+  summary.reports.prodE2eExport = { ...step.metrics, errors: step.errors, cleanup: step.cleanup }
+  console.log(`[patrol] prod-e2e export: ok=${rep?.ok} export ${step.metrics.exportSec}s（upload ${step.metrics.uploadSec}s / ${step.metrics.uploadMode}）· hover ${step.metrics.hoverReadySec}s · download ${step.metrics.downloadSec}s · errors ${step.errors.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
+}
+
+summary.finishedAt = new Date().toISOString()
+summary.totalSec = +((new Date(summary.finishedAt) - new Date(summary.startedAt)) / 1000).toFixed(1)
+summary.ok = summary.steps.every((s) => s.ok)
+summary.steps = summary.steps.map((s) => ({ name: s.name, ok: s.ok, exitCode: s.exitCode, sec: s.sec, ...(s.pass !== undefined ? { pass: s.pass, fail: s.fail } : {}), ...(s.shots !== undefined ? { shots: s.shots } : {}), ...(s.metrics ? { metrics: s.metrics } : {}), ...(s.cleanup ? { cleanup: s.cleanup } : {}), errors: s.errors || [] }))
+writeFileSync(join(OUT, 'patrol-summary.json'), JSON.stringify(summary, null, 2))
+console.log(`\n[patrol] ${summary.ok ? '✓ 巡检通过' : '✗ 巡检失败'} · ${summary.quick ? 'quick' : 'full'} · 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
+process.exit(summary.ok ? 0 : 1)
