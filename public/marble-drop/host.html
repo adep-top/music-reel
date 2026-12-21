@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>小球坠落 · 帧渲染宿主</title>
+<style>
+  /* 站酷快乐体（OFL）：墙上的手写字；macOS 会优先用系统翩翩体/娃娃体 */
+  @font-face { font-family: "BallHand"; src: url("fonts/ZCOOLKuaiLe-Regular.ttf") format("truetype"); font-display: block; }
+  html, body { margin: 0; background: #141210; overflow: hidden; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script type="module">
+  // 宿主页：把「关卡构建 → 3D 逐帧渲染」封成一个纯函数式画布，供父页面（Vue）逐帧调用。
+  // 时间 t 是音乐时间（秒，片头导入段为负），画面是 t 的纯函数，所以可以任意跳帧、逐帧导出。
+  import { buildLevel, attach } from './js/level.js'
+  import { Stage } from './js/scene.js'
+
+  const canvas = document.getElementById('stage')
+  let stage = null
+  let level = null
+
+  window.__host = {
+    canvas,
+    ready: false,
+    error: '',
+    info: null,
+    async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048 }) {
+      try {
+        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director))
+        // 片头取景：墙上标题按「预卷那一刻的镜头」定位；短曲子镜头在 2.2s 预卷里横移可达 3 个单位，
+        // 标题会被推出画面。这里把标题挪到「预卷开始 ↔ 正片开始」两处镜头的中间，两头都读得到。
+        {
+          const [x0] = level.camAt(level.T0), [x1] = level.camAt(0)
+          const dx = (x1 - x0) / 2
+          if (Math.abs(dx) > 0.05) {
+            for (const d of level.decals || []) {
+              if (d.kind !== 'title' && d.kind !== 'sub') continue
+              d.x += dx
+              if (typeof d.cx === 'number') d.cx += dx
+            }
+          }
+        }
+        stage = new Stage(canvas, { capture: true, shadowSize })
+        await stage.setLevel(level, '')
+        this.resize(w, h)
+        stage.render(level.T0)
+        this.ready = true
+        window.__debugLevel = level
+        const c0 = level.camAt(level.T0), c1 = level.camAt(0)
+        this.info = {
+          T0: level.T0, T1: level.T1, hits: level.hits.length, secs: level.secs.length,
+          // 片头取景：预卷时刻与正片开始的镜头横向差（越大，墙上的标题越容易被推出画面）
+          camShift: Math.abs(c1[0] - c0[0]),
+        }
+        return this.info
+      } catch (e) {
+        this.error = String((e && e.stack) || e)
+        throw e
+      }
+    },
+    resize(w, h) {
+      // 交给 renderer.setSize 处理绘制缓冲区，手动改 canvas.width 会丢掉 GL 状态
+      stage.resize(w, h, 1)
+      canvas.style.width = w + 'px'
+      canvas.style.height = h + 'px'
+    },
+    draw(t) { stage.render(t) },
+    png(t) { stage.render(t); return canvas.toDataURL('image/png') },
+    dispose() {
+      try { stage?.dispose?.() } catch { /* 忽略 */ }
+      stage = null
+      level = null
+      this.ready = false
+    },
+  }
+</script>
+</body>
+</html>

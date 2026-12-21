@@ -227,6 +227,7 @@ onMounted(load)
         </div>
         <div class="actions">
           <RouterLink class="btn" :to="`/editor/${v.id}`"><Icon name="edit" :size="13" />编辑</RouterLink>
+          <RouterLink class="btn" :to="`/drop/${v.id}`" title="小球坠落（3D 纸墙）风格成片"><Icon name="film" :size="13" />3D 纸墙</RouterLink>
           <button
             v-if="v.resultUrl"
             class="btn"

@@ -1,0 +1,137 @@
+// 小球坠落（3D 纸墙）端到端验证：需先 bun run dev。
+// 断言：①关卡建成（碰撞数 > 0、每段都有碰撞、没有几秒的空墙）；②逐帧画面非空白（抽 4 帧取像素方差）；
+//      ③导出走精确帧通道，帧数 = 时长 × fps，成片时长 = 关卡时长（含片头静音垫）；④成片落库可下载。
+// 用法：bun run verify:drop            # MP4（默认）
+//      FORMAT=webm bun run verify:drop # WebM
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { ensureDemoVideo } from './fixture-video.mjs'
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const outDir = join(ROOT, 'output')
+mkdirSync(outDir, { recursive: true })
+const FORMAT = (process.env.FORMAT || 'mp4').toLowerCase()
+const FPS = 30
+const fails = []
+const ok = (cond, msg, extra = '') => {
+  if (cond) console.log(`✓ ${msg}${extra ? `  ${extra}` : ''}`)
+  else { console.log(`✗ ${msg}${extra ? `  ${extra}` : ''}`); fails.push(msg) }
+}
+
+await assertDevServer()
+const browser = await launchBrowser()
+const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+const logs = []
+page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`))
+page.on('pageerror', (e) => fails.push(`pageerror: ${e.message}`))
+
+await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
+const t0 = Date.now()
+await page.goto(`${DEV_URL}/#/drop/${VIDEO_ID}`, { waitUntil: 'domcontentloaded' })
+await page.waitForFunction(() => {
+  const b = document.querySelector('.drop-actions button.btn.primary')
+  return !!b && !b.disabled
+}, null, { timeout: 180000 })
+const buildMs = Date.now() - t0
+const timing = await page.evaluate(() => window.__dropTiming || null)
+console.log(`关卡：${JSON.stringify(timing)}（建关 ${buildMs}ms）`)
+
+ok(!!timing, '关卡数据已生成（window.__dropTiming）')
+ok(timing && timing.hits >= 8, '碰撞数足够（≥8）', `hits=${timing?.hits}`)
+ok(timing && timing.hits / Math.max(1, timing.T1 - timing.T0) >= 1, '碰撞密度 ≥ 1 次/秒', `${(timing?.hits / (timing?.T1 - timing?.T0)).toFixed(2)}/s`)
+ok(timing && timing.sections >= 2, '分段方案 ≥ 2 段', `sections=${timing?.sections}`)
+
+// 空墙守卫：按秒扫一遍碰撞，任何 2.6s 内没有任何碰撞都算空墙
+const emptyRun = await page.evaluate(() => {
+  const lv = document.querySelector('iframe').contentWindow.__debugLevel
+  if (!lv) return null
+  let worst = 0
+  for (let i = 1; i < lv.hits.length; i++) worst = Math.max(worst, lv.hits[i].t - lv.hits[i - 1].t)
+  return { worstGap: Math.round(worst * 100) / 100, hits: lv.hits.length }
+})
+ok(emptyRun && emptyRun.worstGap <= 2.6, '无长时间空墙（相邻碰撞 ≤ 2.6s）', `worstGap=${emptyRun?.worstGap}s`)
+
+// 抽 4 帧：画面非空白（像素标准差 > 6）
+const frames = await page.evaluate(async () => {
+  const c = document.querySelector('.stage-canvas')
+  const g = c.getContext('2d')
+  const f = document.querySelector('iframe')
+  const host = f.contentWindow.__host
+  const lv = f.contentWindow.__debugLevel
+  const out = []
+  for (const u of [0.05, 0.35, 0.65, 0.92]) {
+    const t = lv.T0 + (lv.T1 - lv.T0) * u
+    host.draw(t)
+    g.drawImage(host.canvas, 0, 0, c.width, c.height)
+    const d = g.getImageData(0, 0, c.width, c.height).data
+    let sum = 0, sum2 = 0, n = 0
+    for (let i = 0; i < d.length; i += 4 * 97) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; sum += v; sum2 += v * v; n++ }
+    const mean = sum / n
+    out.push({ u, mean: Math.round(mean), sd: Math.round(Math.sqrt(Math.max(0, sum2 / n - mean * mean))) })
+  }
+  return out
+})
+frames.forEach((f) => ok(f.sd > 6, `抽帧画面有内容（${(f.u * 100).toFixed(0)}% 处）`, `mean=${f.mean} sd=${f.sd}`))
+
+// 导出
+await page.selectOption('select.fmt', FORMAT)
+const tExp = Date.now()
+await page.click('.drop-actions button.btn.primary')
+await page.waitForFunction(() => !!document.querySelector('a[download]') || /导出失败/.test(document.body.textContent || ''), null, { timeout: 600000 })
+const expSec = +((Date.now() - tExp) / 1000).toFixed(1)
+const fail = await page.evaluate(() => /导出失败[^\n]{0,80}/.exec(document.body.textContent || '')?.[0] || '')
+ok(!fail, '导出成功', fail || `${expSec}s`)
+
+const got = await page.evaluate(async () => {
+  const a = document.querySelector('a[download]')
+  if (!a) return null
+  const blob = await (await fetch(a.href)).blob()
+  const buf = new Uint8Array(await blob.arrayBuffer())
+  let s = ''
+  const CH = 0x8000
+  for (let i = 0; i < buf.length; i += CH) s += String.fromCharCode.apply(null, buf.subarray(i, i + CH))
+  return { name: a.download, type: blob.type, size: blob.size, b64: btoa(s) }
+})
+if (got) {
+  const ext = (got.name.split('.').pop() || FORMAT).toLowerCase()
+  const file = join(outDir, `drop.${ext}`)
+  writeFileSync(file, Buffer.from(got.b64, 'base64'))
+  ok(got.size > 200 * 1024, '成片体积合理（>200KB）', `${(got.size / 1048576).toFixed(2)}MiB · ${file}`)
+  const expectFrames = Math.round((timing.T1 - timing.T0) * FPS)
+  const log = logs.filter((l) => l.includes('[export]')).join(' | ')
+  ok(/webcodecs|精确帧/.test(log), '走精确帧通道（WebCodecs）', log.slice(0, 120))
+  const m = /(\d+) 帧 @ 30fps/.exec(log)
+  if (m) ok(Math.abs(Number(m[1]) - expectFrames) <= 2, '帧数 = 关卡时长 × 30fps', `${m[1]} / ${expectFrames}`)
+  ok(expSec < (timing.T1 - timing.T0) * 1.2, '导出耗时不超过成片时长', `${expSec}s < ${((timing.T1 - timing.T0) * 1.2).toFixed(1)}s`)
+
+  // 成片不是静帧：抽 3 个时间点比字节（时间单位/原点换算错了就会整条片子卡在同一帧）
+  try {
+    const total = timing.T1 - timing.T0
+    const shots = [0.15, 0.5, 0.85].map((u, i) => {
+      const f = join(outDir, `drop-shot-${i}.png`)
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', (total * u).toFixed(2), '-i', file, '-frames:v', '1', f])
+      return readFileSync(f)
+    })
+    shots.forEach((b, i) => rmSync(join(outDir, `drop-shot-${i}.png`), { force: true }))
+    const same = shots[0].equals(shots[1]) && shots[1].equals(shots[2])
+    ok(!same, '成片逐帧在动（三个时间点画面不同）', shots.map((b) => `${b.length}B`).join(' / '))
+  } catch (err) {
+    console.log(`· 跳过静帧检查（ffmpeg 不可用：${err.message.split('\n')[0]}）`)
+  }
+}
+
+// 成片已落库
+const saved = await page.evaluate(async (id) => {
+  const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' } }).then((x) => x.json())
+  const v = r.video || r
+  return { resultUrl: !!v?.resultUrl, cover: !!v?.coverUrl }
+}, VIDEO_ID)
+ok(saved.resultUrl, '成片已保存到作品库（resultUrl）')
+
+await browser.close()
+console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)
+process.exit(fails.length ? 1 : 0)

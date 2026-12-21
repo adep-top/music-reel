@@ -1,0 +1,476 @@
+{
+ "themes": {
+  "pets": {
+   "zh": "团子动物",
+   "fx": "heart",
+   "icons": [
+    {
+     "name": "cat",
+     "zh": "猫猫头",
+     "file": "pets/cat.webp",
+     "w": 396,
+     "h": 350
+    },
+    {
+     "name": "bear",
+     "zh": "小熊头",
+     "file": "pets/bear.webp",
+     "w": 396,
+     "h": 373
+    },
+    {
+     "name": "bunny",
+     "zh": "兔兔头",
+     "file": "pets/bunny.webp",
+     "w": 396,
+     "h": 392
+    },
+    {
+     "name": "panda",
+     "zh": "熊猫头",
+     "file": "pets/panda.webp",
+     "w": 396,
+     "h": 352
+    },
+    {
+     "name": "frog",
+     "zh": "青蛙头",
+     "file": "pets/frog.webp",
+     "w": 396,
+     "h": 352
+    },
+    {
+     "name": "chick",
+     "zh": "小鸡团",
+     "file": "pets/chick.webp",
+     "w": 396,
+     "h": 356
+    },
+    {
+     "name": "pig",
+     "zh": "小猪头",
+     "file": "pets/pig.webp",
+     "w": 396,
+     "h": 337
+    },
+    {
+     "name": "penguin",
+     "zh": "企鹅团",
+     "file": "pets/penguin.webp",
+     "w": 396,
+     "h": 340
+    },
+    {
+     "name": "fox",
+     "zh": "狐狸头",
+     "file": "pets/fox.webp",
+     "w": 396,
+     "h": 350
+    },
+    {
+     "name": "koala",
+     "zh": "考拉头",
+     "file": "pets/koala.webp",
+     "w": 396,
+     "h": 327
+    },
+    {
+     "name": "tiger",
+     "zh": "老虎头",
+     "file": "pets/tiger.webp",
+     "w": 396,
+     "h": 351
+    },
+    {
+     "name": "shiba",
+     "zh": "柴犬头",
+     "file": "pets/shiba.webp",
+     "w": 396,
+     "h": 369
+    },
+    {
+     "name": "hamster",
+     "zh": "仓鼠团",
+     "file": "pets/hamster.webp",
+     "w": 396,
+     "h": 351
+    },
+    {
+     "name": "whale",
+     "zh": "鲸鱼团",
+     "file": "pets/whale.webp",
+     "w": 396,
+     "h": 355
+    },
+    {
+     "name": "octopus",
+     "zh": "章鱼团",
+     "file": "pets/octopus.webp",
+     "w": 396,
+     "h": 375
+    },
+    {
+     "name": "ghost",
+     "zh": "小幽灵",
+     "file": "pets/ghost.webp",
+     "w": 396,
+     "h": 353
+    }
+   ]
+  },
+  "beats": {
+   "zh": "音乐圆物",
+   "fx": "note",
+   "icons": [
+    {
+     "name": "drumhead",
+     "zh": "鼓面",
+     "file": "beats/drumhead.webp",
+     "w": 395,
+     "h": 396
+    },
+    {
+     "name": "tambourine",
+     "zh": "铃鼓",
+     "file": "beats/tambourine.webp",
+     "w": 395,
+     "h": 396
+    },
+    {
+     "name": "record",
+     "zh": "唱片",
+     "file": "beats/record.webp",
+     "w": 396,
+     "h": 392
+    },
+    {
+     "name": "cymbal",
+     "zh": "镲片",
+     "file": "beats/cymbal.webp",
+     "w": 396,
+     "h": 385
+    },
+    {
+     "name": "woofer",
+     "zh": "喇叭",
+     "file": "beats/woofer.webp",
+     "w": 396,
+     "h": 392
+    },
+    {
+     "name": "notecoin",
+     "zh": "音符徽章",
+     "file": "beats/notecoin.webp",
+     "w": 396,
+     "h": 393
+    },
+    {
+     "name": "jinglebell",
+     "zh": "铃铛",
+     "file": "beats/jinglebell.webp",
+     "w": 365,
+     "h": 396
+    },
+    {
+     "name": "maraca",
+     "zh": "沙锤",
+     "file": "beats/maraca.webp",
+     "w": 316,
+     "h": 396
+    },
+    {
+     "name": "banjo",
+     "zh": "班卓琴",
+     "file": "beats/banjo.webp",
+     "w": 365,
+     "h": 396
+    },
+    {
+     "name": "cd",
+     "zh": "光盘",
+     "file": "beats/cd.webp",
+     "w": 396,
+     "h": 395
+    },
+    {
+     "name": "michead",
+     "zh": "话筒头",
+     "file": "beats/michead.webp",
+     "w": 361,
+     "h": 396
+    },
+    {
+     "name": "gong",
+     "zh": "铜锣",
+     "file": "beats/gong.webp",
+     "w": 361,
+     "h": 396
+    },
+    {
+     "name": "tapewheel",
+     "zh": "磁带轮",
+     "file": "beats/tapewheel.webp",
+     "w": 395,
+     "h": 396
+    },
+    {
+     "name": "knob",
+     "zh": "旋钮",
+     "file": "beats/knob.webp",
+     "w": 396,
+     "h": 392
+    },
+    {
+     "name": "clefcoin",
+     "zh": "谱号徽章",
+     "file": "beats/clefcoin.webp",
+     "w": 395,
+     "h": 396
+    },
+    {
+     "name": "discoball",
+     "zh": "迪斯科球",
+     "file": "beats/discoball.webp",
+     "w": 375,
+     "h": 396
+    }
+   ]
+  },
+  "sweets": {
+   "zh": "甜点水果",
+   "fx": "spark",
+   "icons": [
+    {
+     "name": "donut",
+     "zh": "甜甜圈",
+     "file": "sweets/donut.webp",
+     "w": 396,
+     "h": 375
+    },
+    {
+     "name": "macaron",
+     "zh": "马卡龙",
+     "file": "sweets/macaron.webp",
+     "w": 396,
+     "h": 387
+    },
+    {
+     "name": "cookie",
+     "zh": "曲奇",
+     "file": "sweets/cookie.webp",
+     "w": 396,
+     "h": 388
+    },
+    {
+     "name": "pudding",
+     "zh": "布丁",
+     "file": "sweets/pudding.webp",
+     "w": 396,
+     "h": 346
+    },
+    {
+     "name": "cupcake",
+     "zh": "纸杯蛋糕",
+     "file": "sweets/cupcake.webp",
+     "w": 335,
+     "h": 396
+    },
+    {
+     "name": "orange",
+     "zh": "橙子",
+     "file": "sweets/orange.webp",
+     "w": 390,
+     "h": 396
+    },
+    {
+     "name": "peach",
+     "zh": "桃子",
+     "file": "sweets/peach.webp",
+     "w": 393,
+     "h": 396
+    },
+    {
+     "name": "apple",
+     "zh": "苹果",
+     "file": "sweets/apple.webp",
+     "w": 379,
+     "h": 396
+    },
+    {
+     "name": "strawberry",
+     "zh": "草莓",
+     "file": "sweets/strawberry.webp",
+     "w": 360,
+     "h": 396
+    },
+    {
+     "name": "candy",
+     "zh": "糖果",
+     "file": "sweets/candy.webp",
+     "w": 396,
+     "h": 392
+    },
+    {
+     "name": "mochi",
+     "zh": "团子",
+     "file": "sweets/mochi.webp",
+     "w": 396,
+     "h": 370
+    },
+    {
+     "name": "bao",
+     "zh": "包子",
+     "file": "sweets/bao.webp",
+     "w": 396,
+     "h": 371
+    },
+    {
+     "name": "egg",
+     "zh": "荷包蛋",
+     "file": "sweets/egg.webp",
+     "w": 396,
+     "h": 377
+    },
+    {
+     "name": "pancake",
+     "zh": "松饼",
+     "file": "sweets/pancake.webp",
+     "w": 396,
+     "h": 357
+    },
+    {
+     "name": "watermelon",
+     "zh": "西瓜",
+     "file": "sweets/watermelon.webp",
+     "w": 396,
+     "h": 396
+    },
+    {
+     "name": "lollipop",
+     "zh": "棒棒糖",
+     "file": "sweets/lollipop.webp",
+     "w": 320,
+     "h": 396
+    }
+   ]
+  },
+  "sky": {
+   "zh": "天空奇趣",
+   "fx": "star",
+   "icons": [
+    {
+     "name": "moon",
+     "zh": "月亮",
+     "file": "sky/moon.webp",
+     "w": 396,
+     "h": 386
+    },
+    {
+     "name": "star",
+     "zh": "胖星星",
+     "file": "sky/star.webp",
+     "w": 396,
+     "h": 379
+    },
+    {
+     "name": "sun",
+     "zh": "太阳",
+     "file": "sky/sun.webp",
+     "w": 396,
+     "h": 387
+    },
+    {
+     "name": "cloud",
+     "zh": "云团",
+     "file": "sky/cloud.webp",
+     "w": 396,
+     "h": 348
+    },
+    {
+     "name": "planet",
+     "zh": "星球",
+     "file": "sky/planet.webp",
+     "w": 396,
+     "h": 308
+    },
+    {
+     "name": "balloon",
+     "zh": "气球",
+     "file": "sky/balloon.webp",
+     "w": 288,
+     "h": 396
+    },
+    {
+     "name": "bubble",
+     "zh": "泡泡",
+     "file": "sky/bubble.webp",
+     "w": 396,
+     "h": 390
+    },
+    {
+     "name": "flower",
+     "zh": "花朵",
+     "file": "sky/flower.webp",
+     "w": 396,
+     "h": 370
+    },
+    {
+     "name": "mushroom",
+     "zh": "蘑菇",
+     "file": "sky/mushroom.webp",
+     "w": 396,
+     "h": 382
+    },
+    {
+     "name": "jellyfish",
+     "zh": "水母",
+     "file": "sky/jellyfish.webp",
+     "w": 351,
+     "h": 396
+    },
+    {
+     "name": "ufo",
+     "zh": "飞碟",
+     "file": "sky/ufo.webp",
+     "w": 396,
+     "h": 350
+    },
+    {
+     "name": "heart",
+     "zh": "胖爱心",
+     "file": "sky/heart.webp",
+     "w": 396,
+     "h": 337
+    },
+    {
+     "name": "snowman",
+     "zh": "雪人头",
+     "file": "sky/snowman.webp",
+     "w": 333,
+     "h": 396
+    },
+    {
+     "name": "pumpkin",
+     "zh": "南瓜",
+     "file": "sky/pumpkin.webp",
+     "w": 396,
+     "h": 387
+    },
+    {
+     "name": "cactus",
+     "zh": "仙人球",
+     "file": "sky/cactus.webp",
+     "w": 332,
+     "h": 396
+    },
+    {
+     "name": "earth",
+     "zh": "地球",
+     "file": "sky/earth.webp",
+     "w": 396,
+     "h": 394
+    }
+   ]
+  }
+ }
+}

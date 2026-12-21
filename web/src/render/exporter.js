@@ -98,7 +98,7 @@ function decodeAudio(arr, sr) {
 }
 
 /** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声按时间点排入，混成一条 AudioBuffer。 */
-async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
+async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) {
   const arr = await fetchAudioBytes({ audioUrl, audioParts })
   const sr = 44100
   const decoded = await decodeAudio(arr, sr)
@@ -109,12 +109,13 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
   const src = off.createBufferSource()
   src.buffer = decoded
   src.connect(off.destination)
-  src.start(0)
+  // 片头预卷（如 3D 小球坠落的前奏导入段）用静音垫，原曲整体后移 padMs
+  src.start(Math.max(0, padMs || 0) / 1000)
 
   if (hits?.length) {
     const bus = createChimeBus(off)
     for (const h of hits) {
-      const t = Math.max(0, h.tMs) / 1000
+      const t = (Math.max(0, h.tMs) + Math.max(0, padMs || 0)) / 1000
       if (t * sr >= length) continue
       scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
     }
@@ -134,10 +135,11 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
  * @param {Array<{tMs:number,index:number,speed:number,pan:number}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 编码）
  * @param {(info:{pipeline:'webcodecs'|'recorder',frames?:number,ms?:number})=>void} [opts.onPipeline] 实际使用的通道（诊断/巡检断言）
+ * @param {number} [opts.audioPadMs] 片头静音垫（毫秒）：成片首帧对应歌曲 0s 之前时，音频整体后移
  */
 export async function exportVideo({
   engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30,
-  hits = [], format = 'webm', onPipeline,
+  hits = [], format = 'webm', onPipeline, audioPadMs = 0,
 }) {
   let total = durationMs || 0
   const durationSec = (total || 30000) / 1000
@@ -147,7 +149,7 @@ export async function exportVideo({
   let mixed = null
   if (total > 0) {
     try {
-      mixed = await renderMixedTrack(audioUrl, audioParts, total, hits)
+      mixed = await renderMixedTrack(audioUrl, audioParts, total, hits, audioPadMs)
     } catch (err) {
       console.warn('[export] 离线混音失败：', err)
     }

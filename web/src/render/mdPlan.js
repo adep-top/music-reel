@@ -1,0 +1,436 @@
+// 小球坠落（marble-drop）关卡数据：把本项目已有的「歌词 + 节拍表」翻译成参考引擎需要的
+// { plan, beats, lyrics } 三份数据（等价于对方仓库 scripts/ 里 auto_plan.py + analyze.py + lyrics.py 的产物），
+// 这样浏览器里就能直接 buildLevel() 出关卡，不依赖 Python / Node 服务。
+//
+// 说明：渲染内核来自 GordenSun/marble-drop-mv（MIT），见 web/public/marble-drop/LICENSE-marble-drop-mv.txt。
+
+import { buildRunNodes } from './marbleRun.js'
+
+// 主题 → 道具轮换 / 墙色 / 光线 / 氛围（照搬参考项目 auto_plan.py 的 THEMES 表）
+const THEMES = {
+  music: { props: ['bar', 'piano', 'note', 'vinyl', 'cassette'], wall: '#ece3d6', light: 1.0, fx: 'note', amt: 0.6 },
+  stage: { props: ['drum', 'cymbal', 'mic', 'tamb', 'tile', 'pic:beats'], wall: '#e6e0ee', light: 1.0, fx: 'spark', amt: 0.8 },
+  love: { props: ['heart', 'balloon', 'strawberry', 'lollipop'], wall: '#f6e1e4', light: 1.04, fx: 'heart', amt: 0.7 },
+  heartbreak: { props: ['cloud', 'umbrella', 'leaf', 'moon'], wall: '#d9dee6', light: 0.9, fx: 'rain', amt: 0.5 },
+  rain: { props: ['umbrella', 'cloud', 'lotus'], wall: '#cfd6de', light: 0.85, fx: 'rain', amt: 1.0 },
+  sunny: { props: ['sun', 'flower', 'balloon', 'cloud'], wall: '#f4ecd2', light: 1.08, fx: 'spark', amt: 0.7 },
+  night: { props: ['moon', 'star', 'planet', 'lantern'], wall: '#d8d9ea', light: 0.9, fx: 'star', amt: 0.8 },
+  sea: { props: ['fish', 'duck', 'lotus', 'cloud'], wall: '#d6ebf2', light: 1.03, fx: 'bubble', amt: 0.7 },
+  winter: { props: ['snowflake', 'bell', 'cloud'], wall: '#e3ecf3', light: 0.96, fx: 'snow', amt: 0.9 },
+  autumn: { props: ['leaf', 'mushroom', 'book'], wall: '#f0e2cc', light: 1.0, fx: 'leaf', amt: 0.8 },
+  spring: { props: ['flower', 'leaf', 'bunny', 'mushroom'], wall: '#e4efdc', light: 1.05, fx: 'petal', amt: 0.8 },
+  campus: { props: ['book', 'bar', 'note', 'keycap'], wall: '#ece8d8', light: 1.03, fx: 'petal', amt: 0.5 },
+  city: { props: ['tile', 'keycap', 'cassette', 'vinyl'], wall: '#e2e2e6', light: 0.97, fx: 'spark', amt: 0.5 },
+  travel: { props: ['cloud', 'balloon', 'planet', 'star'], wall: '#e0ecf0', light: 1.04, fx: 'leaf', amt: 0.5 },
+  home: { props: ['lantern', 'flower', 'book', 'bear'], wall: '#f1e6d6', light: 1.02, fx: 'petal', amt: 0.5 },
+  guofeng: { props: ['lantern', 'lotus', 'moon', 'bell'], wall: '#eee3d2', light: 1.0, fx: 'petal', amt: 0.7 },
+  dream: { props: ['planet', 'star', 'moon', 'balloon'], wall: '#e2ddf0', light: 1.0, fx: 'star', amt: 0.8 },
+  animals: { props: ['cat', 'bear', 'bunny', 'duck', 'pic:pets'], wall: '#f3ead8', light: 1.04, fx: 'heart', amt: 0.5 },
+  toys: { props: ['balloon', 'lollipop', 'duck', 'donut', 'pic:sky'], wall: '#f5ead0', light: 1.05, fx: 'bubble', amt: 0.6 },
+  food: { props: ['donut', 'macaron', 'strawberry', 'lollipop', 'pic:sweets'], wall: '#f6ecd6', light: 1.04, fx: 'spark', amt: 0.5 },
+}
+
+// 主题 → 关键词（逐字照搬参考项目 assets/icons/index.json 的 keywords：按「词」命中计数，
+// 与参考项目 auto_plan.py 的 score() 同一个算法——「从前从前」不该压过「放晴」）
+const KEYWORDS = {
+  music: ['歌', '唱', '旋律', '音乐', '吉他', '琴', '节奏', '音符', '曲', '哼'],
+  stage: ['舞台', '演唱会', '摇滚', '呐喊', '灯光', '掌声', '狂欢', '派对', '跳舞', '舞', '嗨', '燃', '梦想的舞台'],
+  love: ['爱', '喜欢', '心动', '拥抱', '吻', '亲爱', '甜', '牵手', '陪', '宝贝', '浪漫', '恋', '幸福', '温柔'],
+  heartbreak: ['分手', '离开', '眼泪', '泪', '哭', '心碎', '寂寞', '孤单', '孤独', '再见', '想念', '思念', '忘', '痛', '伤', '遗憾', '错过', '回不去', '后悔'],
+  rain: ['雨', '淋', '湿', '伞', '阴天', '乌云', '雷', '闪电', '风', '暴风'],
+  sunny: ['晴', '阳光', '太阳', '彩虹', '蓝天', '白云', '天空', '明天', '微笑', '笑', '快乐', '开心', '自由', '飞'],
+  night: ['夜', '月', '星', '梦', '晚', '黑', '睡', '失眠', '凌晨', '深夜', '灯火', '流星', '银河'],
+  sea: ['海', '浪', '沙滩', '夏', '岛', '船', '帆', '蓝色', '港', '潮', '鱼', '鲸', '西瓜', '热'],
+  winter: ['雪', '冬', '冷', '冰', '寒', '圣诞', '围巾', '北方', '白茫茫'],
+  autumn: ['秋', '落叶', '枫', '黄叶', '凋', '枯', '收获', '稻', '麦', '凉'],
+  spring: ['春', '花', '开', '芽', '蝴蝶', '蜜蜂', '燕', '绿', '草', '樱', '桃花', '生长', '希望'],
+  campus: ['校园', '同学', '同桌', '教室', '青春', '毕业', '少年', '年少', '操场', '课', '黑板', '那年', '十七', '十八', '单车'],
+  city: ['城市', '街', '霓虹', '地铁', '车', '人海', '人群', '加班', '咖啡', '路口', '红绿灯', '高楼', '漂泊', '忙'],
+  travel: ['远方', '旅', '路', '走', '流浪', '出发', '天涯', '山', '世界', '火车', '飞机', '行李', '地图', '漂', '追'],
+  home: ['家', '妈妈', '爸爸', '母亲', '父亲', '故乡', '家乡', '老', '回家', '团圆', '小时候', '奶奶', '外婆', '村', '炊烟', '岁月', '时光'],
+  guofeng: ['江湖', '红尘', '天涯', '酒', '剑', '君', '相思', '青', '烟雨', '江南', '明月', '千年', '长安', '故人', '琵琶', '笛', '醉', '侠'],
+  dream: ['梦想', '宇宙', '星空', '飞翔', '翅膀', '未来', '奇迹', '勇敢', '光', '追梦', '火箭', '月球', '银河', '魔法', '愿望'],
+  animals: ['猫', '狗', '兔', '鸟', '熊', '鱼', '小动物', '可爱', '喵', '汪'],
+  toys: ['童年', '小时候', '玩', '游戏', '长大', '孩子', '天真', '回忆', '从前', '秋千', '糖'],
+  food: ['吃', '喝', '奶茶', '咖啡', '蛋糕', '糖', '甜', '火锅', '面', '早餐', '生活', '日子', '平凡', '味道'],
+}
+
+const ICONS_INDEX = '/marble-drop/icons/index.json'
+const PROPS_INDEX = '/marble-drop/props/index.json'
+let iconsIndexP = null
+let propsIndexP = null
+
+/** 内置贴纸图库（参考项目 assets/icons，20 主题 × 16 张）：只取用到的主题，返回 scene 需要的 manifest。 */
+export async function loadStickerManifest(themes = Object.keys(THEMES)) {
+  try {
+    if (!iconsIndexP) iconsIndexP = fetch(ICONS_INDEX).then((r) => (r.ok ? r.json() : { themes: {} })).catch(() => ({ themes: {} }))
+    const { themes: all = {} } = await iconsIndexP
+    const out = {}
+    for (const name of themes) {
+      const t = all[name]
+      if (!t?.icons?.length) continue
+      out[name] = t.icons.map((i) => ({ file: `icons/${i.file}`, w: i.w, h: i.h }))
+    }
+    return out
+  } catch { return {} }
+}
+
+// 前奏 / 间奏 / 尾奏的道具（参考项目 INSTRUMENTAL，轮着用）
+/**
+ * 图片立牌图库（参考项目 assets/props，4 组 64 张）：`pic:pets` 这类道具用它。
+ * 返回 { 'pic:pets/cat': { file, fx } } 全量映射，关卡里只保留真正用到的那些。
+ */
+export async function loadPicManifest() {
+  try {
+    if (!propsIndexP) propsIndexP = fetch(PROPS_INDEX).then((r) => (r.ok ? r.json() : { themes: {} })).catch(() => ({ themes: {} }))
+    const { themes = {} } = await propsIndexP
+    const out = {}
+    for (const [name, t] of Object.entries(themes)) {
+      for (const i of t.icons || []) out[`pic:${name}/${i.name}`] = { file: `props/${i.file}`, fx: t.fx || 'spark' }
+    }
+    return out
+  } catch { return {} }
+}
+
+/** 把 `pic:pets` 展开成整组立牌（每次碰撞轮换一张），与参考项目 expandPics 同一规则。 */
+function expandPicProps(sections, allPics) {
+  const used = {}
+  for (const sec of sections) {
+    const list = [].concat(sec.prop || 'bar').flatMap((p) => {
+      const name = String(p)
+      if (!name.startsWith('pic:')) return [p]
+      const ref = name.slice(4)
+      const hit = Object.keys(allPics).filter((n) => n.startsWith(`pic:${ref}/`) || n === name)
+      if (!hit.length) return []
+      for (const n of hit) used[n] = allPics[n]
+      return hit
+    })
+    sec.prop = list.length === 1 ? list[0] : list
+  }
+  return used
+}
+
+const INSTRUMENTAL = ['bar', 'piano', 'drum', 'tamb', 'bell', 'tile']
+// 纯音乐时主题轮着来（参考项目 CYCLE）
+const CYCLE = ['music', 'stage', 'dream', 'sunny', 'night', 'toys', 'animals', 'food']
+const BALLS = ['#2f7df6', '#ff5d5d', '#22b8a6', '#8b5cf6', '#f59f00']
+// 歌词里明说天气：氛围跟着走（盖在主题自带的氛围上），与参考项目 WEATHER 表一致
+const WEATHER = [
+  [/暴雨|暴风雨|雷|闪电/, 'storm', 1.0],
+  [/风.{0,6}雨|雨.{0,6}风/, 'rain+wind', 1.0],
+  [/雨|淋/, 'rain', 1.0],
+  [/雪/, 'snow', 1.0],
+  [/落叶|枫/, ['leaf', 'wind'], 0.9],
+  [/风/, 'wind', 0.8],
+  [/花瓣|花落|樱/, 'petal', 0.9],
+  [/流星|星空|繁星|星星/, 'star', 0.9],
+  [/泡泡|泡沫/, 'bubble', 0.9],
+]
+// 带「风/雨/雪/花」但说的不是天气的词，配主题和氛围之前先摘掉（「风化千年的誓言」不是刮风）
+const NOT_WEATHER = /风化|风景|风格|风采|风流|风情|风光|风尘|风华|风雅|风筝|风度|风骚|作风|雪白|雪亮|花费|花样|花心|烟花/g
+
+/** 标题清洗：墙上标题按字数自适应字号，过长会溢出屏幕，压到 10 字内并去掉括注/副标题。 */
+export function cleanTitle(raw = '') {
+  let t = String(raw || '').replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim()
+  t = t.split(/\s*[·•|｜—–-]\s*/)[0].trim() || t
+  const chars = Array.from(t)
+  return chars.length > 10 ? chars.slice(0, 10).join('') : t
+}
+
+/** 主题打分：每个主题有几个关键词出现在这段歌词里（同一个词出现几遍只算一次）。 */
+function scoreThemes(text, allow = Object.keys(THEMES)) {
+  const out = {}
+  for (const t of allow) {
+    const n = (KEYWORDS[t] || []).filter((k) => text.includes(k)).length
+    if (n > 0) out[t] = n
+  }
+  return out
+}
+
+/** 关键词在这一段里最早出现的位置（平票时「谁先唱到」胜出）。 */
+function firstAt(text, t) {
+  let best = Infinity
+  for (const k of KEYWORDS[t] || []) {
+    const i = text.indexOf(k)
+    if (i >= 0 && i < best) best = i
+  }
+  return best
+}
+
+/** 歌词按主题打分：命中关键词最多的主题胜出；平票取更早出现的；一个都没命中时用兜底主题。 */
+export function pickTheme(text, order) {
+  const sc = scoreThemes(String(text || '').replace(NOT_WEATHER, ' '))
+  const keys = Object.keys(sc)
+  if (!keys.length) return order
+  return keys.sort((x, y) => sc[y] - sc[x] || firstAt(text, x) - firstAt(text, y))[0]
+}
+
+function median(nums) {
+  if (!nums.length) return 0
+  const a = [...nums].sort((x, y) => x - y)
+  return a[a.length >> 1]
+}
+
+/** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 十六分格 grid）。 */
+export function toDropBeats(rhythm, durationMs) {
+  const dur = Math.max(1, (Number(durationMs) || 30000) / 1000)
+  let ms = (rhythm?.beats || []).map((b) => Number(b)).filter((b) => Number.isFinite(b) && b >= 0).sort((a, b) => a - b)
+  if (ms.length < 4) {
+    ms = []
+    for (let t = 0.6; t < dur - 0.4; t += 0.6) ms.push(t * 1000)
+  }
+  const raw = ms.map((t) => t / 1000)
+  const fastSet = new Set()
+  ;(rhythm?.fast || []).forEach((f, i) => { if (f && raw[i] !== undefined) fastSet.add(+raw[i].toFixed(3)) })
+
+  // 检测漏拍（安静段/弱起）会留下几秒的大洞，墙上就会空出一大片：按中位拍补齐，
+  // 与参考项目「空档不超过两拍」的补点规则同一个目的
+  const period0 = median(raw.slice(1).map((t, i) => t - raw[i]).filter((d) => d > 0.12 && d < 2.5)) || 0.6
+  const beats = [raw[0]]
+  for (let i = 1; i < raw.length; i++) {
+    const last = beats[beats.length - 1]
+    const gap = raw[i] - last
+    if (gap > period0 * 2.2) {
+      const n = Math.max(2, Math.round(gap / period0))
+      for (let k = 1; k < n; k++) beats.push(+(last + (gap * k) / n).toFixed(4))
+    }
+    beats.push(raw[i])
+  }
+  const diffs = beats.slice(1).map((t, i) => t - beats[i]).filter((d) => d > 0.12 && d < 2.5)
+  const bpm = 60 / (median(diffs) || 0.6)
+  const isFast = (t) => fastSet.has(+t.toFixed(3))
+
+  // 候选点：每拍四次，但快嘴段（相邻拍 < 0.4s）会挤到 0.06s 一格。
+  // 参考引擎的 selectHits 会用 minGap(0.19) 拿「前一个原始点」做比较，挤在一起的点几乎全被丢掉，
+  // 墙上就空一大片；所以这里先按 0.2s 的间隔自己抽稀，强拍优先，让下游看到的点本来就够疏。
+  const cand = []
+  for (let i = 0; i < beats.length; i++) {
+    const t0 = beats[i]
+    const t1 = i + 1 < beats.length ? beats[i + 1] : t0 + (median(diffs) || 0.6)
+    const span = t1 - t0
+    const accent = isFast(t0) ? 0.95 : 0.82
+    const downbeat = i % 4 === 0
+    for (let q = 0; q < 4; q++) {
+      const t = t0 + (span * q) / 4
+      if (t > dur - 0.02) continue
+      const level = q === 0 ? 0 : (q === 2 ? 1 : 2)
+      cand.push({
+        t: +t.toFixed(4),
+        level,
+        // 每拍碰一次（level0 必收）；半拍只在小节重拍或快拍上越过 half 门槛 0.3，
+        // 十六分点压在 quarter 门槛 0.4 以下 —— 密度与参考项目 100BPM 左右「每拍一颗」一致
+        s: q === 0 ? accent : (q === 2 ? (downbeat ? 0.34 : (isFast(t0) ? 0.36 : 0.16)) : 0.12),
+        lo: q === 0 ? (downbeat ? 0.85 : 0.6) : 0.35,
+        beat: i, bar: i >> 2, pos: q,
+      })
+    }
+  }
+  const MIN_GAP = 0.2
+  const kept = []
+  for (const p of cand) {
+    const last = kept[kept.length - 1]
+    if (last && p.t - last.t < MIN_GAP) {
+      if (p.level < last.level) kept[kept.length - 1] = p   // 挤在一起时留更重的那个
+      continue
+    }
+    kept.push(p)
+  }
+  const grid = kept.map((p) => ({ t: p.t, tp: p.t, level: p.level, s: p.s, lo: p.lo, hi: 0.3, db: -12, beat: p.beat, bar: p.bar, pos: p.pos }))
+  return {
+    audio: '', duration: dur, bpm, bpm_est: bpm,
+    first: beats[0], last: beats[beats.length - 1],
+    beats, grid, onsets: [], energy: { step: 0.01, v: [] },
+  }
+}
+
+/** 逐字时间：复用霜玻风铃的 buildRunNodes（每个字落在拍上），再按句切分。 */
+export function toDropLyrics(lines, durationMs, rhythm) {
+  const src = (lines || [])
+    .map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+    .filter((l) => l.text.trim())
+    .sort((a, b) => a.startMs - b.startMs)
+  if (!src.length) return null
+  let nodes = []
+  try {
+    nodes = buildRunNodes(src, durationMs, rhythm, {}) || []
+  } catch { nodes = [] }
+  // 按每句的可见字数顺序切分节点；节点缺失时退化为「句内均匀分布」
+  const out = []
+  let cursor = 0
+  for (let i = 0; i < src.length; i++) {
+    const line = src[i]
+    const chars = Array.from(line.text.replace(/\s/g, ''))
+    const nextStart = i + 1 < src.length ? src[i + 1].startMs : (Number(durationMs) || 30000)
+    const span = Math.max(600, nextStart - line.startMs)
+    const lo = line.startMs / 1000
+    const hi = Math.max(lo + 0.4, nextStart / 1000 - 0.2)
+    const units = chars.map((c, k) => {
+      const node = nodes[cursor + k]
+      const raw = node && String(node.text || '') === c ? node.tMs / 1000 : lo + (span / 1000) * (k / Math.max(1, chars.length))
+      // 落在本句窗口内：节拍表稀疏时 buildRunNodes 可能把字铺到很远，夹回本句
+      const t = Math.min(hi, Math.max(lo, raw))
+      return { c, t: +t.toFixed(3), t1: +(Math.min(hi, t + 0.3)).toFixed(3), s: +Math.max(lo, t - 0.06).toFixed(3), snap: true }
+    })
+    cursor += chars.length
+    out.push({ t0: +(line.startMs / 1000).toFixed(3), t1: +(units[units.length - 1].t + 0.5).toFixed(3), text: line.text, units })
+  }
+  return { song: '', artist: '', source: 'music-reel', mode: 'wall', lines: out, onsets: [], windows: [] }
+}
+
+/**
+ * 时段划分：照参考项目 auto_plan.py 的分段规则——
+ * 相邻歌词隔 >2.5s、或一段跨度 >14s、或攒够 4 句就切开；第一句前空 ≥4s 补「前奏」，
+ * 段间空 ≥6s 且能挤出 3.5s 以上补「间奏」，最后一句后空 ≥6s 补「尾奏」；不到 3s 的段并进前一段。
+ */
+function splitSections(lines, beats, durationS) {
+  const segs = []
+  if (lines && lines.length) {
+    const groups = []
+    let cur = []
+    for (const ln of lines) {
+      const prev = cur[cur.length - 1]
+      if (cur.length && ((ln.t0 - prev.t1) > 2.5 || (ln.t1 - cur[0].t0) > 14 || cur.length >= 4)) {
+        groups.push(cur); cur = []
+      }
+      cur.push(ln)
+    }
+    if (cur.length) groups.push(cur)
+    const beatBefore = (t) => {
+      let best = 0
+      for (const x of beats.beats) { if (x <= t - 0.1) best = x; else break }
+      return best
+    }
+    const first = beats.first ?? 0
+    if (groups[0][0].t0 - first > 4) segs.push({ t: 0, text: '', vocal: false, name: '前奏' })
+    groups.forEach((g, n) => {
+      const t = segs.length ? +(beatBefore(g[0].t0) - 0.03).toFixed(2) : 0
+      const gap = n ? g[0].t0 - groups[n - 1][groups[n - 1].length - 1].t1 : 0
+      if (n && gap >= 6) {   // 间奏单独成段：从上一段唱完后的那一拍起
+        const int = +(Math.min(...beats.beats.filter((x) => x >= groups[n - 1][groups[n - 1].length - 1].t1 + 0.3).concat([t])) - 0.03).toFixed(2)
+        if (t - int >= 3.5) segs.push({ t: int, text: '', vocal: false, name: '间奏' })
+      }
+      segs.push({ t: Math.max(0, t), text: g.map((l) => l.text).join(' '), vocal: true, afterGap: n === 0 || gap >= 4 })
+    })
+    const end = groups[groups.length - 1][groups[groups.length - 1].length - 1].t1
+    const last = beats.last ?? durationS
+    if (last - end > 6) {
+      const tail = Math.min(...beats.beats.filter((x) => x >= end + 0.3).concat([end + 0.3]))
+      segs.push({ t: Math.max(0, +(tail - 0.03).toFixed(2)), text: '', vocal: false, name: '尾奏' })
+    }
+  } else {
+    // 纯音乐：每 4 拍一段
+    const period = 60 / (beats.bpm || 100)
+    let n = 0
+    for (let t = 0; t < durationS - 0.5; t += period * 4, n++) {
+      segs.push({ t: +t.toFixed(2), text: '', vocal: false, name: `第 ${n + 1} 段`, cycle: n })
+    }
+  }
+  // 太短的段并到前一段（道具换得太勤看不清）
+  const out = []
+  for (const sg of segs) {
+    const prev = out[out.length - 1]
+    if (prev && sg.t - prev.t < 3.0) {
+      prev.text = `${prev.text || ''} ${sg.text || ''}`.trim()
+      prev.vocal = prev.vocal || sg.vocal
+      continue
+    }
+    out.push({ ...sg })
+  }
+  if (out.length) out[0].t = 0
+  return out
+}
+
+/**
+ * 生成参考引擎的关卡输入。
+ * @param {object} o
+ * @param {string} o.title
+ * @param {string} o.artist
+ * @param {number} o.durationMs
+ * @param {Array<{startMs:number,text:string}>} o.lines
+ * @param {{beats:number[],fast:boolean[]}} o.rhythm
+ * @param {number} [o.seed]  换一套道具轮换顺序与球色（1–5）
+ */
+export function buildDropData({ title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null }) {
+  const beats = toDropBeats(rhythm, durationMs)
+  const lyrics = toDropLyrics(lines, durationMs, rhythm)
+  const durS = beats.duration
+  const sd = Math.max(1, Math.floor(Number(seed) || 1))
+  const segs = splitSections(lyrics?.lines || [], beats, durS)
+
+  // 全曲主题排序：歌词里整体最常出现的几个主题；一段没有关键词时在这几个里轮
+  const whole = scoreThemes(segs.map((x) => x.text).join(' ').replace(NOT_WEATHER, ' '))
+  const ranked = Object.keys(whole).sort((x, y) => whole[y] - whole[x])
+  const fallback = ranked.length ? ranked : CYCLE
+  let nFallback = 0
+  const memo = new Map()
+
+  const used = {}          // 主题 → 道具轮换游标（带 seed 偏移）
+  let lastProp = null
+  let nInst = sd
+  const sections = []
+
+  segs.forEach((sg, n) => {
+    const text = (sg.text || '').replace(NOT_WEATHER, '')
+    let theme
+    if (!sg.vocal) {
+      theme = sg.cycle !== undefined ? CYCLE[sg.cycle % CYCLE.length] : 'music'
+    } else {
+      const key = text.replace(/\W/g, '').slice(0, 14)
+      if (!memo.has(key)) {
+        const sc = scoreThemes(text)
+        const keys = Object.keys(sc)
+        if (keys.length) memo.set(key, keys.sort((x, y) => sc[y] - sc[x] || firstAt(text, x) - firstAt(text, y))[0])
+        else { memo.set(key, fallback[nFallback % Math.min(3, fallback.length)]); nFallback++ }
+      }
+      theme = memo.get(key)
+    }
+    const th = THEMES[theme] || THEMES.music
+
+    // 道具：主歌/副歌按主题内的顺序轮换（同一句重复唱沿用同一个道具），间奏尾奏用乐器道具
+    let prop
+    if (!sg.vocal && sg.cycle === undefined) {
+      prop = INSTRUMENTAL[nInst % INSTRUMENTAL.length]
+      nInst++
+    } else {
+      let k = used[theme] ?? sd
+      prop = th.props[k % th.props.length]
+      if (prop === lastProp && th.props.length > 1) { k++; prop = th.props[k % th.props.length] }
+      used[theme] = k + 1
+    }
+    lastProp = prop
+
+    // 歌词里明说天气的，氛围盖一层；下雨/暴风雨统一换成灰蓝墙 + 阴雨光线（参考项目同一规则）
+    let fx = th.fx
+    let amt = th.amt
+    for (const [re, f, a2] of WEATHER) if (text && re.test(text)) { fx = f; amt = a2; break }
+    let wall = th.wall
+    let light = th.light
+    if (typeof fx === 'string' && (fx.includes('rain') || fx === 'storm')) { wall = '#cfd6de'; light = 0.85 }
+
+    const name = sg.name || text.replace(/\s+/g, ' ').slice(0, 16)
+    const sec = { t: sg.t, name: `${name}（${theme}）`, prop, wall, light, fx, fxAmt: amt, stickers: [theme] }
+    // 轨道只放在大段落开头：前面隔了一段没人声的（主歌/副歌进来），或者间奏/尾奏；两条轨道至少隔 20 秒
+    const prevRail = sections.reduce((m, x) => (x.rail ? Math.max(m, x.t) : m), -99)
+    if (n > 0 && sg.t - prevRail >= 20 && (sg.afterGap || !sg.vocal)) sec.rail = true
+    sections.push(sec)
+  })
+
+  if (!sections.length) {
+    sections.push({ t: 0, name: '第 1 段（music）', prop: 'bar', wall: THEMES.music.wall, light: 1.0, fx: 'note', fxAmt: 0.6, stickers: ['music'] })
+  }
+
+  const plan = {
+    title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
+    stickerEvery: 1.5,
+    ball: { color: BALLS[sd % BALLS.length] },
+    sections,
+  }
+  // 图片立牌：`pic:*` 展开成整组（缺图库时退化成普通道具，不让关卡直接崩）
+  const usedPics = pics ? expandPicProps(sections, pics) : {}
+  return { plan, beats, lyrics, pics: usedPics }
+}
+
+/** 段落摘要（UI 展示用） */
+export function summarizeSections(plan) {
+  return (plan?.sections || []).map((s) => ({ t: s.t, name: s.name, prop: s.prop, wall: s.wall, fx: s.fx }))
+}

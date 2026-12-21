@@ -1050,6 +1050,11 @@ onBeforeUnmount(() => {
       </button>
 
       <div class="studio-actions">
+        <RouterLink
+          class="btn drop-link"
+          :to="`/drop/${id}`"
+          title="换成小球坠落（3D 纸墙）风格：玻璃球沿墙弹跳下落、歌词手写在墙上"
+        ><Icon name="film" :size="16" />3D 纸墙版</RouterLink>
         <select v-model="exportFormat" :title="`导出格式 · 当前通道：${pipelineLabel}`" class="fmt-select">
           <option
             v-for="f in fmtOptions"

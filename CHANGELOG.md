@@ -2,6 +2,33 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 41 轮（v3.22）
+
+**成片改成参考项目同款：内置 `GordenSun/marble-drop-mv` 的 3D 纸墙引擎**。用户明确「喜欢 marble-drop-mv 的效果，希望本项目生成的效果和它一样」——上一轮只吸收了对方的导出思路，本轮把参考渲染引擎（MIT）原样内置，用同一份 `buildLevel` + `Stage` 逐帧出片：米/紫纸墙、玻璃弹珠在墙上 3D 道具间弹跳、手写体歌词 + 黄色马克笔划线、白描边贴纸、雨丝/花瓣/星星氛围、片头标题、片尾落回轨道口首尾相接。
+
+### 变更
+- `public/marble-drop/`：内置参考引擎 `js/{level,scene,props,director_fx}.js`（与参考仓库逐字节一致）、`vendor/three.module.min.js`、站酷快乐体（OFL）、20 组 320 张贴纸、4 组 64 张图片立牌、`LICENSE-marble-drop-mv.txt`，以及自写宿主页 `host.html`（`__host.build/resize/draw/png/dispose/info`）。
+- `web/src/render/mdPlan.js`（新）：把「歌词时间轴 + 节拍表」翻译成引擎关卡 `{plan, beats, lyrics, pics}`——逐条移植参考 `scripts/auto_plan.py`：按「词」命中给主题打分（平票看谁先唱到、`NOT_WEATHER` 先摘「风景/风雪」假天气）、分段（句间隔 >2.5s / 跨度 >14s / 攒够 4 句切开，前奏/间奏/尾奏补齐，<3s 并段）、天气覆盖墙色与光线、同段只用一类道具 + `pic:*` 立牌整组轮换、轨道 ≥20s 间隔、球色按 seed 取 5 色；节拍侧按 0.2s 抽稀（强拍优先）+ 中位拍补洞。
+- `web/src/render/marbleDrop.js`（新）：视口外同源 iframe 桥（`DropStage.create/render/drawTo/resize/dispose`）+ `asExportEngine`（毫秒↔秒、T0 预卷原点换算）。
+- `web/src/pages/Drop.vue`（新，`#/drop/:id`）：3D 纸墙版工作台——预览/播放/拖动/换一套/分段列表/导出/下载；`web/src/router.js` 注册路由，`Editor.vue`、`Gallery.vue` 加「3D 纸墙版」入口。
+- `web/src/render/exporter.js`：`renderMixedTrack(..., padMs)` 与 `exportVideo({ audioPadMs })`——片头 2.2s 预卷转静音垫、命中声顺延，音画仍对齐。
+- `scripts/verify/drop.mjs` + `bun run verify:drop`（16 项）：关卡建成 / 碰撞 ≥8 / 密度 ≥1 次每秒 / 分段 ≥2 / 无空墙（相邻 ≤2.6s）/ 抽 4 帧有内容 / 导出走 WebCodecs / 帧数=时长×30 / 不慢于成片时长 / **成片三个时间点画面不同（静帧守卫）** / 落库。
+
+### 关键坑（已修，均留回归）
+1. **整片静帧**：`preciseExport` 的引擎接口是毫秒、3D 舞台是秒且从负的 T0 起算，漏换算后 1008 帧全是同一帧 → `asExportEngine` 做双向换算，并加静帧断言。
+2. **rap 段空墙**：参考 `selectHits` 用 minGap(0.19) 与「前一个原始点」比较，0.06s 一格的候选被整段砍掉（实测 17.6→22.5s 空墙）→ 入参前先按 0.2s 抽稀。
+3. **安静段空洞**：漏拍区间按中位拍补齐（阈值 2.2× 拍周期）。
+4. **片头标题被推出画面**：标题按预卷时刻镜头定位，短曲 2.2s 预卷内镜头横移可达 3 个单位 → 挪到「预卷开始 ↔ 正片开始」两处镜头中间，并试 5 个 seed 取横移最小的一版。
+
+### 实测（30s 示例曲 / 1080×1920 / 30fps）
+| 指标 | 数值 |
+| --- | --- |
+| 关卡 | seed 1、52 拍 / 96 格、75.9 BPM、3 段 |
+| 碰撞 | 81 次（2.42 次/秒），最坏相邻 0.48s |
+| 片长 | T0 −2.2 → T1 31.3（含 2.2s 预卷） |
+| 建关 / 导出 | 1.43s / 1005 帧 9.0s 24.23 MiB（MP4 H.264+AAC） |
+| 回归 | `verify:all -- --no-browser`、`verify:marble`、`verify:export2` 全绿 |
+
 ## [Unreleased] · 第 40 轮（v3.21）
 
 **导出通道升级：WebCodecs 精确帧导出 + MediaRecorder 回退**。对标开源社区同类方案（`docs/research/oss-benchmark.md`）后发现最大差距不在画面而在"成片确定性"：原 `captureStream + MediaRecorder` 按真实时钟抓帧，慢机器/后台标签会静默丢帧——同机 30s 曲实测只录到 **668/900 帧（丢 26%）**，且 WebM 无索引、拖动体验差。改为逐帧 `engine.render(t)` + 显式时间戳编码后，帧数恒等于 时长×fps，导出耗时从 31.1s 降到 14.0s。
