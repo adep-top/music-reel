@@ -1,0 +1,348 @@
+{
+  "case": "export",
+  "base": "https://music-reel.adep.top",
+  "startedAt": "2026-12-21T06:43:02.108Z",
+  "steps": [
+    {
+      "name": "editor-open",
+      "at": "2026-12-21T06:43:04.869Z",
+      "data": {
+        "videoId": "id_911b095faff8305e0f9b",
+        "url": "https://music-reel.adep.top/#/editor/id_911b095faff8305e0f9b"
+      }
+    },
+    {
+      "name": "editor-ready",
+      "at": "2026-12-21T06:43:07.362Z",
+      "data": {
+        "sec": 4,
+        "chips": [
+          "拨片 36 / 36 片已就位",
+          "节拍已对齐 · 52 拍",
+          "念白 开"
+        ]
+      }
+    },
+    {
+      "name": "export-phases",
+      "at": "2026-12-21T06:43:59.718Z",
+      "data": {
+        "firstSeenSec": {
+          "渲染中 x%": 0.2,
+          "上传成片 x%": 30.8,
+          "上传成片 i/n": 46.9,
+          "导出视频": 51.9
+        },
+        "uploadStartSec": 30.8,
+        "uploadSec": 21.4,
+        "renderSec": 30.8,
+        "uploadMode": "direct-pct",
+        "texts": [
+          "渲染中 0%",
+          "渲染中 25%",
+          "渲染中 50%",
+          "渲染中 75%",
+          "渲染中 100%",
+          "上传成片 0%",
+          "上传成片 3%",
+          "上传成片 8%",
+          "上传成片 13%",
+          "上传成片 16%",
+          "上传成片 17%",
+          "上传成片 19%",
+          "上传成片 20%",
+          "上传成片 22%",
+          "上传成片 23%",
+          "上传成片 25%",
+          "上传成片 27%",
+          "上传成片 28%",
+          "上传成片 29%",
+          "上传成片 31%",
+          "上传成片 33%",
+          "上传成片 35%",
+          "上传成片 36%",
+          "上传成片 38%",
+          "上传成片 39%",
+          "上传成片 40%",
+          "上传成片 41%",
+          "上传成片 43%",
+          "上传成片 44%",
+          "上传成片 2/5"
+        ]
+      }
+    },
+    {
+      "name": "export-done",
+      "at": "2026-12-21T06:43:59.723Z",
+      "data": {
+        "exportSec": 52.2,
+        "hrefKind": "blob:",
+        "phases": {
+          "firstSeenSec": {
+            "渲染中 x%": 0.2,
+            "上传成片 x%": 30.8,
+            "上传成片 i/n": 46.9,
+            "导出视频": 51.9
+          },
+          "uploadStartSec": 30.8,
+          "uploadSec": 21.4,
+          "renderSec": 30.8,
+          "uploadMode": "direct-pct",
+          "texts": [
+            "渲染中 0%",
+            "渲染中 25%",
+            "渲染中 50%",
+            "渲染中 75%",
+            "渲染中 100%",
+            "上传成片 0%",
+            "上传成片 3%",
+            "上传成片 8%",
+            "上传成片 13%",
+            "上传成片 16%",
+            "上传成片 17%",
+            "上传成片 19%",
+            "上传成片 20%",
+            "上传成片 22%",
+            "上传成片 23%",
+            "上传成片 25%",
+            "上传成片 27%",
+            "上传成片 28%",
+            "上传成片 29%",
+            "上传成片 31%",
+            "上传成片 33%",
+            "上传成片 35%",
+            "上传成片 36%",
+            "上传成片 38%",
+            "上传成片 39%",
+            "上传成片 40%",
+            "上传成片 41%",
+            "上传成片 43%",
+            "上传成片 44%",
+            "上传成片 2/5"
+          ]
+        }
+      }
+    },
+    {
+      "name": "export-downloaded",
+      "at": "2026-12-21T06:44:00.186Z",
+      "data": {
+        "size": 14030035,
+        "probe": {
+          "size": 14030035,
+          "duration": 29.938699,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        }
+      }
+    },
+    {
+      "name": "api-video-record",
+      "at": "2026-12-21T06:44:00.236Z",
+      "data": {
+        "status": "exported",
+        "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part0",
+        "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b-cover.jpg",
+        "partsCount": 5,
+        "partsMime": "video/webm;codecs=vp9",
+        "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part0",
+        "uploadMode": "chunked-parts"
+      }
+    },
+    {
+      "name": "gallery-lazy-check",
+      "at": "2026-12-21T06:44:02.250Z",
+      "data": {
+        "audioReqsOnOpen": 0,
+        "openState": {
+          "srcAttr": "",
+          "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b-cover.jpg",
+          "cards": 1
+        }
+      }
+    },
+    {
+      "name": "gallery-play",
+      "at": "2026-12-21T06:45:28.358Z",
+      "data": {
+        "hoverReadySec": null,
+        "src": "blob:https://music-reel.adep.top/67923047-9814-4735-a65c-2a41c089bd66",
+        "srcKind": "blob:htt",
+        "readyState": 4,
+        "duration": 29.9,
+        "paused": false,
+        "currentTime": 0.760741,
+        "w": 1080,
+        "h": 1920,
+        "audioReqsAfterHover": 118
+      }
+    },
+    {
+      "name": "gallery-net-baseline",
+      "at": "2026-12-21T06:45:29.086Z",
+      "data": {
+        "sec": 0.67,
+        "bytes": 524288,
+        "status": 206,
+        "bps": 786747
+      }
+    },
+    {
+      "name": "gallery-download",
+      "at": "2026-12-21T06:45:29.272Z",
+      "data": {
+        "sec": 0.1,
+        "size": 14030035,
+        "suggested": "reel.webm",
+        "probe": {
+          "size": 14030035,
+          "duration": 29.938699,
+          "format": "matroska,webm",
+          "video": "vp9",
+          "width": 1080,
+          "height": 1920,
+          "audio": "opus"
+        },
+        "sizeMatchesExport": true,
+        "labels": [],
+        "netBaselineSec": 0.67,
+        "overheadSec": -0.6,
+        "budgetSec": 91.3
+      }
+    }
+  ],
+  "errors": [
+    "直传成片不应再有 resultParts 分片清单：{\"mime\":\"video/webm;codecs=vp9\",\"urls\":[\"https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part0\",\"https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part1\",\"https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part2\",\"https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part3\",\"https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part4\"]}",
+    "作品库直传成片 <video src> 不是 adep.top 直链：",
+    "悬停 20s 内未进入播放（直链流式播放未就绪）",
+    "作品库预览未走 adep.top 单文件直链流式播放：blob:https://music-reel.adep.top/67923047-9814-4735-a65c-2a41c089bd66",
+    "作品库悬停首播就绪耗时非秒级：nulls",
+    "直链成片播放不应走 /api/audio 代理：118 次",
+    "直传直取链路不应请求 /api/audio 代理：118 次"
+  ],
+  "transient": [
+    "[console] Failed to load resource: net::ERR_NETWORK_CHANGED"
+  ],
+  "measurements": {
+    "videoId": "id_911b095faff8305e0f9b",
+    "exportSec": 52.2,
+    "exportPhases": {
+      "firstSeenSec": {
+        "渲染中 x%": 0.2,
+        "上传成片 x%": 30.8,
+        "上传成片 i/n": 46.9,
+        "导出视频": 51.9
+      },
+      "uploadStartSec": 30.8,
+      "uploadSec": 21.4,
+      "renderSec": 30.8,
+      "uploadMode": "direct-pct",
+      "texts": [
+        "渲染中 0%",
+        "渲染中 25%",
+        "渲染中 50%",
+        "渲染中 75%",
+        "渲染中 100%",
+        "上传成片 0%",
+        "上传成片 3%",
+        "上传成片 8%",
+        "上传成片 13%",
+        "上传成片 16%",
+        "上传成片 17%",
+        "上传成片 19%",
+        "上传成片 20%",
+        "上传成片 22%",
+        "上传成片 23%",
+        "上传成片 25%",
+        "上传成片 27%",
+        "上传成片 28%",
+        "上传成片 29%",
+        "上传成片 31%",
+        "上传成片 33%",
+        "上传成片 35%",
+        "上传成片 36%",
+        "上传成片 38%",
+        "上传成片 39%",
+        "上传成片 40%",
+        "上传成片 41%",
+        "上传成片 43%",
+        "上传成片 44%",
+        "上传成片 2/5"
+      ]
+    },
+    "exportFile": {
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-6/shots/prod6-export-exported.webm",
+      "size": 14030035,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 14030035,
+        "duration": 29.938699,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      }
+    },
+    "videoRecord": {
+      "status": "exported",
+      "resultUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part0",
+      "coverUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b-cover.jpg",
+      "partsCount": 5,
+      "partsMime": "video/webm;codecs=vp9",
+      "firstUrl": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b.res.part0",
+      "uploadMode": "chunked-parts"
+    },
+    "galleryLazy": {
+      "audioReqsOnOpen": 0,
+      "openState": {
+        "srcAttr": "",
+        "poster": "https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/videos%2Fid_911b095faff8305e0f9b-cover.jpg",
+        "cards": 1
+      }
+    },
+    "galleryPlay": {
+      "hoverReadySec": null,
+      "src": "blob:https://music-reel.adep.top/67923047-9814-4735-a65c-2a41c089bd66",
+      "srcKind": "blob:htt",
+      "readyState": 4,
+      "duration": 29.9,
+      "paused": false,
+      "currentTime": 0.760741,
+      "w": 1080,
+      "h": 1920,
+      "audioReqsAfterHover": 118
+    },
+    "galleryNetBaseline": {
+      "sec": 0.67,
+      "bytes": 524288,
+      "status": 206,
+      "bps": 786747
+    },
+    "galleryDownload": {
+      "sec": 0.1,
+      "size": 14030035,
+      "suggested": "reel.webm",
+      "probe": {
+        "size": 14030035,
+        "duration": 29.938699,
+        "format": "matroska,webm",
+        "video": "vp9",
+        "width": 1080,
+        "height": 1920,
+        "audio": "opus"
+      },
+      "sizeMatchesExport": true,
+      "labels": [],
+      "netBaselineSec": 0.67,
+      "overheadSec": -0.6,
+      "budgetSec": 91.3
+    }
+  },
+  "visitorId": "v_d2c71feba5b638f76b8cc1a4",
+  "finishedAt": "2026-12-21T06:45:29.274Z",
+  "ok": false
+}
