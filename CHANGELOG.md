@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 49 轮（v3.32）
+
+**纸墙编排台 loading 提速**：打开 `#/drop/:id` 的等待从「建 3 版舞台」变成「算 5 版、只建 1 版」，并给引擎资源加了缓存。线上冷启动 16.3s → 4.0s，二次进入 20.9s → 1.1s。
+
+### 变更
+- **先算后建**（`web/src/render/dropPick.js`，新）：用引擎自带的纯 JS 关卡模块（`public/marble-drop/js/level.js`，无 three/WebGL）先把 5 个候选 seed 的 `camShift`（片头镜头横移，标题会不会被推出画面就看它）算出来，挑最小的一版只建 1 个 iframe 舞台；原来每个候选都要真建一次（每次重下 three + 1.5MB 手写体 + 16 张贴纸）再销毁。
+- **种子缓存**（`Drop.vue`）：选中的 seed 按「作品 + 歌词句数 + 段落数」记 localStorage，复访/重进跳过比选；改歌词、重切段落会换键，不套旧结论。
+- **字体减重**：新增 `fonts/ZCOOLKuaiLe-Regular.woff2`（851KB，全字符集不变，TTF 兜底），宿主页 `preload` 字体与 three。
+- **Service Worker**（`public/sw.js`，新）：只对 `/marble-drop/` 与 `/assets/` 做 cache-first，上限 120 条；`index.html`、`/api`、`/uploads` 不缓存。
+- **诊断**：`window.__dropTiming` 增 `buildMs` / `seedFromCache` / `pick`（候选 camShift 明细）。
+
+### 关键坑
+- **Vite 不让 import public 目录的 JS**：`import('/marble-drop/js/level.js')` 在 dev 下被改写成 `?import` 请求直接 500；改成 `fetch + Blob URL` 动态 import（该模块自身无 import，安全）。
+- **站点没下发 cache-control**：`/marble-drop/*` 与 `/assets/*` 都没有 `etag`/`max-age`，二次进站照样全量重下（实测二次比首次还慢）；只能在自己这边用 SW 兜。引擎文件改了要递增 `sw.js` 的 `CACHE_VERSION`，否则老访客一直用旧引擎。
+- **`useRoute` 已被移除**：缓存键最初写成 `route.params.id` 直接 `ReferenceError`（控制台只打一条 `[friendlyError]`，页面静默不建台），改用组件 `props.id`。
+
+### 验证
+- `verify:drop` 22 项、`verify:drop:calib` 32 项、`verify:auto:e2e` 21 项全绿；`bunx --bun vite build` 通过。
+- 线上（1440×900，示例作品）：冷启动 click→可编辑 **4.0s**（改前 16.3s）、引擎请求 27 个 / 1.6MB（改前 ~78 个 / 6.6MB）；二次进入 **1.1s**（改前 20.9s），引擎资源 SW 命中 2–7ms；选中 seed 与 camShift 与旧串行比选一致（seed 1 / 3.16，片头标题完整居中）。
+- 线上冒烟 9 项全绿：首页一键体验 →`#/drop/:id`、`/editor/:id` 自动跳纸墙、作品库入口指向 drop、`?autoExport=1` 自动出片并清 query、控制台 0 错误。
+
 ## [Unreleased] · 第 46 轮（v3.29）
 
 **默认方案换成 3D 纸墙**：新作品的默认生成效果与默认编排台从 marbleFrost（2D）切到 3D 纸墙（`#/drop/:id`），旧版 2D 编排台归档为 `#/editor-legacy/:id`。
