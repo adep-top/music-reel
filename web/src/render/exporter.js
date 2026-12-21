@@ -3,6 +3,7 @@
 // 音频优先用 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），混音失败时回退为仅原曲音轨。
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
+import { fetchAudioBytes } from '../audioSource.js'
 import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice, normalizeVoicePrefs, ttsCharFor } from './voice.js'
 
 // T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
@@ -66,9 +67,7 @@ function decodeAudio(arr, sr) {
 
 /** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声/单字念白按时间点排入，混成一条 AudioBuffer。 */
 async function renderMixedTrack(audioUrl, totalMs, hits, voice) {
-  const res = await fetch(audioUrl)
-  if (!res.ok) throw new Error(`音频获取失败（${res.status}）`)
-  const arr = await res.arrayBuffer()
+  const arr = await fetchAudioBytes(audioUrl)
   const sr = 44100
   const decoded = await decodeAudio(arr, sr)
   const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext

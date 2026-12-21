@@ -120,7 +120,7 @@ docker compose up --build     # http://localhost:8108
 ```bash
 bun run verify:all       # 一键：verify:ai + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
-bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化单测（42 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化）
+bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化单测（44 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化）
 bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
 bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
@@ -195,13 +195,15 @@ music-reel/
 | `videos` | `GET /api/videos`、`GET /api/videos?id=`、`POST /api/videos`、`PUT /api/videos/:id`、`DELETE /api/videos/:id`、`POST /api/videos/:id/result`、`POST /api/videos/:id/upload-result` | 视频项目与配置、成片上传 |
 | `assets` | `GET /api/assets`、`POST /api/assets` | 项目素材 |
 | `lyrics` | `POST /api/lyrics/parse` | 歌词结构化 |
+| `audio` | `GET /api/audio?path=&offset=&len=` | 音频分片代理（JSON+base64，每次 ≤1.5MB）：线上存储直链在 `adep.top` 且无 CORS 头，节拍分析 / 离线混音导出用它在同源分片取字节；只放行 `songs/ videos/ assets/` 下的单层文件名 |
+| `repo` | `GET /api/repo` | GitHub Star 计数同源代理：服务端拉取 `api.github.com` 并 KV 缓存 6h（陈旧缓存 30 天回退），上游失败返回 `stars: null`，浏览器不再直连 GitHub（匿名限流 60 次/时/IP） |
 
 ### 数据模型（SQLite，见 `database/schema.sql`）
 
 - **songs**：id / visitor_id（匿名访客归属）/ title / source(`ai`|`upload`) / prompt / external_id（外部任务 ID）/ audio_url / duration_ms / lyrics_json / status / error / created_at。
 - **videos**：id / visitor_id / title / song_id / config_json / status(`draft`|`exported`) / result_url / cover_url / created_at / updated_at。`config_json` 存视觉配置（模板 / 配色 / 背景 / 粒子 / 卡片 / 文字 / 气泡球 / 歌词模式）与 `overrideLines`（覆盖原曲的时间戳歌词 `[{ startMs, text }]`）。
 - **assets**：id / visitor_id / kind / name / url / created_at。
-- **存储 URL**：`audio_url` / `result_url` / `cover_url` / `url` 只存与 origin 无关的相对路径（`/api/v1/projects/<id>/files/...`）；读取时自动把历史绝对地址归一化，外部 CDN 直链保持不变。
+- **存储 URL**：本机回环地址（`127.0.0.1:<port>` / `localhost`）落库只存相对路径（`/api/v1/projects/local/files/...`），读取时同样归一化；线上平台存储地址（`https://adep.top/api/v1/projects/<uuid>/files/...`）与外部 CDN 直链保持绝对地址（平台文件服务与前端域名不同源）。
 
 ## 数据与鉴权说明
 

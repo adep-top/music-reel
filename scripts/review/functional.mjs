@@ -36,6 +36,11 @@ async function newPage(ctx, scope, opts = {}) {
     errors.push(`[${scope}] ${m.text()}`)
   })
   page.on('pageerror', (e) => errors.push(`[${scope}][pageerror] ${e.message}`))
+  page.on('response', (r) => {
+    if (r.status() < 400) return
+    if (opts.expect404 && r.status() === 404) return
+    errors.push(`[${scope}][http ${r.status()}] ${r.url()}`)
+  })
   return page
 }
 
@@ -320,10 +325,21 @@ let visitorADemoId = ''
         playBtn: !!card?.querySelector('.ap-btn'),
       }
     })
-    add('C2 上传结果使用深色试听播放器（无原生白底 audio）', playerInfo.hasCard && playerInfo.customPlayer && playerInfo.playBtn && playerInfo.nativeControls === 0 && playerInfo.audioSrc.startsWith('/api/'), playerInfo)
+    // 本地：相对路径 /api/...；线上：平台存储域名 https://adep.top/api/...（与站点不同源，必须绝对）
+    const audioSrcOk = /^\/api\//.test(playerInfo.audioSrc) || /^https:\/\/adep\.top\/api\//.test(playerInfo.audioSrc)
+    add('C2 上传结果使用深色试听播放器（无原生白底 audio）', playerInfo.hasCard && playerInfo.customPlayer && playerInfo.playBtn && playerInfo.nativeControls === 0 && audioSrcOk, playerInfo)
     await cp.screenshot({ path: join(OUT, `${TAG}-composer-upload-result.png`), fullPage: true })
     await cp.locator('button:has-text("去编排")').click().catch(() => {})
     await sleep(4500)
+    // C8. 线上存储直链与站点不同源（adep.top，无 CORS 头）：节拍分析须经 /api/audio 分片代理拿到音频字节，chip 显示已对齐
+    let chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
+    let rhythmChipText = chipsText.find((t) => /节拍/.test(t)) || chipsText.join(' | ')
+    for (let i = 0; i < 25 && /分析节拍中/.test(rhythmChipText); i++) {
+      await sleep(1000)
+      chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
+      rhythmChipText = chipsText.find((t) => /节拍/.test(t)) || chipsText.join(' | ')
+    }
+    add('C8 上传歌曲进入编排台后节拍分析成功（跨域存储走 /api/audio 分片代理）', /节拍已对齐/.test(rhythmChipText), rhythmChipText.trim())
 
     // C3. 编排台：吉祥物避让 + 模板卡排版（R1-12）+ 物理页文案折叠（R1-08）
     for (const pos of ['top', 'bottom']) {
@@ -392,8 +408,10 @@ let visitorADemoId = ''
         songUrls: (songs.songs || []).map((s) => s.audioUrl).filter(Boolean),
       }
     })
+    // 只允许「相对路径」或平台存储域名 https://adep.top/...；绑定站点自身域名 / 本机端口的绝对地址均视为违规
     const absoluteUrls = [...apiUrls.videoUrls, ...apiUrls.songUrls].filter((u) => /^https?:\/\//i.test(u))
-    add('C6 接口返回的作品/歌曲地址均为相对路径（R1-02）', apiUrls.videos >= 1 && absoluteUrls.length === 0, { ...apiUrls, absoluteUrls })
+    const badUrls = absoluteUrls.filter((u) => !/^https:\/\/adep\.top\//i.test(u))
+    add('C6 接口返回的作品/歌曲地址不绑定站点域名（相对路径或平台存储域名 adep.top，R1-02）', apiUrls.videos >= 1 && badUrls.length === 0, { ...apiUrls, badUrls })
   } catch (e) {
     errors.push('[C1][fatal] ' + (e.stack || e.message))
   }

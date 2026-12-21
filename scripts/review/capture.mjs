@@ -30,7 +30,10 @@ const recordErrors = (page, scope) => {
   page.on('pageerror', (e) => report.errors.push(`[${scope}][pageerror] ${e.message}`))
   page.on('requestfailed', (r) => {
     const u = r.url()
-    if (!u.includes('baidutts') && !u.includes('dictvoice')) report.errors.push(`[${scope}][reqfail] ${u} ${r.failure()?.errorText}`)
+    // 音频元素切歌 / 暂停 / 卸载时浏览器会主动中止未完成的媒体请求（net::ERR_ABORTED），属正常现象，不计入错误
+    const errText = r.failure()?.errorText || ''
+    if (errText === 'net::ERR_ABORTED' && (r.resourceType() === 'media' || /\/assets\/audio\//.test(u))) return
+    if (!u.includes('baidutts') && !u.includes('dictvoice')) report.errors.push(`[${scope}][reqfail] ${u} ${errText}`)
   })
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

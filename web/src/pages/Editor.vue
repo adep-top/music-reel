@@ -9,6 +9,7 @@ import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
+import { fetchAudioBytes } from '../audioSource.js'
 import { validateMarbleInput, formatInputErrors, MARBLE_LIMITS } from '../render/marbleLimits.js'
 import RangeField from '../components/RangeField.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
@@ -328,15 +329,8 @@ async function ensureRhythm() {
   rhythmState.value = 'analyzing'
   rhythmTask = (async () => {
     try {
-      // 同源代理路径（/api/*）直接相对请求，避免跨域 fetch 被拦
-      let url = song.audioUrl
-      try {
-        const u = new URL(song.audioUrl, location.href)
-        if (u.origin !== location.origin && u.pathname.startsWith('/api/')) url = u.pathname + u.search
-      } catch { /* 保留原 URL */ }
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const buf = await res.arrayBuffer()
+      // 同源直接 fetch；线上平台存储域（adep.top）跨域无 CORS，走 /api/audio 分片代理拼回字节
+      const buf = await fetchAudioBytes(song.audioUrl)
       const AC = window.AudioContext || window.webkitAudioContext
       const ac = new AC()
       const audioBuf = await ac.decodeAudioData(buf)

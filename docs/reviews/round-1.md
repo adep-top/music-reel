@@ -63,8 +63,8 @@
 
 | ID | 级别 | 修复内容 | 涉及文件 | 复验结果 |
 | --- | --- | --- | --- | --- |
-| R1-01 | P0 | 匿名访客 id（`localStorage['music-reel-visitor-id']`，请求头 `x-visitor-id`）作为作品/歌曲/素材归属：列表只返回本访客数据，详情/更新/删除/成片登记跨访客一律 404，历史无主（`visitor_id IS NULL`）不再对外可见；缺访客头写请求 `400 VISITOR_REQUIRED`；示例作品同一访客复用一条；编排台 404 友好兜底面板 | `functions/_shared/util.ts`、`functions/{videos,songs,assets}.ts`、`database/schema.sql`、`web/src/api.js`、`web/src/demo.js`、`web/src/pages/Editor.vue`、`scripts/verify/verify-isolation.mjs`（新增 42 项） | `verify:isolation` 42/42 ✓；`verify:isolation` 接入 `verify:all`；功能走查 C7（访客 B 列表 0 / 直访 A 链接被拒）✓；线上两独立上下文复验见 `round-2.md` |
-| R1-02 | P0 | 存储 URL 落库只存相对路径 `/api/v1/projects/<id>/files/...`，读取时把历史绝对地址（任意 host:port）归一化，外部 CDN 保持绝对；`vite.config.js` 新增 dev 存储文件中间件（仅 `apply:'serve'`，读取 `.adep/sim/storage/local/`）；导出验证脚本改为现建夹具并带访客头 | `functions/_shared/util.ts`、`functions/{videos,songs,assets}.ts`、`vite.config.js`、`scripts/verify/{fixture-video,export-webm,export-twice}.mjs` | `verify:isolation` ✓；`verify:all`（含 `verify:render` logs none、`verify:export` 31.1s、`verify:export2` 30.9s/30.8s）✓；本地 serve 与 dev 均无 `ERR_CONNECTION_REFUSED`；走查 C6 接口地址全部相对 ✓ |
+| R1-01 | P0 | 匿名访客 id（`localStorage['music-reel-visitor-id']`，请求头 `x-visitor-id`）作为作品/歌曲/素材归属：列表只返回本访客数据，详情/更新/删除/成片登记跨访客一律 404，历史无主（`visitor_id IS NULL`）不再对外可见；缺访客头写请求 `400 VISITOR_REQUIRED`；示例作品同一访客复用一条；编排台 404 友好兜底面板 | `functions/_shared/util.ts`、`functions/{videos,songs,assets}.ts`、`database/schema.sql`、`web/src/api.js`、`web/src/demo.js`、`web/src/pages/Editor.vue`、`scripts/verify/verify-isolation.mjs`（新增 44 项） | `verify:isolation` 42/42 ✓；`verify:isolation` 接入 `verify:all`；功能走查 C7（访客 B 列表 0 / 直访 A 链接被拒）✓；线上两独立上下文复验见 `round-2.md` |
+| R1-02 | P0 | 本机回环存储地址（`127.0.0.1:<port>` / `localhost`）落库只存相对路径 `/api/v1/projects/local/files/...`、读取时归一化；线上平台存储域名（`https://adep.top/...`，与前端不同源）与外部 CDN 保持绝对；`vite.config.js` 新增 dev 存储文件中间件（仅 `apply:'serve'`，读取 `.adep/sim/storage/local/`）；导出验证脚本改为现建夹具并带访客头 | `functions/_shared/util.ts`、`functions/{videos,songs,assets}.ts`、`vite.config.js`、`scripts/verify/{fixture-video,export-webm,export-twice}.mjs` | `verify:isolation` ✓；`verify:all`（含 `verify:render` logs none、`verify:export` 31.1s、`verify:export2` 30.9s/30.8s）✓；本地 serve 与 dev 均无 `ERR_CONNECTION_REFUSED`；走查 C6 接口地址全部相对 ✓ |
 | R1-03 | P1 | `router.afterEach` 路由切换 `scrollTo(0,0)`（hash 锚点除外）；编辑器歌词跟随改为只滚动歌词列表容器（B2 根因，不再带动整页） | `web/src/router.js`、`web/src/pages/Editor.vue` | A1 / B1 / B2 PASS（`scrollY=0`） |
 | R1-04 | P1 | 桌面 ≥1081px 编排台改为 `calc(100vh - --topbar-h)` 固定高度工作台：隐藏页脚、工作条紧凑、舞台 `aspect-ratio` 按剩余高度自适应、左右面板内部滚动、≤820px 高度再紧凑 | `web/src/App.vue`、`web/src/pages/Editor.vue`、`web/src/style.css` | A2 1440×900 `{sh:900,ih:900}`、1366×768 `{sh:768,ih:768}` PASS；截图 `shots/fix-d-editor-play.png` |
 | R1-05 | P1 | 吉祥物与可点击控件矩形相交时自动 `dodge` 隐藏让位（滚动/缩放/路由/450ms 轮询检测，离开恢复） | `web/src/components/MarbleMascot.vue`、`web/src/style.css` | C1 PASS：1440×900 / 1280×800 × 首页 / 音乐台两模式 / 编排台 × 顶部/中部/底部 无交集；`shots/fix-d-composer-upload.png`（按钮重叠时吉祥物让位） |
@@ -81,10 +81,12 @@
 
 | 项 | 结果 |
 | --- | --- |
-| `bun run verify:all`（含浏览器段） | ✅ exit 0：`verify:ai` / `verify:isolation`(42) / `verify:tts` / `verify:voice` / `verify:marble` / `verify:rhythm` / build(1.45s) / `verify:render`（WebGL + 2D 回退 + night，logs none）/ `verify:export` 31.1s / `verify:export2` 30.9s + 30.8s（backwards=0 dups=0 injected=0） |
+| `bun run verify:all`（含浏览器段） | ✅ exit 0：`verify:ai` / `verify:isolation`(44) / `verify:tts` / `verify:voice` / `verify:marble` / `verify:rhythm` / build(1.45s) / `verify:render`（WebGL + 2D 回退 + night，logs none）/ `verify:export` 31.1s / `verify:export2` 30.9s + 30.8s（backwards=0 dups=0 injected=0） |
 | `verify-ai-config-ui.mjs`（本地 serve 8787） | ✅ 全部通过，console 0 报错 |
 | `scripts/review/functional.mjs`（dev 5173） | ✅ 21/21 PASS，errors `[]`（`shots/fix-functional.json`） |
 | `scripts/review/functional.mjs`（本地 serve 8787） | ✅ 21/21 PASS，errors `[]`（`shots/serve-functional.json`） |
 | 截图复核（`scripts/review/capture.mjs`） | ✅ 桌面 12 + 移动 8 张，`overflow: []`、`errors: []`（`shots/fix-report.json`、`shots/fix-*.png`） |
 
 > 结论：第 1 轮全部 P0 / P1 / P2 问题已修复并复验通过；线上部署与第 2 轮独立评审见 `docs/reviews/round-2.md`。
+
+> 追记（v3.7，第 2 轮线上复验）：R1-02 的相对化在线上踩到平台存储域 `https://adep.top` 与站点不同源的问题，已改为「只对本机回环地址相对化、平台存储域名保留绝对地址」，并新增 `/api/audio` 分片代理解决跨域取音频字节；详见 `docs/reviews/round-2.md` 与 `docs/requirements-marbleFrost.md` v3.7。

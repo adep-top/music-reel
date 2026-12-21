@@ -165,18 +165,19 @@ export function notFoundResp() {
 }
 
 // ---------- 存储 URL 归一化（R1-02） ----------
-// 项目存储 getUrl() 返回的是绑定当时 host:port 的绝对地址；落库只存与 origin 无关的相对路径，
-// 读取时自动把历史绝对地址（任意域名/端口）改写成相对路径，由当前页面 origin 解析。
-const STORAGE_PATH_RE = /^\/api\/v1\/projects\/[^/]+\/files\//
+// 平台存储 getUrl() 返回绝对地址：
+//   · 线上：https://adep.top/api/v1/projects/<uuid>/files/... —— 公网平台域名，与前端域名不同源，稳定可用，原样保留；
+//   · 本地：http://127.0.0.1:<port>/api/v1/projects/local/files/... —— 端口随 dev server / adep serve 变化，
+//     落库只存与 origin 无关的相对路径（/api/...），由当前页面同源解析（dev 由 vite 中间件、serve 由自身提供）。
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 
-/** 落库前：项目存储绝对地址 → 相对路径（协议+主机剥离）；外部地址 / 已是相对路径则原样保留。 */
+/** 落库前：本机回环地址的项目存储绝对地址 → 相对路径；平台存储域名 / 外部地址 / 已是相对路径则原样保留。 */
 export function toStoredUrl(url: string | null | undefined): string | null {
   if (!url) return url ?? null
   if (url.startsWith('/')) return url
   try {
     const u = new URL(url)
-    if (STORAGE_PATH_RE.test(u.pathname)) return u.pathname + u.search
-    if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost') && u.pathname.startsWith('/api/')) return u.pathname + u.search
+    if (LOOPBACK_HOSTS.has(u.hostname) && u.pathname.startsWith('/api/')) return u.pathname + u.search
   } catch { /* 非合法绝对地址：原样返回 */ }
   return url
 }

@@ -87,8 +87,10 @@ const REL_SONG = '/api/v1/projects/local/files/songs%2Fabc.m4a'
 
 console.log('\n== 1. URL 归一化工具（R1-02） ==')
 {
-  ok(toStoredUrl('http://127.0.0.1:60213/api/v1/projects/local/files/videos%2Fx.webm') === '/api/v1/projects/local/files/videos%2Fx.webm', 'toStoredUrl 剥离任意本机端口的项目存储地址')
-  ok(toStoredUrl('https://music-reel.adep.top/api/v1/projects/music-reel/files/songs%2Fy.m4a') === '/api/v1/projects/music-reel/files/songs%2Fy.m4a', 'toStoredUrl 剥离线上域名，只留相对路径')
+  ok(toStoredUrl('http://127.0.0.1:60213/api/v1/projects/local/files/videos%2Fx.webm') === '/api/v1/projects/local/files/videos%2Fx.webm', 'toStoredUrl 本机回环地址剥离 host:port，只留相对路径')
+  ok(toStoredUrl('http://localhost:8787/api/v1/projects/local/files/songs%2Fy.m4a') === '/api/v1/projects/local/files/songs%2Fy.m4a', 'toStoredUrl localhost 同样相对化')
+  ok(toStoredUrl('https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fy.m4a') === 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/songs%2Fy.m4a', '线上平台存储域名（与前端不同源）保持绝对地址，不能相对化')
+  ok(toStoredUrl('https://music-reel.adep.top/api/v1/projects/0e8976ca/files/x.m4a') === 'https://music-reel.adep.top/api/v1/projects/0e8976ca/files/x.m4a', '非回环绝对地址不擅自改写成相对路径')
   ok(toStoredUrl('/assets/audio/piano-slow-fast.m4a') === '/assets/audio/piano-slow-fast.m4a', '相对地址原样保留')
   ok(toStoredUrl('https://cdn.example.com/songs/ext.mp3') === 'https://cdn.example.com/songs/ext.mp3', '外部 CDN 绝对地址原样保留')
   ok(fromStoredUrl(`${LEGACY_HOST}videos%2Fid_old-cover.jpg`) === '/api/v1/projects/local/files/videos%2Fid_old-cover.jpg', '读取历史旧端口封面地址自动归一化为相对路径')

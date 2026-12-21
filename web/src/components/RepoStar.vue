@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 
 const REPO_URL = 'https://github.com/adep-top/music-reel'
-const REPO_API = 'https://api.github.com/repos/adep-top/music-reel'
+// 同源云函数代理（服务端 KV 缓存 6h），不再让每个访客浏览器直连 api.github.com（匿名限流 60 次/时/IP → 403 报错）
+const REPO_API = '/api/repo'
 const REPO_STARS_CACHE = 'musicreel.repo.stars.v1'
 const REPO_STARS_TTL = 6 * 60 * 60 * 1000
 
@@ -26,11 +27,11 @@ async function loadRepoStars() {
     const resp = await fetch(REPO_API, { headers: { accept: 'application/vnd.github+json' } })
     if (!resp.ok) return
     const data = await resp.json()
-    if (typeof data.stargazers_count === 'number') {
-      repoStars.value = data.stargazers_count
-      try { localStorage.setItem(REPO_STARS_CACHE, JSON.stringify({ count: data.stargazers_count, at: Date.now() })) } catch { /* 忽略 */ }
+    if (typeof data?.stars === 'number') {
+      repoStars.value = data.stars
+      try { localStorage.setItem(REPO_STARS_CACHE, JSON.stringify({ count: data.stars, at: Date.now() })) } catch { /* 忽略 */ }
     }
-  } catch { /* 无网络 / GitHub 不可达：保持隐藏 */ }
+  } catch { /* 无网络 / 上游不可达：保持隐藏 */ }
 }
 
 onMounted(loadRepoStars)
