@@ -118,6 +118,7 @@ let idleMs = 0
 let lastNow = 0
 
 const isFrost = computed(() => config.template === 'marbleFrost')
+const renderLyricsEnabled = computed(() => config.renderLyrics !== false)
 const currentTemplateName = computed(() => TEMPLATES[config.template]?.name || '视觉模板')
 const totalChars = computed(() => lines.reduce((a, l) => a + Array.from(String(l.text || '').replace(/\s/g, '')).length, 0))
 
@@ -438,21 +439,26 @@ const rhythmChip = computed(() => {
 // ---------- 按字落片容量守卫（P0：排不下就拦截，绝不静默丢字） ----------
 // 与引擎共用 buildRunNodes：统计「应排字数」与「实际放下的拨片数」，少一个就阻止预览与导出并提示。
 const frostGuard = reactive({ checked: false, expected: 0, placed: 0 })
-const frostBlocked = computed(() => isFrost.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
+const frostBlocked = computed(() => isFrost.value && renderLyricsEnabled.value && frostGuard.checked && frostGuard.expected > 0 && frostGuard.placed < frostGuard.expected)
 
 // P1-3 输入校验：超出承诺范围（曲长 / 字数 / 单句长度 / 繁密快慢段）先拦住，不进入排布与导出
-const frostInput = computed(() => (isFrost.value
+const frostInput = computed(() => (isFrost.value && renderLyricsEnabled.value
   ? validateMarbleInput({
       durationMs: durMs || song?.durationMs || 30000,
       lines: lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })),
       rhythm: config.rhythm || null,
     })
   : { ok: true, errors: [], warnings: [], stats: { totalChars: 0, maxLineChars: 0, lines: [] } }))
-const frostInputBlocked = computed(() => isFrost.value && !frostInput.value.ok)
+const frostInputBlocked = computed(() => isFrost.value && renderLyricsEnabled.value && !frostInput.value.ok)
 const frostInputSummary = computed(() => formatInputErrors(frostInput.value.errors))
 
 const layoutChip = computed(() => {
-  if (!isFrost.value) return { cls: 'ok', text: `${currentTemplateName.value} · 已就绪` }
+  if (!isFrost.value) {
+    if (config.renderLyrics === false) return { cls: 'ok', text: `${currentTemplateName.value} · 纯音乐（不渲染歌词）` }
+    return { cls: 'ok', text: `${currentTemplateName.value} · 已就绪` }
+  }
+  if (!renderLyricsEnabled.value) return { cls: 'ok', text: '纯音乐 · 不渲染歌词' }
+  if (!lines.length) return { cls: 'ok', text: '纯音乐 · 暂无歌词' }
   if (frostInputBlocked.value) return { cls: 'bad', text: '超出支持范围 · 未排布' }
   if (frostBlocked.value) return { cls: 'bad', text: `只能排下 ${frostGuard.placed} / ${frostGuard.expected} 字` }
   if (frostGuard.checked) return { cls: 'ok', text: `拨片 ${frostGuard.placed} / ${frostGuard.expected} 片已就位` }
@@ -462,10 +468,12 @@ const layoutChip = computed(() => {
 let guardTimer = 0
 const guardCache = { key: '' }
 function checkFrostLayout() {
-  if (config.template !== 'marbleFrost') {
-    frostGuard.checked = false
+  if (config.template !== 'marbleFrost' || config.renderLyrics === false) {
+    // 纯音乐模式 / 非霜玻模板不渲染歌词（也不建拨片），不参与排布守卫，直接允许导出
+    frostGuard.checked = true
     frostGuard.expected = 0
     frostGuard.placed = 0
+    guardCache.key = ''
     return
   }
   if (frostInputBlocked.value) {
@@ -488,7 +496,7 @@ function checkFrostLayout() {
   frostGuard.placed = nodes.length
   frostGuard.checked = true
 }
-const frostGuardKey = computed(() => (config.template === 'marbleFrost'
+const frostGuardKey = computed(() => (config.template === 'marbleFrost' && config.renderLyrics !== false
   ? JSON.stringify([
       config.ball?.size, config.physics?.gravity, durMs || song?.durationMs || 30000,
       config.rhythm?.beats?.length || 0, config.rhythm?.beatPeriod || 0, config.rhythm?.sourceUrl || '',
@@ -536,6 +544,8 @@ watch(playing, (p) => {
 // 用户随时可以在左侧把它改成自己的歌词（改字后自动标记不再是自动生成）。
 function maybeAutoFillLyrics() {
   if (disposed || !isFrost.value || lines.length || rhythmState.value === 'analyzing') return false
+  // v3.17：默认不生成歌词，只有用户明确开启「自动生成歌词」才兜底生成（旧 v3.16 作品 autoLyrics=true 视为已开启）
+  if (!config.genLyrics) return false
   // 老歌 / 无缓存歌曲：等节拍分析结束（ok / fallback / error）再生成，避免先按均分生成后又被真实节拍打乱
   const rhythmPending = needsRhythm() && !!song?.audioUrl && !rhythmMatchesSong() && !cachedRhythmForSong(song)
     && !(rhythmState.value === 'ok' || rhythmState.value === 'fallback' || rhythmState.value === 'error')
@@ -551,6 +561,7 @@ function maybeAutoFillLyrics() {
   if (!res?.lines?.length) return false
   lines.splice(0, lines.length, ...res.lines.map((l) => ({ startMs: l.startMs, text: l.text })))
   config.autoLyrics = true
+  config.renderLyrics = true
   syncOverride()
   engine?.setConfig(config)
   preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
@@ -565,6 +576,37 @@ watch(rhythmState, (s) => {
   if (s === 'ok' || s === 'fallback' || s === 'error') maybeAutoFillLyrics()
 })
 
+// v3.17 歌词设置（用户可随时开关）：渲染歌词 = 是否在预览/成片中显示歌词（霜玻模板即是否启用按字落片）；
+// 自动生成歌词 = 没歌词时是否按节拍生成氛围短句（开启时自动打开渲染歌词并立即生成）。
+function bindRenderLyrics(v) {
+  config.renderLyrics = !!v
+  if (config.renderLyrics && config.genLyrics && !lines.length) maybeAutoFillLyrics()
+  engine?.setConfig(config)
+  checkFrostLayout()
+  scheduleSave()
+  restart()
+}
+function bindGenLyrics(v) {
+  const on = !!v
+  const wasAuto = !!config.autoLyrics
+  config.genLyrics = on
+  if (on) {
+    config.renderLyrics = true
+    if (!lines.length) {
+      if (maybeAutoFillLyrics()) return
+    }
+  } else if (wasAuto) {
+    // 关闭自动生成且当前歌词仍是未经编辑的自动句：清空，恢复纯音乐画面
+    lines.splice(0, lines.length)
+    config.autoLyrics = false
+    syncOverride()
+  }
+  engine?.setConfig(config)
+  checkFrostLayout()
+  scheduleSave()
+  restart()
+}
+
 // 一键生成（Composer「一键生成 MV 视频」带 ?autoExport=1 进入）：等自动歌词 / 排布守卫就绪后直接开始导出，
 // 成功后编辑器右上角出现「下载成片」并已存入作品库；若输入确实超出支持范围则给出明确中文提示并停止。
 function scheduleAutoExport() {
@@ -578,22 +620,22 @@ function scheduleAutoExport() {
       autoExportTimer = setTimeout(tick, 150)
       return
     }
-    if (isFrost.value && !lines.length && rhythmState.value !== 'analyzing' && maybeAutoFillLyrics()) {
+    if (isFrost.value && config.genLyrics && !lines.length && rhythmState.value !== 'analyzing' && maybeAutoFillLyrics()) {
       autoExportTries = 0
       autoExportTimer = setTimeout(tick, 250)
       return
     }
-    if (!frostGuard.checked && autoExportTries < 80) {
+    if (config.template === 'marbleFrost' && renderLyricsEnabled.value && !frostGuard.checked && autoExportTries < 80) {
       autoExportTries++
       autoExportTimer = setTimeout(tick, 150)
       return
     }
     autoExportPending = false
-    if (frostInputBlocked.value) {
+    if (renderLyricsEnabled.value && frostInputBlocked.value) {
       toast(`未能自动生成：${frostInputSummary.value}`, 'error')
       return
     }
-    if (frostBlocked.value) {
+    if (renderLyricsEnabled.value && frostBlocked.value) {
       toast(`未能自动生成：只能排下 ${frostGuard.placed} / ${frostGuard.expected} 字，请删减歌词或恢复推荐值`, 'error')
       return
     }
@@ -852,6 +894,12 @@ onMounted(async () => {
   // T4/T7 单字念白偏好：旧作品缺省开启、音量 0.8、无多音字纠正
   config.voice = { enabled: true, gain: 0.8, overrides: '', ...(config.voice || {}) }
   const srcLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
+  // v3.17 歌词设置向后兼容：
+  // · 旧作品未写 renderLyrics：有歌词就渲染、无歌词即纯音乐（保持旧行为）；新上传默认两项都关由 Composer 写入 config。
+  // · 旧 v3.16 自动生成的作品只有 autoLyrics=true → 视为用户开启过「自动生成歌词」。
+  if (config.renderLyrics == null) config.renderLyrics = srcLines.length > 0
+  if (config.genLyrics == null) config.genLyrics = !!config.autoLyrics
+  if (config.autoLyrics == null) config.autoLyrics = false
   lines.splice(0, lines.length, ...srcLines.map((l) => ({ ...l })))
   title.value = video.title
   ready.value = true
@@ -991,6 +1039,16 @@ onBeforeUnmount(() => {
           <h3><Icon name="edit" :size="15" />歌词编排</h3>
           <span class="count-pill">{{ lines.length }} 句 · {{ totalChars }} 字</span>
         </div>
+        <div class="lyric-options" data-testid="editor-lyric-options">
+          <ToggleSwitch :model-value="renderLyricsEnabled" label="渲染歌词" @update:model-value="bindRenderLyrics($event)" />
+          <ToggleSwitch :model-value="config.genLyrics === true" label="自动生成歌词（无歌词时）" @update:model-value="bindGenLyrics($event)" />
+        </div>
+        <p v-if="!renderLyricsEnabled" class="hint lyric-pure-note" style="margin:2px 12px 6px">
+          已关闭歌词渲染：当前为纯音乐氛围画面（不显示歌词与弹珠拨片），成片导出同样不渲染歌词。打开「渲染歌词」即可恢复。
+        </p>
+        <p v-else-if="!lines.length" class="hint lyric-pure-note" style="margin:2px 12px 6px">
+          暂无歌词：当前为纯音乐氛围画面。可打开「自动生成歌词」按节拍生成氛围短句，或在下方直接填写歌词。
+        </p>
         <div ref="lyricListRef" class="lyric-list">
           <div
             v-for="(line, i) in lines"
@@ -1020,7 +1078,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
-        <p v-if="!lines.length" class="hint" style="margin:6px 0 0">无歌词：成片将只显示背景与粒子。</p>
+        <p v-if="!lines.length" class="hint" style="margin:6px 0 0">无歌词：{{ renderLyricsEnabled ? '成片将只显示纯音乐氛围画面。' : '已关闭歌词渲染，成片为纯音乐氛围画面。' }}</p>
         <p v-else-if="config.autoLyrics" class="hint auto-lyrics-note" style="margin:6px 0 0;color:#9be7c4">未提供歌词：已按节拍自动填入氛围短句，可直接修改或替换成你的歌词。</p>
         <button class="btn ghost sm add-line-btn" @click="addLine"><Icon name="plus" :size="14" />添加一句</button>
         <div class="lyrics-foot">

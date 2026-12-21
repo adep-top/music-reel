@@ -1,11 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { friendlyError, toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { playableUrl } from '../mediaSource.js'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
 import { openDemoProject } from '../demo.js'
@@ -90,7 +91,19 @@ const ai = reactive({
   title: '',
   lyrics: '',
 })
-const up = reactive({ title: '', lyrics: '' })
+// 上传后的歌词默认策略（v3.17）：纯音乐默认「不自动生成歌词、不渲染歌词」，除非用户明确开启；
+// 用户自己填了歌词时自动打开「渲染歌词」（仍可手动关掉）。
+const up = reactive({ title: '', lyrics: '', genLyrics: false, renderLyrics: false })
+let pendingVideoConfig = null
+watch(() => up.lyrics, (v, old) => {
+  const has = !!String(v || '').trim()
+  const had = !!String(old || '').trim()
+  if (has && !had) up.renderLyrics = true
+  else if (!has && had) up.renderLyrics = false
+})
+watch(() => up.genLyrics, (v) => {
+  if (v) up.renderLyrics = true
+})
 const fileInput = ref(null)
 const pickedFile = ref(null)
 const fileDurMs = ref(0)
@@ -179,6 +192,7 @@ async function onDrop(e) {
 function clearFile() {
   pickedFile.value = null
   fileDurMs.value = 0
+  pendingVideoConfig = null
   uploadNotice.value = ''
   preRhythmToken++
   preRhythmPromise = null
@@ -312,12 +326,14 @@ async function upload(autoGenerate = false) {
         }
       },
     )
+    // 上传页的歌词开关随作品配置入库：默认两项都关（纯音乐：不生成歌词、不渲染歌词）
+    pendingVideoConfig = { renderLyrics: !!up.renderLyrics, genLyrics: !!up.genLyrics, autoLyrics: false }
     showSong(created)
     if (autoGenerate) {
       // 傻瓜式一键生成：上传完成直接新建作品并进入编排台自动导出，无需再点「去编排 MV」与「导出视频」
       uploadBusy.value = true
       setStatus('上传完成，正在进入编排台并自动生成 MV 视频…', 'success')
-      const res = await api.videos.create({ title: created.title, songId: created.id })
+      const res = await api.videos.create({ title: created.title, songId: created.id, config: pendingVideoConfig })
       router.push({ path: `/editor/${res.video.id}`, query: { autoExport: '1' } })
     }
   } catch (err) {
@@ -328,6 +344,7 @@ async function upload(autoGenerate = false) {
 
 function showSong(created) {
   song.value = created
+  if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false }
   aiBusy.value = false
   uploadBusy.value = false
   setStatus(`已就绪：${created.title}`, 'success')
@@ -341,7 +358,8 @@ function showSong(created) {
 
 async function goEditor() {
   try {
-    const res = await api.videos.create({ title: song.value.title, songId: song.value.id })
+    const config = pendingVideoConfig || { renderLyrics: true, genLyrics: false, autoLyrics: false }
+    const res = await api.videos.create({ title: song.value.title, songId: song.value.id, config })
     router.push(`/editor/${res.video.id}`)
   } catch (err) {
     toast(friendlyError(err), 'error')
@@ -529,7 +547,7 @@ onBeforeUnmount(stopPoll)
           </div>
           <p class="hint">
             霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
-            没填歌词也能一键生成：会自动按节拍填入氛围短句，进编排台后可随时改成你的歌词。
+            纯音乐默认不生成歌词、不渲染歌词（可在上方「歌词设置」按需开启）；打开自动生成后会按节拍填入氛围短句，进编排台后可随时改成你的歌词。
             <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
           </p>
           <p v-if="preRhythmLabel" class="hint pre-rhythm-hint" :data-state="preRhythmState" :style="preRhythmState === 'ok' ? 'color:#9be7c4' : 'color:#ffd9a8'">{{ preRhythmLabel }}</p>
@@ -548,7 +566,18 @@ onBeforeUnmount(stopPoll)
           <label class="f-label" for="up-lyrics">
             歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
           </label>
-          <textarea id="up-lyrics" v-model="up.lyrics" class="tall" placeholder="粘贴歌词（纯文本或 LRC，可选）"></textarea>
+          <textarea id="up-lyrics" v-model="up.lyrics" class="tall" placeholder="粘贴歌词（纯文本或 LRC，可选；纯音乐可留空）"></textarea>
+        </div>
+
+        <div class="field-block lyric-options" data-testid="upload-lyric-options">
+          <label class="f-label">歌词设置<small>纯音乐默认都不开启</small></label>
+          <div class="lyric-option-row">
+            <ToggleSwitch v-model="up.genLyrics" label="自动生成歌词（没填歌词时按节拍生成氛围短句）" />
+            <ToggleSwitch v-model="up.renderLyrics" label="渲染歌词（在预览与成片中显示歌词/弹珠拨片）" />
+          </div>
+          <p class="hint">
+            纯音乐 / 无人声歌曲：默认 <b>不生成歌词、不渲染歌词</b>，只输出纯音乐氛围画面；需要歌词时再打开上面开关，进入编排台后也可以随时切换。
+          </p>
         </div>
 
         <div class="form-actions">

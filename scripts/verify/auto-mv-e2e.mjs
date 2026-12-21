@@ -28,6 +28,11 @@ await page.setInputFiles('input[type=file]', AUDIO)
 await page.waitForSelector('.dz-file-name', { timeout: 10000 })
 ok(await page.getByTestId('one-click-mv').isVisible(), '上传页提供「一键生成 MV 视频」按钮')
 ok(await page.locator('button:has-text("上传并继续")').isVisible(), '保留「上传并继续」旧入口（兼容既有流程）')
+// v3.17：纯音乐默认不生成歌词、不渲染歌词（上传页两项开关默认关）
+const uploadOpts = await page.evaluate(() => ({
+  switches: [...document.querySelectorAll('[data-testid="upload-lyric-options"] [role="switch"]')].map((e) => e.getAttribute('aria-checked')),
+}))
+ok(uploadOpts.switches.length === 2 && uploadOpts.switches.every((v) => v === 'false'), `上传页歌词开关默认都关闭（${uploadOpts.switches.join(',')}）`)
 
 await page.getByTestId('one-click-mv').click()
 await page.waitForFunction(() => location.hash.startsWith('#/editor/'), null, { timeout: 60000 })
@@ -40,22 +45,51 @@ const state = await page.evaluate(() => ({
   chars: document.querySelector('.count-pill')?.textContent || '',
   chips: [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim()),
   autoNote: document.querySelector('.auto-lyrics-note')?.textContent || '',
+  pureNote: document.querySelector('.lyric-pure-note')?.textContent || '',
   banner: document.querySelector('.alert-banner')?.textContent || '',
   stageBlock: document.querySelector('.stage-block')?.textContent || '',
+  switches: [...document.querySelectorAll('[data-testid="editor-lyric-options"] [role="switch"]')].map((e) => e.getAttribute('aria-checked')),
 }))
 ok(!/autoExport/.test(state.hash), '进入编辑器后自动清理 autoExport 标记（刷新不重复导出）')
-ok(state.lines > 0 && /字/.test(state.chars), `无歌词自动生成氛围歌词：${state.chars.trim()}`)
-ok(/自动填入氛围短句/.test(state.autoNote), '歌词面板显示自动歌词提示')
-ok(state.chips.some((c) => /拨片\s*\d+\s*\/\s*\d+\s*片已就位/.test(c))
-  && state.chips.every((c) => !/只能排下|超出支持范围/.test(c)), `拨片全部就位：${state.chips[0] || ''}`)
-ok(!state.banner && !state.stageBlock, '未出现输入超范围 / 排不下拦截横幅')
+ok(state.lines === 0, `默认不自动生成歌词（${state.lines} 句）`)
+ok(state.switches.length === 2 && state.switches.every((v) => v === 'false'), `编辑器歌词开关默认关闭（${state.switches.join(',')}）`)
+ok(/纯音乐/.test(state.chips.join(' ')) && /不渲染歌词/.test(state.chips.join(' ')), `默认纯音乐模式：${state.chips[0] || ''}`)
+ok(/纯音乐氛围画面/.test(state.pureNote), '歌词面板提示当前为纯音乐氛围画面（不生成/不渲染歌词）')
+ok(!state.banner && !state.stageBlock, '纯音乐模式不触发输入超范围 / 排不下拦截')
 
 // 等自动导出完成（下载成片按钮出现）
 let exported = true
 try {
   await page.waitForSelector('.download-btn:visible', { timeout: 120000 })
 } catch { exported = false }
-ok(exported, '一键流程自动完成渲染 + 上传 + 作品库保存，出现「下载成片」')
+ok(exported, '默认纯音乐一键流程自动完成渲染 + 上传 + 作品库保存，出现「下载成片」')
+
+// 编辑器内用户显式开启「自动生成歌词」→ 生成氛围歌词并自动打开渲染歌词 → 拨片全部就位
+await page.locator('[data-testid="editor-lyric-options"] [role="switch"]').nth(1).click()
+await page.waitForTimeout(1200)
+const afterGen = await page.evaluate(() => ({
+  lines: document.querySelectorAll('.lyric-item').length,
+  chars: document.querySelector('.count-pill')?.textContent?.trim() || '',
+  chips: [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim()),
+  autoNote: document.querySelector('.auto-lyrics-note')?.textContent || '',
+  banner: document.querySelector('.alert-banner')?.textContent || '',
+  switches: [...document.querySelectorAll('[data-testid="editor-lyric-options"] [role="switch"]')].map((e) => e.getAttribute('aria-checked')),
+}))
+ok(afterGen.lines > 0 && afterGen.switches.every((v) => v === 'true'), `开启「自动生成歌词」后生成 ${afterGen.chars} 并自动开启渲染`)
+ok(/自动填入氛围短句/.test(afterGen.autoNote), '歌词面板显示自动歌词提示')
+ok(afterGen.chips.some((c) => /拨片\s*\d+\s*\/\s*\d+\s*片已就位/.test(c)) && !afterGen.banner, `拨片全部就位：${afterGen.chips[0] || ''}`)
+
+// 再关闭「渲染歌词」→ 回到纯音乐模式且导出不被守卫拦截
+await page.locator('[data-testid="editor-lyric-options"] [role="switch"]').first().click()
+await page.waitForTimeout(500)
+const afterOff = await page.evaluate(() => ({
+  chips: [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim()),
+  pureNote: document.querySelector('.lyric-pure-note')?.textContent || '',
+  exportDisabled: document.querySelector('.export-btn')?.disabled,
+}))
+ok(afterOff.chips.some((c) => /纯音乐/.test(c) && /不渲染歌词/.test(c)) && /不显示歌词与弹珠拨片/.test(afterOff.pureNote) && afterOff.exportDisabled === false,
+  '关闭「渲染歌词」后回到纯音乐模式，导出按钮可用')
+
 ok(errors.length === 0, `控制台无错误（${errors.length}）`)
 if (errors.length) console.log('  errors:', errors.slice(0, 5))
 await page.screenshot({ path: join(ROOT, 'output', 'verify-auto-mv-done.png') })

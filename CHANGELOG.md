@@ -2,6 +2,21 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 36 轮（v3.17）
+
+**纯音乐默认不生成·不渲染歌词 + 修复预览「跳几下停 2 秒」**。
+
+### 变更
+
+- 上传页与编排台歌词面板新增「渲染歌词」「自动生成歌词（无歌词时）」开关（`data-testid="upload-lyric-options"` / `"editor-lyric-options"`）：上传后默认两项都关闭（`pendingVideoConfig = { renderLyrics:false, genLyrics:false, autoLyrics:false }`），纯音乐不再被强制生成/渲染歌词；填写歌词自动打开渲染、开启自动生成自动打开渲染；编辑器切换实时生效并随作品保存；旧稿兼容 mount（`renderLyrics ??= srcLines.length>0`、`genLyrics ??= !!autoLyrics`）。
+- 纯音乐模式画面：`engine.js` 对 `marbleFrost` 无歌词或 `renderLyrics=false` 走 `_drawFrostAmbient`（霜玻璃墙 + 呼吸冷光 + 气泡 + 枫叶，不建拨片/弹珠）；`marble/marbleGlass` 同模式只画墙与空背景；关闭渲染时 `marbleFrost` 输入校验/容量守卫/自动导出等待全部跳过，不再弹出超范围拦截。
+- 修复句间停顿：`marblePhysics._kickRun` 在句间 gap > `HOP_T` 时进入 `runWait` 球静止停在最后一片拨片上（rAF 实测帧率正常，并非掉帧）；`marblePhysics.state()` 新增 `ballBob`（等待期间 `|sin|×10px×fade` 呼吸弹跳，仅渲染偏移，不改物理 OBB/弹道/时序/碰撞），`_marbleVisualState` 叠加到 `by`。
+- 测试：`verify:auto:e2e` 更新为 16 项（上传页两开关默认关 → 默认纯音乐一键生成 0 句 + 自动导出出下载成片 → 编辑器开启自动生成 10 句 / 40 字拨片 40/40 → 关闭渲染回到纯音乐且导出可用，console 0 错）。
+
+### 实测
+
+- `hx.mp3` 本地：默认纯音乐 0 句、芯片「纯音乐 · 不渲染歌词」、氛围画面连续抽帧有动态、console 0 错；开启自动生成 18 句 / 90 字、拨片 90 / 90；`verify:auto` 38/38、`verify:auto:e2e` 16/16、`verify:all -- --no-browser` 全绿、`vite build` 通过。
+
 ## [Unreleased] · 第 35 轮（v3.16）
 
 **「无歌词一键生成 MV」**：上传纯音乐 / 不填歌词也可一键生成带拨片的 MV 成片，修复「预览没有钢琴拨片、小球卡在空中」。

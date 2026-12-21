@@ -510,7 +510,7 @@ export class MarbleSimulation {
       return
     }
     if (gapS > HOP_T + 0.02) {
-      this.runWait = { x: c.x, y: c.y }
+      this.runWait = { x: c.x, y: c.y, atMs: fromMs, untilMs: next.tMs - HOP_T * 1000 }
       this.runWaitIndex = nextIndex - 1
       this.pendingKick = { index: nextIndex, atMs: next.tMs - HOP_T * 1000 }
       this.paddles[nextIndex].fixture.setFilterData(paddleFilter(0))
@@ -617,6 +617,14 @@ export class MarbleSimulation {
         return { x: n.wx, y: n.wy, angle: n.tilt, omega: 0, recoil: r }
       })
       out.ballRecoil = { dx: 0, dy: 0 }
+      out.ballBob = 0
+      if (this.runWait) {
+        // 句间等待时不再「冻结」：球在拨片棱上做轻微呼吸弹跳（仅渲染偏移，物理/时序/碰撞完全不变）
+        const elapsed = Math.max(0, this.simMs - (this.runWait.atMs || 0))
+        const remain = Math.max(0, (this.runWait.untilMs || 0) - this.simMs)
+        const fade = Math.min(1, remain / 350)
+        out.ballBob = Math.abs(Math.sin((elapsed / 1000) * Math.PI * 2.2)) * 10 * fade
+      }
       out.railHits = this.railHits
       out.trail = this.trail
       const restIdx = this.runRest ? this.runRestIndex : this.runWait ? this.runWaitIndex : -1

@@ -186,9 +186,19 @@ export class ReelEngine {
     // ---- 歌词 / 拨片 ----
     const mode = cfg.lyricMode || 'cards'
     const lines = this._lines()
-    if (tpl === 'marble' || tpl === 'marbleGlass' || tpl === 'marbleFrost') {
+    // v3.17：关闭「渲染歌词」或没有歌词 → 纯音乐氛围画面（不建拨片/弹珠，不会出现球卡在空中）
+    const renderLyrics = cfg.renderLyrics !== false
+    const hasLyrics = renderLyrics && lines.some((l) => String(l?.text || '').trim())
+    if (tpl === 'marbleFrost' && !hasLyrics) {
+      this.lastMarble = null
+      this._drawFrostAmbient(ms)
+    } else if ((tpl === 'marble' || tpl === 'marbleGlass') && !hasLyrics) {
+      this.lastMarble = null
+      this._drawMarbleWall(0, 0)
+      this._drawMarbleBackdrop(0, 0, palette.cardColors.concat(['#c6f7e3', '#f7c6dd', '#b7d6f5']), [])
+    } else if (tpl === 'marble' || tpl === 'marbleGlass' || tpl === 'marbleFrost') {
       this._drawMarble(ms, palette, lines)
-    } else if (mode !== 'none') {
+    } else if (hasLyrics && mode !== 'none') {
       const idx = this._currentIndex(ms)
       if (tpl === 'wind') {
         this._drawWind(ms, palette, lines, idx)
@@ -623,7 +633,7 @@ export class ReelEngine {
       return { ...p, x: p.x - Math.sin(p.angle) * r, y: p.y + Math.cos(p.angle) * r }
     })
     const br = st.ballRecoil || { dx: 0, dy: 0 }
-    return { ...st, paddles, bx: st.bx + br.dx, by: st.by + br.dy }
+    return { ...st, paddles, bx: st.bx + br.dx, by: st.by + br.dy - (st.ballBob || 0) }
   }
 
   /** 懒加载 WebGL 玻璃渲染器；环境不支持（无 WebGL）时返回 false，回退 Canvas 2D 玻璃瓷绘制。 */
@@ -1277,6 +1287,23 @@ export class ReelEngine {
     this._drawFrostBubbles(ms)
     this._drawMarbleBall(st, ms, cfg, ballPulse)
     this._drawFrostBallRing(st, ms, cfg, ballPulse)
+    this._drawFrostLeaves(ms)
+  }
+
+  /** v3.17 纯音乐模式（不渲染歌词）：霜玻璃墙 + 漂浮气泡 + 枫叶氛围层，无拨片无弹珠。 */
+  _drawFrostAmbient(ms) {
+    this._drawFrostWall(0, 0)
+    // 柔和的呼吸冷光，随时间缓慢明暗（让纯音乐画面不显得静止）
+    const ctx = this.ctx
+    const pulse = 0.5 + 0.5 * Math.sin(ms * 0.0012)
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, H * 0.62)
+    g.addColorStop(0, `rgba(190,224,255,${0.10 + 0.10 * pulse})`)
+    g.addColorStop(1, 'rgba(190,224,255,0)')
+    ctx.save()
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+    ctx.restore()
+    this._drawFrostBubbles(ms)
     this._drawFrostLeaves(ms)
   }
 
