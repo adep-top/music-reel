@@ -41,6 +41,7 @@
 | `ADEP_PAYMENT_CHANNEL` | 当前 `wechatpay`（默认渠道；设为 `sandbox` 时强制沙盒，改回即恢复真实渠道） |
 | `ADEP_PAYMENT_CHANNELS` | 未配置（缺省仅默认渠道 `wechatpay`；支付宝暂停启用；以后设 `wechatpay,alipay` 重新开启） |
 | `APP_PUBLIC_URL` | `https://music-reel.adep.top` |
+| `AI_MUSIC_POINTS_COST` | 站点统一 AI 音乐生成每首扣积分（PAY-02）；缺省 `10`，设 `0` 免费；非法值 / 负数 / 非整数回落默认 `10`。BYOK 与站点未配置音乐服务时不扣费 |
 | `FUNCTIONS_FETCH_ALLOWLIST` | 追加 `adep.top`（原 `100.64.0.2,fanyi.baidu.com,dict.youdao.com`） |
 
 ## 数据库（生产已迁移，PAY-01 幂等结构）
@@ -73,9 +74,17 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - `applyLedgerChange({ visitor, reason, delta, bizType, bizId, memo })`：通用原子记账（入账 upsert、扣减条件守卫），供 `grant / expire / admin_adjust` 等场景复用；`reason` 必须在合法取值内。
 - `listLedger(ctx, visitor, { reason, from, to, limit, offset })`：严格按访客隔离，支持 `reason` / 起止时间筛选与分页（`limit` 1–100，缺省 20）；每条流水返回 `balanceAfter`。
 
+## 首个消费场景：站点统一 AI 音乐生成（PAY-02）
+
+- **扣费口径**：仅当解析出的音乐配置 `source === 'env'`（站点统一）且单价 `> 0` 时扣积分；用户自带 Key（`source === 'user'`，BYOK）与站点未配置音乐服务时**不扣费**；单价 `0` 为免费。统一 `bizType='ai_music'`，`bizId=歌曲 id`，memo 可读（`AI 音乐生成 · <标题>`）。
+- **预扣→结算→退款**：创建任务前 `holdPoints` 预扣；余额不足返回 `402 INSUFFICIENT_POINTS`（带 `needed` / `balance`），且**不落歌曲 / 任务、不产生负余额或消费流水**；生成成功 `settleHold`（只翻状态不动余额）；创建任务失败、服务商返回 `failed`、异常失败均 `refundHold`（幂等，重复轮询不会重复加余额）。
+- **幂等键 `requestId`**：可选，合法字符 `8–64`（字母 / 数字 / `-` / `_`）；同访客同 `requestId` 重复调用返回既有歌曲且不再次扣费；跨访客撞 id 返回 `409 SONG_ID_CONFLICT`；未传沿用 `genId()`。前端同一次提交重试复用同一 `requestId`，任务终态后清空。
+- **定价下发**：`GET /api/points` 响应追加 `pricing { aiMusicCost, siteConfigured }`；前端音乐台展示「本次消耗 X 积分 · 当前余额 Y」（BYOK 显示不扣积分、免费显示站点统一生成 · 免费），提交 / 失败后刷新余额；402 拦截并打开积分中心。
+- **定价配置**：env `AI_MUSIC_POINTS_COST`（缺省 10；0=免费；非法 / 负数 / 非整数回落 10），前后端同一口径（`functions/_shared/aiConfig.ts` 的 `resolveAiMusicCost / resolveMusicPricing`，前端兜底常量 `DEFAULT_AI_MUSIC_COST`）。
+
 ## 查询接口
 
-- `GET /api/points`：余额 + 套餐 + 最近订单 + 渠道，响应追加最近 20 条 `ledger`（流水视图含 `balanceAfter`）。
+- `GET /api/points`：余额 + 套餐 + 最近订单 + 渠道 + `pricing { aiMusicCost, siteConfigured }`，响应追加最近 20 条 `ledger`（流水视图含 `balanceAfter`）。
 - `GET /api/points/ledger`：分页流水 + 当前余额；查询参数 `reason`（非法 400 `BAD_REASON`）、`from` / `to`（毫秒时间戳，非法 400 `BAD_RANGE`）、`limit` / `offset`；无 `x-visitor-id` 返回 400 `VISITOR_REQUIRED`，跨访客不泄露任何流水。
 
 ## 验收记录（2026-12-22）
@@ -90,3 +99,13 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - 支付宝：下单响应 `checkout.checkoutMode=redirect` + `checkout.checkoutUrl` 时保存该地址；浮层展示支付宝引导面板与「打开支付宝收银台」（新窗口），页面在后台暂停轮询、回到前台立即查单确认；旧 pending 托管页订单仍可走托管页。
 - 线上冒烟（2026-12-22，visitor `smoke_channels_20261222`）：`channel=paypal` → `400 INVALID_CHANNEL`；`channel=alipay` → `200`、`order.channel=alipay`、`payUrl` 主机 `openapi.alipay.com`、`method=alipay.trade.page.pay` 且带签名；`channel=wechatpay` → `200`、`order.channel=wechatpay`、`payUrl` 主机 `adep.top`（托管收银页）。以上为启用支付宝当次的记录。
 - 停用支付宝后复验（2026-12-22）：`GET /api/points` 返回 `channels:["wechatpay"]`；`channel=alipay` → `400 CHANNEL_UNAVAILABLE`「支付宝暂未启用，请使用微信支付」；`channel=paypal` → `400 INVALID_CHANNEL`；`channel=wechatpay` → `200`、`channel=wechatpay`、`payUrl` 主机 `adep.top`。云函数 `points v5` / `points-pay-notify v5` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:33:04.960Z，线上入口 `assets/index-Chq14vFq.js`）。云函数 `points v4` / `points-pay-notify v4` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:27:01.793Z），线上资源已含 `channel-wechatpay` / `channel-alipay` / `pay-alipay-panel` / `pay-alipay-link`。
+
+## PAY-02 线上冒烟（2026-12-22）
+
+- 本地回归：`verify:points-music` 45 项通过（定价默认 10 / env 覆盖 / 0 免费 / 非法与负数回落、BYOK 不扣、余额不足 402 无歌曲/任务/负余额/消费流水、成功结算余额不变、失败退款且重复轮询幂等、同 requestId 不重复扣费、跨访客 409、站点未配置不扣费）；`verify:points` 44 项无回归；`bun run build` 通过。
+- 线上（全新测试访客，未留测试垃圾数据）：
+  - `GET /api/points` 下发 `pricing { aiMusicCost: 10, siteConfigured: false }`（线上未配 `MUSIC_PROVIDER`）；
+  - 站点未配置直接生成 → `PROVIDER_NONE`，流水为空、余额 0，未创建歌曲；
+  - BYOK 携带不可达地址生成 → 条目落 `failed`，响应 `points { cost: 0, charged: false, balance: 0 }`，无 consume 流水；测试歌曲已 DELETE 清理，冒烟访客 songs 列表为空；
+  - 前端包 `assets/index-LtnvGydO.js` 已含 `aiMusicCost / INSUFFICIENT_POINTS / requestId` 逻辑；headless 打开 `#/composer` 无 console 报错（站点未配置时定价提示按口径隐藏）。
+- **未在生产实测项**：线上站点音乐服务未配置，`402 INSUFFICIENT_POINTS` 拦截与真实站点统一生成的扣费 / 退款链路未在生产跑通；该路径由本地 `verify:points-music` 覆盖。配置站点 env 后如需复测，用测试访客走一次成功生成（核对 consume 1 条、余额扣减）与一次失败生成（核对 refund 1 条、余额回补、重复轮询幂等），事后清理测试歌曲。
