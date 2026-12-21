@@ -15,7 +15,7 @@
 
 ### 实测
 
-- `hx.mp3` 本地：默认纯音乐 0 句、芯片「纯音乐 · 不渲染歌词」、氛围画面连续抽帧有动态、console 0 错；开启自动生成 18 句 / 90 字、拨片 90 / 90；`verify:auto` 38/38、`verify:auto:e2e` 16/16、`verify:all -- --no-browser` 全绿、`vite build` 通过。
+- `hx.mp3` 本地：默认纯音乐 0 句、芯片「纯音乐 · 不渲染歌词」、氛围画面连续抽帧有动态、console 0 错；开启自动生成 18 句 / 90 字、拨片 90 / 90；`verify:auto` 38/38、`verify:auto:e2e` 16/16、`verify:all -- --no-browser` 全绿、`vite build` 通过。线上 `hx.mp3` 复验：上传页开关默认 `false,false`、进入编排台 0 句且「纯音乐 · 不渲染歌词」、一键自动导出完成出现「下载成片」、开关配置保持、console 0 错（走查访客数据已清理）。
 
 ## [Unreleased] · 第 35 轮（v3.16）
 

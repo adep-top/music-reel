@@ -690,6 +690,7 @@ fixture：`scripts/verify/fixtures/demo.mjs`（歌词、球径、重力、物理
 - 本地 `hx.mp3` 上传页：两个歌词开关默认 `false,false`；点「一键生成 MV 视频」进入编辑器后 0 句、开关 `false,false`、芯片「纯音乐 · 不渲染歌词」「节拍已对齐 · 236 拍」、提示「已关闭歌词渲染：当前为纯音乐氛围画面（不显示歌词与弹珠拨片），成片导出同样不渲染歌词」；画布连续抽帧 MD5 不同（气泡/枫叶/呼吸光动态），未见拨片或静止弹珠。
 - 编辑器内开启「自动生成歌词」：自动切到「渲染歌词」开，生成 18 句 / 90 字、芯片「拨片 90 / 90 片已就位」、无拦截横幅；关闭「渲染歌词」后回到「纯音乐 · 不渲染歌词」且导出按钮可用。
 - 自动回归：`bun run verify:auto` 38/38；`bun run verify:auto:e2e` 16/16（默认纯音乐一键自动导出出「下载成片」→ 编辑器开启自动生成 10 句/40 字拨片 40/40 → 关闭渲染恢复纯音乐，console 0 错）；`bun run verify:all -- --no-browser` EXIT=0；`vite build` 通过（`site/assets/index-C9rCP8k1.js` / `index-C3mlfNLP.css`）。
+- 线上复验（https://music-reel.adep.top/，2026-12-21）：`hx.mp3` 上传页两开关默认 `false,false`；点「一键生成 MV 视频」进入编排台后 0 句、开关 `false,false`、芯片「纯音乐 · 不渲染歌词」「节拍已对齐 · 236 拍」、无拦截横幅；自动导出完成出现「下载成片」、「下载成片」后 `?autoExport` 已清理、开关与纯音乐配置保持，console 0 错；走查访客数据已清理（videos 1 / songs 1 / failed 0）。
 - 句间等待态：`marblePhysics.state()` 在 `runWait` 时输出 `ballBob = |sin(elapsed·2.2π)| × 10px × fade(remain/350)`，仅叠加到 `_marbleVisualState().by`，不改物理 OBB / 弹道 / 命中时序（`verify:marble` 全绿）。
 
 ## 7. 已知边界与风险
