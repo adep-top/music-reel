@@ -269,3 +269,10 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - BYOK 携带不可达地址生成 → 条目落 `failed`，响应 `points { cost: 0, charged: false, balance: 0 }`，无 consume 流水；测试歌曲已 DELETE 清理，冒烟访客 songs 列表为空；
   - 前端包 `assets/index-LtnvGydO.js` 已含 `aiMusicCost / INSUFFICIENT_POINTS / requestId` 逻辑；headless 打开 `#/composer` 无 console 报错（站点未配置时定价提示按口径隐藏）。
 - **未在生产实测项**：线上站点音乐服务未配置，`402 INSUFFICIENT_POINTS` 拦截与真实站点统一生成的扣费 / 退款链路未在生产跑通；该路径由本地 `verify:points-music` 覆盖。配置站点 env 后如需复测，用测试访客走一次成功生成（核对 consume 1 条、余额扣减）与一次失败生成（核对 refund 1 条、余额回补、重复轮询幂等），事后清理测试歌曲。
+
+
+## 平台侧发票闭环发布记录（PAY-04 / PAY-06，2026-12-22）
+
+- **PAY-04 平台发票后端**（adep `b1cc28ac` / `eb54dc27` / `f12243e4`）：`invoice_titles / invoice_applications / invoice_orders` 三表 + 项目 API + super_admin 管理 API + 状态机 + EnvCipher 加密 + 私有文件 + 审计；`bunx vitest run server/domains/billing` 49 文件 / 700 例通过，db parity 157/157；已部署生产并验证三表与路由挂载。
+- **PAY-06 平台管理端 UI**（adep `6cb90bfc` / `59a6f043` / `6b1bcaa4`）：`/admin/invoices` 新增「空间发票 / 项目发票」页签，项目发票支持状态 / 项目 / 访客 / 起止时间筛选、分页、详情、开始处理、上传电子发票、20 位发票号 + 管理员备注开具、驳回释放订单、私有下载；后端补 `from/to` 与 `admin_note` 字段（SQLite `0139_futuristic_sebastian_shaw.sql`、PG `0122_chief_iron_patriot.sql`，项目侧不透出管理员备注）；billing 49 文件 / 705 例通过，typecheck、Nuxt 构建、db parity 157/157、validate:docs 通过。
+- **部署验收**：生产镜像 `adep:incr-20261222-060621`（`git.a.jajabjbj.top:6602/a/adep:latest` / `20261222-pay06-invoices`，回滚锚点 `rollback-20261222-0610`），`adep-app` running/healthy，`https://adep.top/` 200、`/admin/invoices` 200、`/api/v1/admin/project-invoices` 401（鉴权守卫生效）；生产 SQLite `invoice_applications.admin_note` 列已存在，前端产物含「项目发票」；测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b` 保留待管理端审核测试。
