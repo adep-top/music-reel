@@ -61,7 +61,7 @@ onMounted(async () => {
         </RouterLink>
       </div>
       <div class="hero-meta">
-        <span><Icon name="layers" :size="14" />9 种视觉模板</span>
+        <span><Icon name="layers" :size="14" />7 种视觉模板</span>
         <span><Icon name="palette" :size="14" />4 套配色主题</span>
         <span><Icon name="film" :size="14" />1080×1920 竖屏导出</span>
       </div>

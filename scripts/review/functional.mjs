@@ -425,7 +425,7 @@ let visitorADemoId = ''
       }
       return { count: cards.length, bad }
     })
-    add('C4 模板卡标题单行且「推荐」角标不压字（R1-12）', tplInfo.count >= 8 && tplInfo.bad.length === 0, tplInfo)
+    add('C4 模板卡标题单行且「推荐」角标不压字（R1-12）', tplInfo.count >= 6 && tplInfo.bad.length === 0, tplInfo)
     await cp.locator('.insp-tab:has-text("物理"), button:has-text("物理")').first().click({ noWaitAfter: true, timeout: 30000 }).catch(() => {})
     await sleep(500)
     const inspInfo = await cp.evaluate(() => {

@@ -2,6 +2,22 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 39 轮（v3.20）
+
+**视觉模板评审收敛：9 套 → 7 套，重写 6 套卡面模板**：逐帧评审后删除被 `marbleFrost` 完全覆盖的旧弹珠模板 `marble`/`marbleGlass`（读取旧作品/草稿自动归一化为 `marbleFrost`）；把原先「复制同一路径 + 叠滤镜」的 `mist`/`clean`/`neon`/`film`/`stage` 与随机散卡重叠的 `wind` 重写为 6 套各自独立的卡面视觉。
+
+### 变更
+- `web/src/render/themes.js`：`TEMPLATES` 收敛为 7 套（`marbleFrost` featured、`mist`、`wind`、`neon`、`film`、`stage`、`clean`），各带中文 `desc`；新增 `LEGACY_TEMPLATE_ALIASES`（`marble`/`marbleGlass` → `marbleFrost`）与 `normalizeTemplate(key)`。
+- 新增 `web/src/render/cardTemplates.js`（`lyricState` / `hasCardTemplate` / `drawCardBackdrop` / `drawCardLyrics` / `drawCardOverlay`）：6 套独立卡面视觉——`mist` 毛玻璃卡 + 真实缩略模糊快照 + 逐字卡拉OK + 前/下句预览；`wind` 黄铜弧形挂杆 + 逐字吊卡摆动 + 节拍泛光 + 气泡球 + 超 12 字宽横卡回退；`neon` 合成波暗底 + 透视网格 + 霓虹灯管字 + 进度灯管；`film` 齿孔胶片带 + 漏光 + 帧号/REC + 暖棕衬线打字机字幕 + 颗粒/划痕/暗角；`stage` 三束追光 + 浮尘 + 幕布 + 聚光大字扫光 + 进度金线；`clean` 瑞士极简纸卡 + 深墨水逐字点亮 + 编号/进度条（`plain` 模式浅色字）。
+- `web/src/render/engine.js`：构造与 `setConfig` 归一化模板；渲染管线改为 背景 → 卡面 backdrop → 粒子 →（`marbleFrost` 原逻辑 / `cardTemplates` 歌词）→ overlay → 曲名；删除旧 `_drawLine`、旧 `wind` 散卡/叶串/气泡球整段与旧 `_drawBackdrop`/`_drawOverlay`；`simulateAll` 非 `marbleFrost` 直接返回 `[]`。
+- `web/src/pages/Editor.vue`：模板选择器 7 张卡（`marbleFrost` 整行推荐）+ `tpl.desc` 说明；加载旧模板归一化迁移并保存；物理弹珠设置仅 `marbleFrost` 显示。`web/src/components/DraftThumb.vue` 归一化兜底；`web/src/pages/Home.vue` 与 `scripts/review/refresh-assets.mjs`「9 种/9 套」→「7 种/7 套」；`scripts/review/functional.mjs` C4 模板数门槛 `>=8` → `>=6`。
+- 文档回写：`docs/requirements-marbleFrost.md` v3.20、`docs/plan-marbleFrost.md` v1.29、`README.md`。
+
+### 验证
+- 逐模板抽帧（含 `night` 配色、`plain` 模式、长句/英文折行、无歌词、旧键 `marble` 别名）拼图目检通过；单帧渲染耗时约 0.06–0.3ms（无头环境）。
+- 编辑器 UI 实拍 7 卡 + 描述文案 + 实时预览无 console 错误。
+- `bun run verify:all -- --no-browser` 全绿；`bun run verify:render` 全绿（36/36 hits、`frostBg=true`、2D 回退 OK）。
+
 ## [Unreleased] · 第 38 轮（v3.19）
 
 **编排台 loading 过渡 + 纯音乐恢复玻璃球/钢琴拨片**：进入编排台/一键生成先展示数据分析 SVG loading 动画；关闭歌词渲染时仍保留弹珠与拨片氛围画面（不显示任何歌词文字）。

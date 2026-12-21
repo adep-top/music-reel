@@ -212,7 +212,7 @@ try {
       </div>
       <div>
         <div class="bottom"><span class="pill">music-reel.adep.top</span><span class="repo">github.com/adep-top/music-reel</span></div>
-        <div class="tags">上传 / AI 谱曲 · 9 套模板 · 1080×1920 代码合成导出 · v0.2.0</div>
+        <div class="tags">上传 / AI 谱曲 · 7 套模板 · 1080×1920 代码合成导出 · v0.2.0</div>
       </div>
     </div>
   </body></html>`)

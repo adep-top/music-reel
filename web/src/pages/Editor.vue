@@ -6,7 +6,7 @@ import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.j
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
-import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
+import { PALETTES, TEMPLATES, PARTICLE_KINDS, normalizeTemplate } from '../render/themes.js'
 import { RHYTHM_VERSION, buildRunNodes } from '../render/marbleRun.js'
 import { fetchAudioBytes, playableUrl, releaseSessionAudio } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm, cachedRhythmForSong } from '../rhythm.js'
@@ -31,8 +31,8 @@ const DEFAULT_NESTED = {
 }
 
 const TEMPLATE_ICONS = {
-  mist: 'layers', wind: 'music', marble: 'globe', marbleGlass: 'sparkles',
-  marbleFrost: 'star', clean: 'layout', neon: 'zap', film: 'film', stage: 'moon',
+  marbleFrost: 'star', mist: 'layers', wind: 'music',
+  neon: 'zap', film: 'film', stage: 'moon', clean: 'layout',
 }
 const INSP_TABS = [
   { key: 'look', label: '风格', icon: 'palette' },
@@ -949,6 +949,12 @@ onMounted(async () => {
   }
   // v3.18：单字念白（TTS 念歌词）已移除；清理旧作品残留的 config.voice，成片只用原曲 + 瓷片叮当声
   delete config.voice
+  // v3.20：旧版 marble / marbleGlass 已并入 marbleFrost，加载旧作品时自动迁移并回写保存
+  const migratedTpl = normalizeTemplate(config.template)
+  config.template = migratedTpl
+  if (loaded.template && migratedTpl !== loaded.template) {
+    setTimeout(() => { if (!disposed) scheduleSave() }, 1200)
+  }
   const srcLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
   // v3.17 歌词设置向后兼容：
   // · 旧作品未写 renderLyrics：有歌词就渲染、无歌词即纯音乐（保持旧行为）；新上传默认两项都关由 Composer 写入 config。
@@ -1274,14 +1280,15 @@ onBeforeUnmount(() => {
                   :key="key"
                   type="button"
                   class="tpl-card"
-                  :class="{ active: config.template === key, featured: key === 'marbleFrost' }"
+                  :class="{ active: config.template === key, featured: !!tpl.featured }"
                   :title="tpl.name"
                   @click="bindConfig({ template: key })"
                 >
                   <span class="tpl-ico"><Icon :name="TEMPLATE_ICONS[key] || 'layers'" :size="14" /></span>
-                  <span class="tpl-label"><span class="tpl-name">{{ tpl.name }}</span><span v-if="key === 'marbleFrost'" class="rec">推荐</span></span>
+                  <span class="tpl-label"><span class="tpl-name">{{ tpl.name }}</span><span v-if="tpl.featured" class="rec">推荐</span></span>
                 </button>
               </div>
+              <p class="insp-note">{{ TEMPLATES[config.template]?.desc || '' }}</p>
             </div>
 
             <div class="group">
@@ -1421,7 +1428,7 @@ onBeforeUnmount(() => {
               <p v-if="isFrost" class="insp-note">球越大越占地方、越难排下；排不下时调小球或调高重力即可恢复。</p>
             </div>
 
-            <div v-if="config.template === 'marble' || config.template === 'marbleGlass' || config.template === 'marbleFrost'" class="group">
+            <div v-if="isFrost" class="group">
               <div class="group-head">
                 <h4>弹珠物理</h4>
                 <button v-if="isFrost" class="mini-btn" type="button" @click="resetFrostDefaults">

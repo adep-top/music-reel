@@ -2,7 +2,7 @@
 // 草稿作品缩略图（R1-09）：没有成片 / 封面时按「配色 + 模板 + 首句歌词」生成可辨识的预览，
 // 同模板不同配色 / 歌词一眼可区分，纯 CSS 元素（不进 canvas，不额外加载资源）。
 import { computed } from 'vue'
-import { PALETTES, TEMPLATES } from '../render/themes.js'
+import { PALETTES, TEMPLATES, normalizeTemplate } from '../render/themes.js'
 
 const props = defineProps({
   video: { type: Object, required: true },
@@ -10,7 +10,7 @@ const props = defineProps({
 
 const cfg = computed(() => props.video?.config || {})
 const pal = computed(() => PALETTES[cfg.value.palette] || PALETTES.pink)
-const tpl = computed(() => TEMPLATES[cfg.value.template] || TEMPLATES.mist)
+const tpl = computed(() => TEMPLATES[normalizeTemplate(cfg.value.template)] || TEMPLATES.mist)
 
 function hexA(hex, a) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''))
