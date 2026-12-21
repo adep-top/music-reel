@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS songs (
   parts_json   TEXT,                                 -- R3-02 分片清单 { mime, urls: [part0, part1, ...] }；单文件记录为 NULL
   duration_ms  INTEGER,                              -- 时长（毫秒，可空）
   lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }
+  rhythm_json  TEXT,                                 -- R8 节拍预分析缓存 { version, beats, fast, beatPeriod }（≤32KB；老歌 / AI 歌为 NULL）
   status       TEXT NOT NULL DEFAULT 'succeeded',   -- queued | running | succeeded | failed
   error        TEXT,
   created_at   INTEGER NOT NULL

@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync, statSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { findChrome } from '../verify/browser.mjs'
+import { cleanupVisitor } from './cleanup.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -43,11 +44,17 @@ function ffprobe(file) {
 }
 
 const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
+const VISITOR_ID = args.visitor || `mr-wav-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+const DO_CLEANUP = args.cleanup === '1' || IS_PROD
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+await ctx.addInitScript((id) => { try { localStorage.setItem('music-reel-visitor-id', id) } catch { /* ignore */ } }, VISITOR_ID)
 const page = await ctx.newPage()
 page.on('console', (m) => { if (m.type() !== 'error') return; const t = m.text(); if (/ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED/i.test(t)) return; report.errors.push(`[console] ${t}`) })
 page.on('pageerror', (e) => report.errors.push(`[pageerror] ${e.message}`))
 page.on('response', (r) => { if (r.status() >= 400 && !/\/api\/songs\/upload-url$/.test(r.url())) report.errors.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`) })
+// R8：非媒体整段音频字节请求（fetch/xhr 到存储 songs/ 对象；<audio> 流式播放 resourceType=media 不算）
+const songByteFetchLog = []
+page.on('request', (r) => { const u = r.url(); if (/\/files\/songs(%2F|\/)/.test(u) && r.resourceType() !== 'media') songByteFetchLog.push({ at: Date.now(), url: u, type: r.resourceType(), method: r.method() }) })
 page.setDefaultTimeout(30000)
 const api = (path, init = {}) => page.evaluate(async ({ path, init }) => {
   const headers = { ...(init.headers || {}), 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
@@ -94,8 +101,11 @@ try {
   const sl = await api('/api/songs')
   const song = (sl.json?.songs || []).find((s) => s.title === TITLE)
   if (!song) throw new Error('列表里找不到刚上传的歌曲')
-  report.measurements.songRecord = { id: song.id, status: song.status, audioUrl: song.audioUrl, partsCount: song.audioParts?.urls?.length || 0, partsMime: song.audioParts?.mime || '', uploadMode: song.audioParts ? 'chunked-parts' : 'direct-single' }
+  report.measurements.songRecord = { id: song.id, status: song.status, audioUrl: song.audioUrl, partsCount: song.audioParts?.urls?.length || 0, partsMime: song.audioParts?.mime || '', uploadMode: song.audioParts ? 'chunked-parts' : 'direct-single', hasRhythm: !!(song.rhythm?.beats?.length), rhythmVersion: song.rhythm?.version ?? null, rhythmBeats: song.rhythm?.beats?.length || 0, rhythmBytes: song.rhythm ? JSON.stringify(song.rhythm).length : 0 }
   step('api-song-record', report.measurements.songRecord)
+  // R8：本地预分析节拍已随歌曲入库；期望 312 拍（51.8MB / 180s 24bit WAV）
+  if (!(song.rhythm?.beats?.length > 0)) fail(`歌曲记录未入库节拍缓存（本地预分析未生效）：rhythm=${JSON.stringify(song.rhythm)?.slice(0, 100)}`)
+  if (args.expectBeats && song.rhythm?.beats?.length !== Number(args.expectBeats)) fail(`入库节拍数与预期不一致：期望 ${args.expectBeats}，实际 ${song.rhythm?.beats?.length ?? 0}`)
   if (IS_PROD) {
     if (song.audioParts) fail(`线上重打包后应走直传单文件，但仍有 audioParts（${song.audioParts?.urls?.length} 片）`)
     if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/songs%2Fup_[a-f0-9]{24}\.wav$/.test(song.audioUrl || '')) fail(`歌曲 audioUrl 不是 adep.top 直传公开直链：${song.audioUrl}`)
@@ -124,7 +134,8 @@ try {
   if (IS_PROD && !/^https:/.test(listen.srcKind)) fail(`线上试听未走单文件直链：${listen.srcKind}`)
   await page.screenshot({ path: join(OUT, `${TAG}-song-card.png`) })
 
-  // 3) 进编排台 → 节拍对齐
+  // 3) 进编排台 → 节拍对齐（R8：命中入库节拍缓存，零整段音频下载、秒级就绪）
+  const bytesMark = songByteFetchLog.length
   const tEd = Date.now()
   await page.locator('button:has-text("去编排 MV")').click()
   await page.waitForURL(/#\/editor\//, { timeout: 30000 })
@@ -133,7 +144,17 @@ try {
   await page.waitForFunction(() => /节拍已对齐/.test(document.body.innerText), null, { timeout: 240000 })
   report.measurements.beatReadySec = Math.round((Date.now() - tEd) / 100) / 10
   const chips = await page.evaluate(() => [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' ')))
-  step('beat-ready', { sec: report.measurements.beatReadySec, chips })
+  const rhythmSource = await page.evaluate(() => document.querySelector('.status-chip[data-rhythm-source]')?.getAttribute('data-rhythm-source') || '')
+  const audioByteFetches = songByteFetchLog.length - bytesMark
+  Object.assign(report.measurements, { rhythmSource, audioByteFetches, audioFetchList: songByteFetchLog.slice(bytesMark).slice(0, 6) })
+  step('beat-ready', { sec: report.measurements.beatReadySec, chips, rhythmSource, audioByteFetches })
+  if (rhythmSource !== 'cache') fail(`编辑器节拍未命中入库缓存（data-rhythm-source=${JSON.stringify(rhythmSource)}）：${JSON.stringify(chips)}`)
+  if (audioByteFetches !== 0) fail(`编辑器打开有节拍缓存的歌曲仍发起整段音频字节请求 ${audioByteFetches} 次（应为 0）：${JSON.stringify(songByteFetchLog.slice(bytesMark).slice(0, 6))}`)
+  if (!(report.measurements.beatReadySec <= 3)) fail(`节拍就绪非秒级（R8 目标 <2–3s）：${report.measurements.beatReadySec}s`)
+  const bm = /节拍已对齐\s*·\s*(\d+)\s*拍/.exec(chips.join(' | '))
+  if (!bm || !(Number(bm[1]) > 0)) fail(`未出现「节拍已对齐 · N 拍」：${JSON.stringify(chips)}`)
+  else report.measurements.beats = Number(bm[1])
+  if (args.expectBeats && Number(bm?.[1]) !== Number(args.expectBeats)) fail(`编辑器显示节拍数与预期不一致：期望 ${args.expectBeats}，实际 ${bm?.[1] ?? '无'}`)
   await page.screenshot({ path: join(OUT, `${TAG}-editor-ready.png`) })
 
   // 4) 导出
@@ -157,8 +178,10 @@ try {
   const directPctKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*x%/.test(k))
   const chunkKey = Object.keys(phaseFirst).find((k) => /^(上传成片|改用分片上传)\s*i\/n/.test(k))
   report.measurements.exportPhases = { firstSeenSec: phaseFirst, uploadMode: directPctKey ? 'direct-pct' : (chunkKey ? 'chunked' : 'unknown'), texts: phaseTexts.filter((t) => /上传成片|改用分片上传|保存中/.test(t)).slice(0, 30) }
-  step('export-done', report.measurements.exportPhases)
+  report.measurements.audioByteFetchesThroughExport = songByteFetchLog.length - bytesMark
+  step('export-done', { ...report.measurements.exportPhases, audioByteFetchesThroughExport: report.measurements.audioByteFetchesThroughExport })
   await page.screenshot({ path: join(OUT, `${TAG}-export-done.png`) })
+  if (report.measurements.audioByteFetchesThroughExport !== 0) fail(`编辑器打开 + 导出离线混音全过程仍请求整段音频字节 ${report.measurements.audioByteFetchesThroughExport} 次（期望 0，含 R8-04 同会话交接缓存）：${JSON.stringify(songByteFetchLog.slice(bytesMark).slice(0, 6))}`)
   if (IS_PROD) {
     if (!directPctKey) fail(`线上导出上传未出现直传「上传成片 x%」：${JSON.stringify(report.measurements.exportPhases)}`)
     if (phaseTexts.some((t) => /改用分片上传/.test(t)) || chunkKey) fail(`线上导出上传出现分片回退：${JSON.stringify(phaseTexts.filter((t) => /分片|i\/n/.test(t)).slice(0, 8))}`)
@@ -205,7 +228,13 @@ try {
 } catch (e) {
   fail('fatal: ' + (e.stack || e.message))
 }
-report.visitorId = await page.evaluate(() => localStorage.getItem('music-reel-visitor-id')).catch(() => '')
+report.visitorId = await page.evaluate(() => localStorage.getItem('music-reel-visitor-id')).catch(() => '') || VISITOR_ID
+if (DO_CLEANUP) {
+  try {
+    report.cleanup = await cleanupVisitor(BASE, report.visitorId)
+    step('cleanup', report.cleanup)
+  } catch (e) { report.cleanup = { failed: [String(e?.message || e)] } }
+}
 report.finishedAt = new Date().toISOString()
 report.ok = report.errors.length === 0
 writeFileSync(join(OUT, `${TAG}-wav-repack-report.json`), JSON.stringify(report, null, 2))

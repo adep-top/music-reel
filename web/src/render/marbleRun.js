@@ -7,6 +7,10 @@
 // - 路径完全确定性（同样输入 → 同样节点），预览 / 重播 / 导出逐帧一致。
 import { prand } from './marbleLayout.js'
 
+// R8：节拍算法版本（随 analyzeRhythm 输出一起入库为 songs.rhythm_json；版本不匹配时编辑器丢弃缓存并重算）。
+// 任何会改变 analyzeRhythm 输出（beats / fast / beatPeriod）的算法改动都必须递增该版本号。
+export const RHYTHM_VERSION = 1
+
 // ---------- P1-4 多频段节拍分析 ----------
 // RBJ biquad 系数：'lp' 低通 / 'hp' 高通 / 'bp' 带通（Q 默认 Butterworth 0.707）
 function biquadCoeffs(type, f0, sr, Q = 0.707) {

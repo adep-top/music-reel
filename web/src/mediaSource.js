@@ -13,6 +13,30 @@ const blobListeners = new Map() // key(parts) -> Set<onProgress>（R4-05：下�
 const bytesCache = new Map() // key -> Promise<ArrayBuffer>（同一份字节在一次会话内复用：节拍分析 / 离线混音 / 播放 / 下载）
 const BYTES_CACHE_LIMIT = 24 * 1024 * 1024 // 超过 24MB 的字节不进缓存，避免长曲占内存
 
+// ---------- R8-04：Composer→Editor 同会话原始音频交接（单条，内存上限保护） ----------
+// 刚上传成功的本地 File/Blob（≤40MiB，如 16-bit 重打包后的 32.9MB WAV）在本会话按 audioUrl 暂存一份：
+// 编辑器导出离线混音（exporter → fetchAudioBytes({ audioUrl })）命中则零网络下载；上传新歌 / 离开编辑器时释放。
+// 不缓存已解码 PCM（内存翻数倍），只保留 Blob 引用（浏览器可能仍持有本地文件句柄，几乎零拷贝）。
+export const SESSION_AUDIO_MAX_BYTES = 40 * 1024 * 1024
+const sessionAudio = new Map() // audioUrl -> File|Blob（单条）
+
+export function rememberSessionAudio(url, blob) {
+  if (!url || !blob || typeof blob.arrayBuffer !== 'function' || !(blob.size > 0)) return false
+  sessionAudio.clear()
+  if (blob.size > SESSION_AUDIO_MAX_BYTES) return false
+  sessionAudio.set(String(url), blob)
+  return true
+}
+
+export function sessionAudioFor(url) {
+  return sessionAudio.get(String(url || '')) || null
+}
+
+export function releaseSessionAudio(url) {
+  if (url) sessionAudio.delete(String(url))
+  else sessionAudio.clear()
+}
+
 /** 从存储直链解析出对象路径（songs/id_x.m4a / songs/up_x.part0）；不是项目存储地址返回 null。 */
 export function storagePathOf(url) {
   try {
@@ -124,6 +148,18 @@ export async function fetchBytes(url, parts = null, onProgress = null) {
   const key = p ? `p:${p.urls.join('|')}` : `u:${url || ''}`
   if (!key || key === 'u:') throw new Error('缺少音频地址')
   const emit = (prog) => { try { onProgress?.(prog) } catch { /* 忽略回调异常 */ } }
+  // R8-04：同会话刚上传的原始音频（按歌曲 audioUrl 记录；分片歌曲的 audioUrl 即 part0 地址）优先，零网络下载：
+  // 单文件直传与分片上传（本地 dev）都整份复用已上传文件，导出离线混音不再逐片/整段回源。
+  {
+    const local = sessionAudio.get(String(url || ''))
+    if (local) {
+      try {
+        const out = await local.arrayBuffer()
+        if (onProgress) emit({ done: 1, total: 1, bytes: out.byteLength, complete: true, local: true })
+        return out
+      } catch { sessionAudio.delete(String(url || '')) }
+    }
+  }
   if (bytesCache.has(key)) {
     // 命中缓存也返回独立拷贝：decodeAudioData 会 detach 传入的 ArrayBuffer
     const cached = await bytesCache.get(key)

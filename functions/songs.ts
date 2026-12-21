@@ -6,6 +6,7 @@
 //   POST /api/songs/upload     multipart 上传音频
 //   POST /api/songs/upload-url 签发直传 URL（R5：ST-125 public 直传；returns uploadId/uploadUrl/path/expiresAt）
 //   POST /api/songs/upload-chunk / upload-complete  分片上传（>45MB）或直传后登记（不带 total，凭 uploadId）
+//   POST /api/songs/rhythm     回写节拍预分析缓存（R8：body { id, rhythm }；只允许归属访客改自己的歌）
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
 import {
   genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
@@ -21,6 +22,7 @@ import {
   genUploadId, safeAudioExt, audioMimeOf, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, DIRECT_UPLOAD_TTL_SECONDS,
   sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
 } from './_shared/uploads'
+import { parseRhythmJson, serializeRhythm } from './_shared/rhythm'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
 function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
@@ -48,6 +50,8 @@ function rowToSong(r: Record<string, unknown>) {
     audioParts: parseParts(r.parts_json),
     durationMs: r.duration_ms,
     lyrics: jsonParseSafe<{ lines: { startMs: number; text: string }[] }>(r.lyrics_json, { lines: [] }),
+    // R8：节拍预分析缓存（上传前本地分析随歌入库）；老歌 / AI 生成歌 / 示例歌无缓存为 null，编辑器回退旧链路
+    rhythm: parseRhythmJson(r.rhythm_json),
     status: r.status,
     error: r.error,
     createdAt: r.created_at,
@@ -347,6 +351,7 @@ export default async function songs(ctx: AdepContext) {
       audio_url: null,
       duration_ms: body.durationSec ? body.durationSec * 1000 : null,
       lyrics_json: externalLyrics ? JSON.stringify({ lines: parseLyrics(externalLyrics) }) : null,
+      rhythm_json: null,
       status: 'running',
       error: null,
       created_at: now(),
@@ -400,10 +405,12 @@ export default async function songs(ctx: AdepContext) {
     // R1-02：只落库与 origin 无关的相对路径
     const url = toStoredUrl((await ctx.cloud.storage.getUrl(path)).url)
 
-    const body = (ctx.body ?? {}) as { title?: string; lyrics?: string; durationMs?: number }
+    const body = (ctx.body ?? {}) as { title?: string; lyrics?: string; durationMs?: number; rhythm?: unknown }
     const title = normalizeText(body.title || file.name.replace(/\.[^.]+$/, '')) || '未命名歌曲'
     const lines = body.lyrics ? parseLyrics(body.lyrics, body.durationMs ? Number(body.durationMs) : undefined) : []
     const durationMs = body.durationMs ? Number(body.durationMs) : null
+    // R8：可选节拍预分析缓存（非法 / 版本不匹配 / 超大 → 静默忽略，不影响上传成功）
+    const rhythmJson = serializeRhythm(body.rhythm)
 
     await db.insert({
       id,
@@ -415,6 +422,7 @@ export default async function songs(ctx: AdepContext) {
       audio_url: url,
       duration_ms: durationMs,
       lyrics_json: JSON.stringify({ lines }),
+      rhythm_json: rhythmJson,
       status: 'succeeded',
       error: null,
       created_at: now(),
@@ -464,7 +472,7 @@ export default async function songs(ctx: AdepContext) {
 
   if (ctx.method === 'POST' && sub === 'upload-complete') {
     if (!visitor) return visitorRequiredResp()
-    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string }
+    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string; rhythm?: unknown }
     const uploadId = String(body.uploadId || '')
     const hasTotal = body.total !== undefined && body.total !== null && body.total !== ''
     const filename = String(body.filename || '')
@@ -472,6 +480,8 @@ export default async function songs(ctx: AdepContext) {
     const title = normalizeText(body.title || filename.replace(/\.[^.]+$/, '')) || '未命名歌曲'
     const durationMs = body.durationMs ? Number(body.durationMs) : null
     const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
+    // R8：可选节拍预分析缓存（非法静默忽略为 null）
+    const rhythmJson = serializeRhythm(body.rhythm)
 
     // R5 直传单文件登记：不带 total、凭 uploadId（uploads 表签发凭证）登记；校验归属 / 路径一致 / 对象已上传
     // R7-01 幂等：凭证已消费且同访客同 uploadId 的歌曲已在库（audio_url 含 up_<uploadId>）→ 直接返回已建记录（already:true），不重复插入
@@ -497,6 +507,7 @@ export default async function songs(ctx: AdepContext) {
         parts_json: null,
         duration_ms: durationMs,
         lyrics_json: JSON.stringify({ lines }),
+        rhythm_json: rhythmJson,
         status: 'succeeded',
         error: null,
         created_at: now(),
@@ -535,12 +546,30 @@ export default async function songs(ctx: AdepContext) {
       parts_json: JSON.stringify({ mime, urls }),
       duration_ms: durationMs,
       lyrics_json: JSON.stringify({ lines }),
+      rhythm_json: rhythmJson,
       status: 'succeeded',
       error: null,
       created_at: now(),
     })
     const row = await db.where('id', id).first()
     return { ok: true, song: rowToSong(row!) }
+  }
+
+  // ---------- 回写节拍预分析缓存（R8）----------
+  // 旧歌 / 回退路径（编辑器下载音频重新分析）成功后尽力回写，下次打开秒出节拍；只允许归属访客更新自己的歌。
+  if (ctx.method === 'POST' && sub === 'rhythm') {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { id?: string; rhythm?: unknown }
+    const id = typeof body.id === 'string' ? body.id : ''
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    const row = await db.where('id', id).first()
+    // 跨访客 / 不存在 / 无主历史数据统一 404（不泄露归属）
+    if (!row || row.visitor_id !== visitor) return notFoundResp()
+    const rhythm = serializeRhythm(body.rhythm)
+    if (!rhythm) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_RHYTHM' } } }
+    await db.where('id', id).where('visitor_id', visitor).update({ rhythm_json: rhythm })
+    const fresh = await db.where('id', id).first()
+    return { ok: true, rhythm: parseRhythmJson(fresh?.rhythm_json ?? rhythm) }
   }
 
   // ---------- 登记条目（前端解析后直接入库） ----------
@@ -551,6 +580,7 @@ export default async function songs(ctx: AdepContext) {
       durationMs?: number
       lyrics?: { lines: { startMs: number; text: string }[] }
       source?: 'ai' | 'upload'
+      rhythm?: unknown
     }
     if (!body.audioUrl) return { __adepHttp: { status: 400, body: { ok: false, error: 'AUDIO_URL_REQUIRED' } } }
     if (!visitor) return visitorRequiredResp()
@@ -566,6 +596,7 @@ export default async function songs(ctx: AdepContext) {
       audio_url: toStoredUrl(body.audioUrl),
       duration_ms: body.durationMs ? Number(body.durationMs) : null,
       lyrics_json: JSON.stringify({ lines: body.lyrics?.lines ?? [] }),
+      rhythm_json: serializeRhythm(body.rhythm),
       status: 'succeeded',
       error: null,
       created_at: now(),

@@ -1,5 +1,7 @@
 // 云函数调用封装：前缀 /api，与 functions/ 下文件名对齐。
 import { shouldRepackWav, repackWav16, mbText } from './audioRepack.js'
+import { rhythmPayload } from './rhythm.js'
+import { rememberSessionAudio } from './mediaSource.js'
 const BASE = '/api'
 
 // ---------- 匿名访客标识（R1-01） ----------
@@ -163,6 +165,29 @@ export function isRetryableDirectError(err) {
   if (err.code === 'NETWORK_ERROR' || err.code === 'TIMEOUT') return true
   const st = Number(err.status) || 0
   return st >= 500 || err.code === 'HTTP_502' || err.code === 'HTTP_503' || err.code === 'HTTP_504'
+}
+
+// R8：上传请求携带节拍预分析缓存（meta.rhythm 可以是结果对象 / Promise / 返回 Promise 的函数）。
+// 最多等待 RHYTHM_META_WAIT_MS（本地分析超时 / 失败 / 非法 → 不携带 rhythm，服务端按 null 入库，静默回退旧链路）；
+// 等待发生在字节 PUT 完成后的登记阶段（直传）或全部分片完成后，不阻塞上传进度。
+export const RHYTHM_META_WAIT_MS = 3000
+async function waitAtMost(p, ms) {
+  let timer = null
+  try {
+    return await Promise.race([
+      Promise.resolve(p).catch(() => null),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms) }),
+    ])
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+async function resolveRhythmMeta(meta) {
+  if (!meta || meta.rhythm === undefined || meta.rhythm === null) return null
+  let r = meta.rhythm
+  try { if (typeof r === 'function') r = r() } catch { return null }
+  if (r && typeof r.then === 'function') r = await waitAtMost(r, RHYTHM_META_WAIT_MS)
+  try { return rhythmPayload(r) } catch { return null }
 }
 
 /**
@@ -332,13 +357,15 @@ async function putCoverWithRetry(coverUrl, coverBlob) {
 }
 
 /** 尝试直传歌曲：签发 → XHR PUT → upload-complete 登记（不带 total = 直传单文件登记；R7-01 登记有界重试 + 幂等回读）。 */
-async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null) {
+async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null, rhythmPromise = null) {
   const issue = () => request('songs/upload-url', {
     method: 'POST',
     json: { filename: file.name || 'song.m4a', ext: nameExt(file.name), mime: file.type || '' },
   })
   const info = await directPutWithRetry(issue, file, onProgress)
   onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true, ...(repack ? { repack } : {}) })
+  // R8：本地预分析结果（若已就绪；等待有界，不阻塞上传字节阶段）
+  const rhythm = rhythmPromise ? await rhythmPromise : null
   const payload = {
     uploadId: info.uploadId,
     path: info.path,
@@ -347,6 +374,7 @@ async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null) {
     title: meta.title || '',
     lyrics: meta.lyrics || '',
     durationMs: meta.durationMs || 0,
+    ...(rhythm ? { rhythm } : {}),
   }
   let res
   try {
@@ -474,17 +502,21 @@ async function uploadChunks(fnPath, file, onProgress) {
 }
 
 /** 旧路径：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-complete 合并（R3-02；直传不可用 / >45MB 时使用）。 */
-async function legacySongUpload(file, meta = {}, onProgress) {
+async function legacySongUpload(file, meta = {}, onProgress, rhythmPromise = null) {
   if (file.size <= SINGLE_UPLOAD_LIMIT) {
+    const rhythm = rhythmPromise ? await rhythmPromise : null
     const fd = new FormData()
     fd.append('file', file)
     if (meta.title !== undefined) fd.append('title', meta.title)
     if (meta.lyrics !== undefined) fd.append('lyrics', meta.lyrics)
     if (meta.durationMs !== undefined) fd.append('durationMs', String(meta.durationMs))
+    if (rhythm) fd.append('rhythm', JSON.stringify(rhythm))
     onProgress?.(1, 1, { phase: 'single', pct: 100 })
     return request('songs/upload', { method: 'POST', form: fd })
   }
   const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, onProgress)
+  // R8：分片全部传完后再取本地预分析结果（等待有界），随合并请求入库
+  const rhythm = rhythmPromise ? await rhythmPromise : null
   return request('songs/upload-complete', {
     method: 'POST',
     json: {
@@ -495,6 +527,7 @@ async function legacySongUpload(file, meta = {}, onProgress) {
       title: meta.title || '',
       lyrics: meta.lyrics || '',
       durationMs: meta.durationMs || 0,
+      ...(rhythm ? { rhythm } : {}),
     },
   })
 }
@@ -580,6 +613,8 @@ export const api = {
     uploadFile: async (file, meta = {}, onProgress) => {
       let upFile = file
       let repack = null
+      // R8：本地预分析 Promise（不阻塞上传；登记 / 合并阶段有界等待）
+      const rhythmPromise = resolveRhythmMeta(meta)
       if (!canDirectUpload(file.size) && shouldRepackWav(file, DIRECT_UPLOAD_LIMIT)) {
         const prep = await prepareLargeWavUpload(file, onProgress)
         if (prep.repack) {
@@ -594,9 +629,11 @@ export const api = {
       const emit = repack
         ? (done, total, info) => onProgress?.(done, total, { ...(info || {}), repack })
         : onProgress
+      // R8-04：上传成功后把本地原始音频（重打包则为 16-bit 新文件）留在本会话，编辑器导出离线混音零下载
+      const finish = (res) => { try { rememberSessionAudio(res?.song?.audioUrl, upFile) } catch { /* 忽略 */ } return res }
       if (canDirectUpload(upFile.size)) {
         try {
-          return await tryDirectSongUpload(upFile, meta, emit, repack)
+          return finish(await tryDirectSongUpload(upFile, meta, emit, repack, rhythmPromise))
         } catch (err) {
           if (err?.code === 'ABORTED') throw err
           logDirectFallback('歌曲', err)
@@ -604,8 +641,10 @@ export const api = {
           announceFallback(upFile.size, onProgress, repack ? { repack } : {})
         }
       }
-      return legacySongUpload(upFile, meta, onProgress)
+      return finish(await legacySongUpload(upFile, meta, onProgress, rhythmPromise))
     },
+    /** R8：回写节拍预分析缓存（旧歌 / 回退路径分析成功后尽力调用；POST 不自动重试，失败由调用方静默） */
+    rhythm: (id, rhythm) => request('songs/rhythm', { method: 'POST', json: { id, rhythm } }),
     create: (body) => request('songs', { method: 'POST', json: body }),
     remove: (id) => request('songs', { method: 'DELETE', query: { id } }),
   },

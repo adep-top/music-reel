@@ -9,6 +9,7 @@ import AudioPlayer from '../components/AudioPlayer.vue'
 import { playableUrl } from '../mediaSource.js'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
 import { openDemoProject } from '../demo.js'
+import { preanalyzeAudioFile } from '../rhythm.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,6 +29,38 @@ const uploadFallback = ref(false) // R6-01：直传失败回退分片 → 「改
 const uploadSaving = ref(false) // R7-01：PUT 成功后的登记阶段 → 「保存中… · 网络波动重试 i/2」
 const uploadRepacking = ref(false) // R7-04：超大 .wav 正在客户端 16-bit 重打包 → 「转换中…」
 const uploadNotice = ref('') // R7-04：重打包 / 回退提示（「无损大文件已转为 16-bit WAV 直传（34.6 MB）」/「大文件改用分片上传」）
+// R8：选音频后本地并行预分析节拍（随上传入库，编辑器打开秒出节拍、零整段下载）；失败 / 超时静默，不阻断上传
+const preRhythmState = ref('idle') // idle | analyzing | ok | failed
+const preRhythmBeats = ref(0)
+let preRhythmPromise = null
+let preRhythmToken = 0
+const preRhythmLabel = computed(() => {
+  if (preRhythmState.value === 'analyzing') return '分析节拍中…'
+  if (preRhythmState.value === 'ok') return `节拍已预分析 · ${preRhythmBeats.value} 拍（随歌曲入库，编排台秒出节拍）`
+  return ''
+})
+
+function startPreRhythm(f) {
+  const token = ++preRhythmToken
+  preRhythmState.value = 'analyzing'
+  preRhythmBeats.value = 0
+  const p = preanalyzeAudioFile(f).then((r) => {
+    if (token === preRhythmToken) {
+      if (r?.beats?.length) {
+        preRhythmState.value = 'ok'
+        preRhythmBeats.value = r.beats.length
+      } else {
+        preRhythmState.value = 'failed' // 失败 / 超时 / 无节拍：静默，编辑器回退旧链路
+      }
+    }
+    return r || null
+  }).catch(() => {
+    if (token === preRhythmToken) preRhythmState.value = 'failed'
+    return null
+  })
+  preRhythmPromise = p
+  return p
+}
 const demoBusy = ref(false)
 // R6-01 / R7-01 / R7-04 上传按钮/状态文案：
 //   上传中 x% [· 网络波动重试 i/2] ／ 保存中… [· 网络波动重试 i/2] ／ 改用分片上传 i/n（x%）／ 转换中…
@@ -127,6 +160,9 @@ function audioDuration(file) {
 async function pickFile(f) {
   if (!f) return
   pickedFile.value = f
+  uploadNotice.value = ''
+  // R8：解码本地 File + 节拍分析在后台并行开始（不等待、不阻塞选文件 / 上传按钮）
+  startPreRhythm(f)
   fileDurMs.value = await audioDuration(f)
   setStatus('')
 }
@@ -144,6 +180,10 @@ function clearFile() {
   pickedFile.value = null
   fileDurMs.value = 0
   uploadNotice.value = ''
+  preRhythmToken++
+  preRhythmPromise = null
+  preRhythmState.value = 'idle'
+  preRhythmBeats.value = 0
   if (fileInput.value) fileInput.value.value = ''
 }
 
@@ -236,10 +276,12 @@ async function upload() {
   setStatus('正在上传… 0%')
   try {
     const durationMs = fileDurMs.value || await audioDuration(file)
+    // R8：本地预分析 Promise（可能仍在进行 / 失败 → api 有界等待并静默忽略；不阻塞上传字节与进度）
+    const rhythmPromise = preRhythmPromise || startPreRhythm(file)
     // R5/R7：≤49MiB 优先直传存储（XHR PUT，带百分比进度），失败自动回退；>49MiB 的 .wav 先 16-bit 重打包（R7-04），其余走 3MB 分片上传
     const { song: created } = await api.songs.uploadFile(
       file,
-      { title: up.title, lyrics: up.lyrics, durationMs },
+      { title: up.title, lyrics: up.lyrics, durationMs, rhythm: rhythmPromise },
       (done, total, info) => {
         if (Number(total) > 0) uploadTotal.value = Number(total)
         if (Number(done) > 0) uploadDone.value = Number(done)
@@ -482,6 +524,7 @@ onBeforeUnmount(stopPoll)
             霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
             <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
           </p>
+          <p v-if="preRhythmLabel" class="hint pre-rhythm-hint" :data-state="preRhythmState" :style="preRhythmState === 'ok' ? 'color:#9be7c4' : 'color:#ffd9a8'">{{ preRhythmLabel }}</p>
           <p v-if="uploadNotice" class="hint" style="color:#9be7c4">{{ uploadNotice }}</p>
           <div v-if="frostPreview" class="note-card" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
             若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）

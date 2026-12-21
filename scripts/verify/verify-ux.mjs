@@ -5,6 +5,15 @@
 import { friendlyError, fmtBytes } from '../../web/src/ui.js'
 import { api, UPLOAD_CHUNK_SIZE, UPLOAD_CONCURRENCY, DIRECT_UPLOAD_LIMIT, DIRECT_STALL_TIMEOUT_MS, DIRECT_REGISTER_MAX_RETRIES, prepareLargeWavUpload } from '../../web/src/api.js'
 import { encodeWav16, shouldRepackWav, repackWav16, mbText, WAV_HEADER_BYTES, probeWavHeader } from '../../web/src/audioRepack.js'
+import { analyzeRhythm, RHYTHM_VERSION } from '../../web/src/render/marbleRun.js'
+import { RHYTHM_VERSION as SERVER_RHYTHM_VERSION, sanitizeRhythm as serverSanitizeRhythm } from '../../functions/_shared/rhythm.ts'
+import {
+  sanitizeRhythm, rhythmPayload, analyzeAudioBuffer, decodeAndAnalyzeRhythm, preanalyzeAudioFile,
+  cachedRhythmForSong, resolveSongRhythm, RHYTHM_PREANALYZE_TIMEOUT_MS,
+} from '../../web/src/rhythm.js'
+import {
+  fetchAudioBytes, rememberSessionAudio, releaseSessionAudio, sessionAudioFor, SESSION_AUDIO_MAX_BYTES,
+} from '../../web/src/mediaSource.js'
 
 let fails = 0
 function ok(cond, msg) {
@@ -1083,6 +1092,277 @@ console.log('\n== 7. mediaSource 直链优先 fetch + /api/audio 代理回退（
   ok(buf3.byteLength === 4 && calls.length === 1 && calls[0].startsWith('/api/audio?'), '旧分片对象（*.partN）维持现状直接走 /api/audio 分片代理')
   if (realLoc === undefined) delete globalThis.location
   else globalThis.location = realLoc
+}
+
+
+console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同会话音频交接（R8-04） ==')
+{
+  const eqArr = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i])
+  const eqRhythm = (a, b) => !!a && !!b && a.version === b.version && a.beatPeriod === b.beatPeriod && eqArr(a.beats, b.beats) && eqArr(a.fast, b.fast)
+
+  // 8.1 假 AudioBuffer：8kHz / 4s / 双声道（每 250ms 一个 20ms 脉冲 → 有明显节拍）
+  function fakeAudioBuf(sr = 8000, seconds = 4, channels = 2) {
+    const n = Math.floor(sr * seconds)
+    const chans = Array.from({ length: channels }, (_, c) => {
+      const a = new Float32Array(n)
+      const period = Math.floor(sr * 0.25), burst = Math.floor(sr * 0.02)
+      for (let i = 0; i < n; i++) {
+        const inBurst = (i % period) < burst
+        a[i] = inBurst ? Math.sin(2 * Math.PI * (440 + c * 160) * i / sr) * 0.8 : Math.sin(2 * Math.PI * 110 * i / sr) * 0.03
+      }
+      return a
+    })
+    return { length: n, sampleRate: sr, numberOfChannels: channels, getChannelData: (c) => chans[c] }
+  }
+  // 旧编辑器路径（R8 前 Editor.vue 原样逻辑）：mono 混音 → analyzeRhythm
+  function legacyAnalyze(audioBuf) {
+    const n = audioBuf.length
+    const mono = new Float32Array(n)
+    const chs = Math.min(audioBuf.numberOfChannels, 2)
+    for (let c = 0; c < chs; c++) {
+      const data = audioBuf.getChannelData(c)
+      for (let i = 0; i < n; i++) mono[i] += data[i] / chs
+    }
+    return analyzeRhythm(mono, audioBuf.sampleRate)
+  }
+  const buf = fakeAudioBuf()
+  const legacy = legacyAnalyze(buf)
+  const next = analyzeAudioBuffer(buf)
+  ok(legacy.beats.length > 0, `夹具音频可检出节拍：${legacy.beats.length} 拍`)
+  ok(eqArr(legacy.beats, next.beats) && eqArr(legacy.fast, next.fast) && legacy.beatPeriod === next.beatPeriod, 'R8 封装 analyzeAudioBuffer 与旧编辑器路径对同一音频产出 beats/fast/beatPeriod 逐值一致')
+  ok(next.version === RHYTHM_VERSION && RHYTHM_VERSION === SERVER_RHYTHM_VERSION && RHYTHM_VERSION === 1, `算法版本常量导出且前后端一致：RHYTHM_VERSION=${RHYTHM_VERSION}`)
+  const payload = rhythmPayload(next)
+  ok(!!payload && eqRhythm(payload, next) && !('sourceUrl' in payload), 'rhythmPayload 输出精简载荷（version/beats/fast/beatPeriod，无 sourceUrl）')
+  const srv = serverSanitizeRhythm(payload)
+  ok(!!srv && eqRhythm(srv, payload), '客户端预分析载荷经服务端 sanitizeRhythm 校验：beats/fast/beatPeriod/version 逐值一致（入库不丢精度）')
+  ok(serverSanitizeRhythm(JSON.stringify(payload)) && eqRhythm(serverSanitizeRhythm(JSON.stringify(payload)), payload), '服务端 JSON 字符串 → 对象解析同样一致')
+  ok(sanitizeRhythm({ ...payload, version: RHYTHM_VERSION + 1 }) === null && serverSanitizeRhythm({ ...payload, version: RHYTHM_VERSION + 1 }) === null, '版本不匹配：前后端校验均拒绝')
+  ok(sanitizeRhythm({ ...payload, beats: [10, NaN] }) === null && serverSanitizeRhythm({ ...payload, beats: [10, NaN] }) === null, 'beats 含非有限数：前后端校验均拒绝')
+
+  // 8.2 decodeAndAnalyzeRhythm：注入 AudioCtx（Node 无 WebAudio），返回带 version 的完整节拍表
+  let acClosed = 0
+  class FakeAC {
+    async decodeAudioData() { return fakeAudioBuf() }
+    close() { acClosed++ }
+  }
+  const bytes = new ArrayBuffer(16)
+  const viaDecode = await decodeAndAnalyzeRhythm(bytes, { AudioCtx: FakeAC })
+  ok(eqRhythm(viaDecode, next) && acClosed === 1, 'decodeAndAnalyzeRhythm：decodeAudioData → 单声道混音 → analyzeRhythm（返回 version=1，AudioContext 正常 close）')
+  class BadAC { async decodeAudioData() { throw new Error('DECODE_FAILED') } close() {} }
+  let decErr = null
+  try { await decodeAndAnalyzeRhythm(bytes, { AudioCtx: BadAC }) } catch (e) { decErr = e }
+  ok(decErr && /DECODE_FAILED/.test(decErr.message), 'decodeAndAnalyzeRhythm：解码失败按异常抛（由 ensureRhythm 走 error 兜底）')
+
+  // 8.3 本地预分析 preanalyzeAudioFile：成功 / 解码失败 / 超时 → 静默 null（不阻断上传）
+  const fakeFile = { name: 'song.wav', size: 16, async arrayBuffer() { return new ArrayBuffer(16) } }
+  const pre = await preanalyzeAudioFile(fakeFile, { AudioCtx: FakeAC })
+  ok(!!pre && eqRhythm(pre, next), 'preanalyzeAudioFile：本地 File.arrayBuffer → 解码 → analyzeRhythm，结果与编辑器算法逐值一致（同一音频 beats 一致断言）')
+  ok(await preanalyzeAudioFile(fakeFile, { AudioCtx: BadAC }) === null, '预分析解码失败 → 返回 null（静默，不阻断上传）')
+  class HangAC { decodeAudioData() { return new Promise(() => {}) } close() {} }
+  const tHang = Date.now()
+  const hang = await preanalyzeAudioFile(fakeFile, { AudioCtx: HangAC, timeoutMs: 40 })
+  ok(hang === null && Date.now() - tHang < 1000, `预分析超时（注入 40ms）→ 返回 null 不挂起（默认超时 ${RHYTHM_PREANALYZE_TIMEOUT_MS}ms）`)
+  ok(await preanalyzeAudioFile({ name: 'bad', size: 1 }, { AudioCtx: FakeAC }) === null && await preanalyzeAudioFile(null) === null, '预分析无 arrayBuffer / 空文件 → null')
+
+  // 8.4 cachedRhythmForSong + resolveSongRhythm：命中缓存零字节请求；缺失 / 版本不匹配回退并回写
+  const songUrl = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_cache.wav'
+  const cached = cachedRhythmForSong({ id: 's1', audioUrl: songUrl, rhythm: payload })
+  ok(!!cached && eqRhythm(cached, payload) && cached.sourceUrl === songUrl, 'cachedRhythmForSong：合法缓存（版本匹配）附带 sourceUrl 可直接使用')
+  ok(cachedRhythmForSong({ audioUrl: songUrl, rhythm: { ...payload, version: RHYTHM_VERSION - 1 } }) === null, 'cachedRhythmForSong：版本不匹配 → 视为无缓存')
+  ok(cachedRhythmForSong({ audioUrl: songUrl, rhythm: null }) === null && cachedRhythmForSong({ audioUrl: songUrl }) === null, 'cachedRhythmForSong：老歌 rhythm=null / 无字段 → 无缓存')
+
+  {
+    // 有缓存：fetchBytes 绝不能被调用（零整段下载）
+    let fetchCalls = 0, wbCalls = 0
+    const res = await resolveSongRhythm({ id: 's1', audioUrl: songUrl, rhythm: payload }, {
+      fetchBytes: async () => { fetchCalls++; throw new Error('有缓存时不应下载音频字节') },
+      decodeAndAnalyze: async () => { throw new Error('有缓存时不应解码') },
+      writeBack: async () => { wbCalls++ },
+    })
+    ok(res.from === 'cache' && fetchCalls === 0 && wbCalls === 0 && eqRhythm(res.rhythm, payload) && res.rhythm.sourceUrl === songUrl, 'Editor 打开有缓存歌曲：直接命中 song.rhythm，fetchBytes / 解码 / 回写 0 次（零整段音频下载）')
+  }
+  {
+    // 无缓存：下载 → 解码 → 回写（载荷无 sourceUrl）
+    let fetchCalls = 0, decodeCalls = 0
+    const wb = []
+    const res = await resolveSongRhythm({ id: 's2', audioUrl: songUrl, rhythm: null }, {
+      fetchBytes: async (s) => { fetchCalls++; return bytes },
+      decodeAndAnalyze: async (b) => { decodeCalls++; return next },
+      writeBack: async (id, r) => { wb.push({ id, r }) },
+    })
+    ok(res.from === 'analyzed' && fetchCalls === 1 && decodeCalls === 1 && res.wroteBack === true && eqRhythm(res.rhythm, payload) && res.rhythm.sourceUrl === songUrl, '无缓存旧歌：回退下载+分析一次，得到完整节拍表（sourceUrl 指向歌曲）')
+    ok(wb.length === 1 && wb[0].id === 's2' && eqRhythm(wb[0].r, payload) && !('sourceUrl' in wb[0].r), '分析成功后回写 POST /api/songs/rhythm 载荷（{ id, rhythm }，无 sourceUrl）')
+  }
+  {
+    // 版本不匹配：重新分析并覆盖缓存
+    let fetchCalls = 0
+    const wb = []
+    const stale = { ...payload, version: RHYTHM_VERSION - 1, beats: [1, 2, 3], fast: [0, 0, 0] }
+    const res = await resolveSongRhythm({ id: 's3', audioUrl: songUrl, rhythm: stale }, {
+      fetchBytes: async () => { fetchCalls++; return bytes },
+      decodeAndAnalyze: async () => next,
+      writeBack: async (id, r) => { wb.push({ id, r }) },
+    })
+    ok(res.from === 'analyzed' && fetchCalls === 1 && res.wroteBack === true && eqRhythm(wb[0]?.r, payload) && !eqArr(res.rhythm.beats, stale.beats), '算法版本不匹配：丢弃旧缓存 → 重新分析 → 回写覆盖为当前版本节拍表')
+  }
+  {
+    // 回写失败：静默，不影响编辑器使用节拍
+    const res = await resolveSongRhythm({ id: 's4', audioUrl: songUrl }, {
+      fetchBytes: async () => bytes,
+      decodeAndAnalyze: async () => next,
+      writeBack: async () => { throw new Error('HTTP 500') },
+    })
+    ok(res.wroteBack === false && res.from === 'analyzed' && eqRhythm(res.rhythm, payload), '回写失败（网络/服务端异常）：静默忽略，仍返回节拍表（无提示不阻断）')
+  }
+  {
+    // 重新分析（force）：即使有缓存也走下载+分析并回写
+    let fetchCalls = 0, wbCalls = 0
+    const res = await resolveSongRhythm({ id: 's5', audioUrl: songUrl, rhythm: payload }, {
+      force: true,
+      fetchBytes: async () => { fetchCalls++; return bytes },
+      decodeAndAnalyze: async () => next,
+      writeBack: async () => { wbCalls++ },
+    })
+    ok(res.from === 'analyzed' && fetchCalls === 1 && wbCalls === 1, '「重新分析节拍」force：绕过缓存重新下载分析并回写')
+  }
+  {
+    // 音频无节拍（beats 为空）：返回 empty，不回写
+    let wbCalls = 0
+    const res = await resolveSongRhythm({ id: 's6', audioUrl: songUrl }, {
+      fetchBytes: async () => bytes,
+      decodeAndAnalyze: async () => ({ version: RHYTHM_VERSION, beats: [], fast: [], beatPeriod: 650 }),
+      writeBack: async () => { wbCalls++ },
+    })
+    ok(res.empty === true && res.rhythm === null && wbCalls === 0, '分析结果无节拍（空 beats）：返回 empty 走歌词均分兜底，不回写缓存')
+  }
+
+  // 8.5 api.songs.uploadFile：本地预分析结果随上传登记入库（直传 / 单次 / 分片），失败静默不阻断
+  {
+    const putUrl = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_rhythm_0001.wav?x-visibility=public'
+    const fetches = []
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      fetches.push({ url: u, method: init.method || 'GET', body: init.body })
+      if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_rhythm_0001', path: 'songs/up_up_rhythm_0001.wav', uploadUrl: putUrl, expiresAt: '' })
+      if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_rhythm', audioUrl: 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_rhythm_0001.wav', audioParts: null, rhythm: JSON.parse(init.body).rhythm || null } })
+      throw new Error('意外的 fetch：' + u)
+    }
+    const xhr = installMockXHR(() => ({ status: 201, steps: [50, 100] }))
+    const file = new File([new Uint8Array(5 * MB)], '带节拍.wav', { type: 'audio/wav' })
+    const rhythmPromise = sleep(15).then(() => payload)
+    const res = await api.songs.uploadFile(file, { title: '带节拍', durationMs: 30000, rhythm: rhythmPromise })
+    xhr.restore()
+    const complete = JSON.parse(fetches.find((f) => f.url === '/api/songs/upload-complete').body)
+    const issue = JSON.parse(fetches.find((f) => f.url === '/api/songs/upload-url').body)
+    ok(res.song?.id === 'id_rhythm' && res.song?.rhythm && eqRhythm(res.song.rhythm, payload), '直传上传携带本地预分析 rhythm：歌曲记录带入库节拍表（编辑器可直接命中缓存）')
+    ok(!!complete.rhythm && eqRhythm(complete.rhythm, payload) && !('sourceUrl' in complete.rhythm), 'upload-complete 登记请求体含 rhythm（version/beats/fast/beatPeriod，无 sourceUrl）')
+    ok(!issue.rhythm && fetches.length === 2 && xhr.calls.length === 1, 'upload-url 签发不携带 rhythm；仍只有 签发 → PUT → 登记（不额外发请求、不重传）')
+  }
+  {
+    // 预分析失败（Promise reject）：上传照常成功，登记请求不带 rhythm 字段
+    const fetches = []
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      fetches.push({ url: u, body: init.body })
+      if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_rhythm_0002', path: 'songs/up_up_rhythm_0002.wav', uploadUrl: 'https://adep.top/put2', expiresAt: '' })
+      if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_no_rhythm', audioParts: null } })
+      throw new Error('意外的 fetch：' + u)
+    }
+    const xhr = installMockXHR(() => ({ status: 201, steps: [100] }))
+    const file = new File([new Uint8Array(4 * MB)], '分析失败.wav', { type: 'audio/wav' })
+    const failed = Promise.reject(new Error('DECODE_FAILED'))
+    const res = await api.songs.uploadFile(file, { title: '分析失败', durationMs: 30000, rhythm: failed })
+    xhr.restore()
+    const complete = JSON.parse(fetches.find((f) => f.url === '/api/songs/upload-complete').body)
+    ok(res.song?.id === 'id_no_rhythm' && !('rhythm' in complete), '本地预分析失败（reject）：不阻断上传，登记请求不带 rhythm（服务端静默按 null 入库，编辑器回退旧链路）')
+  }
+  {
+    // rhythm 非法（版本不匹配 / 结构损坏）：同样静默忽略，不进登记请求
+    const fetches = []
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      fetches.push({ url: u, body: init.body })
+      if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_rhythm_0003', path: 'songs/up_up_rhythm_0003.wav', uploadUrl: 'https://adep.top/put3', expiresAt: '' })
+      if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_bad_rhythm', audioParts: null } })
+      throw new Error('意外的 fetch：' + u)
+    }
+    const xhr = installMockXHR(() => ({ status: 201, steps: [100] }))
+    const file = new File([new Uint8Array(4 * MB)], '损坏节拍.wav', { type: 'audio/wav' })
+    const res = await api.songs.uploadFile(file, { rhythm: { version: 99, beats: [1, 2], fast: [0, 0], beatPeriod: 650 } })
+    xhr.restore()
+    const complete = JSON.parse(fetches.find((f) => f.url === '/api/songs/upload-complete').body)
+    ok(res.song?.id === 'id_bad_rhythm' && !('rhythm' in complete), 'rhythm 非法（版本不匹配）：不阻断上传，登记省略 rhythm')
+  }
+  {
+    // 旧单次 multipart（≤3MB，无 XHR → 非直传）：FormData 带 rhythm 字段（JSON 字符串），且上传成功后进入同会话交接缓存
+    if (globalThis.XMLHttpRequest !== undefined) delete globalThis.XMLHttpRequest
+    let form = null, uploadedUrl = ''
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url) === '/api/songs/upload') {
+        form = init.body
+        uploadedUrl = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fsmall_song.m4a'
+        return jsonResp({ ok: true, song: { id: 'id_small_rhythm', audioUrl: uploadedUrl, audioParts: null } })
+      }
+      throw new Error('意外的 fetch：' + url)
+    }
+    const file = new File([new Uint8Array(1 * MB)], '小节拍.m4a', { type: 'audio/mp4' })
+    const res = await api.songs.uploadFile(file, { title: '小节拍', durationMs: 30000, rhythm: Promise.resolve(payload) })
+    const formRhythm = JSON.parse(String(form?.get('rhythm') || 'null'))
+    ok(res.song?.id === 'id_small_rhythm' && !!formRhythm && eqRhythm(formRhythm, payload), '≤3MB 单次 multipart 上传：FormData 携带 rhythm JSON 字符串（与预分析一致）')
+    ok(sessionAudioFor(uploadedUrl) === file, '上传成功后本地 File 进入同会话音频交接缓存（按 audioUrl 登记）')
+  }
+  {
+    // 分片上传（4MB，无 XHR → 回退 3MB 分片）：upload-complete JSON 带 rhythm；分片请求本身不携带
+    let completeBody = null
+    let chunkHasRhythm = false
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      if (u === '/api/songs/upload-chunk') {
+        if (init.body?.get?.('rhythm')) chunkHasRhythm = true
+        return jsonResp({ ok: true })
+      }
+      if (u === '/api/songs/upload-complete') {
+        completeBody = JSON.parse(init.body)
+        return jsonResp({ ok: true, song: { id: 'id_chunk_rhythm', audioUrl: 'https://adep.top/chunked', audioParts: { mime: 'audio/wav', urls: ['a', 'b'] } } })
+      }
+      throw new Error('意外的 fetch：' + u)
+    }
+    const file = new File([new Uint8Array(4 * MB)], '大节拍.wav', { type: 'audio/wav' })
+    const res = await api.songs.uploadFile(file, { title: '大节拍', durationMs: 30000, rhythm: payload })
+    ok(res.song?.id === 'id_chunk_rhythm' && !!completeBody?.rhythm && eqRhythm(completeBody.rhythm, payload) && chunkHasRhythm === false, '分片上传（>3MB）：rhythm 只随 upload-complete 合并请求入库，分片请求不带')
+  }
+
+  // 8.6 R8-04 同会话原始音频交接（mediaSource）：单条、上限 40MiB、释放后回退网络
+  {
+    const realLoc = globalThis.location
+    globalThis.location = { href: 'https://music-reel.adep.top/', origin: 'https://music-reel.adep.top' }
+    releaseSessionAudio()
+    const url = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_local_handoff.wav'
+    const blob = new Blob([new Uint8Array([9, 8, 7, 6, 5])], { type: 'audio/wav' })
+    ok(rememberSessionAudio(url, blob) === true && sessionAudioFor(url) === blob, 'rememberSessionAudio：上传成功的本地音频按 audioUrl 记入交接缓存（单条）')
+    let netCalls = 0
+    globalThis.fetch = async () => { netCalls++; throw new Error('命中交接缓存时不应访问网络') }
+    const b1 = await fetchAudioBytes({ audioUrl: url, audioParts: null })
+    const b2 = await fetchAudioBytes({ audioUrl: url })
+    const b3parts = await fetchAudioBytes({ audioUrl: url, audioParts: { mime: 'audio/wav', urls: [url, 'https://adep.top/part1', 'https://adep.top/part2'] } })
+    ok(b1.byteLength === 5 && new Uint8Array(b1)[0] === 9 && b2.byteLength === 5 && netCalls === 0, '同会话导出离线混音 / 再次读取命中交接缓存：零网络下载、字节一致（Blob 可重复读取）')
+    ok(b3parts.byteLength === 5 && netCalls === 0, '分片歌曲（audioUrl=part0，带 audioParts）：同样命中同会话交接整份音频，零网络下载')
+    releaseSessionAudio(url)
+    globalThis.fetch = async (u) => { netCalls++; if (String(u) === url) return new Response(new Uint8Array([1, 2, 3]), { status: 200 }); throw new Error('意外的 fetch：' + u) }
+    const b3 = await fetchAudioBytes({ audioUrl: url })
+    ok(b3.byteLength === 3 && netCalls === 1, '释放 / 切换后（releaseSessionAudio）回退直链网络 fetch')
+    const big = { size: SESSION_AUDIO_MAX_BYTES + 1, async arrayBuffer() { return new ArrayBuffer(0) } }
+    rememberSessionAudio(url, blob)
+    ok(rememberSessionAudio(url, big) === false && sessionAudioFor(url) === null, '超过 40MiB 的音频不缓存，并清掉旧单条（内存上限保护）')
+    const bA = new Blob([new Uint8Array([1])]), bB = new Blob([new Uint8Array([2, 2])])
+    rememberSessionAudio('https://adep.top/a.wav', bA)
+    rememberSessionAudio('https://adep.top/b.wav', bB)
+    ok(sessionAudioFor('https://adep.top/a.wav') === null && sessionAudioFor('https://adep.top/b.wav') === bB, '只保留单条：新上传替换旧歌曲，避免多条长曲占内存')
+    releaseSessionAudio()
+    ok(sessionAudioFor('https://adep.top/b.wav') === null, 'releaseSessionAudio() 清空交接缓存')
+    if (realLoc === undefined) delete globalThis.location
+    else globalThis.location = realLoc
+  }
 }
 
 globalThis.fetch = realFetch

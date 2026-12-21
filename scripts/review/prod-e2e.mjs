@@ -2,7 +2,7 @@
 //   --case=export  线上导出默认 30s 示例（~14MB webm）→ 直传单文件（「上传成片 x%」）→ 下载校验
 //                  → 作品库打开无 /api/audio 预取 → <video src=adep.top 直链> 秒开播放 → fetch(直链) 下载校验
 //   --case=big     线上上传 10MB 音频（60s WAV）或长曲（--file=public/assets/audio/long-180s.m4a，2.9MB/180s）→ 直传（「上传中 x%」）
-//                  → 试听（直链 <audio>）→ 节拍分析（直链 fetch）→ 导出（R6-04：>120s 需成片 ≤45MiB 走直传单文件）
+//                  → 试听（直链 <audio>）→ 编辑器打开：R8 命中入库节拍缓存（零整段音频下载、秒出「节拍已对齐」）→ 导出（R6-04：>120s 成片 ≤45MiB 走直传单文件）
 // 用法：bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync, statSync, copyFileSync, existsSync } from 'node:fs'
@@ -69,7 +69,13 @@ page.on('console', (m) => { if (m.type() !== 'error') return; const t = m.text()
 page.on('pageerror', (e) => report.errors.push(`[pageerror] ${e.message}`))
 page.on('response', (r) => { if (r.status() >= 400) report.errors.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`) })
 const audioReqLog = [] // R4-02：记录 /api/audio 请求时刻，用于验证作品库打开不预取
-page.on('request', (r) => { if (r.url().includes('/api/audio')) audioReqLog.push({ at: Date.now(), url: r.url() }) })
+// R8：记录「取整段歌曲音频字节」的非媒体请求（fetch/xhr 到存储 songs/ 对象）：<audio>/<video> 流式播放（resourceType=media）不算整段下载
+const songByteFetchLog = []
+page.on('request', (r) => {
+  const u = r.url()
+  if (u.includes('/api/audio')) audioReqLog.push({ at: Date.now(), url: u })
+  if (/\/files\/songs(%2F|\/)/.test(u) && r.resourceType() !== 'media') songByteFetchLog.push({ at: Date.now(), url: u, type: r.resourceType(), method: r.method() })
+})
 page.setDefaultTimeout(30000)
 
 const api = (path, init = {}) =>
@@ -88,14 +94,17 @@ async function clickAndDownload(locator, trigger, timeout = 30000) {
   return { path: p, suggested: dl.suggestedFilename() }
 }
 
-async function runExport(isDemo, expectedTitle) {
+async function runExport(isDemo, expectedTitle, opts = {}) {
   const t0 = Date.now()
+  const bytesMark = songByteFetchLog.length
   // 1) 进入编排台
   if (isDemo) {
     await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(600)
+    await page.evaluate(() => { window.__editorClickAt = performance.now() })
     await page.locator('button:has-text("一键体验示例作品")').click()
   } else {
+    await page.evaluate(() => { window.__editorClickAt = performance.now() })
     await page.locator('button:has-text("去编排 MV")').click()
   }
   await page.waitForURL(/#\/editor\//, { timeout: 30000 })
@@ -118,8 +127,47 @@ async function runExport(isDemo, expectedTitle) {
     const txt = [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' '))
     return { chips: txt }
   })
-  step('editor-ready', { sec: Math.round((Date.now() - t0) / 1000), ...ready })
+  const beatReadySec = Math.round((Date.now() - t0) / 100) / 10
+  const rhythmInfo = await page.evaluate(() => {
+    const chip = document.querySelector('.status-chip[data-rhythm-source]')
+    return { rhythmSource: chip?.getAttribute('data-rhythm-source') || '', rhythmChip: chip ? chip.textContent.trim().replace(/\s+/g, ' ') : '' }
+  })
+  const audioByteFetches = songByteFetchLog.length - bytesMark
+  // R8：页面内 timing 分解（点击去编排 → 取到视频/歌曲 → 节拍缓存解析 → 引擎/排布初始化）
+  const timing = await page.evaluate(() => {
+    const t = window.__editorTiming || {}
+    const clickAt = typeof window.__editorClickAt === 'number' ? window.__editorClickAt : 0
+    const rel = (v) => (typeof v === 'number' ? Math.round(v - clickAt) : null)
+    const mountToFetchedMs = (typeof t.setupAt === 'number' && typeof t.fetchedAt === 'number') ? Math.round(t.fetchedAt - t.setupAt) : null
+    const mountToRhythmResolvedMs = (typeof t.setupAt === 'number' && typeof t.rhythmResolvedAt === 'number') ? Math.round(t.rhythmResolvedAt - t.setupAt) : null
+    return {
+      // click→setup 包含「去编排 MV」里的 POST /api/videos（新建作品 + 念白预热等），与编辑器自身打开无关
+      clickToSetupMs: rel(t.setupAt), clickToFetchedMs: rel(t.fetchedAt), clickToRhythmResolvedMs: rel(t.rhythmResolvedAt), rhythmResolveMs: t.rhythmResolveMs ?? null,
+      mountToFetchedMs, mountToRhythmResolvedMs,
+      clickToBeforeEngineMs: rel(t.beforeEngineAt), engineMs: t.engineMs ?? null, clickToInitDoneMs: rel(t.initDoneAt),
+    }
+  })
+  report.measurements.editorReady = { beatReadySec, ...rhythmInfo, audioByteFetches, timing, audioFetchList: songByteFetchLog.slice(bytesMark).slice(0, 6) }
+  step('editor-ready', { sec: Math.round((Date.now() - t0) / 1000), beatReadySec, ...ready, ...rhythmInfo, audioByteFetches, timing })
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-editor-ready.png`) })
+  if (opts.expectCachedRhythm) {
+    if (rhythmInfo.rhythmSource !== 'cache') fail(`编辑器节拍未命中入库缓存（data-rhythm-source=${JSON.stringify(rhythmInfo.rhythmSource)}，期望 cache）：${rhythmInfo.rhythmChip}`)
+    if (audioByteFetches !== 0) fail(`编辑器打开有节拍缓存的歌曲仍发起整段音频字节请求 ${audioByteFetches} 次（应为 0）：${JSON.stringify(report.measurements.editorReady.audioFetchList)}`)
+    if (timing.rhythmResolveMs == null || !(timing.rhythmResolveMs <= 200)) fail(`节拍缓存解析耗时异常（应 ≤200ms，直接命中、零解码）：${timing.rhythmResolveMs}ms`)
+    // R8 目标口径：编辑器打开（组件挂载）→ 节拍就绪 <2s（零整段音频下载）。click→setup 含 POST /api/videos 建作品+念白预热，不计入编辑器打开耗时
+    const openToRhythmMs = timing.mountToRhythmResolvedMs
+    report.measurements.editorReady.rhythmReadySec = typeof openToRhythmMs === 'number' ? Math.round(openToRhythmMs) / 1000 : null
+    if (!(typeof openToRhythmMs === 'number' && openToRhythmMs <= 2000)) fail(`编辑器打开→节拍就绪非秒级（R8 目标 <2s）：mountToRhythmResolvedMs=${openToRhythmMs}ms，timing=${JSON.stringify(timing)}`)
+    if (typeof timing.clickToSetupMs === 'number' && timing.clickToSetupMs > 1000) {
+      report.measurements.editorReady.note = `点击去编排→编辑器挂载 ${timing.clickToSetupMs}ms（含 POST /api/videos 新建作品/念白预热）；编辑器挂载→节拍就绪 ${openToRhythmMs}ms（缓存解析 ${timing.rhythmResolveMs}ms）；引擎初始化 ${timing.engineMs}ms`
+      console.log('NOTE', report.measurements.editorReady.note)
+    }
+    const m = /节拍已对齐\s*·\s*(\d+)\s*拍/.exec(rhythmInfo.rhythmChip || '')
+    report.measurements.editorReady.beats = m ? Number(m[1]) : 0
+    if (!m || !(Number(m[1]) > 0)) fail(`未出现「节拍已对齐 · N 拍」：${rhythmInfo.rhythmChip}`)
+    if (args.expectBeats && Number(args.expectBeats) !== Number(m?.[1])) fail(`节拍数与预期不一致：期望 ${args.expectBeats} 拍，实际 ${m?.[1] ?? '无'} 拍`)
+    if (args.expectBeats) report.measurements.editorReady.expectBeats = Number(args.expectBeats)
+  }
 
   // 3) 触发导出，等成片生成 + 上传完成（下载按钮出现）
   // R4-03/R5：轮询导出按钮文案，记录「渲染中 x%」→「上传成片 x%」（直传百分比）或「上传成片 i/n」（旧分片回退）阶段与耗时
@@ -169,7 +217,10 @@ async function runExport(isDemo, expectedTitle) {
   // 预算按 ≥0.5MB/s 给：max(45s, 成片字节/500KB/s)（等拿到 exportSize 后再断言，见下）；具体数值记录在 measurements 里做新旧对比
   step('export-phases', report.measurements.exportPhases)
   const dlHref = await page.locator('.download-btn').getAttribute('href')
-  step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5), phases: report.measurements.exportPhases })
+  const audioByteFetchesTotal = songByteFetchLog.length - bytesMark
+  report.measurements.editorReady.audioByteFetchesThroughExport = audioByteFetchesTotal
+  if (opts.expectCachedRhythm && audioByteFetchesTotal !== 0) fail(`编辑器打开 + 导出离线混音全过程仍请求整段音频字节 ${audioByteFetchesTotal} 次（期望 0，含 R8-04 同会话交接缓存）：${JSON.stringify(songByteFetchLog.slice(bytesMark).slice(0, 6))}`)
+  step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5), phases: report.measurements.exportPhases, audioByteFetchesThroughExport: audioByteFetchesTotal })
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-export-done.png`) })
 
   // 4) 通过页面「下载成片」拿到真实文件并 ffprobe
@@ -340,9 +391,14 @@ try {
       id: song?.id, status: song?.status, audioUrl: song?.audioUrl,
       partsCount: song?.audioParts?.urls?.length || 0, partsMime: song?.audioParts?.mime || '', firstUrl: song?.audioParts?.urls?.[0] || '',
       uploadMode: song?.audioParts ? 'chunked-parts' : 'direct-single',
+      hasRhythm: !!(song?.rhythm?.beats?.length), rhythmVersion: song?.rhythm?.version ?? null, rhythmBeats: song?.rhythm?.beats?.length || 0,
+      rhythmBytes: song?.rhythm ? JSON.stringify(song.rhythm).length : 0,
     }
     step('api-song-record', report.measurements.songRecord)
     if (!song) throw new Error('列表里找不到刚上传的歌曲')
+    // R8：上传前本地预分析节拍已随歌曲入库（登录前零下载缓存）
+    if (!(song?.rhythm?.beats?.length > 0)) fail(`歌曲记录未入库节拍缓存（song.rhythm=${JSON.stringify(song?.rhythm)?.slice(0, 120)}）：本地预分析未生效`)
+    if (song?.rhythm && args.expectBeats && song.rhythm.beats.length !== Number(args.expectBeats)) fail(`入库节拍数与预期不一致：期望 ${args.expectBeats}，实际 ${song.rhythm.beats.length}`)
     if (song.audioParts) fail(`直传歌曲不应再有 audioParts 分片清单（${song.audioParts?.urls?.length} 片）`)
     if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/songs%2Fup_[a-f0-9]{24}\.\w+$/.test(song.audioUrl || '')) fail(`歌曲 audioUrl 不是 adep.top 直传公开直链：${song.audioUrl}`)
 
@@ -378,9 +434,9 @@ try {
     if (!(audioReadySec <= 5)) fail(`歌曲试听就绪耗时非秒级：${audioReadySec}s`)
     await page.screenshot({ path: join(OUT, `${TAG}-big-song-card.png`) })
 
-    // 进入编排台（节拍分析 fetchAudioBytes 直链 fetch）→ 导出
-    await runExport(false, BIG_TITLE)
-    if (audioReqLog.length !== 0) fail(`10MB 直传歌曲试听/节拍/导出链路不应回退 /api/audio 代理：${audioReqLog.length} 次`)
+    // 进入编排台：R8 应命中入库节拍缓存（零整段音频下载、秒出「节拍已对齐 · N 拍」）→ 导出（R8-04 同会话交接零下载）
+    await runExport(false, BIG_TITLE, { expectCachedRhythm: true })
+    if (audioReqLog.length !== 0) fail(`直传歌曲试听/节拍/导出链路不应回退 /api/audio 代理：${audioReqLog.length} 次`)
   } else {
     throw new Error(`未知 --case=${CASE}`)
   }

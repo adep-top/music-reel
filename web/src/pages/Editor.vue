@@ -8,8 +8,9 @@ import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
-import { analyzeRhythm, buildRunNodes } from '../render/marbleRun.js'
-import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
+import { RHYTHM_VERSION, buildRunNodes } from '../render/marbleRun.js'
+import { fetchAudioBytes, playableUrl, releaseSessionAudio } from '../mediaSource.js'
+import { resolveSongRhythm, decodeAndAnalyzeRhythm, cachedRhythmForSong } from '../rhythm.js'
 import { validateMarbleInput, formatInputErrors, MARBLE_LIMITS } from '../render/marbleLimits.js'
 import RangeField from '../components/RangeField.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
@@ -335,44 +336,53 @@ function shuffleStyle() {
 }
 
 // ---------- 节奏分析（霜玻风铃：按字落片） ----------
-// 加载歌曲后解码音频 → 提取节拍 onset 与快慢段 → 写入 config.rhythm，预览与导出共用同一份节拍表。
+// 加载歌曲后获取节拍 onset 与快慢段 → 写入 config.rhythm，预览与导出共用同一份节拍表。
+// R8：优先使用随歌入库的节拍缓存（上传前本地预分析，song.rhythm + 算法版本匹配）→ 零整段音频下载、秒出「节拍已对齐 · N 拍」；
+// 无缓存 / 版本不匹配 / 重新分析 → 回退「下载整段音频 → 解码 → analyzeRhythm」，成功后尽力 POST /api/songs/rhythm 回写缓存（失败静默）。
 // 节拍表只与音频有关：用 sourceUrl 标记它属于哪首歌，换歌后旧表自动失效重算；
 // 分析失败时解除 URL 锁，下次改参数/重进页面会重试（不再永久卡死在同一首歌）。
 let rhythmTask = null
 let rhythmForUrl = ''
+let rhythmForce = false
 const rhythmState = ref('idle') // idle | analyzing | ok | fallback | error
+const rhythmSource = ref('') // cache | analyzed（仅诊断/实测用）
+// R8 性能观测：记录编辑器初始化各阶段耗时（供 prod-e2e / 线上实测读取；不影响功能）
+const __setupAt = typeof performance !== 'undefined' ? performance.now() : 0
+if (typeof window !== 'undefined') window.__editorTiming = { setupAt: __setupAt }
 function needsRhythm() {
   return config.template === 'marbleFrost'
 }
 function rhythmMatchesSong() {
   const r = config.rhythm
-  return !!(r?.beats?.length && r.sourceUrl && r.sourceUrl === song?.audioUrl)
+  return !!(r?.beats?.length && r.version === RHYTHM_VERSION && r.sourceUrl && r.sourceUrl === song?.audioUrl)
 }
 async function ensureRhythm() {
   if (!song?.audioUrl || !needsRhythm()) return
-  if (rhythmMatchesSong()) { rhythmState.value = 'ok'; return }
-  if (rhythmTask || rhythmForUrl === song.audioUrl) return
+  if (!rhythmForce && rhythmMatchesSong()) { rhythmState.value = 'ok'; return }
+  if (rhythmTask || (!rhythmForce && rhythmForUrl === song.audioUrl)) return
+  const force = rhythmForce
+  rhythmForce = false
   rhythmForUrl = song.audioUrl
   rhythmState.value = 'analyzing'
+  const __rhythmStartAt = typeof performance !== 'undefined' ? performance.now() : 0
   rhythmTask = (async () => {
     try {
-      // 同源直接 fetch；线上平台存储域（adep.top）跨域无 CORS，走 /api/audio 分片代理拼回字节
-      const buf = await fetchAudioBytes(song)
-      const AC = window.AudioContext || window.webkitAudioContext
-      const ac = new AC()
-      const audioBuf = await ac.decodeAudioData(buf)
-      ac.close?.()
-      const n = audioBuf.length
-      const mono = new Float32Array(n)
-      const chs = Math.min(audioBuf.numberOfChannels, 2)
-      for (let c = 0; c < chs; c++) {
-        const data = audioBuf.getChannelData(c)
-        for (let i = 0; i < n; i++) mono[i] += data[i] / chs
-      }
-      const rhythm = analyzeRhythm(mono, audioBuf.sampleRate)
+      const res = await resolveSongRhythm(song, {
+        force,
+        fetchBytes: fetchAudioBytes,
+        decodeAndAnalyze: decodeAndAnalyzeRhythm,
+        writeBack: (id, rhythm) => api.songs.rhythm(id, rhythm),
+      })
       if (disposed) return
-      if (rhythm.beats.length) {
-        config.rhythm = { ...rhythm, sourceUrl: song.audioUrl }
+      if (res?.rhythm?.beats?.length) {
+        if (typeof window !== 'undefined') {
+          const now = performance.now()
+          window.__editorTiming = { ...(window.__editorTiming || {}), rhythmSource: res.from, rhythmStartAt: __rhythmStartAt, rhythmResolvedAt: now, rhythmResolveMs: Math.round(now - __rhythmStartAt), beats: res.rhythm.beats.length }
+        }
+        rhythmSource.value = res.from === 'cache' ? 'cache' : 'analyzed'
+        if (res.from === 'cache') console.info(`[rhythm] 命中入库节拍缓存（version=${res.rhythm.version}，${res.rhythm.beats.length} 拍），零音频下载`)
+        else console.info(`[rhythm] 音频节拍分析完成（${res.rhythm.beats.length} 拍，回写缓存=${res.wroteBack ? '成功' : '未回写'}）`)
+        config.rhythm = { ...res.rhythm, sourceUrl: song.audioUrl }
         rhythmState.value = 'ok'
         engine?.setConfig(config)
         scheduleSave()
@@ -401,6 +411,7 @@ function reanalyzeRhythm() {
   if (!song?.audioUrl) { toast('当前作品还没有关联音频', 'error'); return }
   if (rhythmTask) { toast('节拍正在分析中，请稍候…'); return }
   rhythmForUrl = ''
+  rhythmForce = true
   if (config.rhythm) {
     delete config.rhythm
     engine?.setConfig(config)
@@ -686,11 +697,31 @@ async function init() {
   audio.addEventListener('seeked', onSeeked)
 
   await nextTick()
+  // R8：入库节拍缓存命中（或 config 已带当前版本节拍）→ 先把节拍就绪并让出一帧，让「节拍已对齐 · N 拍」立即绘制出来，
+  // 再进行耗时的排布/物理初始化（节拍来自 song.rhythm，零整段音频下载）；无缓存的老歌 / AI 歌仍在引擎就绪后异步分析（旧链路不变）。
+  if (needsRhythm()) {
+    const hasCache = !!cachedRhythmForSong(song)
+    if (rhythmMatchesSong() || hasCache) {
+      await ensureRhythm()
+      if (hasCache && typeof requestAnimationFrame === 'function') {
+        // 让出首帧让「节拍已对齐 · N 拍」先绘制；后台标签页 rAF 暂停时最多等 120ms 兜底
+        await Promise.race([
+          new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))),
+          new Promise((r) => setTimeout(r, 120)),
+        ])
+      }
+      if (disposed) return
+      if (typeof window !== 'undefined') window.__editorTiming = { ...(window.__editorTiming || {}), beforeEngineAt: performance.now() }
+    }
+  }
+  const __engineStart = typeof performance !== 'undefined' ? performance.now() : 0
   engine = new ReelEngine(canvasRef.value, { song, config })
   engine.setMarbleBlocked(frostInputBlocked.value)
   engine.render(0)
+  if (typeof window !== 'undefined') window.__editorTiming = { ...(window.__editorTiming || {}), engineMs: Math.round(performance.now() - __engineStart), engineDoneAt: performance.now() }
   checkFrostLayout()
   ensureRhythm()
+  if (typeof window !== 'undefined') window.__editorTiming = { ...(window.__editorTiming || {}), initDoneAt: performance.now() }
 
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
@@ -713,6 +744,7 @@ onMounted(async () => {
     if (video.songId) {
       try { song = (await api.songs.get(video.songId)).song } catch { /* 歌曲缺失 */ }
     }
+    if (typeof window !== 'undefined') window.__editorTiming = { ...(window.__editorTiming || {}), fetchedAt: performance.now() }
   } catch (err) {
     // 跨访客 / 已删除 / 无主历史作品统一按 404 处理（R1-01）：给出可操作的友好提示
     if (err.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err.message || ''))) {
@@ -744,6 +776,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  // R8-04：离开编辑器释放同会话原始音频交接缓存（切换 / 导出完成后的单条 Blob 引用）
+  if (song?.audioUrl) releaseSessionAudio(song.audioUrl)
   cancelAnimationFrame(rafId)
   clearTimeout(saveTimer)
   clearTimeout(guardTimer)
@@ -984,7 +1018,7 @@ onBeforeUnmount(() => {
             <Icon :name="layoutChip.cls === 'ok' ? 'check' : layoutChip.cls === 'bad' ? 'alert' : 'loader'" :size="12" :class="{ spin: !layoutChip.cls }" />
             {{ layoutChip.text }}
           </span>
-          <span v-if="isFrost" class="status-chip" :class="rhythmChip.cls">
+          <span v-if="isFrost" class="status-chip" :class="rhythmChip.cls" :data-rhythm-source="rhythmSource">
             <Icon :name="rhythmChip.spin ? 'loader' : rhythmChip.cls === 'ok' ? 'wave' : 'alert'" :size="12" :class="{ spin: rhythmChip.spin }" />
             {{ rhythmChip.text }}
           </span>
