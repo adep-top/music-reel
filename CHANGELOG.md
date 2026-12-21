@@ -18,6 +18,11 @@
 - **站点没下发 cache-control**：`/marble-drop/*` 与 `/assets/*` 都没有 `etag`/`max-age`，二次进站照样全量重下（实测二次比首次还慢）；只能在自己这边用 SW 兜。引擎文件改了要递增 `sw.js` 的 `CACHE_VERSION`，否则老访客一直用旧引擎。
 - **`useRoute` 已被移除**：缓存键最初写成 `route.params.id` 直接 `ReferenceError`（控制台只打一条 `[friendlyError]`，页面静默不建台），改用组件 `props.id`。
 
+### 补：静态资源缓存头（`public/_headers`）
+- 线上原本 `/assets/index-*.js`（1.2MB）、`/`、`/sw.js`、`/marble-drop/*` **一个缓存头都没有**，换版本就得全量重下。新增 `public/_headers`（平台按 CF Pages 惯例解析）：`/assets/*` → `immutable` 一年（带 hash）、`/index.html` 与 `/` → `no-cache`、`/sw.js` → `no-cache`、`/marble-drop/*` → 10 分钟（无指纹，改引擎靠 `sw.js` 的 `CACHE_VERSION` 递增）。
+- 实测二次进入 **1.1s → 0.43s**（SW 开）、**0.40s**（浏览器禁用 SW 时也能靠 HTTP 缓存）；冷启动 3.7–4.1s 不变。
+- 注意：`adep serve --static` 本地预览不套用 `_headers`，只能在线上核对（`curl -D -` 看 `cache-control`）。
+
 ### 验证
 - `verify:drop` 22 项、`verify:drop:calib` 32 项、`verify:auto:e2e` 21 项全绿；`bunx --bun vite build` 通过。
 - 线上（1440×900，示例作品）：冷启动 click→可编辑 **4.0s**（改前 16.3s）、引擎请求 27 个 / 1.6MB（改前 ~78 个 / 6.6MB）；二次进入 **1.1s**（改前 20.9s），引擎资源 SW 命中 2–7ms；选中 seed 与 camShift 与旧串行比选一致（seed 1 / 3.16，片头标题完整居中）。
