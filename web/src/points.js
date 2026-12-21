@@ -6,6 +6,7 @@ export const pointsState = reactive({
   balance: 0,
   packages: [],
   orders: [],
+  channels: [],
   loaded: false,
   loading: false,
 })
@@ -31,6 +32,7 @@ export async function refreshPoints() {
       pointsState.balance = Number(res?.balance ?? 0)
       pointsState.packages = Array.isArray(res?.packages) ? res.packages : []
       pointsState.orders = Array.isArray(res?.orders) ? res.orders : []
+      pointsState.channels = Array.isArray(res?.channels) ? res.channels : []
       pointsState.loaded = true
     }
     return res

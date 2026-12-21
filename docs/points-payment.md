@@ -27,7 +27,9 @@
 - 仅白名单项目可创建 `channel=sandbox` 订单；沙盒渠道不注册进全局渠道表，普通空间订单 / `payment-methods` 不可见。
 - 模拟支付端点：`POST /api/v1/project-payments/checkout/:orderNo/sandbox-pay { token }`，必须持有该订单 checkout token 且订单 `channel=sandbox`；幂等，走与真实回调相同的履约（`billing.order.fulfilled` 审计 + 应用回调）。
 - 切换真实支付：把项目 env `ADEP_PAYMENT_CHANNEL` 从 `sandbox` 改为 `wechatpay` 或 `alipay`，无需改代码；平台真实渠道凭据已在生产配置（2026-12-22 已切 `wechatpay`，实测新订单 `channel=wechatpay`，平台收银台返回 `weixin://wxpay/bizpayurl` 码串并由前端本地渲染二维码）。
-- 双渠道选择（2026-12-22 晚）：项目 env `ADEP_PAYMENT_CHANNEL` 仍作为默认渠道（`wechatpay`），用户在积分中心可切「微信支付 / 支付宝」；后端按请求 `channel` 下单，沙盒 env 仍强制走沙盒。支付宝当前平台为 `ALIPAY_CHECKOUT_MODE=redirect`，前端新窗口打开平台返回的支付宝收银台地址，不把支付宝页面塞进 iframe；查单仍走 `refresh=1` 主动查单（支付宝 `alipay.trade.query`），回调丢失也能到账。
+- 双渠道选择（2026-12-22 晚，2026-12-22 深夜更新：**支付宝暂停启用**）：支付宝商户侧提示「该商家收款额度已暂调整为 0，请联系商家补全资料提升收款额度」，因此当前线上默认**只启用微信支付**，前端不展示渠道切换；支付宝代码与下单/查单能力保留，等资料额度就绪后再启用。
+- 可选渠道由项目 env `ADEP_PAYMENT_CHANNELS`（逗号分隔，缺省取默认渠道 `ADEP_PAYMENT_CHANNEL`）控制：`GET /api/points` 返回 `channels`；前端只在超过 1 个渠道时显示单选。当前未配置该 env（默认仅 `wechatpay`），请求 `channel=alipay` 返回 `400 CHANNEL_UNAVAILABLE`「支付宝暂未启用，请使用微信支付」。
+- 以后重新启用支付宝：补全支付宝商户资料/提升收款额度（如需当面付二维码再单独签约，并把平台 `ALIPAY_CHECKOUT_MODE` 切到 `qr`）后，在音乐站项目 env 设置 `ADEP_PAYMENT_CHANNELS=wechatpay,alipay` 即可恢复渠道选择，无需改代码；跳转模式前端新窗口打开平台返回的支付宝收银台地址，查单仍走 `refresh=1` 主动查单（`alipay.trade.query`）。
 
 ## 环境变量（music-reel 生产，全部 clientVisible=false，密钥仅服务端）
 
@@ -36,7 +38,8 @@
 | `ADEP_PAYMENT_BASE_URL` | `https://adep.top` |
 | `ADEP_PAYMENT_PROJECT_ID` | `0e8976ca-11fb-4201-a78c-ed517de12335`（music-reel） |
 | `ADEP_PAYMENT_API_KEY` | 平台项目 API Key（secret；label `music-reel-points-sandbox-2026-12-22`，masked `0083***oXPU`） |
-| `ADEP_PAYMENT_CHANNEL` | 当前 `wechatpay`（默认渠道；前端可另选支付宝；设为 `sandbox` 时强制沙盒，改回即恢复真实渠道） |
+| `ADEP_PAYMENT_CHANNEL` | 当前 `wechatpay`（默认渠道；设为 `sandbox` 时强制沙盒，改回即恢复真实渠道） |
+| `ADEP_PAYMENT_CHANNELS` | 未配置（缺省仅默认渠道 `wechatpay`；支付宝暂停启用；以后设 `wechatpay,alipay` 重新开启） |
 | `APP_PUBLIC_URL` | `https://music-reel.adep.top` |
 | `FUNCTIONS_FETCH_ALLOWLIST` | 追加 `adep.top`（原 `100.64.0.2,fanyi.baidu.com,dict.youdao.com`） |
 
@@ -51,7 +54,8 @@
 
 ## 双渠道选择验收（2026-12-22）
 
-- 积分中心购买区新增「微信支付 / 支付宝」单选，默认微信支付并记住上次选择；`POST /api/points/order` 接收 `channel`，非法值返回 `400 INVALID_CHANNEL`。
+- 积分中心购买区在启用多渠道时显示「微信支付 / 支付宝」单选并记住选择；当前默认仅启用微信支付，因此购买区不显示渠道切换；`POST /api/points/order` 接收 `channel`，非法值返回 `400 INVALID_CHANNEL`，未启用的渠道返回 `400 CHANNEL_UNAVAILABLE`。
 - 微信支付：仍内嵌 `adep.top` 托管收银台 iframe 渲染二维码，`postMessage` + 2.5s 轮询（`refresh=1`）自动入账。
 - 支付宝：下单响应 `checkout.checkoutMode=redirect` + `checkout.checkoutUrl` 时保存该地址；浮层展示支付宝引导面板与「打开支付宝收银台」（新窗口），页面在后台暂停轮询、回到前台立即查单确认；旧 pending 托管页订单仍可走托管页。
-- 线上冒烟（2026-12-22，visitor `smoke_channels_20261222`）：`channel=paypal` → `400 INVALID_CHANNEL`；`channel=alipay` → `200`、`order.channel=alipay`、`payUrl` 主机 `openapi.alipay.com`、`method=alipay.trade.page.pay` 且带签名；`channel=wechatpay` → `200`、`order.channel=wechatpay`、`payUrl` 主机 `adep.top`（托管收银页）。云函数 `points v4` / `points-pay-notify v4` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:27:01.793Z），线上资源已含 `channel-wechatpay` / `channel-alipay` / `pay-alipay-panel` / `pay-alipay-link`。
+- 线上冒烟（2026-12-22，visitor `smoke_channels_20261222`）：`channel=paypal` → `400 INVALID_CHANNEL`；`channel=alipay` → `200`、`order.channel=alipay`、`payUrl` 主机 `openapi.alipay.com`、`method=alipay.trade.page.pay` 且带签名；`channel=wechatpay` → `200`、`order.channel=wechatpay`、`payUrl` 主机 `adep.top`（托管收银页）。以上为启用支付宝当次的记录。
+- 停用支付宝后复验（2026-12-22）：`GET /api/points` 返回 `channels:["wechatpay"]`；`channel=alipay` → `400 CHANNEL_UNAVAILABLE`「支付宝暂未启用，请使用微信支付」；`channel=paypal` → `400 INVALID_CHANNEL`；`channel=wechatpay` → `200`、`channel=wechatpay`、`payUrl` 主机 `adep.top`。云函数 `points v5` / `points-pay-notify v5` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:33:04.960Z，线上入口 `assets/index-Chq14vFq.js`）。云函数 `points v4` / `points-pay-notify v4` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:27:01.793Z），线上资源已含 `channel-wechatpay` / `channel-alipay` / `pay-alipay-panel` / `pay-alipay-link`。

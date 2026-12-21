@@ -31,6 +31,15 @@ let pollCount = 0
 
 const packages = computed(() => pointsState.packages)
 const orders = computed(() => pointsState.orders)
+const channelOptions = computed(() => {
+  const enabled = Array.isArray(pointsState.channels) && pointsState.channels.length ? pointsState.channels : ['wechatpay']
+  const matched = PAY_CHANNELS.filter((ch) => enabled.includes(ch.id))
+  return matched.length ? matched : [PAY_CHANNELS[0]]
+})
+const activeChannel = computed(() => {
+  const options = channelOptions.value
+  return options.some((ch) => ch.id === payChannel.value) ? payChannel.value : options[0].id
+})
 const isAlipayRedirect = computed(() => {
   if (!pay.value || pay.value.channel !== 'alipay') return false
   try {
@@ -73,7 +82,7 @@ function startPay(order) {
   errorText.value = ''
   notice.value = ''
   payStatusText.value = '等待支付…'
-  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || payChannel.value }
+  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || activeChannel.value }
   pollCount = 0
   stopPoll()
   pollTimer = setInterval(() => {
@@ -151,7 +160,7 @@ async function buy(pkg) {
   errorText.value = ''
   notice.value = ''
   try {
-    const res = await api.points.createOrder(pkg.id, payChannel.value)
+    const res = await api.points.createOrder(pkg.id, activeChannel.value)
     if (res?.order) startPay(res.order)
     await reload()
   } catch (e) {
@@ -313,15 +322,15 @@ onBeforeUnmount(() => {
       <template v-else>
         <section class="pkg-section">
           <h3>购买积分</h3>
-          <div class="channel-row" role="radiogroup" aria-label="支付方式">
+          <div v-if="channelOptions.length > 1" class="channel-row" role="radiogroup" aria-label="支付方式">
             <button
-              v-for="ch in PAY_CHANNELS"
+              v-for="ch in channelOptions"
               :key="ch.id"
               type="button"
               role="radio"
               class="channel-option"
-              :class="{ active: payChannel === ch.id }"
-              :aria-checked="payChannel === ch.id ? 'true' : 'false'"
+              :class="{ active: activeChannel === ch.id }"
+              :aria-checked="activeChannel === ch.id ? 'true' : 'false'"
               :data-testid="'channel-' + ch.id"
               :disabled="creatingId !== ''"
               @click="selectChannel(ch.id)"
@@ -329,7 +338,7 @@ onBeforeUnmount(() => {
               {{ ch.label }}<small>{{ ch.hint }}</small>
             </button>
           </div>
-          <p v-if="payChannel === 'alipay'" class="channel-note" data-testid="channel-note">
+          <p v-if="channelOptions.length > 1 && activeChannel === 'alipay'" class="channel-note" data-testid="channel-note">
             支付宝会打开平台收银台后跳转支付宝完成支付，支付结果仍会自动核验入账。
           </p>
           <div class="pkg-grid">

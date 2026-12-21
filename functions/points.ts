@@ -5,6 +5,7 @@ import { genId, now, pathSegments, visitorIdOf, visitorRequiredResp } from './_s
 import {
   POINTS_PACKAGES,
   PaymentGatewayError,
+  enabledClientPaymentChannels,
   normalizeClientPaymentChannel,
   packageById,
   platformCreateOrder,
@@ -40,7 +41,9 @@ export default async function points(ctx: AdepContext) {
     if (!visitor) return visitorRequiredResp()
     const balance = await getBalance(ctx, visitor)
     const orders = await listOrders(ctx, visitor, 20)
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders })
+    const resolved = resolvePaymentConfig(ctx)
+    const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels })
   }
 
   // ---------- POST /api/points/order ----------
@@ -61,8 +64,17 @@ export default async function points(ctx: AdepContext) {
       return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
     }
     const baseCfg = resolved.config
+    const enabledChannels = enabledClientPaymentChannels(ctx, baseCfg)
     // 项目 env 显式配成 sandbox 时强制走沙盒，避免前端选渠道绕过联调配置。
-    const effectiveChannel = baseCfg.channel === 'sandbox' ? 'sandbox' : requestedChannel ?? baseCfg.channel
+    if (baseCfg.channel !== 'sandbox' && requestedChannel !== null && !enabledChannels.includes(requestedChannel)) {
+      return json(400, {
+        ok: false,
+        error: 'CHANNEL_UNAVAILABLE',
+        message: requestedChannel === 'alipay' ? '支付宝暂未启用，请使用微信支付' : '该支付方式暂未启用',
+      })
+    }
+    const defaultChannel = enabledChannels[0] ?? normalizeClientPaymentChannel(baseCfg.channel) ?? 'wechatpay'
+    const effectiveChannel = baseCfg.channel === 'sandbox' ? 'sandbox' : requestedChannel ?? defaultChannel
     const cfg = { ...baseCfg, channel: effectiveChannel }
     const orderId = genId()
     const ts = now()

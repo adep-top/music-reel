@@ -103,6 +103,29 @@ export function normalizeClientPaymentChannel(raw: unknown): ClientPaymentChanne
   return value === 'wechatpay' || value === 'alipay' ? value : null
 }
 
+/**
+ * 当前项目实际启用的前端可选渠道：由 env `ADEP_PAYMENT_CHANNELS`（逗号分隔）控制。
+ * 未配置时只启用默认渠道（生产 `wechatpay`），因此支付宝默认关闭；
+ * 以后资料/额度就绪，把 env 设为 `wechatpay,alipay` 即可重新开启，无需改代码。
+ */
+export function enabledClientPaymentChannels(
+  ctx: AdepContext,
+  cfg: PaymentRuntimeConfig
+): ClientPaymentChannel[] {
+  if (cfg.channel === 'sandbox') return []
+  const raw = envOf(ctx, 'ADEP_PAYMENT_CHANNELS')
+  if (raw !== '') {
+    const parsed: ClientPaymentChannel[] = []
+    for (const part of raw.split(',')) {
+      const channel = normalizeClientPaymentChannel(part)
+      if (channel && !parsed.includes(channel)) parsed.push(channel)
+    }
+    if (parsed.length > 0) return parsed
+  }
+  const fallback = normalizeClientPaymentChannel(cfg.channel)
+  return fallback ? [fallback] : ['wechatpay']
+}
+
 async function readError(resp: { json(): Promise<unknown> }, fallback: string): Promise<string> {
   try {
     const data = (await resp.json()) as { message?: string; error?: { message?: string } | string }
