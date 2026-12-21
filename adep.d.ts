@@ -85,6 +85,11 @@ interface AdepStorageSignedUrlOptions {
   force?: boolean
 }
 
+/** getUploadUrl 选项（ST-125）：visibility 缺省 private；public 时签名 URL 带 x-visibility=public，PUT 后对象即公开可读。 */
+interface AdepStorageUploadUrlOptions extends AdepStorageSignedUrlOptions {
+  visibility?: AdepFileVisibility
+}
+
 /** 上传 / 列举返回的文件元数据（不含内容）。 */
 interface AdepStoredFile {
   /** 桶内相对路径，如 avatars/avatar.png。 */
@@ -128,14 +133,15 @@ interface AdepCloudStorage {
    * 签发上传直传 URL（ST-124）：客户端拿 url 直接 PUT 平台路由，字节不过函数。
    *
    * prefix 是**目录形态**的限定前缀（以 / 结尾，如 'albums/'；空串 = 整桶授权）：
-   * 实际写入路径超出前缀 → 403；超 TTL → 403。上传恒 private（不自动改可见性）。
+   * 实际写入路径超出前缀 → 403；超 TTL → 403。options.visibility 缺省 private；传 'public'（ST-125）时签名 URL
+   * 带 x-visibility=public（纳入 HMAC 载荷，篡改会被拒 403），PUT 后对象即公开可读，getUrl 得到不过期直链。
    * 同一 URL 二次 PUT = 覆盖写（幂等 last-write-wins）。TTL 收口与 getSignedUrl 同一份
    * （缺省 15 分钟、上限 7 天、超缺省 deprecation 预警）。
    */
   getUploadUrl(
     prefix: string,
     ttlSeconds?: number,
-    options?: AdepStorageSignedUrlOptions
+    options?: AdepStorageUploadUrlOptions
   ): Promise<AdepStorageUploadUrl>
 }
 

@@ -35,8 +35,8 @@ async function load() {
   try {
     error.value = ''
     videos.value = (await api.videos.list()).videos || []
-    // R4-02：不再在进页面时预取分片成片的字节（resultParts）；只在悬停预览 / 点下载时才组装，
-    // 避免访客有多条 28MB 成片时一进作品库就并发拉整包（封面图直接由 poster 显示）
+    // R5：直传单文件成片直接 <video src=resultUrl> 用平台存储直链流式播放（秒开，不拼 Blob、不预取字节）；
+    // R4-02：旧分片成片（resultParts）不预取，只在悬停预览 / 点下载时按需组装，避免多条 28MB 成片一进作品库就并发拉整包
   } catch (err) {
     error.value = friendlyError(err)
   } finally {
@@ -44,7 +44,8 @@ async function load() {
   }
 }
 
-// ---------- 分片成片：懒加载播放地址（Blob URL）与下载进度（R4-02 / R4-05） ----------
+// ---------- 成片播放地址与下载进度（R4-02 / R4-05 / R5） ----------
+// 直传单文件（无 resultParts）：<video src=直链> 直接流式播放；旧分片记录悬停时懒组装 Blob URL（期间显示「正在加载成片…」）
 const srcMap = reactive({})
 const loadingMap = reactive({}) // 悬停触发组装后卡片显示「正在加载成片…」，避免弱网下 80s+ 毫无反馈
 const pending = new Map()
@@ -71,20 +72,26 @@ function downloadLabel(v) {
 }
 function downloadTitle(v) {
   if (downloading.value !== v.id) return '下载成片'
-  return dlProgress.parts ? `已取回 ${dlProgress.parts}/${dlProgress.totalParts} 片 · ${fmtBytes(dlProgress.bytes)}` : '正在准备下载…'
+  if (dlProgress.totalParts > 1 && dlProgress.parts) return `已取回 ${dlProgress.parts}/${dlProgress.totalParts} 片 · ${fmtBytes(dlProgress.bytes)}`
+  if (dlProgress.bytes) return `已下载 ${dlProgress.pct}% · ${fmtBytes(dlProgress.bytes)}`
+  return '正在准备下载…'
 }
+// R5：单文件直链成片与分片成片统一走 downloadMedia —— 单文件 fetch(直链)（平台存储已带 CORS）→ Blob 保存；
+// 旧分片记录按片组装 Blob。两者都回报进度（单文件按字节百分比，分片按已取回片数百分比）。
 async function downloadVideo(v) {
-  if (!v.resultParts) return
+  if (!v.resultUrl) return
   downloading.value = v.id
-  Object.assign(dlProgress, { id: v.id, pct: 0, parts: 0, totalParts: v.resultParts.urls?.length || 0, bytes: 0 })
+  Object.assign(dlProgress, { id: v.id, pct: 0, parts: 0, totalParts: v.resultParts?.urls?.length || 0, bytes: 0 })
   try {
-    await downloadMedia(v.resultUrl, v.resultParts, downloadName(v), (prog) => {
+    await downloadMedia(v.resultUrl, v.resultParts || null, downloadName(v), (prog) => {
       if (dlProgress.id !== v.id) return
       const total = Math.max(1, Number(prog?.total) || 1)
       const done = Math.min(total, Number(prog?.done) || 0)
-      dlProgress.parts = done
+      dlProgress.parts = dlProgress.totalParts > 1 ? done : 0
       dlProgress.bytes = Number(prog?.bytes) || 0
-      dlProgress.pct = prog?.complete ? 100 : Math.min(99, Math.round((done / total) * 100))
+      if (prog?.complete) dlProgress.pct = 100
+      else if (typeof prog?.pct === 'number' && Number.isFinite(prog.pct)) dlProgress.pct = Math.min(99, prog.pct)
+      else dlProgress.pct = Math.min(99, Math.round((done / total) * 100))
     })
   } catch (err) {
     toast(`下载失败：${friendlyError(err)}`, 'error')
@@ -221,20 +228,13 @@ onMounted(load)
         <div class="actions">
           <RouterLink class="btn" :to="`/editor/${v.id}`"><Icon name="edit" :size="13" />编辑</RouterLink>
           <button
-            v-if="v.resultUrl && v.resultParts"
+            v-if="v.resultUrl"
             class="btn"
             :disabled="downloading === v.id"
             :title="downloadTitle(v)"
             :aria-label="downloading === v.id ? downloadTitle(v) : '下载成片'"
             @click="downloadVideo(v)"
           ><Icon :name="downloading === v.id ? 'loader' : 'download'" :size="13" :class="{ spin: downloading === v.id }" />{{ downloadLabel(v) }}</button>
-          <a
-            v-else-if="v.resultUrl"
-            class="btn"
-            :href="v.resultUrl"
-            :download="downloadName(v)"
-            target="_blank"
-          ><Icon name="download" :size="13" />下载</a>
           <button class="btn danger del" title="删除作品" @click="askRemove(v)"><Icon name="trash" :size="14" /></button>
         </div>
       </div>

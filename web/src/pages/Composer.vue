@@ -20,6 +20,7 @@ const songPlaySrc = ref('')
 const status = reactive({ text: '', kind: 'hint' })
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
+const uploadPct = ref(0) // R5：直传上传字节百分比（按钮显示「上传中 x%」）
 const demoBusy = ref(false)
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
@@ -205,14 +206,26 @@ async function upload() {
     return
   }
   uploadBusy.value = true
-  setStatus('正在上传…')
+  uploadPct.value = 0
+  setStatus('正在上传… 0%')
   try {
     const durationMs = fileDurMs.value || await audioDuration(file)
-    // ≤3MB 单次上传；>3MB（如 8MB 以上歌曲）自动按 3MB 分片上传（R3-02 线上单次请求上限）
+    // R5：≤45MB 优先直传存储（XHR PUT，带百分比进度），失败自动回退；>45MB 走 3MB 分片上传
     const { song: created } = await api.songs.uploadFile(
       file,
       { title: up.title, lyrics: up.lyrics, durationMs },
-      (i, n) => { if (n > 1) setStatus(`正在分片上传… ${i}/${n}`) },
+      (done, total, info) => {
+        if (info?.phase === 'direct') {
+          uploadPct.value = Math.max(0, Math.min(100, Number(info.pct) || 0))
+          setStatus(`上传中 ${uploadPct.value}%`)
+        } else if (info?.phase === 'single') {
+          uploadPct.value = 100
+          setStatus('上传中 100%')
+        } else if (total > 1) {
+          uploadPct.value = Math.max(0, Math.min(100, Number(info?.pct) || 0))
+          setStatus(`正在分片上传… ${done}/${total}（${uploadPct.value}%）`)
+        }
+      },
     )
     showSong(created)
   } catch (err) {
@@ -446,7 +459,7 @@ onBeforeUnmount(stopPoll)
         <div class="form-actions">
           <button class="btn primary" :disabled="uploadBusy" @click="upload">
             <Icon :name="uploadBusy ? 'loader' : 'upload'" :size="16" :class="{ spin: uploadBusy }" />
-            {{ uploadBusy ? '上传中…' : '上传并继续' }}
+            {{ uploadBusy ? (uploadPct > 0 ? `上传中 ${uploadPct}%` : '上传中…') : '上传并继续' }}
           </button>
           <div v-show="status.text" class="status-line" :class="status.kind">
             <Icon v-if="uploadBusy" name="loader" :size="14" class="spin" />

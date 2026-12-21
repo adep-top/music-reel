@@ -4,6 +4,8 @@
 //   POST /api/songs/status     轮询详情（body: { id, aiConfig? }；带用户自带 AI 配置时用它续查）
 //   POST /api/songs/provider-test  测试用户填写的 AI 服务地址是否可达 / 鉴权是否通过
 //   POST /api/songs/upload     multipart 上传音频
+//   POST /api/songs/upload-url 签发直传 URL（R5：ST-125 public 直传；returns uploadId/uploadUrl/path/expiresAt）
+//   POST /api/songs/upload-chunk / upload-complete  分片上传（>45MB）或直传后登记（不带 total，凭 uploadId）
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
 import {
   genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
@@ -15,6 +17,9 @@ import {
   type MusicRuntimeConfig,
   type MusicConfigError,
 } from './_shared/aiConfig'
+import {
+  genUploadId, safeAudioExt, audioMimeOf, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, DIRECT_UPLOAD_TTL_SECONDS,
+} from './_shared/uploads'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
 function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
@@ -418,6 +423,23 @@ export default async function songs(ctx: AdepContext) {
     return { ok: true, song: rowToSong(row!) }
   }
 
+  // ---------- 直传签发（R5）：POST /api/songs/upload-url → { uploadId, uploadUrl, path, expiresAt } ----------
+  // 浏览器拿 uploadUrl 直接 PUT 存储（≤50MiB 单对象），完成后 POST /api/songs/upload-complete 凭 uploadId 登记。
+  if (ctx.method === 'POST' && sub === 'upload-url') {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { filename?: string; ext?: string; mime?: string }
+    const ext = safeAudioExt(body.ext || (body.filename ? extOf(body.filename) : ''))
+    const mime = audioMimeOf(ext, body.mime)
+    const uploadId = genUploadId()
+    const path = `songs/up_${uploadId}.${ext}`
+    const issued = await issueDirectUpload({ ctx, uploadId, visitor, kind: 'song', videoId: null, path, ext, mime, prefix: 'songs/' })
+    if (!issued.ok) return issued
+    return {
+      ok: true, uploadId: issued.uploadId, uploadUrl: issued.uploadUrl, path: issued.path,
+      expiresAt: issued.expiresAt, expiresIn: DIRECT_UPLOAD_TTL_SECONDS, mime,
+    }
+  }
+
   // ---------- 分片上传（R3-02）：线上云函数单次请求 >~6MB 会撞平台 8MB RPC 帧上限 / 128MB OOM ----------
   // 前端把 >3MB 的音频按 3MB 切片：每片 POST /api/songs/upload-chunk（multipart: chunk, uploadId, index, total）
   // 存到 songs/up_<uploadId>.part<index>；全部传完再 POST /api/songs/upload-complete（JSON）建歌曲记录。
@@ -440,10 +462,45 @@ export default async function songs(ctx: AdepContext) {
 
   if (ctx.method === 'POST' && sub === 'upload-complete') {
     if (!visitor) return visitorRequiredResp()
-    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string }
+    const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string }
     const uploadId = String(body.uploadId || '')
+    const hasTotal = body.total !== undefined && body.total !== null && body.total !== ''
+    const filename = String(body.filename || '')
+    const mime = String(body.mime || 'audio/mpeg')
+    const title = normalizeText(body.title || filename.replace(/\.[^.]+$/, '')) || '未命名歌曲'
+    const durationMs = body.durationMs ? Number(body.durationMs) : null
+    const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
+
+    // R5 直传单文件登记：不带 total、凭 uploadId（uploads 表签发凭证）登记；校验归属 / 路径一致 / 对象已上传 / 未重复使用
+    if (!hasTotal) {
+      const claim = await claimDirectUpload({
+        ctx, uploadId, visitor, kind: 'song', videoId: null,
+        path: body.path ? String(body.path) : undefined,
+      })
+      if (!claim.ok) return claim.resp
+      await markUploadUsed(ctx, claim.row, visitor)
+      const id = genId()
+      await db.insert({
+        id,
+        visitor_id: visitor,
+        title,
+        source: 'upload',
+        prompt: null,
+        external_id: null,
+        audio_url: claim.url,
+        parts_json: null,
+        duration_ms: durationMs,
+        lyrics_json: JSON.stringify({ lines }),
+        status: 'succeeded',
+        error: null,
+        created_at: now(),
+      })
+      const row = await db.where('id', id).first()
+      return { ok: true, song: rowToSong(row!), via: 'direct' }
+    }
+
     const total = Number(body.total)
-    if (!/^[a-z0-9]{8,40}$/.test(uploadId) || !Number.isInteger(total) || total < 1 || total > 400) {
+    if (!UPLOAD_ID_RE.test(uploadId) || !Number.isInteger(total) || total < 1 || total > 400) {
       return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_META' } } }
     }
     const prefix = `songs/up_${uploadId}.part`
@@ -461,11 +518,6 @@ export default async function songs(ctx: AdepContext) {
       urls.push(toStoredUrl((await ctx.cloud.storage.getUrl(p)).url) as string)
     }
     const id = genId()
-    const filename = String(body.filename || '')
-    const mime = String(body.mime || 'audio/mpeg')
-    const title = normalizeText(body.title || filename.replace(/\.[^.]+$/, '')) || '未命名歌曲'
-    const durationMs = body.durationMs ? Number(body.durationMs) : null
-    const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
     await db.insert({
       id,
       visitor_id: visitor,

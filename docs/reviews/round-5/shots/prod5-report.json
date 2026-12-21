@@ -1,0 +1,108 @@
+{
+  "base": "https://music-reel.adep.top",
+  "tag": "prod5",
+  "shots": [
+    {
+      "name": "d-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-home.png"
+    },
+    {
+      "name": "d-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-composer-ai.png"
+    },
+    {
+      "name": "d-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-ai-dialog.png"
+    },
+    {
+      "name": "d-composer-upload",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-composer-upload.png"
+    },
+    {
+      "name": "d-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-gallery.png"
+    },
+    {
+      "name": "d-editor-play",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-play.png"
+    },
+    {
+      "name": "d-editor-tab-1",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-tab-1.png"
+    },
+    {
+      "name": "d-editor-tab-2",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-tab-2.png"
+    },
+    {
+      "name": "d-editor-tab-3",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-tab-3.png"
+    },
+    {
+      "name": "d-editor-tab-4",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-tab-4.png"
+    },
+    {
+      "name": "d-editor-later",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-editor-later.png"
+    },
+    {
+      "name": "d-gallery-after-demo",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-d-gallery-after-demo.png"
+    },
+    {
+      "name": "m-home",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-home.png"
+    },
+    {
+      "name": "m-home-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-home-full.png"
+    },
+    {
+      "name": "m-composer-ai",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-composer-ai.png"
+    },
+    {
+      "name": "m-composer-ai-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-composer-ai-full.png"
+    },
+    {
+      "name": "m-ai-dialog",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-ai-dialog.png"
+    },
+    {
+      "name": "m-gallery",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-gallery.png"
+    },
+    {
+      "name": "m-editor",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-editor.png"
+    },
+    {
+      "name": "m-editor-full",
+      "file": "/Volumes/data/home-offload/works/play/music-reel/docs/reviews/round-5/shots/prod5-m-editor-full.png"
+    }
+  ],
+  "checks": [
+    {
+      "label": "editor 36/36",
+      "ok": true,
+      "snippet": [
+        "36 / 150",
+        "02 / 0",
+        "36 / 36"
+      ]
+    },
+    {
+      "label": "export formats",
+      "ok": true,
+      "snippet": [
+        "MP4",
+        "WEBM"
+      ]
+    }
+  ],
+  "errors": [],
+  "overflow": [],
+  "transient": []
+}

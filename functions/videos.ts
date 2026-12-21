@@ -3,11 +3,13 @@
 //   POST   /api/videos              新建
 //   PUT    /api/videos/:id          保存配置 / 更新状态（仅归属访客）
 //   DELETE /api/videos/:id          删除（仅归属访客）
-//   POST   /api/videos/:id/result   登记成片地址与封面（仅归属访客）
+//   POST   /api/videos/:id/result   登记成片地址与封面（仅归属访客；R5 带 uploadId/coverUploadId = 直传登记，校验凭证归属与对象存在）
+//   POST   /api/videos/:id/upload-url  签发成片 / 封面直传 URL（R5，仅归属访客）
 import {
   genId, now, jsonParseSafe, normalizeText, pathSegments,
   visitorIdOf, visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
+import { genUploadId, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, type UploadRow } from './_shared/uploads'
 
 export interface VideoConfig {
   template: 'mist' | 'wind' | 'marble' | 'marbleGlass' | 'marbleFrost' | 'clean' | 'neon' | 'film' | 'stage'
@@ -127,12 +129,80 @@ export default async function videos(ctx: AdepContext) {
     return { ok: true, video: rowToVideo(row!) }
   }
 
-  // ---------- 成片登记（外部 URL） ----------
+  // ---------- 直传签发（R5）：POST /api/videos/:id/upload-url → 成片 videos/<id>.<ext> + 封面 videos/<id>-cover.jpg ----------
+  // 只给归属访客签发（ownedRow 校验，别人的作品一律 404）；PUT 直传后走 POST /api/videos/:id/result 凭 uploadId 登记。
+  if (ctx.method === 'POST' && action === 'upload-url') {
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    const existing = await ownedRow(id)
+    if (!existing) return notFoundResp()
+    const body = (ctx.body ?? {}) as { ext?: string; withCover?: boolean }
+    const ext = /mp4/i.test(String(body.ext || '')) ? 'mp4' : 'webm'
+    const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm'
+    const videoUploadId = genUploadId()
+    const issued = await issueDirectUpload({
+      ctx, uploadId: videoUploadId, visitor, kind: 'video-result', videoId: id,
+      path: `videos/${id}.${ext}`, ext, mime, prefix: 'videos/',
+    })
+    if (!issued.ok) return issued
+    let cover: { uploadId: string; uploadUrl: string; path: string; expiresAt: string } | null = null
+    if (body.withCover !== false) {
+      const coverUploadId = genUploadId()
+      const c = await issueDirectUpload({
+        ctx, uploadId: coverUploadId, visitor, kind: 'video-cover', videoId: id,
+        path: `videos/${id}-cover.jpg`, ext: 'jpg', mime: 'image/jpeg', prefix: 'videos/',
+      })
+      if (c.ok) cover = { uploadId: c.uploadId, uploadUrl: c.uploadUrl, path: c.path, expiresAt: c.expiresAt }
+    }
+    return { ok: true, uploadId: issued.uploadId, uploadUrl: issued.uploadUrl, path: issued.path, expiresAt: issued.expiresAt, mime, cover }
+  }
+
+  // ---------- 成片登记（外部 URL / R5 直传登记） ----------
   if (ctx.method === 'POST' && action === 'result') {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
-    const body = (ctx.body ?? {}) as { resultUrl?: string; coverUrl?: string }
+    const body = (ctx.body ?? {}) as {
+      resultUrl?: string; coverUrl?: string
+      uploadId?: string; coverUploadId?: string
+      path?: string; coverPath?: string
+    }
+    const uploadId = typeof body.uploadId === 'string' ? body.uploadId : ''
+    const coverUploadId = typeof body.coverUploadId === 'string' ? body.coverUploadId : ''
+    if (uploadId || coverUploadId) {
+      // R5 直传登记：凭证必须属于当前访客 + 当前作品 + 对象确实已 PUT 到存储；直链由平台 getUrl 生成，不信任客户端 URL。
+      // 两项凭证都校验通过后才一起消费（避免封面校验失败却把成片凭证白白标记已用）。
+      let resultUrl: string | null = toStoredUrl(body.resultUrl ?? null)
+      let coverUrl: string | null = toStoredUrl(body.coverUrl ?? null)
+      const patch: Record<string, AdepSqlValue> = { status: 'exported', updated_at: now() }
+      const claims: Array<{ row: UploadRow }> = []
+      if (uploadId) {
+        if (!UPLOAD_ID_RE.test(uploadId)) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_ID', message: '上传凭证格式不正确' } } }
+        const claim = await claimDirectUpload({
+          ctx, uploadId, visitor, kind: 'video-result', videoId: id,
+          path: body.path ? String(body.path) : undefined,
+        })
+        if (!claim.ok) return claim.resp
+        claims.push({ row: claim.row })
+        resultUrl = claim.url
+        patch.result_parts_json = null // 新直传单文件成片：清掉历史分片清单，作品库按单文件直链流式播放
+      }
+      if (coverUploadId) {
+        if (!UPLOAD_ID_RE.test(coverUploadId)) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_ID', message: '上传凭证格式不正确' } } }
+        const c = await claimDirectUpload({
+          ctx, uploadId: coverUploadId, visitor, kind: 'video-cover', videoId: id,
+          path: body.coverPath ? String(body.coverPath) : undefined,
+        })
+        if (!c.ok) return c.resp
+        claims.push({ row: c.row })
+        coverUrl = c.url
+      }
+      patch.result_url = resultUrl
+      patch.cover_url = coverUrl
+      await db.where('id', id).where('visitor_id', visitor).update(patch)
+      for (const c of claims) await markUploadUsed(ctx, c.row, visitor)
+      const row = await db.where('id', id).first()
+      return { ok: true, video: rowToVideo(row!), via: 'direct' }
+    }
     await db.where('id', id).where('visitor_id', visitor).update({
       status: 'exported',
       result_url: toStoredUrl(body.resultUrl ?? null),
@@ -176,6 +246,7 @@ export default async function videos(ctx: AdepContext) {
     await db.where('id', id).where('visitor_id', visitor).update({
       status: 'exported',
       result_url: resultUrl,
+      result_parts_json: null, // R5：单文件成片覆盖旧的成片时清掉历史分片清单，避免作品库仍按分片组装
       cover_url: coverUrl,
       updated_at: now(),
     })

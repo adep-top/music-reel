@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api, UPLOAD_CHUNK_SIZE } from '../api.js'
+import { api, UPLOAD_CHUNK_SIZE, DIRECT_UPLOAD_LIMIT } from '../api.js'
 import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
@@ -58,15 +58,21 @@ const exportProgress = ref(0)
 const exportPhase = ref('') // '' | 'render' | 'upload'（R4-03：导出阶段文案，避免 100% 后像卡死）
 const uploadDone = ref(0)
 const uploadTotal = ref(0)
+const uploadPct = ref(0) // R5：直传字节百分比（「上传成片 x%」）
+const uploadPhase = ref('') // '' | 'direct' | 'chunks' | 'single'（由 api.js onProgress info.phase 给出）
+const isChunkPhase = computed(() => uploadPhase.value === 'chunks' && uploadTotal.value > 1)
 const exportBtnText = computed(() => {
   if (!exporting.value) return '导出视频'
-  if (exportPhase.value === 'upload') return uploadTotal.value > 1 ? `上传成片 ${uploadDone.value}/${uploadTotal.value}` : '保存成片…'
+  if (exportPhase.value === 'upload') {
+    if (isChunkPhase.value) return `上传成片 ${uploadDone.value}/${uploadTotal.value}`
+    return `上传成片 ${uploadPct.value}%`
+  }
   return `渲染中 ${Math.round(exportProgress.value * 100)}%`
 })
 const exportBarPct = computed(() => {
   if (exportPhase.value !== 'upload') return exportProgress.value * 100
-  if (uploadTotal.value > 1) return Math.max(2, Math.min(100, (uploadDone.value / uploadTotal.value) * 100))
-  return 50
+  if (isChunkPhase.value) return Math.max(2, Math.min(100, (uploadDone.value / uploadTotal.value) * 100))
+  return Math.max(2, Math.min(100, uploadPct.value || 0))
 })
 const downloadUrl = ref('')
 const downloadName = ref('reel.webm')
@@ -597,6 +603,8 @@ async function onExport() {
   exportPhase.value = 'render'
   uploadDone.value = 0
   uploadTotal.value = 0
+  uploadPct.value = 0
+  uploadPhase.value = ''
   audio.pause()
   try {
     // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
@@ -614,13 +622,17 @@ async function onExport() {
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${outExt}`
     const cover = dataUrlToBlob(engine.snapshot())
-    // R4-03：渲染完成后切到上传阶段，按钮 / 进度条显示「上传成片 i/n」；R4-04：分片并发 3 路 + 失败重试
+    // R5：渲染完成后切到上传阶段 —— ≤45MB 成片走 XHR PUT 直传存储（按钮 / 进度条显示「上传成片 x%」）；
+    // 直传不可用自动回退旧路径（>45MB 走 3MB 分片并发，显示「上传成片 i/n」）
     exportPhase.value = 'upload'
-    // 预置分片总数：切换阶段后立即显示「上传成片 0/n」（否则首片完成前 10s+ 只显示「保存成片…」）；≤3MB 单次上传显示「保存成片…」
-    uploadTotal.value = blob.size > UPLOAD_CHUNK_SIZE ? Math.ceil(blob.size / UPLOAD_CHUNK_SIZE) : 1
-    await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover }, (done, total) => {
+    uploadPhase.value = blob.size > DIRECT_UPLOAD_LIMIT ? 'chunks' : ''
+    uploadTotal.value = blob.size > DIRECT_UPLOAD_LIMIT ? Math.ceil(blob.size / UPLOAD_CHUNK_SIZE) : 1
+    await api.videos.uploadResultFile(video.id, { blob, ext: outExt, cover }, (done, total, info) => {
       uploadDone.value = done
       uploadTotal.value = total
+      if (info?.phase) uploadPhase.value = info.phase
+      if (typeof info?.pct === 'number' && Number.isFinite(info.pct)) uploadPct.value = Math.max(0, Math.min(100, info.pct))
+      else if (total > 0) uploadPct.value = Math.max(0, Math.min(100, Math.round((done / total) * 100)))
     })
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)

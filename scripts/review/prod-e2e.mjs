@@ -1,7 +1,8 @@
-// 线上真实端到端验收（第 3 轮 R3-01 / R3-02）：
-//   --case=export  线上导出默认 30s 示例（~14MB webm）→ 分片上传 → 下载校验 → 作品库播放 / 下载校验
-//   --case=big     线上上传 ≥8MB 音频（如 60s WAV ~10.6MB）→ 分片上传 → 试听（分片组装）→ 节拍分析 → 导出 → 下载校验
-// 用法：bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-3/shots --tag=prod
+// 线上真实端到端验收（第 3 轮 R3-01 / R3-02；第 5 轮接入平台直传直取）：
+//   --case=export  线上导出默认 30s 示例（~14MB webm）→ 直传单文件（「上传成片 x%」）→ 下载校验
+//                  → 作品库打开无 /api/audio 预取 → <video src=adep.top 直链> 秒开播放 → fetch(直链) 下载校验
+//   --case=big     线上上传 10MB 音频（60s WAV）→ 直传（「上传中 x%」）→ 试听（直链 <audio>）→ 节拍分析（直链 fetch）→ 导出
+// 用法：bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync, statSync, copyFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -20,7 +21,9 @@ const OUT = resolve(args.out || 'output/prod-e2e')
 const TAG = args.tag || 'prod'
 mkdirSync(OUT, { recursive: true })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const report = { case: CASE, base: BASE, startedAt: new Date().toISOString(), steps: [], errors: [], measurements: {} }
+const report = { case: CASE, base: BASE, startedAt: new Date().toISOString(), steps: [], errors: [], transient: [], measurements: {} }
+// R4-07：走查机的设备/网络切换瞬态错误单独记 transient，不算应用错误
+const TRANSIENT_NET = /ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED/i
 const step = (name, data) => {
   report.steps.push({ name, at: new Date().toISOString(), ...(data === undefined ? {} : { data }) })
   console.log('STEP', name, data === undefined ? '' : JSON.stringify(data))
@@ -60,7 +63,7 @@ const browser = await chromium.launch({
 })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
 const page = await ctx.newPage()
-page.on('console', (m) => { if (m.type() === 'error') report.errors.push(`[console] ${m.text()}`) })
+page.on('console', (m) => { if (m.type() !== 'error') return; const t = m.text(); if (TRANSIENT_NET.test(t)) { report.transient.push(`[console] ${t}`); return } report.errors.push(`[console] ${t}`) })
 page.on('pageerror', (e) => report.errors.push(`[pageerror] ${e.message}`))
 page.on('response', (r) => { if (r.status() >= 400) report.errors.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`) })
 const audioReqLog = [] // R4-02：记录 /api/audio 请求时刻，用于验证作品库打开不预取
@@ -116,21 +119,22 @@ async function runExport(isDemo, expectedTitle) {
   step('editor-ready', { sec: Math.round((Date.now() - t0) / 1000), ...ready })
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-editor-ready.png`) })
 
-  // 3) 触发导出，等成片生成 + 分片上传完成（下载按钮出现）
-  // R4-03：轮询导出按钮文案，记录「渲染中 x%」→「上传成片 i/n」阶段与各自耗时
+  // 3) 触发导出，等成片生成 + 上传完成（下载按钮出现）
+  // R4-03/R5：轮询导出按钮文案，记录「渲染中 x%」→「上传成片 x%」（直传百分比）或「上传成片 i/n」（旧分片回退）阶段与耗时
   const tExport = Date.now()
   const expBtn = page.locator('.export-btn')
   await page.waitForFunction(() => { const b = document.querySelector('.export-btn'); return b && !b.disabled }, null, { timeout: 30000 })
   const phaseTexts = []
   const phaseFirst = {}
   let uploadShot = false
+  const normPhase = (t) => t.replace(/\d+\s*%/g, 'x%').replace(/\d+\s*\/\s*\d+/g, 'i/n')
   const phaseProbe = setInterval(async () => {
     try {
       const t = (await page.locator('.export-btn').innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       if (!t) return
       if (!phaseTexts.includes(t)) {
         phaseTexts.push(t)
-        const key = t.replace(/\d+\s*%/, 'x%').replace(/\d+\s*\/\s*\d+/, 'i/n')
+        const key = normPhase(t)
         if (!(key in phaseFirst)) phaseFirst[key] = Math.round((Date.now() - tExport) / 100) / 10
       }
       if (/上传成片/.test(t) && !uploadShot) {
@@ -138,20 +142,28 @@ async function runExport(isDemo, expectedTitle) {
         page.screenshot({ path: join(OUT, `${TAG}-${CASE}-export-uploading.png`) }).catch(() => {})
       }
     } catch { /* 忽略 */ }
-  }, 250)
+  }, 150)
   await expBtn.click()
   await page.waitForSelector('.download-btn', { state: 'visible', timeout: 40 * 60 * 1000 })
   clearInterval(phaseProbe)
   report.measurements.exportSec = Math.round((Date.now() - tExport) / 100) / 10
-  const uploadStart = phaseFirst['上传成片 i/n']
+  const directPctKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*x%/.test(k))
+  const chunkKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*i\/n/.test(k))
+  const uploadStart = directPctKey !== undefined ? phaseFirst[directPctKey] : (chunkKey !== undefined ? phaseFirst[chunkKey] : undefined)
   report.measurements.exportPhases = {
     firstSeenSec: phaseFirst,
     uploadStartSec: uploadStart ?? null,
     uploadSec: uploadStart !== undefined ? Math.round((report.measurements.exportSec - uploadStart) * 10) / 10 : null,
     renderSec: uploadStart ?? report.measurements.exportSec,
-    texts: phaseTexts.filter((t) => !/%/.test(t) || /(^|\s)(0|25|50|75|100)%/.test(t)).slice(0, 24),
+    uploadMode: directPctKey !== undefined ? 'direct-pct' : (chunkKey !== undefined ? 'chunked' : 'unknown'),
+    texts: phaseTexts.filter((t) => !/%/.test(t) || /(^|\s)(0|25|50|75|100)%/.test(t) || /^上传成片/.test(t)).slice(0, 30),
   }
-  if (uploadStart === undefined) fail('导出过程未出现「上传成片 i/n」阶段文案（R4-03）')
+  if (uploadStart === undefined) fail('导出过程未出现「上传成片」阶段文案（R4-03/R5）')
+  if (directPctKey === undefined) fail(`导出上传阶段未捕获直传百分比文案「上传成片 x%」（实际捕获：${JSON.stringify(phaseTexts.slice(0, 24))}）`)
+  const upSec = report.measurements.exportPhases.uploadSec
+  // 上传耗时受走查环境上行带宽限制（实测裸 curl PUT 14.0MB ≈12.4s，约 1.1MB/s；同一网络下 3 次运行 13.4 / 13.5 / 15.1s，第 4 轮分片基线 14.3s）：
+  // 直传把 5 片 5 次 RPC 合并为 1 次 PUT，耗时与带宽上限基本持平；门槛只防回退到分钟级，具体数值记录在 measurements 里做新旧对比
+  if (upSec === null || !(upSec <= 45)) fail(`导出直传上传耗时异常（>45s）：${upSec}s（上传阶段文案 ${JSON.stringify(phaseTexts.filter((t) => /上传成片/.test(t)).slice(0, 12))}）`)
   step('export-phases', report.measurements.exportPhases)
   const dlHref = await page.locator('.download-btn').getAttribute('href')
   step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5), phases: report.measurements.exportPhases })
@@ -168,22 +180,22 @@ async function runExport(isDemo, expectedTitle) {
   if (!(exportSize > 500 * 1024)) fail(`导出文件过小：${exportSize}`)
   if (exportProbe.error || !(exportProbe.duration > 20)) fail(`导出文件 ffprobe 异常：${JSON.stringify(exportProbe)}`)
 
-  // 5) 接口记录核对（分片清单）
+  // 5) 接口记录核对（R5：直传单文件成片 → resultUrl 为 adep.top 公开直链、无 resultParts 分片清单）
   const list = await api('/api/videos')
   const rec = (list.json?.videos || []).find((v) => v.id === videoId)
   const parts = rec?.resultParts
   report.measurements.videoRecord = {
     status: rec?.status, resultUrl: rec?.resultUrl, coverUrl: rec?.coverUrl,
     partsCount: parts?.urls?.length || 0, partsMime: parts?.mime || '', firstUrl: parts?.urls?.[0] || '',
+    uploadMode: rec?.resultParts ? 'chunked-parts' : 'direct-single',
   }
   step('api-video-record', report.measurements.videoRecord)
   if (!rec || rec.status !== 'exported') fail('接口记录未标记 exported')
-  if (!parts || !(parts.urls?.length >= 2)) fail(`接口记录缺少 resultParts 分片清单：${JSON.stringify(parts)}`)
-  const firstU = parts?.urls?.[0] || ''
-  if (/^https?:\/\//i.test(firstU) && !/^https:\/\/adep\.top\//.test(firstU)) fail(`分片地址为非平台存储域的绝对地址：${firstU}`)
-  if (!firstU) fail('分片地址为空')
+  if (rec?.resultParts) fail(`直传成片不应再有 resultParts 分片清单：${JSON.stringify(parts)}`)
+  if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/videos%2F/.test(rec?.resultUrl || '')) fail(`成片 resultUrl 不是 adep.top 公开直链：${rec?.resultUrl}`)
+  if (!String(rec?.resultUrl || '').includes(encodeURIComponent(`videos/${videoId}.`))) fail(`成片直链路径与作品 id 不符：${rec?.resultUrl}`)
 
-  // 6) 作品库：打开不预取（R4-02）→ 悬停时才组装（出现「正在加载成片…」）→ blob 播放 + 分片下载校验
+  // 6) 作品库：打开不预取 /api/audio → <video src=adep.top 直链> 秒开悬停播放 → fetch(直链) 下载校验
   const audioBeforeGallery = audioReqLog.length
   await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
   await sleep(800)
@@ -191,47 +203,81 @@ async function runExport(isDemo, expectedTitle) {
   await card.waitFor({ state: 'visible', timeout: 20000 })
   await sleep(1200)
   const prefetchOnOpen = audioReqLog.length - audioBeforeGallery
-  report.measurements.galleryLazy = { audioReqsOnOpen: prefetchOnOpen }
+  const openState = await page.evaluate((el) => {
+    const v = el.querySelector('video')
+    return { srcAttr: v ? String(v.getAttribute('src') || '') : '', poster: v ? String(v.getAttribute('poster') || '') : '', cards: document.querySelectorAll('.g-card').length }
+  }, await card.elementHandle())
+  report.measurements.galleryLazy = { audioReqsOnOpen: prefetchOnOpen, openState }
   step('gallery-lazy-check', report.measurements.galleryLazy)
-  if (prefetchOnOpen !== 0) fail(`作品库打开即预取 /api/audio ${prefetchOnOpen} 次（应为 0，R4-02 懒加载）`)
-  const tG = Date.now()
-  await card.locator('.thumb').hover()
-  const loadingSeen = await card.locator('.thumb-loading').first().waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false)
-  report.measurements.galleryLazy.loadingTipSeen = loadingSeen
-  if (!loadingSeen) fail('悬停分片成片未出现「正在加载成片…」提示（R4-02）')
-  await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-gallery-loading.png`) })
+  if (prefetchOnOpen !== 0) fail(`作品库打开即预取 /api/audio ${prefetchOnOpen} 次（应为 0）`)
+  if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/videos%2F/.test(openState.srcAttr)) fail(`作品库直传成片 <video src> 不是 adep.top 直链：${openState.srcAttr}`)
   const vidHandle = await card.locator('video').elementHandle({ timeout: 20000 })
   if (!vidHandle) throw new Error(`作品库卡片未渲染 <video>：${expectedTitle}`)
-  await page.waitForFunction((el) => !!el && String(el.currentSrc || el.src || '').startsWith('blob:'), vidHandle, { timeout: 300000 })
-  const assembleSec = Math.round((Date.now() - tG) / 100) / 10
-  report.measurements.galleryLazy.audioReqsAfterHover = audioReqLog.length - audioBeforeGallery
+  // 悬停即播：<video> 原生 Range 流式播放，不再拼 Blob；记录悬停→首帧/播放就绪耗时（应为秒级）
+  const tG = Date.now()
+  await card.locator('.thumb').hover()
+  let hoverReadyMs = null
+  try {
+    await page.waitForFunction((el) => {
+      if (!el) return false
+      return el.readyState >= 2 && el.currentTime > 0 && !el.paused
+    }, vidHandle, { timeout: 20000 })
+    hoverReadyMs = Date.now() - tG
+  } catch { fail('悬停 20s 内未进入播放（直链流式播放未就绪）') }
+  await sleep(900)
   const vidState = await page.evaluate(async (v) => {
     v.muted = true
     try { await v.play() } catch { /* ignore */ }
-    await new Promise((r) => setTimeout(r, 1200))
-    return { srcKind: String(v.src).slice(0, 5), readyState: v.readyState, duration: Math.round(v.duration * 10) / 10, paused: v.paused, currentTime: v.currentTime, w: v.videoWidth, h: v.videoHeight }
+    await new Promise((r) => setTimeout(r, 800))
+    return { src: String(v.currentSrc || v.src || ''), srcKind: String(v.currentSrc || v.src || '').slice(0, 8), readyState: v.readyState, duration: Math.round(v.duration * 10) / 10, paused: v.paused, currentTime: v.currentTime, w: v.videoWidth, h: v.videoHeight }
   }, vidHandle)
-  report.measurements.galleryPlay = { assembleSec, ...vidState }
+  const hoverReadySec = hoverReadyMs === null ? null : Math.round(hoverReadyMs / 100) / 10
+  report.measurements.galleryPlay = { hoverReadySec, ...vidState, audioReqsAfterHover: audioReqLog.length - audioBeforeGallery }
   step('gallery-play', report.measurements.galleryPlay)
   await page.screenshot({ path: join(OUT, `${TAG}-${CASE}-gallery-playing.png`) })
   if (!(vidState.currentTime > 0) || vidState.paused) fail(`作品库预览未真正播放：${JSON.stringify(vidState)}`)
   if (!(vidState.duration > 20)) fail(`作品库预览时长异常：${vidState.duration}`)
+  if (!String(vidState.src || '').startsWith('https://adep.top/')) fail(`作品库预览未走 adep.top 单文件直链流式播放：${vidState.src}`)
+  if (hoverReadySec === null || !(hoverReadySec <= 5)) fail(`作品库悬停首播就绪耗时非秒级：${hoverReadySec}s`)
+  if (report.measurements.galleryPlay.audioReqsAfterHover !== 0) fail(`直链成片播放不应走 /api/audio 代理：${report.measurements.galleryPlay.audioReqsAfterHover} 次`)
 
+  // R5：单文件直链下载走 fetch(直链) → Blob（作品库按钮，带进度）；先用 512KB Range 探测本机到 adep.top 的下行带宽，换算整片理论耗时作为网络基线
+  const netSample = await page.evaluate(async (u) => {
+    const t = performance.now(); const r = await fetch(u, { headers: { Range: 'bytes=0-524287' }, cache: 'no-store' }); const b = await r.arrayBuffer()
+    const sec = (performance.now() - t) / 1000
+    return { sec: Math.round(sec * 100) / 100, bytes: b.byteLength, status: r.status, bps: Math.round(b.byteLength / Math.max(sec, 0.001)) }
+  }, rec.resultUrl)
+  const rawDl = { sec: Math.round((exportSize / Math.max(netSample.bps, 1)) * 10) / 10, ...netSample }
+  report.measurements.galleryNetBaseline = rawDl
+  step('gallery-net-baseline', rawDl)
   const dlBtn = card.locator('.actions button:has-text("下载")')
   const dlCount = await dlBtn.count()
   if (!dlCount) {
-    fail('作品库未出现分片下载按钮（button）')
+    fail('作品库未出现下载按钮（button）')
   } else {
+    const seenLabels = []
+    const labelProbe = setInterval(async () => {
+      try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !seenLabels.includes(t)) seenLabels.push(t) } catch { /* 忽略 */ }
+    }, 80)
     const tD = Date.now()
     const got = await clickAndDownload(dlBtn, () => dlBtn.click(), 300000)
+    clearInterval(labelProbe)
+    const dlSec = Math.round((Date.now() - tD) / 100) / 10
     const galFile = join(OUT, `${TAG}-${CASE}-gallery-downloaded.webm`)
     copyFileSync(got.path, galFile)
     const galSize = statSync(galFile).size
     const galProbe = ffprobe(galFile)
-    report.measurements.galleryDownload = { sec: Math.round((Date.now() - tD) / 100) / 10, size: galSize, suggested: got.suggested, probe: galProbe, sizeMatchesExport: galSize === exportSize }
+    report.measurements.galleryDownload = { sec: dlSec, size: galSize, suggested: got.suggested, probe: galProbe, sizeMatchesExport: galSize === exportSize, labels: seenLabels }
     step('gallery-download', report.measurements.galleryDownload)
     if (galSize !== exportSize) fail(`作品库下载大小与导出不一致：${galSize} vs ${exportSize}`)
     if (galProbe.error) fail(`作品库下载 ffprobe 失败：${JSON.stringify(galProbe)}`)
+    // 走查环境下行会给到 ~0.15–0.45MB/s（波动大），直链下载耗时主要由网络决定：以 150KB/s 保守下限换算整片理论耗时作为预算，并同时记录 512KB 采样实测带宽
+    const dlBudget = Math.max(10, Math.round((exportSize / 153600) * 10) / 10)
+    report.measurements.galleryDownload.netBaselineSec = rawDl.sec
+    report.measurements.galleryDownload.overheadSec = Math.round((dlSec - rawDl.sec) * 10) / 10
+    report.measurements.galleryDownload.budgetSec = dlBudget
+    if (!(dlSec <= dlBudget)) fail(`作品库直链下载耗时 ${dlSec}s 超出保守网络预算 ${dlBudget}s（150KB/s 下限换算；512KB Range 采样 ≈ ${rawDl.bps}B/s → 整片理论 ${rawDl.sec}s）（应用路径应有界）`)
+    if (audioReqLog.length !== 0) fail(`直传直取链路不应请求 /api/audio 代理：${audioReqLog.length} 次`)
   }
 }
 
@@ -248,40 +294,50 @@ try {
     await sleep(700)
     await page.setInputFiles('input[type=file]', file)
     await sleep(1500)
-    await page.fill('#up-title', '大文件分片实测 60s')
+    await page.fill('#up-title', '大文件直传实测 60s')
     await page.fill('#up-lyrics', '月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白\n雨滴敲醒沉睡的街\n月光还是那么温柔')
     await sleep(400)
     await page.screenshot({ path: join(OUT, `${TAG}-big-form.png`) })
     const uploadSeen = []
+    const uploadBtnSeen = []
     const statusProbe = setInterval(async () => {
       try { const t = await page.locator('.status-line').innerText(); if (t && !uploadSeen.includes(t)) uploadSeen.push(t) } catch { /* ignore */ }
-    }, 400)
+      try { const b = (await page.locator('.form-actions .btn.primary').innerText()).replace(/\s+/g, ' ').trim(); if (b && !uploadBtnSeen.includes(b)) uploadBtnSeen.push(b) } catch { /* ignore */ }
+    }, 150)
     await page.locator('button:has-text("上传并继续")').click()
     await page.waitForSelector('.song-card', { state: 'visible', timeout: 180000 })
     clearInterval(statusProbe)
     report.measurements.uploadSec = Math.round((Date.now() - tUp) / 100) / 10
-    report.measurements.uploadStatuses = uploadSeen.slice(-8)
-    step('upload-done', { uploadSec: report.measurements.uploadSec, statuses: report.measurements.uploadStatuses })
+    report.measurements.uploadStatuses = uploadSeen.slice(-12)
+    report.measurements.uploadBtnTexts = uploadBtnSeen.slice(-12)
+    step('upload-done', { uploadSec: report.measurements.uploadSec, statuses: report.measurements.uploadStatuses, btn: report.measurements.uploadBtnTexts })
     await page.screenshot({ path: join(OUT, `${TAG}-big-uploaded.png`) })
+    if (!uploadBtnSeen.some((t) => /上传中\s*\d+%/.test(t)) && !uploadSeen.some((t) => /上传中\s*\d+%/.test(t))) {
+      fail(`歌曲直传未显示「上传中 x%」进度文案（按钮：${JSON.stringify(uploadBtnSeen)} 状态：${JSON.stringify(uploadSeen)}）`)
+    }
+    // 直传单 PUT 的耗时由走查环境上行带宽决定（同一网络实测 10.58MB：16.3s ≈ 0.65MB/s；第 4 轮 4 片分片基线 14.6s）：门槛只防回退到分钟级，具体数值记录在 measurements 做对比
+    if (!(report.measurements.uploadSec <= 45)) fail(`10MB 歌曲直传上传耗时异常（>45s）：${report.measurements.uploadSec}s`)
 
-    // 分片清单核对
+    // R5：直传单文件记录核对（无 audioParts 分片清单；audioUrl 为 adep.top 公开直链）
     const sl = await api('/api/songs')
-    const song = (sl.json?.songs || []).find((s) => s.title === '大文件分片实测 60s')
+    const song = (sl.json?.songs || []).find((s) => s.title === '大文件直传实测 60s')
     report.measurements.songRecord = {
       id: song?.id, status: song?.status, audioUrl: song?.audioUrl,
       partsCount: song?.audioParts?.urls?.length || 0, partsMime: song?.audioParts?.mime || '', firstUrl: song?.audioParts?.urls?.[0] || '',
+      uploadMode: song?.audioParts ? 'chunked-parts' : 'direct-single',
     }
     step('api-song-record', report.measurements.songRecord)
     if (!song) throw new Error('列表里找不到刚上传的歌曲')
-    if (!(song.audioParts?.urls?.length >= 3)) fail(`歌曲缺少 audioParts 分片清单（${song.audioParts?.urls?.length}）`)
-    if (/^https?:\/\//.test(song.audioUrl || '') && !/^https:\/\/adep\.top\//.test(song.audioUrl)) fail(`歌曲 audioUrl 为非平台存储域的绝对地址：${song.audioUrl}`)
+    if (song.audioParts) fail(`直传歌曲不应再有 audioParts 分片清单（${song.audioParts?.urls?.length} 片）`)
+    if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/songs%2Fup_[a-f0-9]{24}\.\w+$/.test(song.audioUrl || '')) fail(`歌曲 audioUrl 不是 adep.top 直传公开直链：${song.audioUrl}`)
 
-    // 试听：分片组装为 blob URL 并能播放
+    // 试听：单文件直链直接作为 <audio src>（不再拼 Blob）；记录播放器就绪耗时（应为秒级）
     const tPlay = Date.now()
     await page.waitForFunction(() => {
       const a = document.querySelector('.song-card audio')
-      return a && String(a.currentSrc || a.src || '').startsWith('blob:')
-    }, null, { timeout: 240000 })
+      return a && /^https:\/\/adep\.top\//.test(String(a.currentSrc || a.src || ''))
+    }, null, { timeout: 30000 })
+    const audioReadySec = Math.round((Date.now() - tPlay) / 100) / 10
     await sleep(600)
     await page.locator('.song-card .ap-btn').click()
     await sleep(2600)
@@ -289,16 +345,19 @@ try {
       const a = document.querySelector('.song-card audio')
       const state = document.querySelector('.song-card .ap-state')?.textContent.trim() || ''
       const time = document.querySelector('.song-card .ap-time')?.textContent.trim() || ''
-      return { srcKind: String(a.src).slice(0, 5), readyState: a.readyState, duration: Math.round(a.duration * 10) / 10, paused: a.paused, currentTime: Math.round(a.currentTime * 100) / 100, state, time }
+      return { src: String(a.currentSrc || a.src || ''), srcKind: String(a.currentSrc || a.src || '').slice(0, 8), readyState: a.readyState, duration: Math.round(a.duration * 10) / 10, paused: a.paused, currentTime: Math.round(a.currentTime * 100) / 100, state, time }
     })
-    report.measurements.songListen = { assembleSec: Math.round((Date.now() - tPlay) / 100) / 10, ...listen }
+    report.measurements.songListen = { readySec: audioReadySec, ...listen }
     step('song-listen', report.measurements.songListen)
     if (!(listen.currentTime > 0) || listen.paused) fail(`歌曲试听未播放：${JSON.stringify(listen)}`)
     if (!(listen.duration > 30)) fail(`歌曲试听时长异常：${listen.duration}`)
+    if (!String(listen.src || '').startsWith('https://adep.top/')) fail(`歌曲试听未走单文件直链：${listen.src}`)
+    if (!(audioReadySec <= 5)) fail(`歌曲试听就绪耗时非秒级：${audioReadySec}s`)
     await page.screenshot({ path: join(OUT, `${TAG}-big-song-card.png`) })
 
-    // 进入编排台 → 节拍分析 → 导出
-    await runExport(false, '大文件分片实测 60s')
+    // 进入编排台（节拍分析 fetchAudioBytes 直链 fetch）→ 导出
+    await runExport(false, '大文件直传实测 60s')
+    if (audioReqLog.length !== 0) fail(`10MB 直传歌曲试听/节拍/导出链路不应回退 /api/audio 代理：${audioReqLog.length} 次`)
   } else {
     throw new Error(`未知 --case=${CASE}`)
   }

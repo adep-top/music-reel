@@ -3,7 +3,7 @@
 //   R4-04 分片并发上传：并发 2–3 路、乱序完成、单片失败重试、4xx 不重试、onProgress 单调递增、合并接口收到全部 index
 // 运行：bun run verify:ux
 import { friendlyError, fmtBytes } from '../../web/src/ui.js'
-import { api, UPLOAD_CHUNK_SIZE, UPLOAD_CONCURRENCY } from '../../web/src/api.js'
+import { api, UPLOAD_CHUNK_SIZE, UPLOAD_CONCURRENCY, DIRECT_UPLOAD_LIMIT } from '../../web/src/api.js'
 
 let fails = 0
 function ok(cond, msg) {
@@ -191,6 +191,197 @@ console.log('\n== 5. request 层网络错误 / 响应异常归一（R4-01） =='
   let e3 = null
   try { await api.videos.list() } catch (e) { e3 = e }
   ok(e3?.status === 502 && friendlyError(e3) === '服务暂时不可用，请稍后重试', 'HTTP 502 响应 → friendlyError 中文提示')
+}
+
+// ---------- 6. R5 直传优先（平台 ST-125）：XHR PUT 进度 / 登记 / 失败回退 / >45MB 分片 ----------
+const realXHR = globalThis.XMLHttpRequest
+function installMockXHR(handler) {
+  const calls = []
+  class MockXHR {
+    constructor() { this.headers = {}; this.upload = {}; this.status = 0; this.timeout = 0 }
+    open(method, url) { this.method = method; this.url = url }
+    setRequestHeader(k, v) { this.headers[String(k).toLowerCase()] = v }
+    send(body) {
+      const rec = { method: this.method, url: this.url, headers: { ...this.headers }, body }
+      calls.push(rec)
+      const plan = handler(rec, calls.length - 1) || {}
+      const steps = plan.steps || [25, 60, 100]
+      let i = 0
+      const tick = () => {
+        if (i < steps.length) {
+          const pct = steps[i++]
+          try { this.upload.onprogress?.({ lengthComputable: true, loaded: pct, total: 100 }) } catch { /* 忽略 */ }
+          setTimeout(tick, 4)
+          return
+        }
+        if (plan.networkError) { this.onerror?.(); return }
+        this.status = plan.status ?? 201
+        this.onload?.()
+      }
+      setTimeout(tick, 4)
+    }
+  }
+  globalThis.XMLHttpRequest = MockXHR
+  return { calls, restore: () => { if (realXHR === undefined) delete globalThis.XMLHttpRequest; else globalThis.XMLHttpRequest = realXHR } }
+}
+
+console.log('\n== 6. R5 直传优先：≤45MB 签发 → XHR PUT（带进度）→ 登记（R5） ==')
+{
+  const putUrl = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_up_abcdef0123456789.m4a?x-expires=999&x-signature=abc&x-prefix=songs%2F&x-visibility=public'
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push({ url: u, method: init.method || 'GET', body: init.body })
+    if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_abcdef0123456789', path: 'songs/up_up_abcdef0123456789.m4a', uploadUrl: putUrl, expiresAt: '2026-12-21T00:00:00Z', mime: 'audio/mp4' })
+    if (u === '/api/songs/upload-complete') return jsonResp({ ok: true, song: { id: 'id_direct', audioUrl: 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fup_up_abcdef0123456789.m4a', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR(() => ({ status: 201, steps: [10, 45, 88, 100] }))
+  const file = new File([new Uint8Array(10 * MB)], '夜曲.m4a', { type: 'audio/mp4' })
+  const progress = []
+  const res = await api.songs.uploadFile(file, { title: '直传歌曲', durationMs: 30000 }, (done, total, info) => progress.push({ done, total, ...info }))
+  xhr.restore()
+  ok(res.song?.id === 'id_direct', '10MB 歌曲直传成功返回 song（不经云函数字节上传）')
+  ok(fetches.length === 2 && fetches[0].url === '/api/songs/upload-url' && fetches[1].url === '/api/songs/upload-complete', `直传只发 2 次 JSON 请求（签发 + 登记），无分片请求：${fetches.map((f) => f.url).join(' → ')}`)
+  ok(xhr.calls.length === 1 && xhr.calls[0].method === 'PUT' && xhr.calls[0].url === putUrl && xhr.calls[0].body === file, 'XHR PUT 直接发到签名 uploadUrl（字节不过云函数）')
+  ok(xhr.calls[0].headers['content-type'] === 'audio/mp4' && !('x-visitor-id' in xhr.calls[0].headers), 'PUT 只带 content-type（不携带 x-visitor-id 等触发平台预检拒绝的额外头）')
+  const putQuery = new URL(putUrl).searchParams
+  ok(putQuery.get('x-visibility') === 'public' && putQuery.get('x-prefix') === 'songs/' && putQuery.get('x-signature') === 'abc', 'PUT URL 原样保留 x-visibility=public / x-prefix / x-signature')
+  const dirProg = progress.filter((p) => p.phase === 'direct')
+  ok(dirProg.length >= 3 && dirProg.some((p) => p.pct === 10) && dirProg.some((p) => p.pct === 88) && dirProg.at(-1).pct === 100, `直传 onProgress 回报字节百分比（0→100）：${dirProg.map((p) => p.pct).join(',')}`)
+  const completeBody = JSON.parse(fetches[1].body)
+  ok(completeBody.uploadId === 'up_abcdef0123456789' && completeBody.path === 'songs/up_up_abcdef0123456789.m4a' && completeBody.total === undefined && completeBody.title === '直传歌曲', 'upload-complete 带 uploadId/path 且不带 total（直传单文件登记）')
+}
+{
+  // 成片 + 封面：14MB 直传单文件（不再分片）
+  const mk = (p) => `https://adep.top/api/v1/projects/0e8976ca/files/${encodeURIComponent(p)}?x-expires=999&x-signature=abc&x-prefix=videos%2F&x-visibility=public`
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push({ url: u, init })
+    if (u === '/api/videos/id_v/upload-url') {
+      return jsonResp({
+        ok: true, uploadId: 'vidup_0123456789', path: 'videos/id_v.webm', uploadUrl: mk('videos/id_v.webm'), mime: 'video/webm',
+        cover: { uploadId: 'covup_0123456789', path: 'videos/id_v-cover.jpg', uploadUrl: mk('videos/id_v-cover.jpg') },
+      })
+    }
+    if (u === '/api/videos/id_v/result') return jsonResp({ ok: true, video: { id: 'id_v', status: 'exported', resultUrl: 'https://adep.top/api/v1/projects/0e8976ca/files/videos%2Fid_v.webm', resultParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR(() => ({ status: 201, steps: [20, 50, 100] }))
+  const blob = new Blob([new Uint8Array(14 * MB)], { type: 'video/webm' })
+  const cover = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' })
+  const progress = []
+  const res = await api.videos.uploadResultFile('id_v', { blob, ext: 'webm', cover }, (done, total, info) => progress.push({ done, total, ...info }))
+  xhr.restore()
+  ok(res.video?.status === 'exported' && res.video.resultParts === null, '14MB 成片直传登记成功（单文件，无 resultParts）')
+  ok(xhr.calls.length === 2 && xhr.calls[0].body === blob && xhr.calls[1].body === cover && xhr.calls.every((c) => c.method === 'PUT'), '成片 + 封面各自一次 XHR PUT 直传（不发分片请求）')
+  const resultBody = JSON.parse(fetches.find((f) => f.url === '/api/videos/id_v/result').init.body)
+  ok(resultBody.uploadId === 'vidup_0123456789' && resultBody.coverUploadId === 'covup_0123456789' && resultBody.coverPath === 'videos/id_v-cover.jpg' && resultBody.resultUrl === undefined, 'result 登记带 uploadId + coverUploadId + coverPath（不传客户端 URL）')
+  ok(progress.at(-1).pct === 100 && progress.some((p) => p.phase === 'direct' && p.pct === 50), `成片直传 onProgress 百分比：${progress.map((p) => p.pct).join(',')}`)
+}
+{
+  // 回退 1：PUT 403（CORS / 签名失效）→ 自动回退旧的单次 multipart 上传（小文件）
+  const fetches = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    fetches.push(u)
+    if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_abcdef0123456789', path: 'songs/up_up_abcdef0123456789.m4a', uploadUrl: 'https://adep.top/put', expiresAt: '' })
+    if (u === '/api/songs/upload') return jsonResp({ ok: true, song: { id: 'id_legacy_small', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR(() => ({ status: 403 }))
+  const file = new File([new Uint8Array(2 * MB)], 'small.m4a', { type: 'audio/mp4' })
+  const res = await api.songs.uploadFile(file, { title: '回退' }, () => {})
+  xhr.restore()
+  ok(res.song?.id === 'id_legacy_small' && fetches.join(',') === '/api/songs/upload-url,/api/songs/upload', `PUT 403 → 自动回退单次 multipart 上传：${fetches.join(' → ')}`)
+}
+{
+  // 回退 2：运行时不支持直传（DIRECT_UPLOAD_UNAVAILABLE，本地旧环境）→ 10MB 走 3MB 分片
+  const log = setupMock({ delays: { 0: 5, 1: 5, 2: 5, 3: 5 } })
+  // 覆盖 upload-url 响应：返回 DIRECT_UPLOAD_UNAVAILABLE（不计入 completeCalls）
+  const inner = globalThis.fetch
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).endsWith('/upload-url')) return jsonResp({ ok: false, code: 'DIRECT_UPLOAD_UNAVAILABLE', message: '当前运行环境暂不支持直传' })
+    return inner(url, init)
+  }
+  const xhr = installMockXHR(() => ({ status: 201 }))
+  const file = new File([new Uint8Array(10 * MB)], 'song10m.wav', { type: 'audio/wav' })
+  const res = await api.songs.uploadFile(file, { title: '回退分片' }, () => {})
+  xhr.restore()
+  ok(res.ok === true && xhr.calls.length === 0 && log.chunkCalls.length === 4, `直传不可用 → 自动回退 3MB 分片上传（${log.chunkCalls.length} 片，无 PUT）`)
+}
+{
+  // 回退 3：登记失败（对象缺失等 4xx）→ 自动回退旧路径
+  const calls = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    calls.push(u)
+    if (u === '/api/songs/upload-url') return jsonResp({ ok: true, uploadId: 'up_abcdef0123456789', path: 'songs/up_up_abcdef0123456789.m4a', uploadUrl: 'https://adep.top/put', expiresAt: '' })
+    if (u === '/api/songs/upload-complete') return jsonResp({ ok: false, error: 'UPLOAD_OBJECT_MISSING', message: '未在存储中找到已上传的文件，请重新上传' }, 400)
+    if (u === '/api/songs/upload') return jsonResp({ ok: true, song: { id: 'id_after_reg_fail', audioParts: null } })
+    throw new Error('意外的 fetch：' + u)
+  }
+  const xhr = installMockXHR(() => ({ status: 201, steps: [100] }))
+  const file = new File([new Uint8Array(1 * MB)], 'regfail.m4a', { type: 'audio/mp4' })
+  const res = await api.songs.uploadFile(file, { title: '登记失败回退' }, () => {})
+  xhr.restore()
+  ok(res.song?.id === 'id_after_reg_fail' && calls.join(',') === '/api/songs/upload-url,/api/songs/upload-complete,/api/songs/upload', `登记失败 → 回退兼容上传：${calls.join(' → ')}`)
+}
+{
+  // >45MB：不尝试直传，直接走分片（180s 长曲 ~78MB 超平台 50MiB/对象上限）
+  const bigSize = DIRECT_UPLOAD_LIMIT + 1 * MB // 46MB → 16 片
+  const log = setupMock({ delays: {} })
+  const inner = globalThis.fetch
+  let uploadUrlAsked = 0
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).endsWith('/upload-url')) { uploadUrlAsked++; return jsonResp({ ok: false, code: 'DIRECT_UPLOAD_UNAVAILABLE' }) }
+    return inner(url, init)
+  }
+  const xhr = installMockXHR(() => ({ status: 201 }))
+  const file = new File([new Uint8Array(bigSize)], 'long-180s.wav', { type: 'audio/wav' })
+  const res = await api.songs.uploadFile(file, { title: '超限走分片' }, () => {})
+  xhr.restore()
+  const expectParts = Math.ceil(bigSize / UPLOAD_CHUNK_SIZE)
+  ok(res.ok === true && uploadUrlAsked === 0 && xhr.calls.length === 0, '>45MB 文件不请求 upload-url、不尝试 PUT（直接走分片）')
+  ok(log.chunkCalls.length === expectParts && log.maxInflight <= UPLOAD_CONCURRENCY, `46MB 切成 ${expectParts} 片并发上传（峰值 ${log.maxInflight} 路）`)
+}
+
+console.log('\n== 7. mediaSource 直链优先 fetch + /api/audio 代理回退（R5） ==')
+{
+  const realLoc = globalThis.location
+  globalThis.location = { href: 'https://music-reel.adep.top/', origin: 'https://music-reel.adep.top' }
+  const { fetchStorageBytes } = await import('../../web/src/mediaSource.js')
+  const DIRECT = 'https://adep.top/api/v1/projects/0e8976ca/files/songs%2Fid_x.m4a'
+  let calls = []
+  globalThis.fetch = async (url) => {
+    calls.push(String(url))
+    if (String(url) === DIRECT) return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 })
+    throw new Error('意外的 fetch：' + url)
+  }
+  const buf = await fetchStorageBytes(DIRECT)
+  ok(buf.byteLength === 4 && calls.length === 1 && calls[0] === DIRECT, 'adep.top 存储直链直接 fetch 取字节（不再走 /api/audio 128KB 代理）')
+  calls = []
+  const B64 = btoa(String.fromCharCode(9, 8, 7, 6))
+  globalThis.fetch = async (url) => {
+    calls.push(String(url))
+    if (String(url) === DIRECT) throw new TypeError('Failed to fetch')
+    if (String(url).startsWith('/api/audio?')) return new Response(JSON.stringify({ ok: true, total: 4, via: 'range', b64: B64 }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('意外的 fetch：' + url)
+  }
+  const buf2 = await fetchStorageBytes(DIRECT)
+  ok(buf2.byteLength === 4 && calls.length === 2 && calls[0] === DIRECT && calls[1].startsWith('/api/audio?'), '直链 fetch 失败（CORS 被拦 / 旧环境）自动回退 /api/audio 代理')
+  calls = []
+  const PART = 'https://adep.top/api/v1/projects/0e8976ca/files/videos%2Fid_x.res.part0'
+  globalThis.fetch = async (url) => {
+    calls.push(String(url))
+    if (String(url).startsWith('/api/audio?')) return new Response(JSON.stringify({ ok: true, total: 4, via: 'range', b64: B64 }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('分片对象不应先直链 fetch：' + url)
+  }
+  const buf3 = await fetchStorageBytes(PART)
+  ok(buf3.byteLength === 4 && calls.length === 1 && calls[0].startsWith('/api/audio?'), '旧分片对象（*.partN）维持现状直接走 /api/audio 分片代理')
+  if (realLoc === undefined) delete globalThis.location
+  else globalThis.location = realLoc
 }
 
 globalThis.fetch = realFetch

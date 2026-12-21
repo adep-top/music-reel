@@ -1,10 +1,10 @@
-// 媒体取字节 / 可播放地址 / 下载（R3-01 / R3-02 统一入口）。
-// 线上项目存储直链在平台存储域名（https://adep.top/api/v1/projects/<uuid>/files/...），与站点不同源且无 CORS 头：
-//   · 播放（<audio>/<video>）不需要 CORS，单文件直链可直接作为 src；
-//   · 取原始字节（节拍分析 / 离线混音 / 分片拼装下载）必须同源：走云函数分片代理
-//     GET /api/audio?path=<对象路径>&offset=&len=（服务端按 Range 从公开直链取 2MB 分片，JSON+base64 返回）；
-//   · 大文件（>3MB）上传/成片都是分片对象（songs/up_<id>.part0..N、videos/<id>.res.part0..N），
-//     清单存在记录的 audioParts / resultParts = { mime, urls: [...] }；播放/下载前按片取回拼成 Blob URL。
+// 媒体取字节 / 可播放地址 / 下载（R3-01 / R3-02 统一入口；R5 直传直取）。
+// 线上项目存储直链在平台存储域名（https://adep.top/api/v1/projects/<uuid>/files/...），与站点不同源：
+//   · R5（平台 ST-125）起存储路由带 CORS（ACAO *、expose content-range/accept-ranges/content-length/content-type）：
+//     - 取原始字节（节拍分析 / 离线混音 / 下载）优先直接 fetch 直链，失败再回退云函数 /api/audio 128KB 分片代理；
+//     - 播放（<audio>/<video>）单文件直链直接作为 src，浏览器原生 Range 流式播放，不拼 Blob；
+//     - 下载走 fetch(直链) → Blob 保存（带流式进度），秒级；
+//   · 旧的大文件分片记录（audioParts / resultParts = { mime, urls: [...] }）继续按片取回拼成 Blob URL 兼容。
 const PROXY_CHUNK = 128 * 1024 // 实测线上平台对大响应体耗时超线性增长：128KB ≈0.2–0.7s/片，1MB ≈8–10s 且易撞 10s 函数超时
 const PROXY_CONCURRENCY = 6 // 并发 6 路实测无 502，再高会排队反慢
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\]|::1)$/
@@ -89,7 +89,7 @@ async function fetchViaProxy(path) {
   return concatBytes([first.bytes, ...results], total)
 }
 
-/** 取单个存储地址 / 同源静态资源的字节。 */
+/** 取单个存储地址 / 同源静态资源的字节。R5：跨域项目存储直链优先直接 fetch（平台存储路由已有 CORS），失败回退 /api/audio 分片代理。 */
 export async function fetchStorageBytes(url) {
   const u = new URL(url, location.href)
   const sameOrigin = u.origin === location.origin || LOOPBACK.test(u.hostname)
@@ -99,7 +99,19 @@ export async function fetchStorageBytes(url) {
     return res.arrayBuffer()
   }
   const path = storagePathOf(url)
-  if (path) return fetchViaProxy(path)
+  if (path) {
+    // R5：直传单文件直链优先直接 fetch（平台存储路由 CORS 已通，整文件一次取回，10MB 级比 128KB 代理快一个数量级）；
+    // 旧分片对象（*.partN）维持现状直接走 /api/audio 分片代理；直链被拦 / 非 2xx 再回退代理。
+    if (!/\.part\d+$/.test(path)) {
+      try {
+        const res = await fetch(url)
+        if (res.ok) return await res.arrayBuffer()
+      } catch (err) {
+        console.warn('[media] 存储直链 fetch 失败，回退 /api/audio 代理：', err?.message || err)
+      }
+    }
+    return fetchViaProxy(path)
+  }
   const res = await fetch(url)
   if (!res.ok) throw new Error(`音频获取失败（${res.status}）`)
   return res.arrayBuffer()
@@ -207,23 +219,57 @@ export async function playableUrl(url, parts = null) {
   return got.url
 }
 
-/** 下载媒体：单文件同源直下 / 跨域或分片记录 → 取回字节拼 Blob 后触发浏览器下载。
- *  onProgress({ done, total, bytes, complete }) 透传组装进度（R4-05：分片成片下载显示百分比）。 */
+/** fetch 单文件并报告下载进度（有 content-length 时按已读字节回报百分比；≤24MB 不缓存，直接给 Blob）。 */
+async function fetchBlobWithProgress(url, onProgress) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`下载失败（${res.status}）`)
+  const total = Number(res.headers.get('content-length')) || 0
+  const type = res.headers.get('content-type') || ''
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const blob = await res.blob()
+    try { onProgress?.({ done: 1, total: 1, pct: 100, bytes: blob.size, complete: true }) } catch { /* 忽略 */ }
+    return blob
+  }
+  const reader = res.body.getReader()
+  const chunks = []
+  let loaded = 0
+  let lastPct = -1
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    chunks.push(value)
+    loaded += value.byteLength
+    const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0
+    if (pct !== lastPct) {
+      lastPct = pct
+      try { onProgress?.({ done: 1, total: 1, pct, bytes: loaded, complete: false }) } catch { /* 忽略 */ }
+    }
+  }
+  const blob = new Blob(chunks, type ? { type } : undefined)
+  try { onProgress?.({ done: 1, total: 1, pct: 100, bytes: blob.size, complete: true }) } catch { /* 忽略 */ }
+  return blob
+}
+
+/** 下载媒体：单文件（R5）fetch 直链（已带 CORS）→ Blob 保存并回报进度，失败回退新窗口；分片记录仍按片组装 Blob。
+ *  onProgress({ done, total, pct, bytes, complete }) 透传下载进度（R4-05 分片下载 / R5 单文件下载）。 */
 export async function downloadMedia(url, parts = null, filename = 'media', onProgress = null) {
   const p = partsInfo(parts)
   if (!p) {
-    // 同源地址可直接触发下载；跨域单文件 fetch 可能被 CORS 拦，交给新窗口打开
+    // 单文件：fetch 直链 → Blob（同源 / 跨域 CORS 均已通）；跨域旧环境被 CORS 拦时回退新窗口打开
     const u = new URL(url, location.href)
-    if (u.origin === location.origin) {
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`下载失败（${res.status}）`)
-      const blob = await res.blob()
-      onProgress?.({ done: 1, total: 1, bytes: blob.size, complete: true })
+    try {
+      const blob = await fetchBlobWithProgress(url, onProgress)
       triggerDownload(blob, filename)
       return
+    } catch (err) {
+      if (u.origin !== location.origin) {
+        console.warn('[media] 直链下载失败，回退新窗口打开：', err?.message || err)
+        window.open(url, '_blank', 'noopener')
+        return
+      }
+      throw err
     }
-    window.open(url, '_blank', 'noopener')
-    return
   }
   // 分片：优先复用已组装好的 Blob（作品库悬停预览后点下载无需再拉一遍 14MB+ 分片）；没组装过则带进度组装
   const got = await blobFor(url, p, onProgress)

@@ -295,6 +295,115 @@ console.log('\n== 5. 大文件分片上传（R3-01 成片 / R3-02 歌曲） ==')
   ok(vOldUp.ok === true && vOldUp.video.resultParts === null, '旧的单文件成片记录 resultParts 为 null（兼容）')
 }
 
+console.log('\n== 6. 直传签发 / 归属校验 / 登记（R5，平台 ST-125） ==')
+{
+  const PROJ_DOMAIN = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/'
+  function makeDirectStorage({ publicSupport = true } = {}) {
+    const objs = new Map()
+    const signed = []
+    return {
+      objs, signed,
+      async upload(p, data) { objs.set(p, data instanceof Uint8Array ? data : new Uint8Array(data)) },
+      async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return objs.get(p) },
+      async remove(p) { objs.delete(p) },
+      async list(prefix = '') { return [...objs.keys()].filter((k) => k.startsWith(prefix)).map((path) => ({ path, size: objs.get(path).length, visibility: 'public' })) },
+      async getUrl(p) {
+        if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND')
+        return { url: `${PROJ_DOMAIN}${encodeURIComponent(p)}`, expiresAt: null }
+      },
+      async getUploadUrl(prefix, ttl, options) {
+        const visibility = options?.visibility || 'private'
+        const base = `https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/${encodeURIComponent(prefix.replace(/\/$/, ''))}`
+        const url = `${base}?x-expires=9999999999&x-signature=sig&x-prefix=${encodeURIComponent(prefix)}${publicSupport && visibility === 'public' ? '&x-visibility=public' : ''}`
+        signed.push({ prefix, ttl, options, url })
+        return { url, expiresAt: new Date(Date.now() + (ttl || 900) * 1000).toISOString(), prefix }
+      },
+    }
+  }
+  const db = makeDb()
+  const storage = makeDirectStorage()
+  const req = makeClient(db, storage)
+  const U = (p) => `${PROJ_DOMAIN}${encodeURIComponent(p)}`
+
+  // 6.1 无访客 → 不签发
+  const anon = await songs(req({ method: 'POST', path: '/api/songs/upload-url', body: { filename: 'a.wav' } }))
+  ok(anon.__adepHttp?.status === 400 && anon.__adepHttp.body.error === 'VISITOR_REQUIRED', '无访客头签发歌曲直传 URL → 400 VISITOR_REQUIRED')
+
+  // 6.2 本地 / 旧运行时不支持 public 直传：返回 200 ok:false（前端静默回退，不产生 4xx/5xx 控制台噪声）
+  const oldStorage = makeDirectStorage({ publicSupport: false })
+  const oldReq = makeClient(db, oldStorage)
+  const noPub = await songs(oldReq({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'a.wav' } }))
+  ok(noPub.ok === false && noPub.code === 'DIRECT_UPLOAD_UNAVAILABLE' && !noPub.__adepHttp && oldStorage.signed.length === 1, '运行时无 x-visibility=public → 200 ok:false DIRECT_UPLOAD_UNAVAILABLE（不写 uploads 凭证）')
+  const bareReq = makeClient(db, { async upload() {}, async getUrl() { return { url: 'https://adep.top/x', expiresAt: null } } })
+  const noFn = await songs(bareReq({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'a.wav' } }))
+  ok(noFn.ok === false && noFn.code === 'DIRECT_UPLOAD_UNAVAILABLE', '运行时没有 getUploadUrl → 同样回退 DIRECT_UPLOAD_UNAVAILABLE')
+
+  // 6.3 歌曲签发：path songs/up_<id>.<ext>、uploadUrl 末段为目标路径且带 x-visibility=public、凭证落 uploads 表
+  const su = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '夜曲.WAV', mime: 'audio/wav' } }))
+  ok(su.ok === true && /^songs\/up_[a-f0-9]{24}\.wav$/.test(su.path) && su.uploadId && su.expiresAt, `歌曲签发返回 uploadId/path/expiresAt：${su.path}`)
+  ok(su.uploadUrl.startsWith(`${PROJ_DOMAIN}${encodeURIComponent(su.path)}?`) && /x-visibility=public/.test(su.uploadUrl) && /x-prefix=songs%2F/.test(su.uploadUrl), 'uploadUrl 已改写为目标对象路径（末段 encodeURIComponent 整段路径），保留签名查询串与 x-visibility=public')
+  ok(storage.signed.at(-1).prefix === 'songs/' && storage.signed.at(-1).ttl === 900 && storage.signed.at(-1).options?.visibility === 'public', '签发调用 getUploadUrl("songs/", 900, { visibility: "public" })')
+  const urow = db._table('uploads').get(su.uploadId)
+  ok(urow && urow.visitor_id === V_A && urow.kind === 'song' && urow.path === su.path && urow.used_at === null, 'uploads 表记录归属访客 / 用途 song / 目标路径 / 未使用')
+  const evil = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '../../evil.html' } }))
+  ok(evil.ok === true && /^songs\/up_[a-f0-9]{24}\.m4a$/.test(evil.path), `非白名单扩展名一律回落 m4a（防路径注入）：${evil.path}`)
+
+  // 6.4 直传对象尚未 PUT → 登记被拒 400 UPLOAD_OBJECT_MISSING
+  const early = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: su.uploadId, path: su.path, filename: '夜曲.wav', title: '夜曲', mime: 'audio/wav' } }))
+  ok(early.__adepHttp?.status === 400 && early.__adepHttp.body.error === 'UPLOAD_OBJECT_MISSING' && !early.ok, '对象未 PUT 就登记 → 400 UPLOAD_OBJECT_MISSING（不建空记录）')
+
+  // 6.5 模拟浏览器 PUT 直传落对象（public）
+  storage.objs.set(su.path, new Uint8Array(1234))
+  const wrongPath = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: su.uploadId, path: 'songs/other.m4a', filename: '夜曲.wav' } }))
+  ok(wrongPath.__adepHttp?.status === 400 && wrongPath.__adepHttp.body.error === 'UPLOAD_PATH_MISMATCH', '登记 path 与签发路径不一致 → 400 UPLOAD_PATH_MISMATCH')
+  // B 拿 A 的 uploadId 登记：403 UPLOAD_FORBIDDEN（禁止盗用别人的签发凭证）
+  const bSteal = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_B, body: { uploadId: su.uploadId, path: su.path, filename: '夜曲.wav' } }))
+  ok(bSteal.__adepHttp?.status === 403 && bSteal.__adepHttp.body.error === 'UPLOAD_FORBIDDEN' && db._table('uploads').get(su.uploadId).used_at === null, 'B 用 A 的 uploadId 登记 → 403 UPLOAD_FORBIDDEN，且不会消费 A 的凭证')
+  const aComplete = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: su.uploadId, path: su.path, filename: '夜曲.wav', title: '夜曲', lyrics: '第一句', durationMs: 30000, mime: 'audio/wav' } }))
+  ok(aComplete.ok === true && aComplete.via === 'direct' && aComplete.song?.audioUrl === U(su.path), 'A 直传登记录成功：audioUrl = 平台公开直链（adep.top 原样保留）')
+  ok(aComplete.song?.audioParts === null && db._table('songs').get(aComplete.song.id).parts_json === null && db._table('songs').get(aComplete.song.id).visitor_id === V_A, '直传歌曲为单文件记录（parts_json=null），归属 A')
+  ok(db._table('uploads').get(su.uploadId).used_at > 0, '登记后 uploads 凭证标记 used_at')
+  const reuse = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: su.uploadId, path: su.path } }))
+  ok(reuse.__adepHttp?.status === 409 && reuse.__adepHttp.body.error === 'UPLOAD_USED', '同一 uploadId 重复登记 → 409 UPLOAD_USED')
+  const fake = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: 'deadbeefdeadbeef', path: 'songs/up_deadbeefdeadbeef.m4a' } }))
+  ok(fake.__adepHttp?.status === 400 && fake.__adepHttp.body.error === 'UPLOAD_INVALID', '不存在的 uploadId → 400 UPLOAD_INVALID')
+
+  // 6.6 成片签发：只给归属访客签（B → 404；无访客 → 404）
+  const { video } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '直传成片' } }))
+  const vid = video.id
+  const bIssue = await videos(req({ method: 'POST', path: `/api/videos/${vid}/upload-url`, visitor: V_B, body: { ext: 'webm' } }))
+  ok(bIssue.__adepHttp?.status === 404 && storage.signed.length >= 2, 'B 给 A 的作品签发成片直传 URL → 404（禁止给别人的作品签发）')
+  const anonIssue = await videos(req({ method: 'POST', path: `/api/videos/${vid}/upload-url`, body: { ext: 'webm' } }))
+  ok(anonIssue.__adepHttp?.status === 404, '无访客头签发成片直传 URL → 404')
+  const vIssue = await videos(req({ method: 'POST', path: `/api/videos/${vid}/upload-url`, visitor: V_A, body: { ext: 'mp4' } }))
+  ok(vIssue.ok === true && vIssue.path === `videos/${vid}.mp4` && vIssue.mime === 'video/mp4' && vIssue.uploadId && /x-visibility=public/.test(vIssue.uploadUrl), `成片签发：path=${vIssue.path}，mime=video/mp4`)
+  ok(vIssue.cover && vIssue.cover.path === `videos/${vid}-cover.jpg` && /x-visibility=public/.test(vIssue.cover.uploadUrl) && vIssue.cover.uploadId !== vIssue.uploadId, '同时签发封面直传 URL：videos/<id>-cover.jpg（独立 uploadId）')
+  ok(storage.signed.at(-1).prefix === 'videos/' && storage.signed.at(-1).options?.visibility === 'public', '成片签发调用 getUploadUrl("videos/", 900, { visibility: "public" })')
+
+  // 6.7 登记校验：B → 404；A 用错用途凭证 → 403；缺封面对象 → 400 且不消费成片凭证
+  const VU = vIssue.uploadId, CU = vIssue.cover.uploadId
+  const bReg = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_B, body: { uploadId: VU, path: vIssue.path } }))
+  ok(bReg.__adepHttp?.status === 404 && db._rows.get(vid).status === 'draft', 'B 用 A 的成片凭证登记 → 404 且作品仍未导出')
+  const wrongKind = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: su.uploadId } }))
+  ok(wrongKind.__adepHttp?.status === 403 && wrongKind.__adepHttp.body.error === 'UPLOAD_FORBIDDEN', 'A 拿歌曲凭证登记成片 → 403 UPLOAD_FORBIDDEN（用途不匹配）')
+  storage.objs.set(vIssue.path, new Uint8Array(512))
+  const missCover = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: VU, path: vIssue.path, coverUploadId: CU, coverPath: vIssue.cover.path } }))
+  ok(missCover.__adepHttp?.status === 400 && missCover.__adepHttp.body.error === 'UPLOAD_OBJECT_MISSING' && db._table('uploads').get(VU).used_at === null && db._rows.get(vid).status === 'draft', '封面对象缺失 → 400 UPLOAD_OBJECT_MISSING，成片凭证不被提前消费、作品仍未导出')
+
+  // 6.8 旧分片记录被新的直传单文件成片覆盖：清掉 result_parts_json
+  db._rows.get(vid).result_parts_json = JSON.stringify({ mime: 'video/webm', urls: ['/api/v1/projects/local/files/videos%2Fold.part0'] })
+  storage.objs.set(vIssue.cover.path, new Uint8Array(64))
+  const vReg = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: VU, path: vIssue.path, coverUploadId: CU, coverPath: vIssue.cover.path } }))
+  ok(vReg.ok === true && vReg.via === 'direct' && vReg.video.status === 'exported', 'A 直传登记成片成功：status=exported')
+  ok(vReg.video.resultUrl === U(vIssue.path) && vReg.video.coverUrl === U(vIssue.cover.path), 'resultUrl / coverUrl 为平台公开直链（由 getUrl 生成，不采信客户端 URL）')
+  ok(vReg.video.resultParts === null && db._rows.get(vid).result_parts_json === null, '新的单文件成片登记后清掉历史 resultParts（作品库按直链流式播放）')
+  ok(db._table('uploads').get(VU).used_at > 0 && db._table('uploads').get(CU).used_at > 0, '成片 + 封面凭证均已消费')
+  const vReuse = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: VU, path: vIssue.path } }))
+  ok(vReuse.__adepHttp?.status === 409 && vReuse.__adepHttp.body.error === 'UPLOAD_USED', '成片凭证重复登记 → 409 UPLOAD_USED')
+  const vDetail = await videos(req({ method: 'GET', path: `/api/videos/${vid}`, visitor: V_A }))
+  ok(vDetail.ok === true && vDetail.video.resultUrl === U(vIssue.path) && vDetail.video.resultParts === null, '作品详情读取到单文件直链且无 resultParts')
+}
+
 if (fails) {
   console.error(`\n✗ verify:isolation 失败 ${fails} 项`)
   process.exit(1)

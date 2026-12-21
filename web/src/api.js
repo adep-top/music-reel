@@ -70,11 +70,126 @@ async function request(fn, opts = {}) {
   return data
 }
 
-// ---------- 大文件分片上传（R3-01 / R3-02） ----------
-// 线上云函数单次请求 >~6MB 会撞平台 8MB RPC 帧上限 / 128MB OOM：前端把 >3MB 的文件按 3MB 切片顺序上传，
+// ---------- 大文件分片上传（R3-01 / R3-02）----------
+// 线上云函数单次请求 >~6MB 会撞平台 8MB RPC 帧上限 / 128MB OOM：前端把 >3MB 的文件按 3MB 切片上传，
 // 全部成功后调合并接口建记录；≤3MB 仍走原来的单次 multipart 上传（与旧记录完全兼容）。
 export const UPLOAD_CHUNK_SIZE = 3 * 1024 * 1024
 const SINGLE_UPLOAD_LIMIT = 3 * 1024 * 1024
+
+// ---------- 直传优先（R5，平台 ST-125）----------
+// 平台存储路由已支持 CORS + 公开签名上传（单对象 ≤50MiB）：
+//   · ≤45MB 文件先请云函数签发直传 URL（POST songs/upload-url 或 videos/:id/upload-url）→ XHR PUT 直传存储
+//     （带上传字节进度）→ 云函数凭 uploadId 登记（直传前后端只有签发 + 登记两次小 JSON 请求）；
+//   · 直传任一步失败（本地旧运行时不支持 / CORS / 403 / 405 / 网络抖动…）自动回退旧的单次 multipart / 3MB 分片；
+//   · >45MB（如 180s 长曲 ~78MB 超平台 50MiB 单对象上限）直接走分片。
+export const DIRECT_UPLOAD_LIMIT = 45 * 1024 * 1024
+
+function canDirectUpload(size) {
+  return size >= 0 && size <= DIRECT_UPLOAD_LIMIT && typeof XMLHttpRequest !== 'undefined'
+}
+
+function nameExt(name) {
+  const s = String(name || '')
+  const i = s.lastIndexOf('.')
+  return i >= 0 ? s.slice(i + 1).toLowerCase() : ''
+}
+
+function directUnavailable(message = '当前环境不支持直传') {
+  const err = new Error(message)
+  err.code = 'DIRECT_UPLOAD_UNAVAILABLE'
+  return err
+}
+
+/** XHR PUT 直传到平台存储（不带自定义头，只带 content-type 触发平台允许的 CORS 预检；onProgress 回报 0–99 百分比）。 */
+function xhrPut(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    let xhr
+    try { xhr = new XMLHttpRequest() } catch (e) { reject(directUnavailable()); return }
+    if (!xhr?.upload) { reject(directUnavailable()); return }
+    xhr.open('PUT', url, true)
+    if (blob?.type) xhr.setRequestHeader('content-type', blob.type)
+    xhr.timeout = 180000
+    xhr.upload.onprogress = (e) => {
+      if (e && e.lengthComputable && e.total > 0) {
+        const pct = Math.min(99, Math.round((e.loaded / e.total) * 100))
+        try { onProgress?.(pct) } catch { /* 忽略回调异常 */ }
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { resolve({ status: xhr.status }); return }
+      const err = new Error(`HTTP ${xhr.status}`)
+      err.code = `HTTP_${xhr.status}`
+      err.status = xhr.status
+      reject(err)
+    }
+    xhr.onerror = () => { const err = new Error('Failed to fetch'); err.code = 'NETWORK_ERROR'; reject(err) }
+    xhr.ontimeout = () => { const err = new Error('Upload timeout'); err.code = 'TIMEOUT'; reject(err) }
+    xhr.onabort = () => { const err = new Error('上传已取消'); err.code = 'ABORTED'; reject(err) }
+    try { xhr.send(blob) } catch (e) {
+      const err = new Error(e?.message || 'Failed to fetch')
+      err.code = 'NETWORK_ERROR'
+      reject(err)
+    }
+  })
+}
+
+/** 尝试直传歌曲：签发 → XHR PUT → upload-complete 登记（不带 total = 直传单文件登记）。 */
+async function tryDirectSongUpload(file, meta = {}, onProgress) {
+  const info = await request('songs/upload-url', {
+    method: 'POST',
+    json: { filename: file.name || 'song.m4a', ext: nameExt(file.name), mime: file.type || '' },
+  })
+  if (!info?.ok || !info.uploadUrl || !info.uploadId) throw directUnavailable()
+  await xhrPut(info.uploadUrl, file, (pct) => onProgress?.(pct, 100, { phase: 'direct', pct }))
+  onProgress?.(99, 100, { phase: 'direct', pct: 99 })
+  const res = await request('songs/upload-complete', {
+    method: 'POST',
+    json: {
+      uploadId: info.uploadId,
+      path: info.path,
+      filename: file.name,
+      mime: file.type || 'audio/mpeg',
+      title: meta.title || '',
+      lyrics: meta.lyrics || '',
+      durationMs: meta.durationMs || 0,
+    },
+  })
+  onProgress?.(100, 100, { phase: 'direct', pct: 100 })
+  return res
+}
+
+/** 尝试直传成片：签发 → XHR PUT 成片（可带封面）→ result 登记（直链由云函数 getUrl 生成）。 */
+async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress) {
+  const info = await request(`videos/${id}/upload-url`, {
+    method: 'POST',
+    json: { ext, withCover: !!cover },
+  })
+  if (!info?.ok || !info.uploadUrl || !info.uploadId) throw directUnavailable()
+  const report = (pct) => onProgress?.(Math.min(99, pct), 100, { phase: 'direct', pct: Math.min(99, pct) })
+  await xhrPut(info.uploadUrl, blob, report)
+  report(99)
+  let coverUploadId = ''
+  if (cover && info.cover?.uploadUrl && info.cover?.uploadId) {
+    try {
+      const coverBlob = cover instanceof Blob ? cover : new Blob([await cover.arrayBuffer()], { type: cover.type || 'image/jpeg' })
+      await xhrPut(info.cover.uploadUrl, coverBlob, null)
+      coverUploadId = info.cover.uploadId
+    } catch (e) {
+      // 封面是可选增强：上传失败不阻塞成片登记（成片仍按单文件直链播放/下载）
+      console.warn('[direct-upload] 封面上传失败，已跳过封面：', e?.message || e)
+    }
+  }
+  const res = await request(`videos/${id}/result`, {
+    method: 'POST',
+    json: {
+      uploadId: info.uploadId,
+      path: info.path,
+      ...(coverUploadId ? { coverUploadId, coverPath: info.cover?.path } : {}),
+    },
+  })
+  onProgress?.(100, 100, { phase: 'direct', pct: 100 })
+  return res
+}
 
 function newUploadId() {
   const bytes = new Uint8Array(12)
@@ -133,8 +248,70 @@ async function uploadChunks(fnPath, file, onProgress) {
     fd.append('index', String(i))
     fd.append('total', String(n))
     return request(fnPath, { method: 'POST', form: fd })
-  }, onProgress)
+  }, (done, n) => onProgress?.(done, n, { phase: 'chunks', pct: Math.round((done / Math.max(1, n)) * 100) }))
   return { uploadId, total }
+}
+
+/** 旧路径：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-complete 合并（R3-02；直传不可用 / >45MB 时使用）。 */
+async function legacySongUpload(file, meta = {}, onProgress) {
+  if (file.size <= SINGLE_UPLOAD_LIMIT) {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (meta.title !== undefined) fd.append('title', meta.title)
+    if (meta.lyrics !== undefined) fd.append('lyrics', meta.lyrics)
+    if (meta.durationMs !== undefined) fd.append('durationMs', String(meta.durationMs))
+    onProgress?.(1, 1, { phase: 'single', pct: 100 })
+    return request('songs/upload', { method: 'POST', form: fd })
+  }
+  const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, onProgress)
+  return request('songs/upload-complete', {
+    method: 'POST',
+    json: {
+      uploadId,
+      total,
+      filename: file.name,
+      mime: file.type || 'audio/mpeg',
+      title: meta.title || '',
+      lyrics: meta.lyrics || '',
+      durationMs: meta.durationMs || 0,
+    },
+  })
+}
+
+/** 旧路径：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-result-complete 合并（R3-01）。 */
+async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress) {
+  if (blob.size <= SINGLE_UPLOAD_LIMIT) {
+    const fd = new FormData()
+    fd.append('file', blob, `reel.${ext}`)
+    if (cover) fd.append('cover', cover, 'cover.jpg')
+    onProgress?.(1, 1, { phase: 'single', pct: 100 })
+    return request(`videos/${id}/upload-result`, { method: 'POST', form: fd })
+  }
+  const total = Math.max(1, Math.ceil(blob.size / UPLOAD_CHUNK_SIZE))
+  const uploadId = newUploadId()
+  // R4-04：成片分片同样并发 3 路上传（按 index 落 videos/<id>.res.partN，完成顺序无关）
+  await uploadParts(total, (i, n) => {
+    const fd = new FormData()
+    fd.append('chunk', blob.slice(i * UPLOAD_CHUNK_SIZE, Math.min(blob.size, (i + 1) * UPLOAD_CHUNK_SIZE)), 'chunk.bin')
+    fd.append('uploadId', uploadId)
+    fd.append('index', String(i))
+    fd.append('total', String(n))
+    return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd })
+  }, (done, n) => onProgress?.(done, n, { phase: 'chunks', pct: Math.round((done / Math.max(1, n)) * 100) }))
+  const fd = new FormData()
+  fd.append('uploadId', uploadId)
+  fd.append('total', String(total))
+  fd.append('mime', mime)
+  if (cover) fd.append('cover', cover, 'cover.jpg')
+  return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd })
+}
+
+function logDirectFallback(kind, err) {
+  if (err?.code === 'DIRECT_UPLOAD_UNAVAILABLE') {
+    console.info(`[upload] 当前环境不支持直传（${kind}），使用兼容上传`)
+  } else {
+    console.warn(`[upload] ${kind}直传失败，回退兼容上传：`, err?.message || err)
+  }
 }
 
 export const api = {
@@ -145,30 +322,18 @@ export const api = {
     poll: (id, aiConfig) => request('songs/status', { method: 'POST', json: { id, aiConfig } }),
     testProvider: (aiConfig) => request('songs/provider-test', { method: 'POST', json: { aiConfig } }),
     upload: (form) => request('songs/upload', { method: 'POST', form }),
-    /** 智能上传：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-complete 合并（R3-02）。 */
+    /** 智能上传（R5）：≤45MB 优先直传（签发 → XHR PUT 带百分比进度 → 登记），直传失败自动回退单次 / 分片；>45MB 走分片。
+     *  onProgress(done, total, info)：info.phase = 'direct'（done=pct,total=100）| 'chunks' | 'single'。 */
     uploadFile: async (file, meta = {}, onProgress) => {
-      if (file.size <= SINGLE_UPLOAD_LIMIT) {
-        const fd = new FormData()
-        fd.append('file', file)
-        if (meta.title !== undefined) fd.append('title', meta.title)
-        if (meta.lyrics !== undefined) fd.append('lyrics', meta.lyrics)
-        if (meta.durationMs !== undefined) fd.append('durationMs', String(meta.durationMs))
-        onProgress?.(1, 1)
-        return request('songs/upload', { method: 'POST', form: fd })
+      if (canDirectUpload(file.size)) {
+        try {
+          return await tryDirectSongUpload(file, meta, onProgress)
+        } catch (err) {
+          if (err?.code === 'ABORTED') throw err
+          logDirectFallback('歌曲', err)
+        }
       }
-      const { uploadId, total } = await uploadChunks('songs/upload-chunk', file, onProgress)
-      return request('songs/upload-complete', {
-        method: 'POST',
-        json: {
-          uploadId,
-          total,
-          filename: file.name,
-          mime: file.type || 'audio/mpeg',
-          title: meta.title || '',
-          lyrics: meta.lyrics || '',
-          durationMs: meta.durationMs || 0,
-        },
-      })
+      return legacySongUpload(file, meta, onProgress)
     },
     create: (body) => request('songs', { method: 'POST', json: body }),
     remove: (id) => request('songs', { method: 'DELETE', query: { id } }),
@@ -181,33 +346,18 @@ export const api = {
     remove: (id) => request(`videos/${id}`, { method: 'DELETE' }),
     result: (id, body) => request(`videos/${id}/result`, { method: 'POST', json: body }),
     uploadResult: (id, form) => request(`videos/${id}/upload-result`, { method: 'POST', form }),
-    /** 智能上传成片：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-result-complete 合并（R3-01）。 */
+    /** 智能上传成片（R5）：≤45MB 优先直传（签发 → XHR PUT 带百分比进度 → result 登记）；直传失败回退单次 / 分片；>45MB 走分片。 */
     uploadResultFile: async (id, { blob, ext = 'webm', cover = null }, onProgress) => {
       const mime = blob.type || (ext === 'mp4' ? 'video/mp4' : 'video/webm')
-      if (blob.size <= SINGLE_UPLOAD_LIMIT) {
-        const fd = new FormData()
-        fd.append('file', blob, `reel.${ext}`)
-        if (cover) fd.append('cover', cover, 'cover.jpg')
-        onProgress?.(1, 1)
-        return request(`videos/${id}/upload-result`, { method: 'POST', form: fd })
+      if (canDirectUpload(blob.size)) {
+        try {
+          return await tryDirectVideoUpload(id, { blob, ext, cover, mime }, onProgress)
+        } catch (err) {
+          if (err?.code === 'ABORTED') throw err
+          logDirectFallback('成片', err)
+        }
       }
-      const total = Math.max(1, Math.ceil(blob.size / UPLOAD_CHUNK_SIZE))
-      const uploadId = newUploadId()
-      // R4-04：成片分片同样并发 3 路上传（按 index 落 videos/<id>.res.partN，完成顺序无关）
-      await uploadParts(total, (i, n) => {
-        const fd = new FormData()
-        fd.append('chunk', blob.slice(i * UPLOAD_CHUNK_SIZE, Math.min(blob.size, (i + 1) * UPLOAD_CHUNK_SIZE)), 'chunk.bin')
-        fd.append('uploadId', uploadId)
-        fd.append('index', String(i))
-        fd.append('total', String(n))
-        return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd })
-      }, onProgress)
-      const fd = new FormData()
-      fd.append('uploadId', uploadId)
-      fd.append('total', String(total))
-      fd.append('mime', mime)
-      if (cover) fd.append('cover', cover, 'cover.jpg')
-      return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd })
+      return legacyVideoUpload(id, { blob, ext, cover, mime }, onProgress)
     },
   },
   assets: {

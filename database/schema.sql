@@ -51,3 +51,19 @@ CREATE TABLE IF NOT EXISTS assets (
 
 CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets (kind);
 CREATE INDEX IF NOT EXISTS idx_assets_visitor ON assets (visitor_id, created_at DESC);
+
+-- 直传上传凭证（R5，平台 ST-125 getUploadUrl public 直传）：签发时记归属访客 / 用途 / 目标对象路径，
+-- PUT 直传完成后凭 uploadId 登记，云函数据此校验「只给归属访客签发、只允许本人登记自己签发的对象」。
+CREATE TABLE IF NOT EXISTS uploads (
+  id          TEXT PRIMARY KEY,                      -- 服务端签发的 uploadId（24 位 hex）
+  visitor_id  TEXT NOT NULL,                         -- 签发时的访客归属（x-visitor-id）
+  kind        TEXT NOT NULL,                         -- song | video-result | video-cover
+  video_id    TEXT,                                  -- kind=video-* 时的作品 id；song 为 NULL
+  path        TEXT NOT NULL,                         -- 目标对象路径（songs/up_<id>.<ext> / videos/<id>.<ext> / videos/<id>-cover.jpg）
+  ext         TEXT,                                  -- 扩展名（m4a / webm / jpg …）
+  mime        TEXT,                                  -- 预期 MIME
+  created_at  INTEGER NOT NULL,
+  used_at     INTEGER                                -- 已登记时间（NULL = 尚未使用；一个凭证只能登记一次）
+);
+
+CREATE INDEX IF NOT EXISTS idx_uploads_visitor ON uploads (visitor_id, created_at DESC);

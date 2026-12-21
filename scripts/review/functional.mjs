@@ -1,7 +1,7 @@
 // 评审用功能走查：把「真用户会点的路径」都跑一遍并记录证据（截图 + JSON 结果）。
 // 用法：bun scripts/review/functional.mjs --out=docs/reviews/round-1/shots --tag=r1 [--base=http://127.0.0.1:5173]
 import { chromium } from 'playwright-core'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { findChrome } from '../verify/browser.mjs'
 
@@ -631,6 +631,167 @@ let visitorADemoId = ''
     errors.push('[E][fatal] ' + (e.stack || e.message))
   }
   await ectx.close()
+}
+
+// ---------- F. 第 5 轮回归（R5 直传直取：直链 <video> 流式播放 / fetch(直链) 下载 / 上传进度文案） ----------
+// 通过拦截 /api/videos、/api/songs/upload-url|upload-complete 与 adep.top 存储请求（PUT 201 / GET 200），
+// 在本地不依赖真实平台即可验证前端直传直取链路。
+{
+  const fctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+  const fp = await newPage(fctx, 'F')
+  const PROJ = '0e8976ca-11fb-4201-a78c-ed517de12335'
+  const DIRECT_URL = `https://adep.top/api/v1/projects/${PROJ}/files/${encodeURIComponent('videos/id_direct_f.webm')}`
+  const tiny = readFileSync(join(ROOT, 'scripts/verify/fixtures/tiny.webm'))
+  const audioBytes = readFileSync(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
+  const audioReqs = []
+  const putCalls = []
+  let issued = null
+  let lastUploadUrl = ''
+  const songId = 'id_direct_f_song'
+  const preflights = []
+  // 本地直传落点（真实跨域 PUT + CORS 预检）：模拟平台存储路由 OPTIONS 204 / PUT 201，并延迟 800ms 便于观察「上传中 x%」
+  const CORS = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, HEAD, PUT, OPTIONS',
+    'access-control-allow-headers': 'content-type, range, cache-control, if-none-match',
+    'access-control-max-age': '86400',
+  }
+  // 仅本地走查时起 127.0.0.1 存根（可做真实浏览器跨域预检：fctx 的 route 拦截会让 Chromium 跳过 OPTIONS）；
+  // 线上走查页是 https 公网源，浏览器 Private Network Access 会拦截对 loopback 的请求，故线上改用 route 拦截 adep.top PUT 来观测直传。
+  const IS_LOCAL = /127\.0\.0\.1|localhost/.test(BASE)
+  const putSrv = IS_LOCAL
+    ? Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(req) {
+          if (req.method === 'OPTIONS') {
+            preflights.push({ origin: req.headers.get('origin') || '', reqMethod: req.headers.get('access-control-request-method') || '', reqHeaders: req.headers.get('access-control-request-headers') || '' })
+            return new Response(null, { status: 204, headers: CORS })
+          }
+          if (req.method === 'PUT') {
+            const buf = await req.arrayBuffer()
+            putCalls.push({ url: req.url, contentType: req.headers.get('content-type') || '', size: buf.byteLength, hasVisitorHeader: !!req.headers.get('x-visitor-id') })
+            await sleep(800)
+            return new Response('', { status: 201, headers: CORS })
+          }
+          return new Response('', { status: 404, headers: CORS })
+        },
+      })
+    : null
+  await fctx.route('**/api/videos', (route) => {
+    const u = new URL(route.request().url())
+    if (u.pathname === '/api/videos' && route.request().method() === 'GET') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, videos: [{ id: 'id_direct_f', title: '直传单文件成片 F', status: 'exported', updatedAt: Date.now(), coverUrl: '', config: {}, resultUrl: DIRECT_URL, resultParts: null }] }) })
+    }
+    return route.continue()
+  })
+  await fctx.route('**/api/audio**', (route) => {
+    audioReqs.push(route.request().url())
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'NOT_EXPECTED' }) })
+  })
+  await fctx.route('**/api/songs/upload-url', (route) => {
+    issued = { uploadId: 'uplocalf0123456789', path: 'songs/up_uplocalf0123456789.m4a' }
+    const uploadUrl = IS_LOCAL
+      ? `http://127.0.0.1:${putSrv.port}/api/v1/projects/local/files/${encodeURIComponent(issued.path)}?x-expires=999&x-signature=s&x-prefix=songs%2F&x-visibility=public`
+      : `https://adep.top/api/v1/projects/local/files/${encodeURIComponent(issued.path)}?x-expires=999&x-signature=s&x-prefix=songs%2F&x-visibility=public`
+    lastUploadUrl = uploadUrl
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, ...issued, uploadUrl, expiresAt: new Date(Date.now() + 900000).toISOString() }) })
+  })
+  await fctx.route('**/api/songs/upload-complete', (route) => {
+    const audioUrl = `https://adep.top/api/v1/projects/${PROJ}/files/${encodeURIComponent(issued?.path || 'songs/up_uplocalf0123456789.m4a')}`
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, via: 'direct', song: { id: songId, title: '直传上传 F', source: 'upload', audioUrl, audioParts: null, durationMs: 30000, lyrics: { lines: [] }, status: 'succeeded', createdAt: Date.now() } }) })
+  })
+  await fctx.route('https://adep.top/**', async (route) => {
+    const req = route.request()
+    const u = new URL(req.url())
+    if (req.method() === 'OPTIONS') {
+      preflights.push({ origin: req.headers()['origin'] || '', reqMethod: req.headers()['access-control-request-method'] || '', reqHeaders: req.headers()['access-control-request-headers'] || '' })
+      return route.fulfill({ status: 204, headers: CORS, body: '' })
+    }
+    if (req.method() === 'PUT') {
+      const buf = req.postDataBuffer() || Buffer.alloc(0)
+      putCalls.push({ url: req.url(), contentType: req.headers()['content-type'] || '', size: buf.length, hasVisitorHeader: !!req.headers()['x-visitor-id'] })
+      await sleep(800)
+      return route.fulfill({ status: 201, headers: CORS, body: '' })
+    }
+    if (req.method() !== 'GET') return route.fulfill({ status: 405, headers: { 'access-control-allow-origin': '*' }, body: '' })
+    const isSong = /songs(%2F|\/)/.test(u.pathname)
+    if (!isSong) await sleep(350) // 模拟成片下载耗时，便于观察「下载中」按钮进度
+    return route.fulfill({ status: 200, contentType: isSong ? 'audio/mp4' : 'video/webm', headers: { 'access-control-allow-origin': '*' }, body: isSong ? audioBytes : tiny })
+  })
+  try {
+    // F1. 作品库直传单文件：直接 <video src=adep.top 直链>，打开无 /api/audio
+    await fp.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+    await sleep(900)
+    const open = await fp.evaluate(() => {
+      const v = document.querySelector('.g-card video')
+      return { src: v ? String(v.getAttribute('src') || '') : '', cards: document.querySelectorAll('.g-card').length }
+    })
+    add('F1 作品库直传单文件成片直接绑定 adep.top 直链（<video src> 不拼 Blob），且打开不请求 /api/audio', open.cards === 1 && open.src === DIRECT_URL && audioReqs.length === 0, { ...open, audioReqs: audioReqs.length })
+    // F2. 悬停直链成片即播（原生流式播放）
+    await fp.locator('.g-card .thumb').hover()
+    const played = await fp.waitForFunction(() => {
+      const v = document.querySelector('.g-card video')
+      return v && v.readyState >= 2 && v.currentTime > 0 && !v.paused
+    }, null, { timeout: 8000 }).then(() => true).catch(() => false)
+    const playState = await fp.evaluate(() => { const v = document.querySelector('.g-card video'); return { src: String(v.currentSrc || v.src || ''), currentTime: v.currentTime, paused: v.paused, readyState: v.readyState } })
+    add('F2 悬停直链成片即播（<video> 原生流式播放，不经 /api/audio 代理）', played && playState.src === DIRECT_URL && audioReqs.length === 0, playState)
+    await fp.screenshot({ path: join(OUT, `${TAG}-f-gallery-direct-playing.png`) })
+    await fp.mouse.move(4, 4)
+    // F3. 下载走 fetch(直链)→Blob 保存，字节与原成片一致
+    const dlBtn = fp.locator('.g-card .actions button:has-text("下载")')
+    const dlLabels = []
+    const lp = setInterval(async () => { try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !dlLabels.includes(t)) dlLabels.push(t) } catch { /* 忽略 */ } }, 60)
+    const [dl] = await Promise.all([fp.waitForEvent('download', { timeout: 15000 }), dlBtn.click()])
+    clearInterval(lp)
+    const dlBytes = readFileSync(await dl.path())
+    add('F3 直传单文件下载走 fetch(直链)→Blob 保存，文件字节与原成片一致（按钮有下载反馈）', dlBytes.length === tiny.length && dlBytes.equals(tiny) && dl.suggestedFilename() === 'reel.webm' && dlLabels.some((t) => /下载中/.test(t)), { bytes: dlBytes.length, suggested: dl.suggestedFilename(), labels: dlLabels, audioReqs: audioReqs.length })
+
+    // F4. 上传歌曲直传：XHR PUT 到 adep.top 签名 URL（不带访客头），按钮显示「上传中 x%」，未走旧 multipart 接口
+    const uploadPosts = []
+    fp.on('request', (r) => { console.error('[req]', r.method(), r.url()) })
+    fp.on('request', (r) => { try { if (r.method() === 'POST' && /\/api\/songs\/upload$/.test(new URL(r.url()).pathname)) uploadPosts.push(r.url()) } catch { /* 忽略 */ } })
+    await fp.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+    await sleep(600)
+    await fp.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
+    await sleep(800)
+    await fp.fill('#up-title', '直传上传 F')
+    const btnTexts = []
+    const bp = setInterval(async () => { try { const t = (await fp.locator('.form-actions .btn.primary').innerText()).replace(/\s+/g, ' ').trim(); if (t && !btnTexts.includes(t)) btnTexts.push(t) } catch { /* 忽略 */ } }, 60)
+    await fp.locator('button:has-text("上传并继续")').click()
+    await fp.waitForSelector('.song-card', { state: 'visible', timeout: 30000 })
+    clearInterval(bp)
+    await sleep(300)
+    const songPuts = putCalls.filter((c) => /uplocalf0123456789/.test(c.url || ''))
+    const post = songPuts[0] || {}
+    // F5. 真实浏览器跨域预检（仅本地）：fctx 的 route 拦截会让 Chromium 跳过预检，故用无拦截的裸 context 直接 XHR PUT 本地存根，确认真实 OPTIONS 204 + CORS 头
+    let pfRes = null
+    let pfOk = true
+    if (IS_LOCAL) {
+      const pctx = await browser.newContext()
+      const pfp = await pctx.newPage()
+      await pfp.goto(BASE + '/', { waitUntil: 'domcontentloaded' })
+      const pfUrl = lastUploadUrl.replace('up_uplocalf0123456789.m4a', 'up_preflight_check.m4a')
+      pfRes = await pfp.evaluate((u) => new Promise((res) => {
+        const x = new XMLHttpRequest(); x.open('PUT', u); x.setRequestHeader('content-type', 'audio/x-m4a')
+        x.onload = () => res(x.status); x.onerror = () => res('err'); x.send(new Blob([new Uint8Array(8)], { type: 'audio/x-m4a' }))
+      }), pfUrl)
+      await pctx.close()
+      const pf = preflights[0] || {}
+      pfOk = pfRes === 201 && preflights.length >= 1 && pf.reqMethod === 'PUT' && /5173/.test(pf.origin || '')
+    }
+    // 线上 route 拦截路径拿不到请求体字节与逐字节上传进度事件（真实浏览器直传进度由 prod-e2e --case=big/export 实测「上传中 x%」「上传成片 x%」），本地存根则严格校验
+    const sizeOk = IS_LOCAL ? post.size === audioBytes.length : (post.size === 0 || post.size === audioBytes.length)
+    const progOk = IS_LOCAL ? btnTexts.some((t) => /上传中\s*\d+%/.test(t)) : btnTexts.some((t) => /上传中/.test(t))
+    add('F4 上传歌曲优先直传：XHR PUT 到签名 URL（跨域预检 204 + PUT 201，不带 x-visitor-id），按钮显示「上传中 x%」，未走旧 multipart 接口',
+      songPuts.length === 1 && /x-visibility=public/.test(post.url || '') && sizeOk && !post.hasVisitorHeader && /^audio\//.test(post.contentType || '') && pfOk && progOk && uploadPosts.length === 0,
+      { putCalls: songPuts.length, urlHasVis: /x-visibility=public/.test(post.url || ''), size: post.size, hasVisitorHeader: post.hasVisitorHeader, contentType: post.contentType, preflightPutStatus: pfRes, preflights, btnTexts, uploadPosts, preflightChecked: IS_LOCAL })
+    await fp.screenshot({ path: join(OUT, `${TAG}-f-upload-direct.png`) })
+  } catch (e) {
+    errors.push('[F][fatal] ' + (e.stack || e.message))
+  }
+  if (putSrv) putSrv.stop(true)
+  await fctx.close()
 }
 
 await browser.close()
