@@ -10,6 +10,8 @@
 // - 失败一律忽略：这只是加速，抓不到也只是回到原来的时间线。
 // - /marble-drop/* 由 public/_headers 给了 10 分钟缓存（+ Service Worker 兜底），所以预热是真的能命中。
 
+import { warmupBlocked, whenIdle } from './idle.js'
+
 const ASSETS = [
   '/marble-drop/host.html',
   '/marble-drop/vendor/three.module.min.js',
@@ -30,13 +32,11 @@ export function prefetchDropEngine() {
   started = true
   // 已经在纸墙页里了就不预热（它自己会去下这些文件）
   if (/^#\/(drop|editor)\//.test(window.location.hash)) return
-  const conn = navigator.connection
-  if (conn && (conn.saveData || /^(slow-)?2g$/.test(conn.effectiveType || ''))) return
-  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200))
-  idle(() => {
+  if (warmupBlocked()) return
+  whenIdle(() => {
     for (const url of ASSETS) {
       // fetch 而不是 <link rel=prefetch>：能明确拿到同一个 HTTP 缓存，且不插 DOM
       fetch(url, { credentials: 'same-origin', cache: 'default' }).catch(() => {})
     }
-  }, { timeout: 4000 })
+  })
 }

@@ -2,11 +2,14 @@
 // v3.28 起默认生成效果就是 3D 纸墙：/editor/:id 一律转到 /drop/:id，
 // 旧版编排台只在 /editor-legacy/:id 保留（回归与旧链接兼容，页面自带「已停用」提示）。
 import { createRouter, createWebHashHistory } from 'vue-router'
+// v3.35 首屏分包：只有落地页（Home）走静态引入，其余页面全部按需加载。
+// 分包前 index-*.js 是 1.2MB 单包——里面有大头是旧版编排台的 three（~600KB）、引擎与 7 套卡面、
+// 纸墙的 mdPlan/对位/导出器，只看首页的人也要全下完才能交互。分包后首屏只剩公共壳。
+const Composer = () => import('./pages/Composer.vue')
+const Editor = () => import('./pages/Editor.vue')
+const Gallery = () => import('./pages/Gallery.vue')
+const Drop = () => import('./pages/Drop.vue')
 import Home from './pages/Home.vue'
-import Composer from './pages/Composer.vue'
-import Editor from './pages/Editor.vue'
-import Gallery from './pages/Gallery.vue'
-import Drop from './pages/Drop.vue'
 import { clearToasts } from './ui.js'
 
 const router = createRouter({
