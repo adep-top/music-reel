@@ -9,7 +9,7 @@
 //   4）分段方案可编辑（每段墙色 / 道具 / 节奏，改过的段标 auto:false）
 //   5）渲染前抽帧预检 + 平台安全区叠加 + 首尾无缝循环 + butterchurn 氛围底
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
@@ -30,7 +30,6 @@ import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import Icon from '../components/Icon.vue'
 
 const props = defineProps({ id: { type: String, default: '' } })
-const route = useRoute()
 
 const PREVIEW = { w: 720, h: 1280, shadow: 1024 }
 const EXPORT = { w: 1080, h: 1920, shadow: 3072 }
