@@ -15,10 +15,18 @@ import {
 } from './_shared/util'
 import {
   resolveMusicConfig,
+  resolveAiMusicCost,
   friendlyMusicHttpError,
   type MusicRuntimeConfig,
   type MusicConfigError,
 } from './_shared/aiConfig'
+import {
+  getBalance,
+  holdPoints,
+  settleHold,
+  refundHold,
+  PointsBalanceError,
+} from './_shared/points'
 import {
   genUploadId, safeAudioExt, audioMimeOf, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, DIRECT_UPLOAD_TTL_SECONDS,
   sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
@@ -69,6 +77,11 @@ function rowToSong(r: Record<string, unknown>) {
 // 解析规则见 functions/_shared/aiConfig.ts（纯函数，有单测 verify:ai）。
 
 type TaskStatus = 'running' | 'succeeded' | 'failed'
+
+/** 可选幂等键（PAY-02）：8–64 位字母 / 数字 / - / _；作为歌曲 id 或重复提交兜底。 */
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+/** 积分业务类型（PAY-01/PAY-02）：站点统一 AI 音乐生成。 */
+const POINTS_BIZ_TYPE = 'ai_music'
 
 /** 归一化各服务状态词到内部三态。 */
 function normalizeStatus(raw: unknown): TaskStatus {
@@ -234,10 +247,19 @@ async function getSongDetail(
     try {
       const info = await fetchMusicTask(ctx, cfg, String(row.external_id))
       if (info.status === 'succeeded') {
-        await settleSucceeded(ctx, db, id, String(row.external_id), info)
+        try {
+          await settleSucceeded(ctx, db, id, String(row.external_id), info)
+          // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
+          await settleHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id })
+        } catch (e) {
+          await db.where('id', id).update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
+          await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+        }
         row = await db.where('id', id).first()
       } else if (info.status === 'failed') {
         await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
+        // PAY-02：服务商明确失败 → 幂等退款；重复轮询不会重复加余额。
+        await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
         row = await db.where('id', id).first()
       }
     } catch (e) {
@@ -321,6 +343,7 @@ export default async function songs(ctx: AdepContext) {
       durationSec?: number
       lyrics?: string
       aiConfig?: unknown
+      requestId?: string
     }
     const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
     if (error) {
@@ -341,10 +364,66 @@ export default async function songs(ctx: AdepContext) {
     }
 
     if (!visitor) return visitorRequiredResp()
+
+    // PAY-02：仅站点统一配置（source=env）扣积分；用户自带 Key（source=user）不扣；站点未配置不扣；单价 0 为免费。
+    const cost = resolveAiMusicCost(ctx.env)
+    const charge = cfg.source === 'env' && cost > 0
+
+    // 可选幂等键：合法字符 8–64；作为歌曲 id 或重复提交兜底；未传沿用 genId。
+    const requestIdRaw = typeof body.requestId === 'string' ? body.requestId.trim() : ''
+    if (requestIdRaw && !REQUEST_ID_RE.test(requestIdRaw)) {
+      return { __adepHttp: { status: 400, body: { ok: false, code: 'BAD_REQUEST_ID', message: '请求标识格式不正确（8–64 位字母 / 数字 / - / _）' } } }
+    }
+
     const makeInstrumental = body.vocal === 'instrumental'
     const externalLyrics = makeInstrumental ? '' : (body.lyrics || '')
-    const id = genId()
     const title = normalizeText(body.title || prompt.slice(0, 20)) || '未命名歌曲'
+
+    // 同访客同 requestId 重复提交 → 返回既有歌曲，不再次扣费 / 不建任务；跨访客撞 id → 409。
+    let id = genId()
+    if (requestIdRaw) {
+      const existing = await db.where('id', requestIdRaw).first()
+      if (existing) {
+        if (existing.visitor_id !== visitor) {
+          return { __adepHttp: { status: 409, body: { ok: false, code: 'SONG_ID_CONFLICT', message: '歌曲标识已被占用' } } }
+        }
+        const row = await db.where('id', requestIdRaw).first()
+        return {
+          ok: true,
+          song: rowToSong(row!),
+          already: true,
+          points: { cost: 0, charged: false, balance: await getBalance(ctx, visitor) },
+        }
+      }
+      id = requestIdRaw
+    }
+
+    // 预扣：余额不足直接 402，不落歌曲 / 任务，不产生负余额或消费流水。
+    let held = false
+    if (charge) {
+      try {
+        const hold = await holdPoints(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, amount: cost, memo: `AI 音乐生成 · ${title}` })
+        held = hold.held
+      } catch (e) {
+        if (e instanceof PointsBalanceError) {
+          const balance = await getBalance(ctx, visitor)
+          return {
+            __adepHttp: {
+              status: 402,
+              body: {
+                ok: false,
+                code: 'INSUFFICIENT_POINTS',
+                message: `积分余额不足：本次需要 ${cost} 积分，当前余额 ${balance}`,
+                needed: cost,
+                balance,
+              },
+            },
+          }
+        }
+        throw e
+      }
+    }
+
     await db.insert({
       id,
       visitor_id: visitor,
@@ -378,19 +457,29 @@ export default async function songs(ctx: AdepContext) {
         const info = await fetchMusicTask(ctx, cfg, externalId)
         if (info.status === 'succeeded') {
           await settleSucceeded(ctx, db, id, externalId, info)
+          // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
+          await settleHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id })
           break
         }
         if (info.status === 'failed') {
           await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
+          // PAY-02：服务商明确失败 → 幂等退款；重复轮询不会重复加余额。
+          await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
           break
         }
       }
     } catch (e) {
       await db.where('id', id).update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
+      // PAY-02：创建任务失败 / 异常失败 → 幂等退款（未预扣过则不动余额）。
+      await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
     }
 
     const row = await db.where('id', id).first()
-    return { ok: true, song: rowToSong(row!) }
+    return {
+      ok: true,
+      song: rowToSong(row!),
+      points: { cost: charge ? cost : 0, charged: held, balance: await getBalance(ctx, visitor) },
+    }
   }
 
   // ---------- 上传音频 ----------

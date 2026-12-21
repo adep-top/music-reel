@@ -151,6 +151,30 @@ export function resolveMusicConfig(
   return { config: readEnvMusicConfig(env) }
 }
 
+// ---------- 定价（PAY-02：站点统一 AI 音乐生成按次扣积分） ----------
+
+/** 默认每首站点统一 AI 音乐生成扣积分；可用 env `AI_MUSIC_POINTS_COST` 覆盖（0=免费）。 */
+export const DEFAULT_AI_MUSIC_COST = 10
+
+/**
+ * 解析站点统一 AI 音乐生成每首扣积分：
+ * 缺省 / 空 → 默认 10；0 → 免费；负数 / 非数字 / 非整数一律回落默认 10（不允许负定价）。
+ */
+export function resolveAiMusicCost(env: Readonly<Record<string, string>> | undefined): number {
+  const raw = env?.AI_MUSIC_POINTS_COST
+  if (raw === undefined || raw === '') return DEFAULT_AI_MUSIC_COST
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 0) return DEFAULT_AI_MUSIC_COST
+  return Math.floor(n)
+}
+
+/** 给 `GET /api/points` 的定价口径：本次站点统一生成单价（0=免费）+ 站点音乐服务是否已配置。 */
+export function resolveMusicPricing(
+  env: Readonly<Record<string, string>> | undefined,
+): { aiMusicCost: number; siteConfigured: boolean } {
+  return { aiMusicCost: resolveAiMusicCost(env), siteConfigured: readEnvMusicConfig(env).enabled }
+}
+
 /** 把上游 HTTP 状态码翻译成用户能照着排查的中文提示（不带任何密钥）。 */
 export function friendlyMusicHttpError(status: number, action = '请求'): string {
   if (status === 401 || status === 403) {

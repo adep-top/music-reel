@@ -21,6 +21,7 @@ import {
   orderView,
   syncOrderWithPlatform,
 } from './_shared/points'
+import { resolveMusicPricing } from './_shared/aiConfig'
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
 function json(status: number, body: unknown) {
@@ -58,7 +59,8 @@ export default async function points(ctx: AdepContext) {
     const recent = await listLedger(ctx, visitor, { limit: 20 })
     const resolved = resolvePaymentConfig(ctx)
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels, ledger: recent.items })
+    const pricing = resolveMusicPricing(ctx.env)
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels, pricing, ledger: recent.items })
   }
 
   // ---------- GET /api/points/ledger（流水 + 变动后余额，访客隔离） ----------
