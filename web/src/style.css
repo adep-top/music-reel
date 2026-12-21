@@ -1041,9 +1041,9 @@ kbd {
 /* 模板选择卡（R1-12：单行标题、角标与文字同行不压字；主推模板占整行） */
 .template-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .tpl-card {
-  position: relative; display: flex; align-items: center; gap: 7px; min-width: 0;
-  padding: 8px 9px; border-radius: 12px; border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.035); color: var(--text-2); font-size: 11.5px;
+  position: relative; display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 8px 8px; border-radius: 12px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.035); color: var(--text-2); font-size: 11px;
   text-align: left; cursor: pointer; line-height: 1.25; transition: 0.16s;
 }
 .tpl-card.featured { grid-column: 1 / -1; }
@@ -1054,8 +1054,8 @@ kbd {
 }
 .tpl-ico { width: 26px; height: 26px; border-radius: 9px; flex: none; display: grid; place-items: center; background: rgba(255, 255, 255, 0.07); color: var(--muted); }
 .tpl-card.active .tpl-ico { background: var(--grad); color: #1a0f2e; }
-.tpl-label { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-.tpl-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpl-label { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.tpl-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
 .tpl-card .rec { flex: none; font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--grad); color: #1a0f2e; letter-spacing: 0.02em; line-height: 1.5; }
 
 /* 配色卡 */

@@ -130,7 +130,7 @@ try {
   await page.locator('#up-title').fill('评审走查 · 上传成片')
   await page.locator('#up-lyrics').fill('月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白')
   await page.screenshot({ path: join(OUT, `${TAG}-upload-filled.png`), fullPage: true })
-  await page.locator('button:has-text("上传并继续")').click()
+  await page.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
   await sleep(3500)
   const afterUpload = await page.evaluate(() => ({ hash: location.hash, body: document.body.innerText.slice(0, 300) }))
   const uploadedText = await page.locator('body').innerText()
@@ -158,7 +158,7 @@ try {
   await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
   await sleep(500)
   await page.locator('#up-lyrics').fill('一二三四五六七八九十一二三四五六七八九十一二三四五六')
-  await page.locator('button:has-text("上传并继续")').click()
+  await page.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
   await sleep(1200)
   // 线上弱网下上传 + 建档可能 >3.5s：等「去编排」按钮出现再截图/点击，避免抢跑把下一步的导航打乱
   const goEdit2 = page.locator('button:has-text("去编排")')
@@ -220,7 +220,7 @@ try {
   await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
 
   // A10. AI 配置弹窗：帮助悬浮 + 保存/清空校验
-  await page.locator('.topbar .ai-cfg-btn').click()
+  await page.locator('.topbar .ai-cfg-btn').click({ noWaitAfter: true })
   await sleep(500)
   await page.locator('.ai-cfg-dialog, .ai-dialog, [role=dialog]').first().waitFor({ timeout: 3000 }).catch(() => {})
   const helpBtn = page.locator('.ai-help-btn').first()
@@ -235,7 +235,7 @@ try {
   const apiBaseInput = page.locator('input[placeholder*="bridge"]').first()
   if (await apiBaseInput.count()) {
     await apiBaseInput.fill('ftp://bad')
-    await page.locator('.ai-save').click()
+    await page.locator('.ai-save').click({ noWaitAfter: true })
     await sleep(500)
     const dlgText = await page.locator('.ai-cfg-dialog, .ai-dialog, [role=dialog]').first().innerText().catch(() => '')
     add('A10b AI 弹窗非法地址校验', /http|地址|格式|无效|正确/.test(dlgText), (dlgText.match(/[^\n]*(http|地址|格式|无效|正确)[^\n]*/g) || []).slice(0, 3))
@@ -356,8 +356,9 @@ let visitorADemoId = ''
     await sleep(500)
     await cp.locator('#up-title').fill('评审走查 · 播放器与封面')
     await cp.locator('#up-lyrics').fill('月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白')
-    await cp.locator('button:has-text("上传并继续")').click()
-    await sleep(3500)
+    await cp.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
+    await cp.locator('.song-card, button:has-text("去编排")').first().waitFor({ state: 'visible', timeout: 45000 }).catch(() => {})
+    await sleep(600)
     const playerInfo = await cp.evaluate(() => {
       const card = document.querySelector('.song-card')
       return {
@@ -550,14 +551,14 @@ let visitorADemoId = ''
     await sleep(500)
     const imgRow = await dp2.locator('.file-row').count()
     await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-image.png`) })
-    await dp2.locator('.seg button:has-text("渐变底色")').click()
+    await dp2.locator('.seg button:has-text("渐变底色")').click({ noWaitAfter: true })
     await sleep(300)
     add('D3 画面 tab 渐变模式不重复显示「上传背景图」行，切到图片模式才出现选图行（R3-06）', gradRow === 0 && imgRow === 1, { gradRow, imgRow })
 
     // toast：点「声音」→「重新分析」触发「正在重新分析音频节拍…」
-    await dp2.locator('.insp-tab:has-text("声音")').click()
+    await dp2.locator('.insp-tab:has-text("声音")').click({ noWaitAfter: true })
     await sleep(500)
-    await dp2.locator('.mini-btn:has-text("重新分析")').click()
+    await dp2.locator('.mini-btn:has-text("重新分析")').click({ noWaitAfter: true })
     await dp2.waitForTimeout(450)
     const m = await dp2.evaluate(() => {
       const hit = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2
@@ -648,14 +649,14 @@ let visitorADemoId = ''
     const labelProbe = setInterval(async () => {
       try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !seenLabels.includes(t)) seenLabels.push(t) } catch { /* 忽略 */ }
     }, 100)
-    const [dl] = await Promise.all([ep.waitForEvent('download', { timeout: 30000 }), dlBtn.click()])
+    const [dl] = await Promise.all([ep.waitForEvent('download', { timeout: 30000 }), dlBtn.click({ noWaitAfter: true })])
     clearInterval(labelProbe)
     add('E4 分片成片下载中按钮显示百分比进度（R4-05）', seenLabels.some((t) => /下载中\s*\d+%/.test(t)), { seenLabels, file: dl.suggestedFilename(), audioReqsTotal: audioReqs.length })
 
     // E5. 关闭 AI 配置弹窗后，顶栏 AI 按钮不残留 focus ring（已主动失焦、:focus-visible 不命中，R4-06）
     await ep.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(600)
-    await ep.locator('.topbar .ai-cfg-btn').click()
+    await ep.locator('.topbar .ai-cfg-btn').click({ noWaitAfter: true })
     await ep.locator('.ai-dialog').waitFor({ state: 'visible', timeout: 4000 })
     await sleep(350)
     await ep.keyboard.press('Escape')
@@ -789,7 +790,7 @@ let visitorADemoId = ''
     const dlBtn = fp.locator('.g-card .actions button:has-text("下载")')
     const dlLabels = []
     const lp = setInterval(async () => { try { const t = (await dlBtn.innerText()).replace(/\s+/g, ' ').trim(); if (t && !dlLabels.includes(t)) dlLabels.push(t) } catch { /* 忽略 */ } }, 60)
-    const [dl] = await Promise.all([fp.waitForEvent('download', { timeout: 15000 }), dlBtn.click()])
+    const [dl] = await Promise.all([fp.waitForEvent('download', { timeout: 15000 }), dlBtn.click({ noWaitAfter: true })])
     clearInterval(lp)
     const dlBytes = readFileSync(await dl.path())
     add('F3 直传单文件下载走 fetch(直链)→Blob 保存，文件字节与原成片一致（按钮有下载反馈）', dlBytes.length === tiny.length && dlBytes.equals(tiny) && dl.suggestedFilename() === 'reel.webm' && dlLabels.some((t) => /下载中/.test(t)), { bytes: dlBytes.length, suggested: dl.suggestedFilename(), labels: dlLabels, audioReqs: audioReqs.length })
@@ -805,7 +806,7 @@ let visitorADemoId = ''
     await fp.fill('#up-title', '直传上传 F')
     const btnTexts = []
     const bp = setInterval(async () => { try { const t = (await fp.locator('.form-actions .btn.primary').innerText()).replace(/\s+/g, ' ').trim(); if (t && !btnTexts.includes(t)) btnTexts.push(t) } catch { /* 忽略 */ } }, 60)
-    await fp.locator('button:has-text("上传并继续")').click()
+    await fp.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
     await fp.waitForSelector('.song-card', { state: 'visible', timeout: 30000 })
     clearInterval(bp)
     await sleep(300)
