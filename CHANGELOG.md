@@ -2,6 +2,20 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 35 轮（v3.16）
+
+**「无歌词一键生成 MV」**：上传纯音乐 / 不填歌词也可一键生成带拨片的 MV 成片，修复「预览没有钢琴拨片、小球卡在空中」。
+
+### 新增
+
+- 无歌词自动氛围歌词：`web/src/autoLyrics.js` 的 `buildAutoLyrics`（1–5 字中文短句词库、按真实节拍合并拍点起句、句长/间隔逐档尝试，经 `validateMarbleInput` + `buildRunNodes` 实测完整排片后择优，确定性）；`Editor.vue` 对无歌词 `marbleFrost` 自动补词并保存（`config.overrideLines` + `config.autoLyrics=true`，歌词面板提示可随时改字；旧稿已有歌词不覆盖，用户改字/增删句后取消标记）。
+- 一键生成 MV 视频：`Composer.vue` 主按钮「一键生成 MV 视频」（`data-testid="one-click-mv"`）——上传 → 新建作品 → 进入编排台（`?autoExport=1`）→ 等自动歌词与排布守卫就绪自动导出 → 出现「下载成片」并存作品库；保留「上传并继续」次按钮。`Editor.vue` `scheduleAutoExport()` 进入即清理 `autoExport` 标记（刷新不重复），输入确实超范围则 toast 中文提示并停止。
+- 测试：`verify:auto`（38 项：快/慢/无节拍/30–180s/混合节拍/确定性/超范围/小球径全部校验通过且节点数==字数）、`verify:auto:e2e`（10 项：无歌词上传 30s 示例曲一键生成，自动歌词 10 句 40 字、拨片 40/40、自动导出出下载成片、console 0 错）；`verify:all` 接入 `verify:auto`。
+
+### 实测
+
+- `hx.mp3`（89.86s 纯音乐，无内嵌歌词）：自动生成 18 句 / 90 字，拨片 90 / 90 片已就位、弹珠正常下落；本地一键流程自动导出约 96s 后出现「下载成片」；线上复验一键流程自动导出 192s 完成出现「下载成片」，`?autoExport` 已清理、拨片 90/90、节拍 236 拍、tts 429 = 0、console 0 错；`verify:all -- --no-browser` 全绿。
+
 ## [Unreleased] · 第 8 轮（v3.14 / v3.15）
 
 **「节拍预分析 + 入库缓存」**：上传前本地预分析节拍随歌入库，编辑器打开命中缓存零整段下载、秒出「节拍已对齐 · N 拍」；同会话音频交接让导出离线混音零下载。线上 51.8MB 24bit WAV 实测 182.2s → 1.5s（`audioByteFetchesThroughExport=0`）。

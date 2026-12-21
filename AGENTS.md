@@ -38,6 +38,8 @@ bun run patrol:prod                        # 线上巡检（全量，约 4–5 �
 bun run patrol:prod:quick                  # 线上快速巡检（本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
 bun run verify:all -- --no-browser          # 一键：AI 配置 + tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
+bun run verify:auto                        # 无歌词自动氛围歌词（38 项：校验通过 + buildRunNodes 完整排片 + 确定性）
+bun run verify:auto:e2e                    # 一键生成 MV 端到端（需 dev server：无歌词上传 → 一键生成 → 自动歌词/拨片/自动导出）
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:tts / verify:voice          # 云函数 KV 缓存单测 / 多音字纠正与念白偏好单测（不联网）
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）

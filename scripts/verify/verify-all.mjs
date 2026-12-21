@@ -32,6 +32,7 @@ steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['sc
 steps.push(['T2 单字念白云函数 KV 缓存', 'bun', ['scripts/verify/verify-tts.mjs']])
 steps.push(['T4/T7 单字念白偏好', 'bun', ['scripts/verify/verify-voice.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
+steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
 if (spawnSync('ffmpeg', ['-version']).status === 0) {
   steps.push(['T3 真实歌曲节拍回归', 'bun', ['scripts/verify/rhythm-samples.mjs', '--strict']])
 } else {

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { api, UPLOAD_CHUNK_SIZE, DIRECT_UPLOAD_LIMIT } from '../api.js'
 import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
@@ -12,6 +12,7 @@ import { RHYTHM_VERSION, buildRunNodes } from '../render/marbleRun.js'
 import { fetchAudioBytes, playableUrl, releaseSessionAudio } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm, cachedRhythmForSong } from '../rhythm.js'
 import { validateMarbleInput, formatInputErrors, MARBLE_LIMITS } from '../render/marbleLimits.js'
+import { buildAutoLyrics } from '../autoLyrics.js'
 import RangeField from '../components/RangeField.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import Icon from '../components/Icon.vue'
@@ -19,6 +20,7 @@ import Icon from '../components/Icon.vue'
 const props = defineProps({
   id: { type: String, default: '' },
 })
+const route = useRoute()
 
 const DEFAULT_NESTED = {
   background: { kind: 'gradient', color: '#2b2740', mist: 0.55 },
@@ -107,6 +109,9 @@ let saveTimer = 0
 let rafId = 0
 let durMs = 30000
 let confettiTimer = 0
+let autoExportPending = false
+let autoExportTimer = 0
+let autoExportTries = 0
 
 // 空闲演示相位（碰撞事件由物理引擎逐个给出，不再靠时间窗 + 半径猜测）
 let idleMs = 0
@@ -525,6 +530,80 @@ watch(playing, (p) => {
   else if (!exporting.value && !frostBlocked.value && !frostInputBlocked.value) setMascotMood('idle', 0)
 })
 
+// ---------- 无歌词自动氛围歌词（傻瓜式一键生成 / 纯音乐兜底）----------
+// 没有粘贴歌词时，marbleFrost 的按字落片会得到 0 个拨片、弹珠静止在初始位置（看起来像卡在空中）。
+// 这里在节拍就绪后按真实节拍 + 真实排布自动生成一版能完整排下的短句，写入 overrideLines 并保存；
+// 用户随时可以在左侧把它改成自己的歌词（改字后自动标记不再是自动生成）。
+function maybeAutoFillLyrics() {
+  if (disposed || !isFrost.value || lines.length || rhythmState.value === 'analyzing') return false
+  // 老歌 / 无缓存歌曲：等节拍分析结束（ok / fallback / error）再生成，避免先按均分生成后又被真实节拍打乱
+  const rhythmPending = needsRhythm() && !!song?.audioUrl && !rhythmMatchesSong() && !cachedRhythmForSong(song)
+    && !(rhythmState.value === 'ok' || rhythmState.value === 'fallback' || rhythmState.value === 'error')
+  if (rhythmPending) return false
+  const sourceLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
+  if (sourceLines.length) return false
+  const res = buildAutoLyrics({
+    durationMs: durMs || song?.durationMs || 30000,
+    rhythm: config.rhythm || null,
+    ballRadius: ((config.ball?.size || 200) / 2) * 0.62,
+    gravity: Number(config.physics?.gravity) || 680,
+  })
+  if (!res?.lines?.length) return false
+  lines.splice(0, lines.length, ...res.lines.map((l) => ({ startMs: l.startMs, text: l.text })))
+  config.autoLyrics = true
+  syncOverride()
+  engine?.setConfig(config)
+  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
+  scheduleSave()
+  checkFrostLayout()
+  if (engine) restart()
+  if (res.ok) toast(`未提供歌词：已自动填入 ${lines.length} 句氛围短句（${res.chars} 字），可随时改成你的歌词`, 'success')
+  return true
+}
+watch(rhythmState, (s) => {
+  if (!isFrost.value || lines.length) return
+  if (s === 'ok' || s === 'fallback' || s === 'error') maybeAutoFillLyrics()
+})
+
+// 一键生成（Composer「一键生成 MV 视频」带 ?autoExport=1 进入）：等自动歌词 / 排布守卫就绪后直接开始导出，
+// 成功后编辑器右上角出现「下载成片」并已存入作品库；若输入确实超出支持范围则给出明确中文提示并停止。
+function scheduleAutoExport() {
+  if (autoExportPending) return
+  autoExportPending = true
+  autoExportTries = 0
+  const tick = () => {
+    if (disposed || !autoExportPending) return
+    if (rhythmState.value === 'analyzing' && !lines.length && autoExportTries < 200) {
+      autoExportTries++
+      autoExportTimer = setTimeout(tick, 150)
+      return
+    }
+    if (isFrost.value && !lines.length && rhythmState.value !== 'analyzing' && maybeAutoFillLyrics()) {
+      autoExportTries = 0
+      autoExportTimer = setTimeout(tick, 250)
+      return
+    }
+    if (!frostGuard.checked && autoExportTries < 80) {
+      autoExportTries++
+      autoExportTimer = setTimeout(tick, 150)
+      return
+    }
+    autoExportPending = false
+    if (frostInputBlocked.value) {
+      toast(`未能自动生成：${frostInputSummary.value}`, 'error')
+      return
+    }
+    if (frostBlocked.value) {
+      toast(`未能自动生成：只能排下 ${frostGuard.placed} / ${frostGuard.expected} 字，请删减歌词或恢复推荐值`, 'error')
+      return
+    }
+    if (exporting.value) return
+    toast('已载入作品，正在自动生成 MV 成片…')
+    onExport()
+  }
+  autoExportTimer = setTimeout(tick, 500)
+}
+
 function resetFrostDefaults() {
   config.ball = { ...config.ball, size: 160 }
   config.physics = { ...config.physics, gravity: 680 }
@@ -544,11 +623,13 @@ const bindVoice = (patch) => bindConfig({ voice: { ...(config.voice || {}), ...p
 // ---------- 歌词编辑 ----------
 function onLineInput(i, e) {
   lines[i].text = e.target.value
+  config.autoLyrics = false
   scheduleSave()
 }
 
 function removeLine(i) {
   lines.splice(i, 1)
+  config.autoLyrics = false
   syncOverride()
   scheduleSave()
 }
@@ -556,6 +637,7 @@ function removeLine(i) {
 function addLine() {
   const last = lines[lines.length - 1]
   lines.push({ startMs: (last?.startMs ?? 0) + 4000, text: '新的一句' })
+  config.autoLyrics = false
   syncOverride()
   scheduleSave()
 }
@@ -714,6 +796,8 @@ async function init() {
       if (typeof window !== 'undefined') window.__editorTiming = { ...(window.__editorTiming || {}), beforeEngineAt: performance.now() }
     }
   }
+  // 无歌词歌曲（纯音乐 / 未粘贴歌词）：在引擎创建前先自动生成一版可完整排下的氛围歌词
+  maybeAutoFillLyrics()
   const __engineStart = typeof performance !== 'undefined' ? performance.now() : 0
   engine = new ReelEngine(canvasRef.value, { song, config })
   engine.setMarbleBlocked(frostInputBlocked.value)
@@ -731,6 +815,11 @@ async function init() {
   lastNow = performance.now()
   loop()
   restart() // 首次进入画布即自动从头播放
+  // 一键生成：去掉地址里的 autoExport 标记（刷新不重复触发），并等待排布就绪后自动开始导出
+  if (route.query.autoExport) {
+    try { window.history.replaceState(null, '', `#/editor/${props.id}`) } catch { /* 忽略 */ }
+    scheduleAutoExport()
+  }
 }
 
 onMounted(async () => {
@@ -782,6 +871,8 @@ onBeforeUnmount(() => {
   clearTimeout(saveTimer)
   clearTimeout(guardTimer)
   clearTimeout(confettiTimer)
+  clearTimeout(autoExportTimer)
+  autoExportPending = false
   window.removeEventListener('pointerdown', unlock)
   window.removeEventListener('keydown', unlock)
   window.removeEventListener('keydown', onKeydown)
@@ -930,6 +1021,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p v-if="!lines.length" class="hint" style="margin:6px 0 0">无歌词：成片将只显示背景与粒子。</p>
+        <p v-else-if="config.autoLyrics" class="hint auto-lyrics-note" style="margin:6px 0 0;color:#9be7c4">未提供歌词：已按节拍自动填入氛围短句，可直接修改或替换成你的歌词。</p>
         <button class="btn ghost sm add-line-btn" @click="addLine"><Icon name="plus" :size="14" />添加一句</button>
         <div class="lyrics-foot">
           <span>点时间可卡到当前进度</span>

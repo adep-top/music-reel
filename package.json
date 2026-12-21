@@ -28,6 +28,8 @@
     "verify:ai": "bun scripts/verify/verify-ai-config.mjs",
     "verify:voice": "bun scripts/verify/verify-voice.mjs",
     "verify:rhythm": "bun scripts/verify/rhythm-samples.mjs",
+    "verify:auto": "bun scripts/verify/verify-auto-lyrics.mjs",
+    "verify:auto:e2e": "bun scripts/verify/auto-mv-e2e.mjs",
     "verify:long:real": "bun scripts/verify/verify-long.mjs --audio=/assets/audio/long-180s.m4a",
     "verify:all": "bun scripts/verify/verify-all.mjs",
     "patrol:prod": "bun scripts/review/patrol.mjs",

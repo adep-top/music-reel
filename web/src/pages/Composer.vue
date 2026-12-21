@@ -258,7 +258,7 @@ function stopPoll() {
   pollTimer = null
 }
 
-async function upload() {
+async function upload(autoGenerate = false) {
   const file = pickedFile.value
   if (!file) {
     setStatus('请先选择音频文件', 'error')
@@ -313,6 +313,13 @@ async function upload() {
       },
     )
     showSong(created)
+    if (autoGenerate) {
+      // 傻瓜式一键生成：上传完成直接新建作品并进入编排台自动导出，无需再点「去编排 MV」与「导出视频」
+      uploadBusy.value = true
+      setStatus('上传完成，正在进入编排台并自动生成 MV 视频…', 'success')
+      const res = await api.videos.create({ title: created.title, songId: created.id })
+      router.push({ path: `/editor/${res.video.id}`, query: { autoExport: '1' } })
+    }
   } catch (err) {
     setStatus(friendlyError(err), 'error')
     uploadBusy.value = false
@@ -522,6 +529,7 @@ onBeforeUnmount(stopPoll)
           </div>
           <p class="hint">
             霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
+            没填歌词也能一键生成：会自动按节拍填入氛围短句，进编排台后可随时改成你的歌词。
             <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
           </p>
           <p v-if="preRhythmLabel" class="hint pre-rhythm-hint" :data-state="preRhythmState" :style="preRhythmState === 'ok' ? 'color:#9be7c4' : 'color:#ffd9a8'">{{ preRhythmLabel }}</p>
@@ -544,7 +552,11 @@ onBeforeUnmount(stopPoll)
         </div>
 
         <div class="form-actions">
-          <button class="btn primary" :disabled="uploadBusy" @click="upload">
+          <button class="btn primary" :disabled="uploadBusy" data-testid="one-click-mv" @click="upload(true)">
+            <Icon :name="uploadBusy ? 'loader' : 'sparkles'" :size="16" :class="{ spin: uploadBusy }" />
+            {{ uploadBusy ? uploadLabel : '一键生成 MV 视频' }}
+          </button>
+          <button class="btn ghost" :disabled="uploadBusy" @click="upload(false)">
             <Icon :name="uploadBusy ? 'loader' : 'upload'" :size="16" :class="{ spin: uploadBusy }" />
             {{ uploadBusy ? uploadLabel : '上传并继续' }}
           </button>

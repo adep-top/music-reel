@@ -64,12 +64,48 @@ function b64ToBytes(b64) {
   return out
 }
 
+// TTS 网关并发/速率有界：自动氛围歌词可能含 70+ 不同字，一次性并发请求会触发 429（控制台报错且丢字音）。
+// 统一排队限流（最多 4 路并发、相邻请求间隔 90ms），preload 与导出离线混音共用；失败仍静默降级。
+const TTS_MAX_INFLIGHT = 4
+const TTS_MIN_GAP_MS = 90
+let ttsActive = 0
+let ttsLastStart = 0
+const ttsQueue = []
+
+function pumpTtsQueue() {
+  if (!ttsQueue.length || ttsActive >= TTS_MAX_INFLIGHT) return
+  const wait = Math.max(0, ttsLastStart + TTS_MIN_GAP_MS - Date.now())
+  if (wait > 0) {
+    if (!pumpTtsQueue.timer) {
+      pumpTtsQueue.timer = setTimeout(() => { pumpTtsQueue.timer = 0; pumpTtsQueue() }, wait)
+    }
+    return
+  }
+  const job = ttsQueue.shift()
+  ttsActive++
+  ttsLastStart = Date.now()
+  Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+    ttsActive--
+    pumpTtsQueue()
+  })
+  pumpTtsQueue()
+}
+
+function scheduleTts(run) {
+  return new Promise((resolve, reject) => {
+    ttsQueue.push({ run, resolve, reject })
+    pumpTtsQueue()
+  })
+}
+
 async function fetchFromApi(ch) {
-  const res = await fetch(`/api/tts?ch=${encodeURIComponent(ch)}`)
-  if (!res.ok) throw new Error(`tts api ${res.status}`)
-  const j = await res.json()
-  if (!j?.ok || !j.b64) throw new Error(j?.error || 'tts api empty')
-  return b64ToBytes(j.b64)
+  return scheduleTts(async () => {
+    const res = await fetch(`/api/tts?ch=${encodeURIComponent(ch)}`)
+    if (!res.ok) throw new Error(`tts api ${res.status}`)
+    const j = await res.json()
+    if (!j?.ok || !j.b64) throw new Error(j?.error || 'tts api empty')
+    return b64ToBytes(j.b64)
+  })
 }
 
 async function fetchFromProxy(ch) {
