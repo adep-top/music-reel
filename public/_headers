@@ -1,0 +1,20 @@
+# 静态站响应头（CF Pages 惯例，adep 平台按 site-rules 解析：server/domains/storage/hosting/site-rules.ts）
+# 线上实测这几个路径原本一个缓存头都没有：换一次版本，访客连 1.2MB 的 index-*.js 和 1.5MB 手写体都要重下。
+
+# 带 hash 的打包产物：内容变了文件名就变，可以放心长缓存
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# 入口 HTML 引的是 hash 文件名，必须每次回源，否则会拿着旧 HTML 去请求已被清掉的老 bundle
+/index.html
+  Cache-Control: no-cache
+/
+  Cache-Control: no-cache
+
+# SW 自己必须能被检测到更新（配合 public/sw.js 的 CACHE_VERSION 递增）
+/sw.js
+  Cache-Control: no-cache
+
+# 3D 引擎文件不带指纹（改它 = 改渲染效果），只给 10 分钟：配合 SW 的 CACHE_VERSION 递增生效
+/marble-drop/*
+  Cache-Control: public, max-age=600
