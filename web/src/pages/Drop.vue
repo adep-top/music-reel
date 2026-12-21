@@ -908,7 +908,8 @@ async function init() {
 
 /** 上传页「一键生成 MV」带过来的自动导出标记：等首屏与歌词落定就出片，随后把标记从地址里清掉（刷新不重复导出）。 */
 function maybeAutoExport() {
-  if (route.query.autoExport !== '1') return
+  // 以地址栏 hash 为准（router 的 query 在首帧可能还没同步，线上实测会漏判），只认 autoExport=1
+  if (!/[?&]autoExport=1(?:&|$)/.test(window.location.hash)) return
   // 用原生 replaceState 清 query：RouterView 以 route.fullPath 作 key，走 router.replace 会把本组件重挂载、
   // 正在跑的导出直接被卸载掉（自动出片变成静默不跑）。
   try { window.history.replaceState(null, '', `#/drop/${props.id}`) } catch { /* 忽略 */ }
