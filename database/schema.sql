@@ -136,11 +136,9 @@ CREATE TABLE IF NOT EXISTS points_holds (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_points_holds_biz ON points_holds (biz_type, biz_id);
 CREATE INDEX IF NOT EXISTS idx_points_holds_visitor ON points_holds (visitor_id, created_at DESC);
 
--- ---------- PAY-01 存量库幂等迁移（ADD COLUMN 由 CLI 预检去重；下面 UPDATE 均带 NULL 守卫，重复执行不丢数据、不覆盖） ----------
-ALTER TABLE points_ledger ADD COLUMN biz_type TEXT;
-ALTER TABLE points_ledger ADD COLUMN biz_id TEXT;
-ALTER TABLE points_ledger ADD COLUMN memo TEXT;
-ALTER TABLE points_ledger ADD COLUMN balance_after INTEGER;
+-- ---------- PAY-01 存量库幂等迁移 ----------
+-- 新列（biz_type/biz_id/memo/balance_after）由迁移按 CREATE TABLE 声明自动补齐缺列；
+-- 下面 UPDATE 均带 NULL 守卫，重复执行不丢数据、不覆盖已有余额。
 
 -- 旧 reason 归一：spend → consume（幂等；已是 consume/pay 等不动）。
 UPDATE points_ledger SET reason = 'consume' WHERE reason = 'spend';
@@ -152,15 +150,6 @@ SET biz_type = 'order',
     memo = COALESCE(memo, '充值入账')
 WHERE reason = 'pay' AND biz_type IS NULL;
 
--- 回填变动后余额：按 created_at, id 顺序累计 delta（只补 balance_after 为 NULL 的行；重复执行不覆盖已有值）。
-UPDATE points_ledger
-SET balance_after = (
-  SELECT COALESCE(SUM(l2.delta), 0)
-  FROM points_ledger l2
-  WHERE l2.created_at < points_ledger.created_at
-     OR (l2.created_at = points_ledger.created_at AND l2.id <= points_ledger.id)
-)
-WHERE balance_after IS NULL;
-
--- ---------- v3.25：人声起音表缓存（存量库补列；CLI 对 ALTER 自带幂等预检，重复启动不报 duplicate column） ----------
-ALTER TABLE songs ADD COLUMN onsets_json TEXT;
+-- balance_after（变动后余额）运行余额回填：迁移通道不支持相关子查询，由维护脚本
+-- scripts/maintenance/backfill-legacy-points-balance.mjs 按 (visitor_id, created_at, id)
+-- 顺序累计 delta 补齐 NULL 行；脚本幂等——只写 balance_after IS NULL 的行，可重复执行不覆盖已有值。

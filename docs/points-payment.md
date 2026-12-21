@@ -49,12 +49,21 @@
 - `points_orders(id PK, visitor_id, package_id, points, amount_fen, status, platform_order_no, pay_url, channel, created_at, updated_at, paid_at)`
 - `points_ledger(id PK, visitor_id, delta, reason, order_id, biz_type, biz_id, memo, balance_after, created_at)`
   - `reason` 取值：`pay`（充值入账）/ `consume`（消费扣减）/ `refund`（退款回补）/ `grant`（赠送发放）/ `expire`（过期扣减）/ `admin_adjust`（管理员调整）；旧 `spend` 已归并为 `consume`。
-  - `balance_after`：该笔变动后余额；存量历史行按 `created_at, id` 顺序累计 delta 回填（迁移带 `IS NULL` 守卫，重复执行不覆盖）。
+  - `balance_after`：该笔变动后余额；存量历史行由维护脚本按 `created_at, id` 顺序累计 delta 回填（只补 `IS NULL` 行，重复执行不覆盖）。
   - 索引：`idx_points_ledger_visitor(visitor_id, created_at DESC)`、`idx_points_ledger_reason(visitor_id, reason)`；唯一索引 `idx_points_ledger_order_reason(order_id, reason)`（旧充值入账兜底）+ `idx_points_ledger_biz(biz_type, biz_id, reason)`（新消费/退款业务键兜底）。
 - `points_holds(id PK, visitor_id, biz_type, biz_id, amount, status, ledger_id, memo, created_at, settled_at, refunded_at)`
   - `status`：`held`（已预扣）/ `settled`（已结算）/ `refunded`（已退款）；唯一索引 `idx_points_holds_biz(biz_type, biz_id)` 保证同一业务键只预扣一次，`idx_points_holds_visitor` 按访客查询。
 
-迁移语句全部幂等：`ADD COLUMN` 由 CLI 预检去重；回填 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据、不覆盖已有余额。
+迁移语句全部幂等：新列由迁移按 `CREATE TABLE` 声明自动补齐缺列（缺列才补）；归一/补齐 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据、不覆盖已有余额。
+
+### 存量流水 `balance_after` 回填（维护脚本）
+
+迁移通道的 SQL 守卫不支持相关子查询（别名 `.列` 会被判为跨 schema 限定），运行余额回填放在 `scripts/maintenance/backfill-legacy-points-balance.mjs`：按访客分组、`created_at + id` 顺序累计 delta，只写 `balance_after IS NULL` 的行；幂等，可安全重跑、不覆盖已有值。
+
+```bash
+bun scripts/maintenance/backfill-legacy-points-balance.mjs --prod   # 线上 prod（adep db exec --sql）
+bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计划，不改库
+```
 
 ## 消费底座 helper（`functions/_shared/points.ts`，PAY-01）
 

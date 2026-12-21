@@ -140,14 +140,20 @@ const V_B = 'v_points_B_0002'
 console.log('\n== 1. 迁移结构（schema.sql 幂等可重复执行） ==')
 {
   const schema = readFileSync(fileURLToPath(new URL('../../database/schema.sql', import.meta.url)), 'utf8')
-  ok(schema.includes('balance_after INTEGER'), 'points_ledger 新增 balance_after 列')
-  ok(schema.includes('biz_type TEXT') && schema.includes('biz_id TEXT') && schema.includes('memo TEXT'), 'points_ledger 新增 biz_type / biz_id / memo 列')
+  const normalized = schema.replace(/\s+/g, ' ')
+  ok(normalized.includes('balance_after INTEGER'), 'points_ledger 新增 balance_after 列')
+  ok(normalized.includes('biz_type TEXT') && normalized.includes('biz_id TEXT') && normalized.includes('memo TEXT'), 'points_ledger 新增 biz_type / biz_id / memo 列')
   ok(/CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_biz/.test(schema), '新幂等唯一索引 (biz_type, biz_id, reason)')
   ok(/idx_points_ledger_order_reason/.test(schema), '旧唯一索引 (order_id, reason) 保留')
   ok(/CREATE TABLE IF NOT EXISTS points_holds/.test(schema), '新增 points_holds 预扣单表')
   ok(/UPDATE points_ledger SET reason = 'consume' WHERE reason = 'spend'/.test(schema), '旧 spend 归并为 consume（幂等 UPDATE）')
-  ok(/balance_after IS NULL/.test(schema), 'balance_after 回填带 NULL 守卫（重复执行不覆盖）')
   ok(/biz_type IS NULL/.test(schema), '旧充值流水补齐业务关联带 NULL 守卫（不丢数据）')
+  ok(schema.includes('backfill-legacy-points-balance.mjs'), 'balance_after 运行余额回填落在幂等维护脚本')
+
+  // 维护脚本：只补 balance_after IS NULL 的行，按访客累计 delta，可重复执行不覆盖
+  const script = readFileSync(fileURLToPath(new URL('../../scripts/maintenance/backfill-legacy-points-balance.mjs', import.meta.url)), 'utf8')
+  ok((script.match(/balance_after IS NULL/g) ?? []).length >= 2, '回填脚本带 NULL 守卫（UPDATE 与查询）')
+  ok(script.includes('running += Number(r.delta)'), '回填脚本按顺序累计 delta 算运行余额')
 
   // 旧库行（缺新列）经 ledgerView 兼容读取，不抛错、新字段回落 null
   const legacyPay = { id: 'old_pay_1', visitor_id: V_A, delta: 10, reason: 'pay', order_id: 'ord_1', created_at: 1000 }

@@ -7,7 +7,7 @@
 **PAY-01 积分流水与消费底座**：从只有充值入账流水，补到可审计、账实一致、写入幂等、访客隔离的消费闭环底座。
 
 ### 变更
-- `database/schema.sql`：`points_ledger` 扩 `balance_after`（变动后余额）/`biz_type`/`biz_id`/`memo`；`reason` 归一 `pay/consume/refund/grant/expire/admin_adjust`（旧 `spend`→`consume`）；保留旧 `(order_id, reason)` 唯一索引，新增 `(biz_type, biz_id, reason)` 唯一索引；新增 `points_holds` 预扣单表（`held/settled/refunded`，业务键唯一）。迁移全部幂等：`ADD COLUMN` 预检去重，回填 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据。
+- `database/schema.sql`：`points_ledger` 扩 `balance_after`（变动后余额）/`biz_type`/`biz_id`/`memo`；`reason` 归一 `pay/consume/refund/grant/expire/admin_adjust`（旧 `spend`→`consume`）；保留旧 `(order_id, reason)` 唯一索引，新增 `(biz_type, biz_id, reason)` 唯一索引；新增 `points_holds` 预扣单表（`held/settled/refunded`，业务键唯一）。迁移全部幂等：新列按 `CREATE TABLE` 声明自动补齐缺列，回填 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据。
 - `functions/_shared/points.ts`：`holdPoints`（事务条件扣减 `balance >= ?`，余额不足回滚不负余额，业务键幂等）/`settleHold`（只翻状态不动余额，重复结算幂等）/`refundHold`（回补入账写 `refund` 流水，重复退款幂等）/`applyLedgerChange`（通用原子记账）/`listLedger`（隔离 + 分页 + reason/时间筛选）/`ledgerView`（旧库缺列回落 null）。
 - `functions/points.ts`：新增 `GET /api/points/ledger`（`reason` 非法 400 `BAD_REASON`、时间戳非法 400 `BAD_RANGE`、`limit` 1–100、`offset` 分页）；`GET /api/points` 响应追加最近 20 条 `ledger`；下单/查单/回调入账行为不变。
 - `scripts/verify/verify-points.mjs`（新，`verify:points`，接入 `verify:all`）：迁移结构与旧数据兼容、并发 10×30 仅 3 笔成功且余额不负、重复扣费/退款幂等、余额不足拒绝、流水隔离与 `balance_after` 对账、入账兼容写新字段。
@@ -18,7 +18,7 @@
 - **历史流水补余额**：旧行按 `created_at, id` 顺序累计 delta 回填 `balance_after`，回填带 NULL 守卫，重复迁移不覆盖已有值。
 
 ### 实测
-- `bun run verify:points`：41 项全绿（并发 10×30 → 3 成功 / 7 拒绝，余额 10；重复预扣/退款各只记一条；拒绝场景余额不变、无消费流水；隔离无泄露；`balance_after` 逐条与运行余额对账一致）。
+- `bun run verify:points`：43 项全绿（并发 10×30 → 3 成功 / 7 拒绝，余额 10；重复预扣/退款各只记一条；拒绝场景余额不变、无消费流水；隔离无泄露；`balance_after` 逐条与运行余额对账一致）。
 - `bun run verify:all -- --no-browser`：全绿。
 
 ## [Unreleased] · 第 44 轮（v3.27）
