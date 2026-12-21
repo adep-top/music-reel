@@ -64,7 +64,7 @@ function readJson(file) {
   step.errors = rep?.errors || []
   step.cleanup = rep?.cleanup || null
   step.ok = step.exitCode === 0 && !!rep && fail === 0 && step.errors.length === 0
-  summary.reports.functional = { results: { pass, fail, failed: results.filter((r) => !r.ok).map((r) => r.name) }, errors: step.errors, cleanup: step.cleanup }
+  summary.reports.functional = { results: { pass, fail, failed: results.filter((r) => !r.ok).map((r) => r.name) }, errors: step.errors, transient: rep?.transient || [], cleanup: step.cleanup }
   console.log(`[patrol] functional: ${pass} PASS / ${fail} FAIL · errors ${step.errors.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
   await sleep(1500)
 }
