@@ -240,6 +240,12 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 
 - 新增 `scripts/verify/verify-points-risk.mjs`（`bun run verify:points-risk`，本地内存 mock DB + 本地平台 / webhook，不联网）：54 项断言覆盖 TTL 关闭 / 已付不误关 / 0 关闭、限流 429 与 retryAfter / 访客隔离 / 窗口 / 0 关闭、FIFO 顺序 / 到期 sweep 幂等 / 不负余额 / 提醒读数 / 0 永不过期、兑换码幂等 / 次数耗尽 / 未知禁用 / 批次生成 / 非法配置、退款未消费撤销 / 已消费不扣负 / 重复幂等 / 开关转人工 / 无批次兼容、告警 webhook 触发 / 脱敏 / 失败容错 / 0 关闭。
 - 已接入 `package.json`（`verify:points-risk`）与 `verify:all`；`verify:points` / `verify:points-music` / `verify:points-bills` / `verify:invoices` 无回归，`bun run build` 通过。
+- **线上冒烟（2026-12-22，测试访客 `smoke_pay07_1797891602`，站点 `music-reel.adep.top`）**：生产迁移已执行（`points_lots / points_lot_usages / points_redeem_codes` 3 表 + `points_orders.expires_at` 列与索引，25 条幂等语句）；函数 `points` v10、`points-pay-notify` v10 与站点 SPA 已发布。
+  - `GET /api/points` 空态：`balance:0`、`orders:[]`、`ledger:[]`、`expiry { expiringSoonPoints:0, earliestExpireAt:null, expireDays:365, remindDays:7, expireEnabled:true }`、`redeemEnabled:false`；`pricing { aiMusicCost:10, siteConfigured:false }` 不回归。
+  - 兑换码：`POST /api/points/redeem` 任意码 → `404 REDEEM_DISABLED`（未启用）；无访客头 → `400 VISITOR_REQUIRED`。
+  - 业务不回归：`POST /api/points/order {packageId:"p10"}` → `pending`、`channel=wechatpay`、`expiresAt` 为 30 分钟后；`order-status` → `pending`；`order-close` → `closed`；订单列表状态与 `expiresAt` 正确；`ledger-summary` 全 0，无垃圾流水。
+  - 前端包含 `redeemEnabled / expiringSoonPoints / expiry-notice / order-countdown / redeem-box` 标记。
+  - **未在生产压测**：限流 429 / 窗口隔离、兑换码次数耗尽、退款逆向撤销、过期 sweep 真实链路由本地 `verify:points-risk` 覆盖；生产尚无真实支付 / 消费 / 退款流水，待有真实订单后按本节口径复核。
 
 ## 验收记录（2026-12-22）
 
