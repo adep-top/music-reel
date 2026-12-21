@@ -25,11 +25,17 @@ const uploadDone = ref(0) // R6-01：分片已完成片数
 const uploadTotal = ref(0)
 const uploadRetry = ref(null) // R6-01：直传 PUT 重试中 { attempt, max } → 「上传中 44% · 网络波动重试 1/2」
 const uploadFallback = ref(false) // R6-01：直传失败回退分片 → 「改用分片上传 1/n」（不静默跳变）
+const uploadSaving = ref(false) // R7-01：PUT 成功后的登记阶段 → 「保存中… · 网络波动重试 i/2」
+const uploadRepacking = ref(false) // R7-04：超大 .wav 正在客户端 16-bit 重打包 → 「转换中…」
+const uploadNotice = ref('') // R7-04：重打包 / 回退提示（「无损大文件已转为 16-bit WAV 直传（34.6 MB）」/「大文件改用分片上传」）
 const demoBusy = ref(false)
-// R6-01 上传按钮/状态文案：上传中 x% [· 网络波动重试 i/2] ／ 改用分片上传 i/n（x%）
+// R6-01 / R7-01 / R7-04 上传按钮/状态文案：
+//   上传中 x% [· 网络波动重试 i/2] ／ 保存中… [· 网络波动重试 i/2] ／ 改用分片上传 i/n（x%）／ 转换中…
 const uploadLabel = computed(() => {
   const retry = uploadRetry.value
   const suffix = retry ? ` · 网络波动重试 ${retry.attempt}/${retry.max}` : ''
+  if (uploadRepacking.value) return '转换中…'
+  if (uploadSaving.value) return `保存中…${suffix}`
   if (uploadFallback.value) return `改用分片上传 ${Math.max(1, uploadDone.value)}/${uploadTotal.value || 1}（${uploadPct.value}%）`
   if (uploadPct.value > 0) return `上传中 ${uploadPct.value}%${suffix}`
   return retry ? `上传中${suffix}` : '上传中…'
@@ -137,6 +143,7 @@ async function onDrop(e) {
 function clearFile() {
   pickedFile.value = null
   fileDurMs.value = 0
+  uploadNotice.value = ''
   if (fileInput.value) fileInput.value.value = ''
 }
 
@@ -223,26 +230,41 @@ async function upload() {
   uploadTotal.value = 0
   uploadRetry.value = null
   uploadFallback.value = false
+  uploadSaving.value = false
+  uploadRepacking.value = false
+  uploadNotice.value = ''
   setStatus('正在上传… 0%')
   try {
     const durationMs = fileDurMs.value || await audioDuration(file)
-    // R5：≤45MB 优先直传存储（XHR PUT，带百分比进度），失败自动回退；>45MB 走 3MB 分片上传
+    // R5/R7：≤49MiB 优先直传存储（XHR PUT，带百分比进度），失败自动回退；>49MiB 的 .wav 先 16-bit 重打包（R7-04），其余走 3MB 分片上传
     const { song: created } = await api.songs.uploadFile(
       file,
       { title: up.title, lyrics: up.lyrics, durationMs },
       (done, total, info) => {
         if (Number(total) > 0) uploadTotal.value = Number(total)
         if (Number(done) > 0) uploadDone.value = Number(done)
+        if (info?.phase === 'repack') {
+          uploadRepacking.value = true
+          uploadSaving.value = false
+          setStatus('正在把无损大文件转为 16-bit WAV…')
+          return
+        }
+        uploadRepacking.value = false
+        if (info?.repack?.toMB) uploadNotice.value = `无损大文件已转为 16-bit WAV 直传（${info.repack.toMB}）`
+        else if (info?.repackNotice) uploadNotice.value = info.repackNotice
         if (info?.fallback) uploadFallback.value = true
         if (info?.retry) uploadRetry.value = { attempt: Number(info.retry.attempt) || 1, max: Number(info.retry.max) || 2 }
         else if (info?.phase === 'direct' || info?.phase === 'single') uploadRetry.value = null
         if (info?.phase === 'direct') {
-          uploadPct.value = Math.max(0, Math.min(100, Number(info.pct) || 0))
+          uploadSaving.value = !!info.saving
+          uploadPct.value = Math.max(uploadPct.value, Math.max(0, Math.min(100, Number(info.pct) || 0)))
           setStatus(uploadLabel.value)
         } else if (info?.phase === 'single') {
+          uploadSaving.value = false
           uploadPct.value = 100
           setStatus(uploadLabel.value)
         } else if (info?.phase === 'chunks') {
+          uploadSaving.value = false
           uploadPct.value = Math.max(0, Math.min(100, Number(info?.pct) || 0))
           setStatus(uploadLabel.value)
         }
@@ -460,6 +482,7 @@ onBeforeUnmount(stopPoll)
             霜玻风铃模板支持：曲长 {{ MARBLE_LIMITS.minDurationMs / 1000 }}–{{ MARBLE_LIMITS.maxDurationMs / 1000 }}s、歌词 ≤{{ MARBLE_LIMITS.maxChars }} 字、单句 ≤{{ MARBLE_LIMITS.maxLineChars }} 字；节奏需慢段相邻字间隔 ≥0.5s（长句 ≥0.7s）、快段长句（≥10 字）≥0.8s。
             <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
           </p>
+          <p v-if="uploadNotice" class="hint" style="color:#9be7c4">{{ uploadNotice }}</p>
           <div v-if="frostPreview" class="note-card" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
             若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）
           </div>

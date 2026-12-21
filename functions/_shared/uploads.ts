@@ -166,12 +166,42 @@ export interface ClaimInput {
 }
 
 export type ClaimResult =
-  | { ok: true; row: UploadRow; url: string }
+  | { ok: true; row: UploadRow; url: string; already?: boolean; artifact?: Record<string, unknown> }
   | { ok: false; resp: HttpErrorResp }
 
 /**
- * 核验直传凭证（只校验、不消费）：存在、归属当前访客、用途/作品匹配、可选 path 一致、未用过、对象已落存储。
- * 校验通过返回凭证行 + 公开直链（toStoredUrl 归一）；确认整单可提交后再调 markUploadUsed 标记已用。
+ * R7-01：凭证已消费（used_at 已置）时，确认该凭证的产物是否已经在库：
+ *   · 歌曲：songs 中同一访客且 audio_url 含 `up_<uploadId>` 的记录；
+ *   · 成片：videos 该行 result_url 指向本凭证 path（storagePathOfUrl 归一比较）；
+ *   · 封面：videos 该行 cover_url 指向本凭证 path。
+ * 找到返回业务记录行（幂等成功），找不到返回 null（允许按原逻辑重新登记）。
+ */
+async function findClaimArtifact(ctx: AdepContext, row: UploadRow, kind: UploadKind, videoId?: string | null): Promise<Record<string, unknown> | null> {
+  try {
+    const db = ctx.cloud.db
+    if (kind === 'song') {
+      const rows = (await db.table('songs').where('visitor_id', row.visitor_id).orderBy('created_at', 'desc').limit(200).get()) as unknown as Array<Record<string, unknown>>
+      const tag = `up_${row.id}`
+      return (rows || []).find((r) => r && String(r.audio_url || '').includes(tag)) || null
+    }
+    if ((kind === 'video-result' || kind === 'video-cover') && videoId) {
+      const v = (await db.table('videos').where('id', videoId).first()) as Record<string, unknown> | null
+      if (!v || v.visitor_id !== row.visitor_id) return null
+      const field = kind === 'video-result' ? v.result_url : v.cover_url
+      return storagePathOfUrl(field) === row.path ? v : null
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 核验直传凭证：存在、归属当前访客、用途/作品匹配、可选 path 一致、对象已落存储。
+ * R7-01 幂等：若凭证已消费（used_at 已置）但 visitor/kind/videoId/path 均匹配，且该凭证产物已在库 →
+ *   返回 { ok:true, already:true, artifact, url }（登记接口据此直接返回已建记录，不重复插入 / 不覆盖 / 不写 parts）；
+ *   若产物不存在（上次 mark 后崩溃等）→ 允许按原逻辑重新登记。
+ * 不同访客访问该 uploadId 仍 403，不泄露归属。
  */
 export async function claimDirectUpload(input: ClaimInput): Promise<ClaimResult> {
   if (!UPLOAD_ID_RE.test(input.uploadId)) return { ok: false, resp: httpError(400, 'BAD_UPLOAD_ID', '上传凭证格式不正确') }
@@ -187,7 +217,19 @@ export async function claimDirectUpload(input: ClaimInput): Promise<ClaimResult>
   if (input.path && input.path !== row.path) {
     return { ok: false, resp: httpError(400, 'UPLOAD_PATH_MISMATCH', '上传路径与签发凭证不一致，请重新上传') }
   }
-  if (row.used_at) return { ok: false, resp: httpError(409, 'UPLOAD_USED', '该上传凭证已使用，请勿重复登记') }
+  if (row.used_at) {
+    const artifact = await findClaimArtifact(input.ctx, row, input.kind, input.videoId)
+    if (artifact) {
+      let url = ''
+      try { url = toStoredUrl((await input.ctx.cloud.storage.getUrl(row.path)).url) as string } catch { /* 回退用记录里的地址 */ }
+      if (!url) {
+        const stored = input.kind === 'song' ? artifact.audio_url : (input.kind === 'video-cover' ? artifact.cover_url : artifact.result_url)
+        url = typeof stored === 'string' ? stored : ''
+      }
+      return { ok: true, row, url, already: true, artifact }
+    }
+    // 凭证已用但产物不存在（上次 mark 后写入崩溃）：允许重新登记，由调用方再次 markUploadUsed + 写入
+  }
   if (!(await objectExists(input.ctx, row.path))) {
     return { ok: false, resp: httpError(400, 'UPLOAD_OBJECT_MISSING', '未在存储中找到已上传的文件，请重新上传') }
   }

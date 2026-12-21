@@ -62,6 +62,7 @@ const uploadPct = ref(0) // R5：直传字节百分比（「上传成片 x%」�
 const uploadPhase = ref('') // '' | 'direct' | 'chunks' | 'single'（由 api.js onProgress info.phase 给出）
 const uploadRetry = ref(null) // R6-01：直传 PUT 重试中 { attempt, max } → 「上传成片 44% · 网络波动重试 1/2」
 const uploadFallback = ref(false) // R6-01：直传失败回退分片 → 「改用分片上传 1/n」（不静默跳变）
+const uploadSaving = ref(false) // R7-01：PUT 完成后的登记阶段 → 「保存中… · 网络波动重试 i/2」
 const isChunkPhase = computed(() => uploadPhase.value === 'chunks' && uploadTotal.value > 1)
 const exportBtnText = computed(() => {
   if (!exporting.value) return '导出视频'
@@ -71,6 +72,7 @@ const exportBtnText = computed(() => {
       return `上传成片 ${uploadDone.value}/${uploadTotal.value}`
     }
     const retry = uploadRetry.value ? ` · 网络波动重试 ${uploadRetry.value.attempt}/${uploadRetry.value.max}` : ''
+    if (uploadSaving.value) return `保存中…${retry}`
     return `上传成片 ${uploadPct.value}%${retry}`
   }
   return `渲染中 ${Math.round(exportProgress.value * 100)}%`
@@ -613,6 +615,7 @@ async function onExport() {
   uploadPhase.value = ''
   uploadRetry.value = null
   uploadFallback.value = false
+  uploadSaving.value = false
   audio.pause()
   try {
     // 预跑整条时间轴的物理模拟，拿到全部命中事件，离线混入成片音轨
@@ -630,8 +633,8 @@ async function onExport() {
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${outExt}`
     const cover = dataUrlToBlob(engine.snapshot())
-    // R5：渲染完成后切到上传阶段 —— ≤45MB 成片走 XHR PUT 直传存储（按钮 / 进度条显示「上传成片 x%」）；
-    // 直传不可用自动回退旧路径（>45MB 走 3MB 分片并发，显示「上传成片 i/n」）
+    // R5/R7：渲染完成后切到上传阶段 —— ≤49MiB 成片走 XHR PUT 直传存储（按钮 / 进度条显示「上传成片 x%」，登记阶段显示「保存中…」）；
+    // 直传不可用自动回退旧路径（>49MiB 走 3MB 分片并发，显示「上传成片 i/n」）
     exportPhase.value = 'upload'
     uploadPhase.value = blob.size > DIRECT_UPLOAD_LIMIT ? 'chunks' : ''
     uploadTotal.value = blob.size > DIRECT_UPLOAD_LIMIT ? Math.ceil(blob.size / UPLOAD_CHUNK_SIZE) : 1
@@ -642,6 +645,8 @@ async function onExport() {
       if (info?.fallback) uploadFallback.value = true
       if (info?.retry) uploadRetry.value = { attempt: Number(info.retry.attempt) || 1, max: Number(info.retry.max) || 2 }
       else if (info?.phase === 'direct' || info?.phase === 'single') uploadRetry.value = null
+      if (info?.phase === 'direct') uploadSaving.value = !!info.saving
+      else if (info?.phase === 'chunks' || info?.phase === 'single') uploadSaving.value = false
       if (typeof info?.pct === 'number' && Number.isFinite(info.pct)) uploadPct.value = Math.max(uploadPct.value, Math.max(0, Math.min(100, info.pct)))
       else if (total > 0) uploadPct.value = Math.max(0, Math.min(100, Math.round((done / total) * 100)))
     })

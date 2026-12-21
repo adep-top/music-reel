@@ -186,6 +186,10 @@ export default async function videos(ctx: AdepContext) {
           path: body.path ? String(body.path) : undefined,
         })
         if (!claim.ok) return claim.resp
+        // R7-01 幂等：凭证已消费且该行 result_url 已指向本凭证 path → 直接返回已建记录（already:true），不覆盖 / 不写 parts / 不重复消费
+        if (claim.already && claim.artifact) {
+          return { ok: true, video: rowToVideo(claim.artifact), via: 'direct', already: true }
+        }
         claims.push({ row: claim.row })
         resultUrl = claim.url
         patch.result_parts_json = null // 新直传单文件成片：清掉历史分片清单，作品库按单文件直链流式播放
@@ -197,8 +201,12 @@ export default async function videos(ctx: AdepContext) {
           path: body.coverPath ? String(body.coverPath) : undefined,
         })
         if (!c.ok) return c.resp
-        claims.push({ row: c.row })
-        coverUrl = c.url
+        if (c.already && c.artifact) {
+          coverUrl = c.url
+        } else {
+          claims.push({ row: c.row })
+          coverUrl = c.url
+        }
       }
       patch.result_url = resultUrl
       patch.cover_url = coverUrl

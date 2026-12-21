@@ -1,0 +1,214 @@
+// R7-04 超大无损 WAV 客户端 16-bit 重打包端到端验证（本地 dev 或线上均可）：
+//   上传 >49MiB 的无损 WAV（48kHz / 24-bit 立体声 180s ≈51.8MB）→ Composer 显示「转换中…」→ 重打包为 16-bit WAV（≈34.56MB）
+//   → UI 明示「无损大文件已转为 16-bit WAV 直传（xx MB）」→ 试听 → 节拍 → 导出成片（≤45MiB）→ 作品库悬停首播。
+// 本地 dev（adep 模拟存储无直传）会回退分片并提示「改用分片上传」；线上应走直传单文件（direct-single）。
+// 用法：
+//   bun scripts/review/wav-repack-e2e.mjs --base=http://127.0.0.1:5173 --file=output/review-r7/long-180s-24bit.wav --out=output/review-r7 --tag=local7
+//   bun scripts/review/wav-repack-e2e.mjs --base=https://music-reel.adep.top --file=output/review-r7/long-180s-24bit.wav --out=docs/reviews/round-7/shots --tag=prod7
+import { chromium } from 'playwright-core'
+import { mkdirSync, writeFileSync, statSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { findChrome } from '../verify/browser.mjs'
+
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const m = a.match(/^--([^=]+)(?:=(.*))?$/)
+    return m ? [m[1], m[2] ?? '1'] : [a, '1']
+  })
+)
+const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
+const IS_PROD = /\/\/music-reel\.adep\.top$/.test(BASE)
+const FILE = resolve(args.file || '')
+const OUT = resolve(args.out || 'output/review-r7')
+const TAG = args.tag || 'wav7'
+const TITLE = args.title || '无损大文件 16-bit 重打包实测 180s'
+mkdirSync(OUT, { recursive: true })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+if (!args.file || !existsSync(FILE)) { console.error('需要 --file=<无损 WAV 路径>'); process.exit(2) }
+const srcSize = statSync(FILE).size
+const srcMB = Math.round((srcSize / 1048576) * 100) / 100
+const report = { base: BASE, isProd: IS_PROD, file: FILE, srcSize, srcMB, startedAt: new Date().toISOString(), steps: [], errors: [], measurements: {} }
+const step = (name, data) => { report.steps.push({ name, at: new Date().toISOString(), ...(data === undefined ? {} : { data }) }); console.log('STEP', name, data === undefined ? '' : JSON.stringify(data)) }
+const fail = (msg) => { report.errors.push(msg); console.log('ERR', msg) }
+function ffprobe(file) {
+  try {
+    const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration,size,format_name:stream=codec_name,width,height,codec_type', '-of', 'json', file], { encoding: 'utf8' })
+    if (r.status !== 0) return { error: (r.stderr || '').trim() }
+    const j = JSON.parse(r.stdout)
+    const v = (j.streams || []).find((s) => s.codec_type === 'video') || {}
+    const a = (j.streams || []).find((s) => s.codec_type === 'audio') || {}
+    return { size: Number(j.format?.size || 0), duration: Number(j.format?.duration || 0), format: j.format?.format_name || '', video: v.codec_name || '', width: v.width || 0, height: v.height || 0, audio: a.codec_name || '' }
+  } catch (e) { return { error: e.message } }
+}
+
+const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--use-gl=angle'] })
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
+const page = await ctx.newPage()
+page.on('console', (m) => { if (m.type() !== 'error') return; const t = m.text(); if (/ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED/i.test(t)) return; report.errors.push(`[console] ${t}`) })
+page.on('pageerror', (e) => report.errors.push(`[pageerror] ${e.message}`))
+page.on('response', (r) => { if (r.status() >= 400 && !/\/api\/songs\/upload-url$/.test(r.url())) report.errors.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`) })
+page.setDefaultTimeout(30000)
+const api = (path, init = {}) => page.evaluate(async ({ path, init }) => {
+  const headers = { ...(init.headers || {}), 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
+  const r = await fetch(path, { ...init, headers })
+  const text = await r.text()
+  let json = null
+  try { json = JSON.parse(text) } catch { /* ignore */ }
+  return { status: r.status, json, text: text.slice(0, 300) }
+}, { path, init })
+
+try {
+  const tAll = Date.now()
+  // 1) 上传：Composer → 上传音乐 → 选文件 → 上传并继续
+  await page.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+  await sleep(700)
+  await page.setInputFiles('input[type=file]', FILE)
+  await sleep(1500)
+  await page.fill('#up-title', TITLE)
+  await page.fill('#up-lyrics', '月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白\n雨滴敲醒沉睡的街\n月光还是那么温柔')
+  await sleep(300)
+  const tUp = Date.now()
+  const btnSeen = []
+  const statusSeen = []
+  const noticeSeen = []
+  const norm = (t) => t.replace(/\d+\s*%/g, 'x%').replace(/\d+\s*\/\s*\d+/g, 'i/n')
+  const btnFirst = {}
+  let noticeShot = false
+  const probe = setInterval(async () => {
+    try { const b = (await page.locator('.form-actions .btn.primary').innerText()).replace(/\s+/g, ' ').trim(); if (b && !btnSeen.includes(b)) { btnSeen.push(b); const k = norm(b); if (!(k in btnFirst)) btnFirst[k] = Math.round((Date.now() - tUp) / 100) / 10 } } catch { /* ignore */ }
+    try { const s = (await page.locator('.form-actions .status-line').innerText()).replace(/\s+/g, ' ').trim(); if (s && !statusSeen.includes(s)) statusSeen.push(s) } catch { /* ignore */ }
+    try { const n = await page.locator('p.hint', { hasText: '无损大文件' }).first().innerText().catch(() => ''); if (n && !noticeSeen.includes(n)) { noticeSeen.push(n); if (!noticeShot) { noticeShot = true; page.screenshot({ path: join(OUT, `${TAG}-repack-notice.png`) }).catch(() => {}) } } } catch { /* ignore */ }
+  }, 150)
+  await page.locator('button:has-text("上传并继续")').click()
+  await page.waitForSelector('.song-card', { state: 'visible', timeout: 20 * 60 * 1000 })
+  clearInterval(probe)
+  const uploadSec = Math.round((Date.now() - tUp) / 100) / 10
+  const notice = noticeSeen[noticeSeen.length - 1] || ''
+  report.measurements.upload = { uploadSec, btnFirst, btnTexts: btnSeen.slice(0, 16), statuses: statusSeen.slice(-10), notice }
+  step('upload-done', report.measurements.upload)
+  await page.screenshot({ path: join(OUT, `${TAG}-uploaded.png`) })
+  if (!noticeSeen.some((n) => /^无损大文件已转为 16-bit WAV 直传（\d+\.\d MB）$/.test(n))) fail(`未出现重打包提示「无损大文件已转为 16-bit WAV 直传（xx MB）」：${JSON.stringify(noticeSeen)}`)
+  if (!btnSeen.some((t) => /转换中/.test(t))) fail(`上传过程未出现「转换中…」阶段：${JSON.stringify(btnSeen.slice(0, 12))}`)
+
+  const sl = await api('/api/songs')
+  const song = (sl.json?.songs || []).find((s) => s.title === TITLE)
+  if (!song) throw new Error('列表里找不到刚上传的歌曲')
+  report.measurements.songRecord = { id: song.id, status: song.status, audioUrl: song.audioUrl, partsCount: song.audioParts?.urls?.length || 0, partsMime: song.audioParts?.mime || '', uploadMode: song.audioParts ? 'chunked-parts' : 'direct-single' }
+  step('api-song-record', report.measurements.songRecord)
+  if (IS_PROD) {
+    if (song.audioParts) fail(`线上重打包后应走直传单文件，但仍有 audioParts（${song.audioParts?.urls?.length} 片）`)
+    if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/songs%2Fup_[a-f0-9]{24}\.wav$/.test(song.audioUrl || '')) fail(`歌曲 audioUrl 不是 adep.top 直传公开直链：${song.audioUrl}`)
+    if (!btnSeen.some((t) => /上传中\s*\d+%/.test(t))) fail(`线上重打包后未出现「上传中 x%」直传进度：${JSON.stringify(btnSeen.slice(0, 12))}`)
+    if (btnSeen.some((t) => /改用分片上传/.test(t))) fail(`线上重打包后不应回退分片：${JSON.stringify(btnSeen.filter((t) => /分片/.test(t)))}`)
+  } else {
+    if (!song.audioParts) fail('本地 dev 模拟存储不支持直传，应回退分片（audioParts）')
+    if (!btnSeen.some((t) => /改用分片上传/.test(t))) fail(`本地回退分片未显示「改用分片上传 i/n」：${JSON.stringify(btnSeen.slice(0, 16))}`)
+  }
+
+  // 2) 试听：点播放，等 currentTime 前进
+  const tPlay = Date.now()
+  await page.locator('.song-card .ap-btn').click()
+  const readListen = () => page.evaluate(() => {
+    const a = document.querySelector('.song-card audio')
+    return { srcKind: String(a?.currentSrc || a?.src || '').slice(0, 8), readyState: a?.readyState ?? -1, duration: Math.round((a?.duration || 0) * 10) / 10, paused: a?.paused ?? true, currentTime: Math.round((a?.currentTime || 0) * 100) / 100 }
+  })
+  let listen = await readListen()
+  const tL = Date.now()
+  while (!(listen.currentTime > 0.05) && Date.now() - tL < 30000) { await sleep(500); listen = await readListen() }
+  const listenReadySec = Math.round((Date.now() - tPlay) / 100) / 10
+  report.measurements.listen = { readySec: listenReadySec, ...listen }
+  step('song-listen', report.measurements.listen)
+  if (!(listen.currentTime > 0) || listen.paused) fail(`歌曲试听未播放：${JSON.stringify(listen)}`)
+  if (!(listen.duration > 150)) fail(`歌曲试听时长异常（期望 ~180s）：${listen.duration}`)
+  if (IS_PROD && !/^https:/.test(listen.srcKind)) fail(`线上试听未走单文件直链：${listen.srcKind}`)
+  await page.screenshot({ path: join(OUT, `${TAG}-song-card.png`) })
+
+  // 3) 进编排台 → 节拍对齐
+  const tEd = Date.now()
+  await page.locator('button:has-text("去编排 MV")').click()
+  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  const videoId = page.url().match(/#\/editor\/([^/?#]+)/)?.[1] || ''
+  step('editor-open', { videoId })
+  await page.waitForFunction(() => /节拍已对齐/.test(document.body.innerText), null, { timeout: 240000 })
+  report.measurements.beatReadySec = Math.round((Date.now() - tEd) / 100) / 10
+  const chips = await page.evaluate(() => [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' ')))
+  step('beat-ready', { sec: report.measurements.beatReadySec, chips })
+  await page.screenshot({ path: join(OUT, `${TAG}-editor-ready.png`) })
+
+  // 4) 导出
+  const expBtn = page.locator('.export-btn')
+  await page.waitForFunction(() => { const b = document.querySelector('.export-btn'); return b && !b.disabled }, null, { timeout: 30000 })
+  const tExp = Date.now()
+  const phaseTexts = []
+  const phaseFirst = {}
+  const normP = (t) => t.replace(/\d+\s*%/g, 'x%').replace(/\d+\s*\/\s*\d+/g, 'i/n')
+  const phaseProbe = setInterval(async () => {
+    try {
+      const t = (await page.locator('.export-btn').innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      if (!t) return
+      if (!phaseTexts.includes(t)) { phaseTexts.push(t); const k = normP(t); if (!(k in phaseFirst)) phaseFirst[k] = Math.round((Date.now() - tExp) / 100) / 10 }
+    } catch { /* ignore */ }
+  }, 150)
+  await expBtn.click()
+  await page.waitForSelector('.download-btn', { state: 'visible', timeout: 45 * 60 * 1000 })
+  clearInterval(phaseProbe)
+  report.measurements.exportSec = Math.round((Date.now() - tExp) / 100) / 10
+  const directPctKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*x%/.test(k))
+  const chunkKey = Object.keys(phaseFirst).find((k) => /^(上传成片|改用分片上传)\s*i\/n/.test(k))
+  report.measurements.exportPhases = { firstSeenSec: phaseFirst, uploadMode: directPctKey ? 'direct-pct' : (chunkKey ? 'chunked' : 'unknown'), texts: phaseTexts.filter((t) => /上传成片|改用分片上传|保存中/.test(t)).slice(0, 30) }
+  step('export-done', report.measurements.exportPhases)
+  await page.screenshot({ path: join(OUT, `${TAG}-export-done.png`) })
+  if (IS_PROD) {
+    if (!directPctKey) fail(`线上导出上传未出现直传「上传成片 x%」：${JSON.stringify(report.measurements.exportPhases)}`)
+    if (phaseTexts.some((t) => /改用分片上传/.test(t)) || chunkKey) fail(`线上导出上传出现分片回退：${JSON.stringify(phaseTexts.filter((t) => /分片|i\/n/.test(t)).slice(0, 8))}`)
+  }
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.locator('.download-btn').click()])
+  const exportFile = join(OUT, `${TAG}-wav-exported.webm`)
+  await dl.saveAs(exportFile)
+  const exportSize = statSync(exportFile).size
+  const expProbe = ffprobe(exportFile)
+  report.measurements.exportFile = { size: exportSize, sizeMB: Math.round((exportSize / 1048576) * 100) / 100, probe: expProbe }
+  step('export-file', report.measurements.exportFile)
+  if (!(exportSize > 500 * 1024)) fail(`导出文件过小：${exportSize}`)
+  if (expProbe.error || !(expProbe.duration > 150)) fail(`导出文件 ffprobe 异常：${JSON.stringify(expProbe)}`)
+  if (!(exportSize <= 45 * 1024 * 1024)) fail(`180s 成片 >45MiB：${(exportSize / 1048576).toFixed(1)}MiB`)
+
+  const vr = await api(`/api/videos/${videoId}`)
+  const v = vr.json?.video
+  report.measurements.videoRecord = { id: v?.id, status: v?.status, resultUrl: v?.resultUrl, partsCount: v?.resultParts?.urls?.length || 0, uploadMode: v?.resultParts ? 'chunked-parts' : 'direct-single' }
+  step('api-video-record', report.measurements.videoRecord)
+  if (IS_PROD) {
+    if (v?.resultParts) fail(`线上成片应直传单文件，不应有 resultParts`)
+    if (!/^https:\/\/adep\.top\/api\/v1\/projects\/[^/]+\/files\/videos%2F/.test(v?.resultUrl || '')) fail(`成片 resultUrl 不是 adep.top 直链：${v?.resultUrl}`)
+  }
+
+  // 5) 作品库悬停首播
+  await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+  await sleep(800)
+  const card = page.locator('.g-card', { hasText: TITLE }).first()
+  await card.waitFor({ state: 'visible', timeout: 20000 })
+  await sleep(1200)
+  const vidHandle = await card.locator('video').elementHandle({ timeout: 20000 })
+  const tG = Date.now()
+  await card.locator('.thumb').hover()
+  let hoverReadySec = null
+  try {
+    await page.waitForFunction((el) => !!el && el.readyState >= 2 && el.currentTime > 0 && !el.paused, vidHandle, { timeout: 20000 })
+    hoverReadySec = Math.round((Date.now() - tG) / 100) / 10
+  } catch { fail('作品库悬停 20s 内未进入播放') }
+  report.measurements.gallery = { hoverReadySec }
+  step('gallery-hover', report.measurements.gallery)
+  if (IS_PROD && (hoverReadySec === null || hoverReadySec > 5)) fail(`作品库悬停首播就绪非秒级：${hoverReadySec}s`)
+  await page.screenshot({ path: join(OUT, `${TAG}-gallery-playing.png`) })
+  report.measurements.totalSec = Math.round((Date.now() - tAll) / 100) / 10
+} catch (e) {
+  fail('fatal: ' + (e.stack || e.message))
+}
+report.visitorId = await page.evaluate(() => localStorage.getItem('music-reel-visitor-id')).catch(() => '')
+report.finishedAt = new Date().toISOString()
+report.ok = report.errors.length === 0
+writeFileSync(join(OUT, `${TAG}-wav-repack-report.json`), JSON.stringify(report, null, 2))
+console.log(JSON.stringify({ ok: report.ok, errors: report.errors, measurements: report.measurements }, null, 2))
+await browser.close()
+process.exit(report.ok ? 0 : 1)

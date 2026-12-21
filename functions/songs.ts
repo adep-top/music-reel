@@ -473,13 +473,17 @@ export default async function songs(ctx: AdepContext) {
     const durationMs = body.durationMs ? Number(body.durationMs) : null
     const lines = body.lyrics ? parseLyrics(String(body.lyrics), durationMs ?? undefined) : []
 
-    // R5 直传单文件登记：不带 total、凭 uploadId（uploads 表签发凭证）登记；校验归属 / 路径一致 / 对象已上传 / 未重复使用
+    // R5 直传单文件登记：不带 total、凭 uploadId（uploads 表签发凭证）登记；校验归属 / 路径一致 / 对象已上传
+    // R7-01 幂等：凭证已消费且同访客同 uploadId 的歌曲已在库（audio_url 含 up_<uploadId>）→ 直接返回已建记录（already:true），不重复插入
     if (!hasTotal) {
       const claim = await claimDirectUpload({
         ctx, uploadId, visitor, kind: 'song', videoId: null,
         path: body.path ? String(body.path) : undefined,
       })
       if (!claim.ok) return claim.resp
+      if (claim.already && claim.artifact) {
+        return { ok: true, song: rowToSong(claim.artifact), via: 'direct', already: true }
+      }
       await markUploadUsed(ctx, claim.row, visitor)
       const id = genId()
       await db.insert({

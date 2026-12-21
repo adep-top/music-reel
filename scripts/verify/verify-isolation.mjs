@@ -405,8 +405,14 @@ console.log('\n== 6. 直传签发 / 归属校验 / 登记（R5，平台 ST-125�
   ok(aComplete.ok === true && aComplete.via === 'direct' && aComplete.song?.audioUrl === U(su.path), 'A 直传登记录成功：audioUrl = 平台公开直链（adep.top 原样保留）')
   ok(aComplete.song?.audioParts === null && db._table('songs').get(aComplete.song.id).parts_json === null && db._table('songs').get(aComplete.song.id).visitor_id === V_A, '直传歌曲为单文件记录（parts_json=null），归属 A')
   ok(db._table('uploads').get(su.uploadId).used_at > 0, '登记后 uploads 凭证标记 used_at')
+  const usedAtBefore = db._table('uploads').get(su.uploadId).used_at
+  const songCountBefore = db._table('songs').size
   const reuse = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: su.uploadId, path: su.path } }))
-  ok(reuse.__adepHttp?.status === 409 && reuse.__adepHttp.body.error === 'UPLOAD_USED', '同一 uploadId 重复登记 → 409 UPLOAD_USED')
+  ok(reuse.ok === true && reuse.already === true && reuse.via === 'direct' && reuse.song?.id === aComplete.song.id, 'R7-01：同一 uploadId 重复登记 → 幂等成功（already:true，返回已建记录，不再 409）')
+  ok(db._table('songs').size === songCountBefore && db._table('songs').get(aComplete.song.id).parts_json === null, '幂等登记不重复插入（记录数不增、仍单文件无 parts）')
+  ok(db._table('uploads').get(su.uploadId).used_at === usedAtBefore, '幂等登记不重写 used_at')
+  const bReuse = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_B, body: { uploadId: su.uploadId, path: su.path } }))
+  ok(bReuse.__adepHttp?.status === 403 && bReuse.__adepHttp.body.error === 'UPLOAD_FORBIDDEN' && db._table('songs').size === songCountBefore, '已消费凭证被其他访客（B）拿来回读/登记 → 仍 403 UPLOAD_FORBIDDEN，不泄露归属与记录')
   const fake = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: 'deadbeefdeadbeef', path: 'songs/up_deadbeefdeadbeef.m4a' } }))
   ok(fake.__adepHttp?.status === 400 && fake.__adepHttp.body.error === 'UPLOAD_INVALID', '不存在的 uploadId → 400 UPLOAD_INVALID')
 
@@ -440,10 +446,15 @@ console.log('\n== 6. 直传签发 / 归属校验 / 登记（R5，平台 ST-125�
   ok(vReg.video.resultUrl === U(vIssue.path) && vReg.video.coverUrl === U(vIssue.cover.path), 'resultUrl / coverUrl 为平台公开直链（由 getUrl 生成，不采信客户端 URL）')
   ok(vReg.video.resultParts === null && db._rows.get(vid).result_parts_json === null, '新的单文件成片登记后清掉历史 resultParts（作品库按直链流式播放）')
   ok(db._table('uploads').get(VU).used_at > 0 && db._table('uploads').get(CU).used_at > 0, '成片 + 封面凭证均已消费')
+  // R7-01 幂等：同 uploadId 再次登记（不带 coverUploadId）→ 返回已建记录（already:true），直链 / 封面保留、不写 parts
   const vReuse = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: VU, path: vIssue.path } }))
-  ok(vReuse.__adepHttp?.status === 409 && vReuse.__adepHttp.body.error === 'UPLOAD_USED', '成片凭证重复登记 → 409 UPLOAD_USED')
+  ok(vReuse.ok === true && vReuse.already === true && vReuse.via === 'direct' && vReuse.video?.id === vid, 'R7-01：成片凭证重复登记 → 幂等成功（already:true，返回同一作品记录）')
+  ok(vReuse.video.resultUrl === U(vIssue.path) && vReuse.video.coverUrl === U(vIssue.cover.path) && vReuse.video.resultParts === null && db._rows.get(vid).result_parts_json === null, '成片幂等重放不覆盖 result_url / cover_url、不写 result_parts_json（仍单文件直链）')
   const vDetail = await videos(req({ method: 'GET', path: `/api/videos/${vid}`, visitor: V_A }))
   ok(vDetail.ok === true && vDetail.video.resultUrl === U(vIssue.path) && vDetail.video.resultParts === null, '作品详情读取到单文件直链且无 resultParts')
+  // 带 coverUploadId 的重放同样幂等（封面凭证已消费 → 仍返回已建记录，不重复消费、不覆盖）
+  const vReuse2 = await videos(req({ method: 'POST', path: `/api/videos/${vid}/result`, visitor: V_A, body: { uploadId: VU, path: vIssue.path, coverUploadId: CU, coverPath: vIssue.cover.path } }))
+  ok(vReuse2.ok === true && vReuse2.already === true && vReuse2.video?.coverUrl === U(vIssue.cover.path) && db._rows.get(vid).result_parts_json === null, '带封面的整单重放同样幂等成功（already:true），不覆盖、不写 parts')
 }
 
 console.log('\n== 7. 删除作品 / 歌曲清理存储对象与 uploads 行（R6-02） ==')
@@ -646,6 +657,71 @@ console.log('\n== 8. uploads 惰性清扫（R6-03） ==')
   const reqBroken = makeClient(brokenDb, storage)
   const su4 = await songs(reqBroken({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: 'd.wav' } }))
   ok(su4.ok === true && su4.uploadUrl, 'uploads 表查询抛错：sweep 吞掉异常，upload-url 仍正常返回签发结果')
+}
+
+console.log('\n== 9. 直传登记幂等与崩溃恢复（R7-01） ==')
+{
+  const PROJ_DOMAIN = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/'
+  const objs = new Map()
+  const storage = {
+    async upload(p, data) { objs.set(p, data instanceof Uint8Array ? data : new Uint8Array(data)) },
+    async get(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return objs.get(p) },
+    async remove(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); objs.delete(p) },
+    async list(prefix = '') { return [...objs.keys()].filter((k) => k.startsWith(prefix)).map((path) => ({ path, size: objs.get(path).size || 1 })) },
+    async getUrl(p) { if (!objs.has(p)) throw new Error('STORAGE_NOT_FOUND'); return { url: `${PROJ_DOMAIN}${encodeURIComponent(p)}`, expiresAt: null } },
+    async getUploadUrl(prefix, ttl) {
+      const url = `https://adep.top/api/v1/projects/0e8976ca-11fb-4201-a78c-ed517de12335/files/${encodeURIComponent(prefix.replace(/\/$/, ''))}?x-expires=999&x-signature=sig&x-visibility=public`
+      return { url, expiresAt: new Date(Date.now() + (ttl || 900) * 1000).toISOString(), prefix }
+    },
+  }
+  const db = makeDb()
+  const req = makeClient(db, storage)
+  const UP = db._table('uploads')
+  const SONGS = db._table('songs')
+  const U = (p) => `${PROJ_DOMAIN}${encodeURIComponent(p)}`
+
+  // 9.1 歌曲：首次登记成功后同 uploadId 重放 → already:true，记录数不增，返回同一首；used_at 不被改写
+  const si = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '幂等.wav' } }))
+  objs.set(si.path, { size: 100 })
+  const first = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: si.uploadId, path: si.path, filename: '幂等.wav', title: '幂等歌', durationMs: 30000 } }))
+  ok(first.ok === true && first.via === 'direct' && !first.already, '准备：歌曲直传首次登记成功（非 already）')
+  const used1 = UP.get(si.uploadId).used_at
+  const n1 = SONGS.size
+  const second = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: si.uploadId, path: si.path, filename: '幂等.wav', title: '换个标题也不覆盖' } }))
+  ok(second.ok === true && second.already === true && second.via === 'direct' && second.song.id === first.song.id && second.song.title === '幂等歌', '歌曲重放：already:true 返回已建记录（标题等字段不被覆盖）')
+  ok(SONGS.size === n1 && UP.get(si.uploadId).used_at === used1, '歌曲重放：记录数不增、used_at 不变')
+  const bStealUsed = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_B, body: { uploadId: si.uploadId, path: si.path } }))
+  ok(bStealUsed.__adepHttp?.status === 403 && bStealUsed.__adepHttp.body.error === 'UPLOAD_FORBIDDEN', '其他访客使用已消费的歌曲凭证 → 403 UPLOAD_FORBIDDEN')
+
+  // 9.2 歌曲：凭证已 mark used 但产物不存在（上次 mark 后崩溃）→ 允许按原逻辑重新登记并插入
+  const orphanPath = 'songs/up_orphanused0000000001.wav'
+  UP.set('orphanused0000000001', { id: 'orphanused0000000001', visitor_id: V_A, kind: 'song', video_id: null, path: orphanPath, ext: 'wav', mime: 'audio/wav', created_at: Date.now(), used_at: Date.now() - 5000 })
+  objs.set(orphanPath, { size: 50 })
+  const recover = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: 'orphanused0000000001', path: orphanPath, filename: '崩溃恢复.wav', title: '崩溃恢复' } }))
+  ok(recover.ok === true && !recover.already && recover.via === 'direct' && String(recover.song.audioUrl).includes('orphanused0000000001') && SONGS.size === n1 + 1, '凭证已用但产物不存在（崩溃恢复）：允许重新登记并插入新记录')
+
+  // 9.3 成片：同 uploadId 重放返回同一作品，result_url / cover_url 不被覆盖，result_parts_json 保持 null
+  const { video } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '幂等成片' } }))
+  const vi = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/upload-url`, visitor: V_A, body: { ext: 'webm' } }))
+  objs.set(vi.path, { size: 200 }); objs.set(vi.cover.path, { size: 20 })
+  const vFirst = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/result`, visitor: V_A, body: { uploadId: vi.uploadId, path: vi.path, coverUploadId: vi.cover.uploadId, coverPath: vi.cover.path } }))
+  ok(vFirst.ok === true && vFirst.via === 'direct' && !vFirst.already && vFirst.video.resultParts === null, '准备：成片直传首次登记成功（单文件）')
+  const vSecond = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/result`, visitor: V_A, body: { uploadId: vi.uploadId, path: vi.path } }))
+  ok(vSecond.ok === true && vSecond.already === true && vSecond.video.id === video.id && vSecond.video.resultUrl === U(vi.path) && vSecond.video.coverUrl === U(vi.cover.path), '成片重放：already:true 返回同一作品（resultUrl / coverUrl 保留）')
+  ok(db._rows.get(video.id).result_parts_json === null && db._rows.get(video.id).status === 'exported', '成片重放：result_parts_json 保持 null、状态 exported')
+  const bStealV = await videos(req({ method: 'POST', path: `/api/videos/${video.id}/result`, visitor: V_B, body: { uploadId: vi.uploadId, path: vi.path } }))
+  ok(bStealV.__adepHttp?.status === 404, '其他访客对 A 的作品重放成片登记 → 404（作品归属隔离优先）')
+
+  // 9.4 成片：凭证已用但 result_url 不指向该凭证 path（产物不存在）→ 允许重新登记（覆盖为本次直传）
+  const { video: v2 } = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '成片崩溃恢复' } }))
+  const oldPath = `videos/${v2.id}.mp4`
+  db._rows.set(v2.id, { ...db._rows.get(v2.id), status: 'exported', result_url: U(oldPath), cover_url: null, result_parts_json: JSON.stringify({ mime: 'video/webm', urls: [U(oldPath)] }) })
+  const staleUsedId = 'staleused00000000000001'
+  const stalePath = `videos/${v2.id}.webm`
+  UP.set(staleUsedId, { id: staleUsedId, visitor_id: V_A, kind: 'video-result', video_id: v2.id, path: stalePath, ext: 'webm', mime: 'video/webm', created_at: Date.now(), used_at: Date.now() - 1000 })
+  objs.set(stalePath, { size: 300 })
+  const vRecover = await videos(req({ method: 'POST', path: `/api/videos/${v2.id}/result`, visitor: V_A, body: { uploadId: staleUsedId, path: stalePath } }))
+  ok(vRecover.ok === true && !vRecover.already && vRecover.via === 'direct' && vRecover.video.resultUrl === U(stalePath) && vRecover.video.resultParts === null && db._rows.get(v2.id).result_parts_json === null, '凭证已用但该行 result_url 不是本凭证 path（产物不存在）：允许重新登记，清掉旧 parts 并覆盖为本次直链')
 }
 
 if (fails) {
