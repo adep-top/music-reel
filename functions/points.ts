@@ -15,6 +15,8 @@ import {
   closePendingOrder,
   findOwnOrder,
   getBalance,
+  isLedgerReason,
+  listLedger,
   listOrders,
   orderView,
   syncOrderWithPlatform,
@@ -32,6 +34,18 @@ function safeError(error: unknown, fallback: string): { status: number; code: st
   return { status: 502, code: 'PAYMENT_GATEWAY_ERROR', message: fallback }
 }
 
+function strParam(raw: unknown): string {
+  const v = Array.isArray(raw) ? raw[0] : raw
+  return typeof v === 'string' ? v.trim() : ''
+}
+
+function intParam(raw: unknown, fallback: number, max: number): number {
+  const v = Array.isArray(raw) ? raw[0] : raw
+  const n = Math.floor(Number(v))
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(Math.max(n, 0), max)
+}
+
 export default async function points(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'points')
   const visitor = visitorIdOf(ctx)
@@ -41,9 +55,32 @@ export default async function points(ctx: AdepContext) {
     if (!visitor) return visitorRequiredResp()
     const balance = await getBalance(ctx, visitor)
     const orders = await listOrders(ctx, visitor, 20)
+    const recent = await listLedger(ctx, visitor, { limit: 20 })
     const resolved = resolvePaymentConfig(ctx)
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels })
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels, ledger: recent.items })
+  }
+
+  // ---------- GET /api/points/ledger（流水 + 变动后余额，访客隔离） ----------
+  if (ctx.method === 'GET' && segs[0] === 'ledger' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const q = (ctx.query ?? {}) as Record<string, unknown>
+    const reason = strParam(q.reason)
+    if (reason && !isLedgerReason(reason)) {
+      return json(400, { ok: false, error: 'BAD_REASON', message: '无效的流水类型' })
+    }
+    const fromRaw = strParam(q.from)
+    const toRaw = strParam(q.to)
+    if ((fromRaw && !/^\d+$/.test(fromRaw)) || (toRaw && !/^\d+$/.test(toRaw))) {
+      return json(400, { ok: false, error: 'BAD_RANGE', message: '时间参数必须为毫秒时间戳' })
+    }
+    const from = fromRaw ? Number(fromRaw) : undefined
+    const to = toRaw ? Number(toRaw) : undefined
+    const limit = intParam(q.limit, 20, 100)
+    const offset = intParam(q.offset, 0, 100000)
+    const result = await listLedger(ctx, visitor, { reason: reason || undefined, from, to, limit, offset })
+    const balance = await getBalance(ctx, visitor)
+    return json(200, { ok: true, balance, ...result })
   }
 
   // ---------- POST /api/points/order ----------

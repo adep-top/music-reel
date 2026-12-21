@@ -96,18 +96,71 @@ CREATE TABLE IF NOT EXISTS points_orders (
 
 CREATE INDEX IF NOT EXISTS idx_points_orders_visitor ON points_orders (visitor_id, created_at DESC);
 
--- 积分流水：order_id + reason 唯一索引兜底幂等入账（同一订单最多一条 pay 入账流水）。
+-- 积分流水（PAY-01）：每笔变动记录变动后余额、业务类型/单号与用途备注；
+-- 幂等兜底：旧 (order_id, reason) 唯一索引保留；新流水按 (biz_type, biz_id, reason) 唯一。
+-- reason 取值：pay（充值入账）| consume（消费扣减）| refund（退款回补）| grant（赠送/发放）| expire（过期扣减）| admin_adjust（管理员调整）。
 CREATE TABLE IF NOT EXISTS points_ledger (
-  id           TEXT PRIMARY KEY,
-  visitor_id   TEXT NOT NULL,
-  delta        INTEGER NOT NULL,
-  reason       TEXT NOT NULL,                           -- pay | spend
-  order_id     TEXT,
-  created_at   INTEGER NOT NULL
+  id             TEXT PRIMARY KEY,
+  visitor_id     TEXT NOT NULL,
+  delta          INTEGER NOT NULL,
+  reason         TEXT NOT NULL,
+  order_id       TEXT,                                 -- 兼容旧充值订单关联（新流水优先用 biz_id）
+  biz_type       TEXT,                                 -- order | ai_music | manual | admin ...
+  biz_id         TEXT,                                 -- 业务单号（与 biz_type、reason 组成幂等键）
+  memo           TEXT,                                 -- 用途说明
+  balance_after  INTEGER,                              -- 变动后余额（旧数据迁移回填运行余额）
+  created_at     INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_points_ledger_visitor ON points_ledger (visitor_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_order_reason ON points_ledger (order_id, reason);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_points_ledger_biz ON points_ledger (biz_type, biz_id, reason);
+CREATE INDEX IF NOT EXISTS idx_points_ledger_reason ON points_ledger (visitor_id, reason);
+
+-- 积分预扣单（PAY-01）：消费链路 预扣 hold → 成功结算 settle / 失败退款 refund；
+-- 同一业务键 (biz_type, biz_id) 唯一，重复扣费/退款由数据库索引兜底幂等。
+CREATE TABLE IF NOT EXISTS points_holds (
+  id           TEXT PRIMARY KEY,
+  visitor_id   TEXT NOT NULL,
+  biz_type     TEXT NOT NULL,
+  biz_id       TEXT NOT NULL,
+  amount       INTEGER NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'held',           -- held | settled | refunded
+  ledger_id    TEXT,                                   -- 预扣流水 id（consume 那条）
+  memo         TEXT,
+  created_at   INTEGER NOT NULL,
+  settled_at   INTEGER,
+  refunded_at  INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_points_holds_biz ON points_holds (biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_points_holds_visitor ON points_holds (visitor_id, created_at DESC);
+
+-- ---------- PAY-01 存量库幂等迁移（ADD COLUMN 由 CLI 预检去重；下面 UPDATE 均带 NULL 守卫，重复执行不丢数据、不覆盖） ----------
+ALTER TABLE points_ledger ADD COLUMN biz_type TEXT;
+ALTER TABLE points_ledger ADD COLUMN biz_id TEXT;
+ALTER TABLE points_ledger ADD COLUMN memo TEXT;
+ALTER TABLE points_ledger ADD COLUMN balance_after INTEGER;
+
+-- 旧 reason 归一：spend → consume（幂等；已是 consume/pay 等不动）。
+UPDATE points_ledger SET reason = 'consume' WHERE reason = 'spend';
+
+-- 旧充值入账流水补齐业务关联与备注（只补 biz_type 为 NULL 的历史行）。
+UPDATE points_ledger
+SET biz_type = 'order',
+    biz_id = COALESCE(biz_id, order_id),
+    memo = COALESCE(memo, '充值入账')
+WHERE reason = 'pay' AND biz_type IS NULL;
+
+-- 回填变动后余额：按 created_at, id 顺序累计 delta（只补 balance_after 为 NULL 的行；重复执行不覆盖已有值）。
+UPDATE points_ledger
+SET balance_after = (
+  SELECT COALESCE(SUM(l2.delta), 0)
+  FROM points_ledger l2
+  WHERE l2.created_at < points_ledger.created_at
+     OR (l2.created_at = points_ledger.created_at AND l2.id <= points_ledger.id)
+)
+WHERE balance_after IS NULL;
 
 -- ---------- v3.25：人声起音表缓存（存量库补列；CLI 对 ALTER 自带幂等预检，重复启动不报 duplicate column） ----------
 ALTER TABLE songs ADD COLUMN onsets_json TEXT;

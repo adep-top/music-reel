@@ -1,4 +1,4 @@
-// 积分账户 / 充值订单 / 幂等入账的共享逻辑（points / points-pay-notify 共用）。
+// 积分账户 / 充值订单 / 幂等入账 / 原子消费（预扣-结算-退款）/ 流水查询的共享逻辑（points / points-pay-notify 共用）。
 import { genId, now } from './util'
 import {
   assertPlatformOrderMatches,
@@ -7,6 +7,25 @@ import {
   type PaymentRuntimeConfig,
   type PlatformOrder,
 } from './payments'
+
+// ---------- 流水取值与校验 ----------
+
+/** 流水 reason 合法取值（PAY-01；旧 spend 已归并为 consume）。 */
+export const LEDGER_REASONS = ['pay', 'consume', 'refund', 'grant', 'expire', 'admin_adjust'] as const
+export type LedgerReason = (typeof LEDGER_REASONS)[number]
+
+export function isLedgerReason(reason: unknown): reason is LedgerReason {
+  return typeof reason === 'string' && (LEDGER_REASONS as readonly string[]).includes(reason)
+}
+
+/** 余额不足：并发/重复扣费都不会产生负余额，事务内回滚。 */
+export class PointsBalanceError extends Error {
+  code = 'INSUFFICIENT_POINTS'
+  constructor(message = '积分余额不足') {
+    super(message)
+    this.name = 'PointsBalanceError'
+  }
+}
 
 export interface PointsOrderRow {
   id: string
@@ -38,6 +57,23 @@ export function orderView(row: Record<string, unknown>) {
   }
 }
 
+/** 流水行 → 对外视图（兼容旧库缺列：新字段缺失时回落 null）。 */
+export function ledgerView(row: Record<string, unknown>) {
+  const balanceAfter = row.balance_after === null || row.balance_after === undefined ? null : Number(row.balance_after)
+  return {
+    id: String(row.id ?? ''),
+    visitorId: String(row.visitor_id ?? ''),
+    delta: Number(row.delta ?? 0),
+    reason: String(row.reason ?? ''),
+    bizType: row.biz_type ? String(row.biz_type) : null,
+    bizId: row.biz_id ? String(row.biz_id) : null,
+    memo: row.memo ? String(row.memo) : null,
+    balanceAfter,
+    orderId: row.order_id ? String(row.order_id) : null,
+    createdAt: Number(row.created_at ?? 0),
+  }
+}
+
 export async function getBalance(ctx: AdepContext, visitor: string): Promise<number> {
   if (!visitor) return 0
   const row = await ctx.cloud.db.table('points_accounts').where('visitor_id', visitor).first()
@@ -66,9 +102,12 @@ export async function findOrderById(ctx: AdepContext, orderId: string) {
   return await ctx.cloud.db.table('points_orders').where('id', orderId).first()
 }
 
+// ---------- 充值入账（幂等，兼容旧流水） ----------
+
 /**
  * 幂等入账：只有把本地订单从 pending CAS 到 paid 成功的那一次才加余额 + 写流水；
  * 并发 / 重复回调（平台 notify + 前端轮询）只会成功一次；唯一索引 (order_id, reason) 再兜一层。
+ * 新流水同时写 biz_type / biz_id / memo / balance_after；旧库缺列时由迁移回填。
  */
 export async function creditPaidOrder(
   ctx: AdepContext,
@@ -110,12 +149,18 @@ export async function creditPaidOrder(
           'ON CONFLICT(visitor_id) DO UPDATE SET balance = balance + excluded.balance, updated_at = excluded.updated_at',
         [visitor, points, ts]
       )
+      const acct = await tx.table('points_accounts').where('visitor_id', visitor).first()
+      const balance = Number(acct?.balance ?? 0)
       await tx.table('points_ledger').insert({
         id: genId(),
         visitor_id: visitor,
         delta: points,
         reason: 'pay',
         order_id: orderId,
+        biz_type: 'order',
+        biz_id: orderId,
+        memo: '充值入账',
+        balance_after: balance,
         created_at: ts,
       })
       return true
@@ -178,3 +223,280 @@ export async function syncOrderWithPlatform(
   return { paid: false, closed: false, credited: false, balance: await getBalance(ctx, visitor), order: local }
 }
 
+// ---------- 原子消费：预扣 hold → 结算 settle / 退款 refund（PAY-01） ----------
+
+export interface HoldInput {
+  visitor: string
+  bizType: string
+  bizId: string
+  amount: number
+  memo?: string | null
+}
+
+export interface HoldResult {
+  held: boolean
+  already: boolean
+  balance: number
+  hold: Record<string, unknown> | null
+}
+
+function normalizeBiz(input: HoldInput): { visitor: string; bizType: string; bizId: string; amount: number; memo: string | null } {
+  const visitor = String(input.visitor ?? '')
+  const bizType = String(input.bizType ?? '').trim()
+  const bizId = String(input.bizId ?? '').trim()
+  const amount = Math.floor(Number(input.amount))
+  if (!visitor) throw new Error('VISITOR_REQUIRED')
+  if (!bizType || !bizId) throw new Error('BIZ_REQUIRED')
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('BAD_AMOUNT')
+  return { visitor, bizType, bizId, amount, memo: input.memo ?? null }
+}
+
+async function findHold(ctx: AdepContext, visitor: string, bizType: string, bizId: string) {
+  const row = await ctx.cloud.db
+    .table('points_holds')
+    .where('biz_type', bizType)
+    .where('biz_id', bizId)
+    .first()
+  if (!row || row.visitor_id !== visitor) return null
+  return row
+}
+
+/**
+ * 预扣：事务内条件 UPDATE `balance >= amount`，余额不足直接回滚，绝不产生负余额；
+ * 同一业务键重复预扣只生效一次（唯一索引 idx_points_holds_biz 兜底），返回 already:true。
+ * 预扣流水 reason=consume、delta=-amount、写 balance_after。
+ */
+export async function holdPoints(ctx: AdepContext, input: HoldInput): Promise<HoldResult> {
+  const { visitor, bizType, bizId, amount, memo } = normalizeBiz(input)
+
+  const existing = await findHold(ctx, visitor, bizType, bizId)
+  if (existing) {
+    return { held: false, already: true, balance: await getBalance(ctx, visitor), hold: existing }
+  }
+
+  const ts = now()
+  try {
+    return await ctx.cloud.db.transaction(async (tx) => {
+      // 条件扣减：余额不足 changed=0，抛错回滚；账户不存在也视为余额不足，不建负余额。
+      const upd = await tx.writeQuery(
+        'UPDATE points_accounts SET balance = balance - ?, updated_at = ? WHERE visitor_id = ? AND balance >= ?',
+        [amount, ts, visitor, amount]
+      )
+      if ((upd?.changes ?? 0) === 0) throw new PointsBalanceError()
+      const acct = await tx.table('points_accounts').where('visitor_id', visitor).first()
+      const balance = Number(acct?.balance ?? 0)
+      const ledgerId = genId()
+      await tx.table('points_ledger').insert({
+        id: ledgerId,
+        visitor_id: visitor,
+        delta: -amount,
+        reason: 'consume',
+        order_id: null,
+        biz_type: bizType,
+        biz_id: bizId,
+        memo,
+        balance_after: balance,
+        created_at: ts,
+      })
+      const holdId = genId()
+      await tx.table('points_holds').insert({
+        id: holdId,
+        visitor_id: visitor,
+        biz_type: bizType,
+        biz_id: bizId,
+        amount,
+        status: 'held',
+        ledger_id: ledgerId,
+        memo,
+        created_at: ts,
+        settled_at: null,
+        refunded_at: null,
+      })
+      return { held: true, already: false, balance, hold: { id: holdId, status: 'held', amount, ledgerId } }
+    })
+  } catch (error) {
+    // 并发撞 (biz_type, biz_id) 唯一索引：视为已预扣，幂等返回。
+    const dup = await findHold(ctx, visitor, bizType, bizId)
+    if (dup) return { held: false, already: true, balance: await getBalance(ctx, visitor), hold: dup }
+    throw error
+  }
+}
+
+export interface SettleResult {
+  settled: boolean
+  found: boolean
+  balance: number
+  hold: Record<string, unknown> | null
+}
+
+/** 结算：预扣单确认消费，不再动余额；已结算/已退款幂等返回，不重复记账。 */
+export async function settleHold(
+  ctx: AdepContext,
+  input: { visitor: string; bizType: string; bizId: string }
+): Promise<SettleResult> {
+  const visitor = String(input.visitor ?? '')
+  const bizType = String(input.bizType ?? '').trim()
+  const bizId = String(input.bizId ?? '').trim()
+  const hold = await findHold(ctx, visitor, bizType, bizId)
+  if (!hold) return { settled: false, found: false, balance: await getBalance(ctx, visitor), hold: null }
+  if (hold.status === 'settled') return { settled: false, found: true, balance: await getBalance(ctx, visitor), hold }
+  if (hold.status === 'refunded') throw new Error('HOLD_REFUNDED')
+
+  const ts = now()
+  await ctx.cloud.db.transaction(async (tx) => {
+    const changed = await tx
+      .table('points_holds')
+      .where('id', String(hold.id))
+      .where('status', 'held')
+      .update({ status: 'settled', settled_at: ts })
+    if (changed === 0) throw new Error('HOLD_CONFLICT')
+  })
+  const fresh = await findHold(ctx, visitor, bizType, bizId)
+  return { settled: true, found: true, balance: await getBalance(ctx, visitor), hold: fresh }
+}
+
+export interface RefundResult {
+  refunded: boolean
+  found: boolean
+  balance: number
+  hold: Record<string, unknown> | null
+}
+
+/** 退款：把预扣积分回补入账，写 reason=refund 流水与 balance_after；已退款幂等返回，不重复加余额。 */
+export async function refundHold(
+  ctx: AdepContext,
+  input: { visitor: string; bizType: string; bizId: string; memo?: string | null }
+): Promise<RefundResult> {
+  const visitor = String(input.visitor ?? '')
+  const bizType = String(input.bizType ?? '').trim()
+  const bizId = String(input.bizId ?? '').trim()
+  const hold = await findHold(ctx, visitor, bizType, bizId)
+  if (!hold) return { refunded: false, found: false, balance: await getBalance(ctx, visitor), hold: null }
+  if (hold.status === 'refunded') return { refunded: false, found: true, balance: await getBalance(ctx, visitor), hold }
+
+  const amount = Math.floor(Number(hold.amount ?? 0))
+  const memo = input.memo ?? '消费失败退款'
+  const ts = now()
+  await ctx.cloud.db.transaction(async (tx) => {
+    await tx.writeQuery(
+      'INSERT INTO points_accounts (visitor_id, balance, updated_at) VALUES (?, ?, ?) ' +
+        'ON CONFLICT(visitor_id) DO UPDATE SET balance = balance + excluded.balance, updated_at = excluded.updated_at',
+      [visitor, amount, ts]
+    )
+    const acct = await tx.table('points_accounts').where('visitor_id', visitor).first()
+    const balance = Number(acct?.balance ?? 0)
+    await tx.table('points_ledger').insert({
+      id: genId(),
+      visitor_id: visitor,
+      delta: amount,
+      reason: 'refund',
+      order_id: null,
+      biz_type: bizType,
+      biz_id: bizId,
+      memo,
+      balance_after: balance,
+      created_at: ts,
+    })
+    const changed = await tx
+      .table('points_holds')
+      .where('id', String(hold.id))
+      .where('status', 'held')
+      .update({ status: 'refunded', refunded_at: ts })
+    if (changed === 0) {
+      // 已在结算流程中被置为 settled：仍允许退款（已消费逆向口径由 PAY-07 细化），按 id 兜底更新。
+      await tx.table('points_holds').where('id', String(hold.id)).update({ status: 'refunded', refunded_at: ts })
+    }
+  })
+  const fresh = await findHold(ctx, visitor, bizType, bizId)
+  return { refunded: true, found: true, balance: await getBalance(ctx, visitor), hold: fresh }
+}
+
+// ---------- 通用额度变动（grant / expire / admin_adjust 等） ----------
+
+export interface AdjustInput {
+  visitor: string
+  reason: LedgerReason
+  /** 带符号变动：入账为正，扣减为负。 */
+  delta: number
+  bizType?: string | null
+  bizId?: string | null
+  memo?: string | null
+}
+
+/**
+ * 通用原子记账：入账 upsert 加余额；扣减走条件 UPDATE（余额不足抛 PointsBalanceError，回滚不负余额）。
+ * 每笔写 balance_after；reason 必须在合法取值内。供发放/过期/管理员调整等场景复用。
+ */
+export async function applyLedgerChange(ctx: AdepContext, input: AdjustInput) {
+  const visitor = String(input.visitor ?? '')
+  const reason = input.reason
+  const delta = Math.floor(Number(input.delta))
+  if (!visitor) throw new Error('VISITOR_REQUIRED')
+  if (!isLedgerReason(reason)) throw new Error('BAD_REASON')
+  if (!Number.isFinite(delta) || delta === 0) throw new Error('BAD_DELTA')
+
+  const ts = now()
+  return await ctx.cloud.db.transaction(async (tx) => {
+    if (delta < 0) {
+      const upd = await tx.writeQuery(
+        'UPDATE points_accounts SET balance = balance - ?, updated_at = ? WHERE visitor_id = ? AND balance >= ?',
+        [-delta, ts, visitor, -delta]
+      )
+      if ((upd?.changes ?? 0) === 0) throw new PointsBalanceError()
+    } else {
+      await tx.writeQuery(
+        'INSERT INTO points_accounts (visitor_id, balance, updated_at) VALUES (?, ?, ?) ' +
+          'ON CONFLICT(visitor_id) DO UPDATE SET balance = balance + excluded.balance, updated_at = excluded.updated_at',
+        [visitor, delta, ts]
+      )
+    }
+    const acct = await tx.table('points_accounts').where('visitor_id', visitor).first()
+    const balance = Number(acct?.balance ?? 0)
+    const row = {
+      id: genId(),
+      visitor_id: visitor,
+      delta,
+      reason,
+      order_id: null,
+      biz_type: input.bizType ? String(input.bizType) : null,
+      biz_id: input.bizId ? String(input.bizId) : null,
+      memo: input.memo ?? null,
+      balance_after: balance,
+      created_at: ts,
+    }
+    await tx.table('points_ledger').insert(row)
+    return { balance, ledger: ledgerView(row) }
+  })
+}
+
+// ---------- 流水查询（访客隔离 + 分页 + reason/时间筛选） ----------
+
+export interface LedgerFilter {
+  reason?: string
+  from?: number
+  to?: number
+  limit?: number
+  offset?: number
+}
+
+function clampInt(value: unknown, fallback: number, max: number): number {
+  const n = Math.floor(Number(value))
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(Math.max(n, 0), max)
+}
+
+export async function listLedger(ctx: AdepContext, visitor: string, filter: LedgerFilter = {}) {
+  if (!visitor) return { items: [], total: 0, limit: 20, offset: 0 }
+  const limit = clampInt(filter.limit, 20, 100)
+  const offset = clampInt(filter.offset, 0, 100000)
+  const build = () => {
+    let q = ctx.cloud.db.table('points_ledger').where('visitor_id', visitor)
+    if (filter.reason) q = q.where('reason', filter.reason)
+    if (filter.from) q = q.where('created_at', '>=', filter.from)
+    if (filter.to) q = q.where('created_at', '<=', filter.to)
+    return q
+  }
+  const total = await build().count()
+  const rows = await build().orderBy('created_at', 'desc').limit(limit).offset(offset).get()
+  return { items: rows.map((row) => ledgerView(row)), total, limit, offset }
+}

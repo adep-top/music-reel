@@ -43,9 +43,31 @@
 | `APP_PUBLIC_URL` | `https://music-reel.adep.top` |
 | `FUNCTIONS_FETCH_ALLOWLIST` | 追加 `adep.top`（原 `100.64.0.2,fanyi.baidu.com,dict.youdao.com`） |
 
-## 数据库（生产已迁移）
+## 数据库（生产已迁移，PAY-01 幂等结构）
 
-`points_accounts(visitor_id PK, balance, updated_at)`、`points_orders(id PK, visitor_id, package_id, points, amount_fen, status, platform_order_no, pay_url, channel, created_at, updated_at, paid_at)`、`points_ledger(id PK, visitor_id, delta, reason, order_id, created_at)`，索引 `idx_points_orders_visitor`、`idx_points_ledger_visitor`、唯一索引 `idx_points_ledger_order_reason(order_id, reason)`。
+- `points_accounts(visitor_id PK, balance, updated_at)`
+- `points_orders(id PK, visitor_id, package_id, points, amount_fen, status, platform_order_no, pay_url, channel, created_at, updated_at, paid_at)`
+- `points_ledger(id PK, visitor_id, delta, reason, order_id, biz_type, biz_id, memo, balance_after, created_at)`
+  - `reason` 取值：`pay`（充值入账）/ `consume`（消费扣减）/ `refund`（退款回补）/ `grant`（赠送发放）/ `expire`（过期扣减）/ `admin_adjust`（管理员调整）；旧 `spend` 已归并为 `consume`。
+  - `balance_after`：该笔变动后余额；存量历史行按 `created_at, id` 顺序累计 delta 回填（迁移带 `IS NULL` 守卫，重复执行不覆盖）。
+  - 索引：`idx_points_ledger_visitor(visitor_id, created_at DESC)`、`idx_points_ledger_reason(visitor_id, reason)`；唯一索引 `idx_points_ledger_order_reason(order_id, reason)`（旧充值入账兜底）+ `idx_points_ledger_biz(biz_type, biz_id, reason)`（新消费/退款业务键兜底）。
+- `points_holds(id PK, visitor_id, biz_type, biz_id, amount, status, ledger_id, memo, created_at, settled_at, refunded_at)`
+  - `status`：`held`（已预扣）/ `settled`（已结算）/ `refunded`（已退款）；唯一索引 `idx_points_holds_biz(biz_type, biz_id)` 保证同一业务键只预扣一次，`idx_points_holds_visitor` 按访客查询。
+
+迁移语句全部幂等：`ADD COLUMN` 由 CLI 预检去重；回填 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据、不覆盖已有余额。
+
+## 消费底座 helper（`functions/_shared/points.ts`，PAY-01）
+
+- `holdPoints({ visitor, bizType, bizId, amount, memo })`：事务内条件 `UPDATE points_accounts SET balance = balance - ? WHERE visitor_id = ? AND balance >= ?` 扣减；余额不足抛 `PointsBalanceError`（`INSUFFICIENT_POINTS`）回滚，并发绝不产生负余额；写 `consume` 流水（`delta=-amount`，`balance_after`）与 `held` 预扣单；同一业务键重复预扣返回 `already:true`，不重复扣费（唯一索引兜底）。
+- `settleHold({ visitor, bizType, bizId })`：预扣单确认消费，只翻 `settled` 状态、不动余额；重复结算幂等返回。
+- `refundHold({ visitor, bizType, bizId, memo })`：回补入账（账户缺失则建账），写 `refund` 流水（`delta=+amount`，`balance_after`），预扣单置 `refunded`；已退款幂等返回，不重复加余额。
+- `applyLedgerChange({ visitor, reason, delta, bizType, bizId, memo })`：通用原子记账（入账 upsert、扣减条件守卫），供 `grant / expire / admin_adjust` 等场景复用；`reason` 必须在合法取值内。
+- `listLedger(ctx, visitor, { reason, from, to, limit, offset })`：严格按访客隔离，支持 `reason` / 起止时间筛选与分页（`limit` 1–100，缺省 20）；每条流水返回 `balanceAfter`。
+
+## 查询接口
+
+- `GET /api/points`：余额 + 套餐 + 最近订单 + 渠道，响应追加最近 20 条 `ledger`（流水视图含 `balanceAfter`）。
+- `GET /api/points/ledger`：分页流水 + 当前余额；查询参数 `reason`（非法 400 `BAD_REASON`）、`from` / `to`（毫秒时间戳，非法 400 `BAD_RANGE`）、`limit` / `offset`；无 `x-visitor-id` 返回 400 `VISITOR_REQUIRED`，跨访客不泄露任何流水。
 
 ## 验收记录（2026-12-22）
 
