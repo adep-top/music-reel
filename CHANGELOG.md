@@ -23,6 +23,11 @@
 - 实测二次进入 **1.1s → 0.43s**（SW 开）、**0.40s**（浏览器禁用 SW 时也能靠 HTTP 缓存）；冷启动 3.7–4.1s 不变。
 - 注意：`adep serve --static` 本地预览不套用 `_headers`，只能在线上核对（`curl -D -` 看 `cache-control`）。
 
+### 补：引擎资源空闲预热
+- 新增 `web/src/enginePrefetch.js`：进站空闲时（`requestIdleCallback`，`saveData`/2G 跳过、已在纸墙页跳过）把引擎与歌曲无关的 10 个文件抓进 HTTP 缓存——`host.html`、three + RoomEnvironment、`js/{level,scene,props,director_fx}.js`、851KB 手写体、`icons/index.json`、`props/index.json`（共 1078KB）。父页面本来不加载这些，用户点进纸墙时 iframe 才从零开始下。
+- 实测（线上，首页停 4s 再点，3 次）：**click→可编辑 4.0s → 1.7–2.5s**（`buildMs` 3.5s → 1.1s，剩下的多为贴纸/立牌与建台本身）。
+- 取舍：只看首页的访客会多花约 1MB 流量，用 idle + 省流/2G 跳过压住；换所有进编排台的人都省 3s。
+
 ### 验证
 - `verify:drop` 22 项、`verify:drop:calib` 32 项、`verify:auto:e2e` 21 项全绿；`bunx --bun vite build` 通过。
 - 线上（1440×900，示例作品）：冷启动 click→可编辑 **4.0s**（改前 16.3s）、引擎请求 27 个 / 1.6MB（改前 ~78 个 / 6.6MB）；二次进入 **1.1s**（改前 20.9s），引擎资源 SW 命中 2–7ms；选中 seed 与 camShift 与旧串行比选一致（seed 1 / 3.16，片头标题完整居中）。
