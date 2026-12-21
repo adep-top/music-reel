@@ -28,7 +28,7 @@ console.log('\n== 无歌词自动歌词（buildAutoLyrics） ==')
     for (const t of list) if (Array.from(t).length !== Number(len)) poolOk = false
   }
   ok(poolOk, '词库按句长分池且每句字数与键一致')
-  ok(AUTO_LYRIC_POOLS[5].every((t) => /^[\u4e00-\u9fa5]+$/.test(t)), '词库均为中文短句（无标点/空白，适配单字念白）')
+  ok(AUTO_LYRIC_POOLS[5].every((t) => /^[\u4e00-\u9fa5]+$/.test(t)), '词库均为中文短句（无标点/空白，适配逐字拨片旁字）')
 }
 
 // 2) 代表场景矩阵

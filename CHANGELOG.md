@@ -2,6 +2,23 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 37 轮（v3.18）
+
+**移除 TTS 单字念白（不再自动朗读歌词）**：用户反馈 TTS 念出来的字和音乐很不搭，成片只保留歌曲原声 + 瓷片叮当声。
+
+### 变更
+
+- 删除 `web/src/render/voice.js`、`functions/tts.ts`、`scripts/verify/verify-tts.mjs`、`scripts/verify/verify-voice.mjs`，以及 `package.json` 的 `verify:tts`/`verify:voice` 脚本；`vite.config.js` 移除 `/baidutts`、`/dictvoice` 代理。
+- 编辑器：移除念白 import、`preloadVoices`、命中时的 `playVoice`、`bindVoice`、导出 `voice` 参数、状态胶囊「念白 开/关」、检查器「单字念白」控件组（念白开关 / 念白音量 / 多音字纠正）；打开旧作品时 `delete config.voice` 清理残留字段；声音标签说明「成片音轨 = 歌曲原声 + 拨片命中的瓷片叮当声；已移除 TTS 朗读歌词」。
+- 导出：`exporter.js` 离线混音删除字音预取解码与 `scheduleVoice`，只混入原曲 + `scheduleChime` 瓷片叮当声；预览 `playHitSounds` 只 `playChime`。
+- 其他：`demo.js`/`fixture-video.mjs` 去 voice；`Home.vue` 去掉单字念白宣传，换成「纯音乐也能一键成片 / 原声 + 瓷片叮当」；`refresh-assets.mjs` 社交文案同步更新；`verify-marble` 原 P1-8 段改为「拨片旁文字（命中事件携带文字）」2 项。
+- 测试：新增 `verify:no-tts`（14 项）并接入 `verify:all`；`verify:auto:e2e` 增至 17 项（新增「预览与导出全程 0 次 TTS 念白请求」）。
+
+### 实测
+
+- `verify:no-tts` 14/14；`verify:auto` 38/38；`verify:auto:e2e` 17/17（console 0 错、TTS 请求 0）；`verify:marble` 全绿；`verify:all -- --no-browser` 全绿；`vite build` 通过。
+- 线上复验：`hx.mp3` 一键生成纯音乐 MV 自动导出完成，全程 0 次 TTS 请求、console 0 错；首页与编辑器无念白宣传/控件；云函数发布 6 个（不含 tts）。
+
 ## [Unreleased] · 第 36 轮（v3.17）
 
 **纯音乐默认不生成·不渲染歌词 + 修复预览「跳几下停 2 秒」**。

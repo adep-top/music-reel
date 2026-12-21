@@ -63,7 +63,6 @@ onMounted(async () => {
       <div class="hero-meta">
         <span><Icon name="layers" :size="14" />9 种视觉模板</span>
         <span><Icon name="palette" :size="14" />4 套配色主题</span>
-        <span><Icon name="mic" :size="14" />单字念白</span>
         <span><Icon name="film" :size="14" />1080×1920 竖屏导出</span>
       </div>
     </div>
@@ -88,7 +87,7 @@ onMounted(async () => {
         </div>
       </div>
       <div class="float-chip c1"><i class="dot" style="background:#8be8c0;box-shadow:0 0 8px #8be8c0"></i>36 / 36 片全命中</div>
-      <div class="float-chip c2"><Icon name="mic" :size="14" style="color:#ff9bc8" />弹一下，念一个字</div>
+      <div class="float-chip c2"><Icon name="music" :size="14" style="color:#ff9bc8" />原声 + 瓷片叮当</div>
       <div class="float-chip c3"><Icon name="sparkles" :size="14" style="color:#ffd08a" />弹簧击退回弹</div>
     </div>
   </section>
@@ -133,10 +132,10 @@ onMounted(async () => {
       </div>
     </div>
     <div class="feature-item">
-      <span class="fi-ico"><Icon name="mic" :size="18" /></span>
+      <span class="fi-ico"><Icon name="music" :size="18" /></span>
       <div>
-        <h4>弹一下，念一个字</h4>
-        <p>每次命中同时响起瓷片叮当与单字念白，还支持多音字发音纠正。</p>
+        <h4>纯音乐也能一键成片</h4>
+        <p>默认纯音乐氛围画面，不强制生成或渲染歌词；需要时再手动打开歌词开关。</p>
       </div>
     </div>
     <div class="feature-item">

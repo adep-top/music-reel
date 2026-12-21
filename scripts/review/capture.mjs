@@ -49,7 +49,7 @@ const recordErrors = (page, scope) => {
     const errText = r.failure()?.errorText || ''
     if (errText === 'net::ERR_ABORTED' && (r.resourceType() === 'media' || /\/assets\/audio\//.test(u))) return
     if (TRANSIENT_NET.test(errText)) { report.transient.push(`[${scope}][reqfail-transient] ${u} ${errText}`); return }
-    if (!u.includes('baidutts') && !u.includes('dictvoice')) report.errors.push(`[${scope}][reqfail] ${u} ${errText}`)
+    report.errors.push(`[${scope}][reqfail] ${u} ${errText}`)
   })
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

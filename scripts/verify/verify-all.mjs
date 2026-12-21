@@ -1,4 +1,4 @@
-// T9 一键验收：先跑无浏览器门槛（布局/物理/时序、云函数缓存、念白偏好、真实歌曲节拍、构建），
+// T9 一键验收：先跑无浏览器门槛（布局/物理/时序、无 TTS 念白、自动歌词、真实歌曲节拍、构建），
 // dev server 在线时再追加浏览器抽帧与端到端导出；离线 CI 用 --fast 或 --no-browser 跳过浏览器段。
 // 用法：bun run verify:all [-- --fast | --no-browser]
 import { spawnSync } from 'node:child_process'
@@ -29,8 +29,7 @@ const steps = []
 steps.push(['AI 音乐前端配置 + 云函数解析', 'bun', ['scripts/verify/verify-ai-config.mjs']])
 steps.push(['访客归属隔离 + 存储 URL 归一化', 'bun', ['scripts/verify/verify-isolation.mjs']])
 steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['scripts/verify/verify-ux.mjs']])
-steps.push(['T2 单字念白云函数 KV 缓存', 'bun', ['scripts/verify/verify-tts.mjs']])
-steps.push(['T4/T7 单字念白偏好', 'bun', ['scripts/verify/verify-voice.mjs']])
+steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
 if (spawnSync('ffmpeg', ['-version']).status === 0) {

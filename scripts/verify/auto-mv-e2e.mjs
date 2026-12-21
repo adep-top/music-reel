@@ -19,6 +19,8 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 await ctx.addInitScript(() => { try { localStorage.setItem('music-reel-visitor-id', 'mr-auto-e2e-' + Date.now()) } catch { /* 忽略 */ } })
 const page = await ctx.newPage()
 const errors = []
+const ttsRequests = []
+page.on('request', (r) => { if (/\/api\/tts|baidutts|dictvoice/.test(r.url())) ttsRequests.push(r.url()) })
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
 
@@ -90,6 +92,7 @@ const afterOff = await page.evaluate(() => ({
 ok(afterOff.chips.some((c) => /纯音乐/.test(c) && /不渲染歌词/.test(c)) && /不显示歌词与弹珠拨片/.test(afterOff.pureNote) && afterOff.exportDisabled === false,
   '关闭「渲染歌词」后回到纯音乐模式，导出按钮可用')
 
+ok(ttsRequests.length === 0, `预览与导出全程 0 次 TTS 念白请求（${ttsRequests.length}）`)
 ok(errors.length === 0, `控制台无错误（${errors.length}）`)
 if (errors.length) console.log('  errors:', errors.slice(0, 5))
 await page.screenshot({ path: join(ROOT, 'output', 'verify-auto-mv-done.png') })

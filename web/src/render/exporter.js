@@ -4,7 +4,6 @@
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
-import { fetchVoiceBytes, decodeVoice, firstChar, scheduleVoice, normalizeVoicePrefs, ttsCharFor } from './voice.js'
 
 // T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
 const EXPORT_FORMATS = {
@@ -82,28 +81,14 @@ function decodeAudio(arr, sr) {
   })
 }
 
-/** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声/单字念白按时间点排入，混成一条 AudioBuffer。 */
-async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, voice) {
+/** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声按时间点排入，混成一条 AudioBuffer。 */
+async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
   const arr = await fetchAudioBytes({ audioUrl, audioParts })
   const sr = 44100
   const decoded = await decodeAudio(arr, sr)
   const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext
   const length = Math.max(1, Math.ceil((totalMs / 1000) * sr))
   const off = new OfflineCtor(2, length, sr)
-
-  // 单字念白（T4/T7）：按 config.voice 开关/音量/多音字纠正映射，预取解码本曲所有命中字的发音（失败静默跳过）
-  const vs = normalizeVoicePrefs(voice)
-  const voiceBufs = new Map()
-  const chars = vs.enabled ? [...new Set((hits || []).map((h) => ttsCharFor(h.text, vs.overrides)).filter(Boolean))] : []
-  if (chars.length) {
-    await Promise.all(chars.map(async (ch) => {
-      try {
-        const bytes = await fetchVoiceBytes(ch)
-        const buf = await decodeVoice(off, ch, bytes)
-        if (buf) voiceBufs.set(ch, buf)
-      } catch { /* 该字无发音资源 */ }
-    }))
-  }
 
   const src = off.createBufferSource()
   src.buffer = decoded
@@ -116,8 +101,6 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, voice) {
       const t = Math.max(0, h.tMs) / 1000
       if (t * sr >= length) continue
       scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
-      const vb = h.text ? voiceBufs.get(ttsCharFor(h.text, vs.overrides)) : null
-      if (vb) scheduleVoice(off, bus, t, vb, { pan: h.pan || 0, gain: vs.gain })
     }
   }
   return off.startRendering()
@@ -131,11 +114,10 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, voice) {
  * @param {number} [opts.durationMs]
  * @param {(p:number)=>void} [opts.onProgress]
  * @param {number} [opts.fps]
- * @param {Array<{tMs:number,index:number,speed:number,pan:number,text?:string}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
- * @param {{enabled?:boolean,gain?:number,overrides?:string|object}} [opts.voice] 单字念白偏好（config.voice）
+ * @param {Array<{tMs:number,index:number,speed:number,pan:number}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 录制）
  */
-export async function exportVideo({ engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30, hits = [], voice, format = 'webm' }) {
+export async function exportVideo({ engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30, hits = [], format = 'webm' }) {
   // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
   // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
   // 不支持 requestFrame 的内核回退为 captureStream(fps) 自动捕获。
@@ -157,7 +139,7 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
   // 路径 A：离线混音轨（原曲 + 叮当声）
   if (hits.length && total > 0) {
     try {
-      const mixed = await renderMixedTrack(audioUrl, audioParts, total, hits, voice)
+      const mixed = await renderMixedTrack(audioUrl, audioParts, total, hits)
       actx = new (window.AudioContext || window.webkitAudioContext)()
       if (actx.state === 'suspended') await actx.resume()
       const dest = actx.createMediaStreamDestination()

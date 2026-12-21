@@ -31,7 +31,6 @@ export const DEMO_VIDEO_CONFIG = {
   ball: { enabled: true, size: 160 },
   physics: { gravity: 680, restitution: 0.56, springHz: 1.5, springZeta: 0.1 },
   lyricMode: 'cards',
-  voice: { enabled: true, gain: 0.8, overrides: '' },
   overrideLines: DEMO_LYRICS,
 }
 

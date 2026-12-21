@@ -208,7 +208,7 @@ try {
         <div class="badge">开源 MIT · 纯代码渲染</div>
         <h1>Music Reel</h1>
         <div class="sub">把音乐，变成一支<br><em>有情绪的卡片 MV</em></div>
-        <div class="desc">弹珠落片 × 单字念白 × 真实刚体物理 × 直传直取</div>
+        <div class="desc">弹珠落片 × 真实刚体物理 × 一键成片 × 直传直取</div>
       </div>
       <div>
         <div class="bottom"><span class="pill">music-reel.adep.top</span><span class="repo">github.com/adep-top/music-reel</span></div>

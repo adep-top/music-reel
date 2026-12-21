@@ -31,7 +31,7 @@
 | --- | --- |
 | ![首页](docs/screenshots/home.png) | ![音乐台](docs/screenshots/composer.png) |
 
-| 编排台 · 弹珠落片（风格检查器） | 编排台 · 声音设置（单字念白 + 节拍分析） |
+| 编排台 · 弹珠落片（风格检查器） | 编排台 · 声音设置（原声 + 瓷片叮当说明 + 节拍分析） |
 | --- | --- |
 | ![编排台·风格](docs/screenshots/editor-marbleFrost-hit.png) | ![编排台·声音](docs/screenshots/editor-marbleFrost-late.png) |
 
@@ -50,7 +50,7 @@
 - **技术栈**：前端 Vue 3 + vue-router + Vite，帧合成引擎为纯函数 Canvas 渲染（同一份 `(config, ms)` 可在编辑器预览与导出逐帧复现）；弹珠模板物理用 **planck.js 1.5**（Box2D 2D 刚体引擎，纯 ESM、无 WASM/异步初始化）；玻璃折射版额外用 **three.js 0.187**（WebGL `MeshPhysicalMaterial.transmission` 真折射玻璃）做渲染层；后端 Bun 云函数 + SQLite。
 - **两条生成路径**：提示词谱曲（适配层可插拔）/ 已有音频改造，同一套编排与导出管线。
 - **AI 服务前端配置（v3.4）**：站点 env 的 5 个音乐配置（`MUSIC_PROVIDER / MUSIC_API_BASE / MUSIC_API_KEY / MUSIC_MODEL / MUSIC_STYLE_DEFAULT`）全部可在前端弹窗配置：字段旁有环境变量徽标、https 申请/获取链接与 `?` 帮助悬浮教程；支持「测试连接」、密码显隐与清空。云函数优先用请求里的用户配置、否则回落站点 env；**安全口径**：用户自带 API 地址时整份配置以用户提交为准，绝不把站点 env 的 `MUSIC_API_KEY` 发往用户主机，Key 不落库、不写日志、不回显。上游协议为 Suno 兼容桥接形状（`POST {base}/generate`、`GET {base}/feed/{id}`）；平台出网在 `ctx.cloud.fetch` 受限时自动回退 `globalThis.fetch`（本地 `adep serve` 需把目标主机写进 `FUNCTIONS_FETCH_ALLOWLIST`）。
-- **一键体验示例作品（v3.4）**：`web/src/demo.js` 预置完整 `marbleFrost` 示例（`piano-slow-fast.m4a` 30s、5 句 36 字、球 160 / 重力 680 / 念白开），入口在首页主按钮、音乐台「载入示例作品」与未配置自动弹窗底部；同一浏览器复用本机缓存 id，不重复占库。
+- **一键体验示例作品（v3.4）**：`web/src/demo.js` 预置完整 `marbleFrost` 示例（`piano-slow-fast.m4a` 30s、5 句 36 字、球 160 / 重力 680），入口在首页主按钮、音乐台「载入示例作品」与未配置自动弹窗底部；同一浏览器复用本机缓存 id，不重复占库。
 - **九套视觉模板**：
   - **风铃挂卡**（wind）：弧形挂杆串黑珠、窄 pastel 挂卡摇摆浮动、悬浮单字、中部虹彩气泡球，对标参考片。
   - **弹珠落片**（marble）：虹彩气泡弹珠沿无限墙面逐片下滑，命中绑定歌词的拨片；镜头跟随弹珠平移。
@@ -66,7 +66,7 @@
   - 拟人镜头跟拍（`engine.js` `_updateMarbleCamera`）：不再把弹珠钉死在画面固定位置，而是二阶弹簧-阻尼云台（0.9Hz / ζ≈0.6）带动相机位置与速度——球加速时镜头被甩在后面，球慢下来或折返时追上并略微过冲；先对球速做 τ≈150ms 低通模拟反应延迟，再按平滑速度做前视预判；叠加低频手持微晃（摇得越快手越不稳）与命中瞬间的轻抖；画面四周设软弹簧安全框，球快贴边时镜头慌忙加速追回；1/120s 固定子步 + 时间戳确定性推进，预览 / 重播 / 导出行为一致（实测屏幕中弹珠在画面 14%–56% 高度间游走，命中后镜头过冲约 380px）；
   - 确定性：固定步长 1/240s + 确定性布局，重播 / 拖动 / 循环回绕 / 导出逐帧完全可复现；向后跳转自动重置重放。
 - **玻璃瓷拨片材质**：纯 Canvas 2D 分层合成透明玻璃瓷器质感——半透明彩色瓷胎、底部透光聚光（caustic）、左上釉面柔光、斜向折射光带、菲涅尔渐变亮边 + 外发光、内圈倒角线、顶部釉面高光条与高光点；命中瞬间外发光环加强。歌词拨片用完整效果，背景装饰片用轻量效果省 GPU；命中瞬间在接触点（物理回调给出的真实坐标）放出透过玻璃散射的闪光环与星芒。
-- **碰撞叮当声与单字念白**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。每次命中同一时刻还会念出该拨片对应的歌词字（P1-8：`web/src/render/voice.js` 按字缓存并解码单字发音，`functions/tts.ts` 以百度 `fanyi.baidu.com/gettts` 为主、有道 `dictvoice` 兜底代理，本地 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底；预览 `playVoice` 实时播出，导出 `renderMixedTrack` 用 `scheduleVoice` 在 `h.tMs` 混入成片音轨，发音不可用时静默降级为仅叮当声）。云函数 `functions/tts.ts` 用 `ctx.cloud.kv` 按字缓存（`tts:v1:<字>`，TTL 30 天）；编辑器「单字念白」控件组支持念白开关、念白音量（`config.voice.gain`，缺省 0.8）与多音字纠正（`原字=同音字`，如 `长=常 重=众`，存 `config.voice.overrides`），预览与导出共用；英文/数字/生僻字按原字送 TTS 可能读成字母或无声，属已知边界。
+- **碰撞叮当声（v3.18 已移除 TTS 单字念白）**：命中时用 WebAudio 模态合成清脆的瓷片/玻璃声——非谐波泛音列（1 / 2.01 / 2.76 / 4.1 / 5.4 / 6.63 / 8.93 倍频）+ 低频瓷腔"当"声 + 极短高通噪声敲击瞬态，高次泛音衰减更快；按节点序号映射 C5–C7 五声音阶，力度由碰撞速度决定，按拨片横向位置立体声声像，经压缩总线防破音；预览实时播放与导出离线混音共用同一套合成函数。成片音轨 = 歌曲原声 + 瓷片叮当声；**不再用 TTS 朗读歌词**（人声只来自歌曲本身演唱），拨片旁文字与歌词卡片仍照常显示。
 - **弹珠物理可调**：`config.physics` 保存 `gravity`（300–1400 px/s²，默认 680）、`restitution`（弹珠弹性 0–0.9，默认 0.56）、`springHz`（拨片回摆频率 0.6–3 Hz，默认 1.5）、`springZeta`（回摆阻尼 0.03–0.4，默认 0.1）；缺省或越界自动回落/夹紧，改参数后物理世界重建并从头重播，命中时序默认重力下实测 ≤ 46ms，全参数范围（重力 300–1400 等极端组合）最坏 ≤ 75ms。**仅 `marble` / `marbleGlass` 生效**；`marbleFrost`（按字落片）拨片物理为静态刚体，受击后走 F 形弹簧架解析击退回弹（P1-6），弹性与回摆参数不适用（编辑器已隐藏）；球大小 80–260 与重力 300–1400 已全范围开放（P1-2：真扩重力 `gEff = gravity × 0.8` 300→240、1400→1120，拨片按球径等比例缩放），个别组合排不下时由容量守卫拦截并提示（全网格实测见 `docs/requirements-marbleFrost.md` §6.6）。
 - **玻璃折射渲染层**（marbleGlass，`web/src/render/marbleGlass.js`）：
   - 物理与 2D 版完全共用 `MarbleSimulation`，姿态、命中、火花、叮当声逐帧一致，编辑器「弹珠物理」滑杆同样生效；
@@ -79,7 +79,7 @@
   - 背景弧线：`_drawFrostRacks` 只在墙面留几道若隐若现的暗色弧线做工业纹理，不再有挂轨挂钩/圆头等任何金属钉饰；场景里出现的每一片拨片都对应一个歌词字、都会真实碰撞，没有任何不参与碰撞的装饰拨片；
   - F 形金属架 + 弹簧击退回弹（P1-6）：`marbleGlass.js` 霜玻风铃分支移除旧单根螺纹钢筋，改为独立 `bracketGroups` 的 F 形钢架（竖脊外移 `16·pk`、从 `-ch/2-4·pk` 到 `ch/2+34·pk`，底端沿 −z 弯入墙面并带法兰；两道横臂位于 `y=-0.32ch/+0.22ch` 伸到 `+0.18cw`；每道横臂外段套 4.5 圈螺旋弹簧，击退时压缩 −36%、回弹舒展；横臂末端在拨片正面是两颗内六角螺丝：深色垫圈 + 亮钢螺丝头 + 内六角孔），全部按 `pk=ch/28` 缩放，F 架固定在墙上不随拨片位移；`marblePhysics.js` 的 `frostRecoilOffset(tMs, pk)` 按真实命中时刻给出欠阻尼弹簧响应（峰值 7.5px·pk、封顶 8.5px < 净空 10px、3.4Hz、ζ=0.28，约 63ms 达峰、反向过冲约 −3px、1400ms 归零），`state()` 输出 `paddles[].recoil` 与 `ballRecoil`（球停在拨片上时随片位移），`engine._marbleVisualState` 只把偏移叠加到渲染坐标——物理 OBB / 弹道 / 穿透 / 时序口径不变；2D 回退 `_drawMarbleRun2D` 按同比例画 F 架/弹簧/螺丝；`verify:marble` 第七段 13 项校验覆盖解析模型、状态输出与 runWait 随片位移；
   - 固定轨道支架 + 烟雾尾迹 + 火花（P1-7）：`marbleRun.js` 的 `RAIL_GEOM`（球 160 时 50×9、净空 ≥4px、间隔 ≥4 段、末段正面入射 ≥0.6）在 `computeRunNodes` 末尾挂 `.rail`（demo 2 个：node 14/35）；`marblePhysics.js` 把轨道建为静态 OBB、两级弹射 `_kickToRail → _onRailHit → _kickRun(skipRail)` 并记录 `railHits` / `trail`（每 4 步采样、≤700 点）；`marbleFx.js` 提供确定性 `spawnSparkBurst` / `sparkPoint`；`engine.js` 的 `_drawFrostRails`（浅蓝斜纹胶囊+钢托边+铆钉，静态）、`_drawFrostSmokeTrail`、`_drawFrostSparks`（WebGL 在背景层/`_drawGlassHitFx` 后，2D 回退同位置）；`verify:marble` 第八段 16 项校验。
-  - 单字念白 + 拨片旁文字（P1-8）：`marblePhysics._onHit` 的 runStyle 命中事件携带 `text: node.text`；`Editor.vue` 载入/改词时 `preloadVoices` 预取全曲字的发音，`playHitSounds` 命中时同时 `playChime` 与 `playVoice(h.text)`；`exporter.js` 的 `renderMixedTrack` 预取并解码去重后的歌词字，按 `h.tMs` 用 `scheduleVoice` 与叮当声同一时刻混入离线音轨（gain 0.8）；`engine._drawFrostChars` 把歌词字由片面中央刻字改为拨片旁边的白色衬线标签（局部 −y 外缘偏移 `ch/2 + fs·0.74`、正立微随倾角、暗色描边 + 投影，命中后上弹放大 + 配色柔光），WebGL 与 2D 回退共用；`verify:marble` 第九段 3 项校验命中文字与取字规则，浏览器实测 32/32 不同字可拉取解码（7.5–10KB、约 0.43s/字）；T4/T7 增加 `parseVoiceOverrides` / `ttsCharFor` / `normalizeVoicePrefs`，`verify:voice` 11 项校验。
+  - 拨片旁文字（P1-8，v3.18 已移除单字念白）：`marblePhysics._onHit` 的 runStyle 命中事件仍携带 `text: node.text`，`engine._drawFrostChars` 把歌词字显示在拨片旁边的白色衬线标签（局部 −y 外缘偏移 `ch/2 + fs·0.74`、正立微随倾角、暗色描边 + 投影，命中后上弹放大 + 配色柔光），WebGL 与 2D 回退共用；`verify:marble` 第九段 2 项校验命中文字与旁字。原 TTS 念白模块 `web/src/render/voice.js`、`functions/tts.ts`、`/api/tts` 已删除。
   - 按字落片 + 节奏分析（`web/src/render/marbleRun.js`）：`analyzeRhythm` 从音频 10ms 步进的对数能量包络里提取击键 onset（相对前 140ms 最低点跃升 ≥ 1.3dB 的局部峰值，最小间隔 120ms；P1-4 起叠加低/中/高三频段 biquad 融合，在相邻拍间隔 >650ms 的稀疏区补漏，`score = 0.75·low + 0.55·mid + 0.45·high ≥ 3.0dB`、与既有拍保持 ≥130ms），按局部击键间隔判定快/慢段（< 420ms 为快段）并做 3 点中值平滑；编辑器加载 `marbleFrost` 作品时自动解码音频分析并把 `{beats, fast, beatPeriod}` 写入 `config.rhythm`（预览与离线导出共用）；
   - 逐字拨片排布（固定拨片 · 正中撞点 · 长阶梯 / 横排 / 散落之字 / 快段窄阶梯）：每句歌词拆成单字、一字一片，字的时刻吸附到节拍上，场景里出现的每一片都会被球撞到（未碰暗、碰后常亮）；拨片固定不摇摆；**拨片按球径等比例缩放**（P1-2）：球 160 时 66×28（圆角 `min(config.card.radius, 9)`），一般档位 `cw = round(66·R/49.6)`、`ch = round(cw·28/66)`（球 80→33×14、球 260→107×45），长边恒为球径的 0.665 倍，所以「正面长边正中间」的撞点两侧始终留出余量，圆角 / 厚度 / 倒角 / 刻字字号 / 钢筋法兰等五金随片高同比例缩放；每片的摆放位置、倾角各不相同，**球每一次都撞在每片正面长边正中间**（球心沿拨片法线外推到 `ch/2 + R + 1` 处，`topBall` / `_topCenter` 同语义）；**快段节拍自动合并**（击键间隔 <380ms 的连续快拍两两并成 ~0.45–0.5s 一拍，慢段原样保留；真实 demo 的 52 拍并成 43 拍），歌词时间表相应重排（默认 demo：月光落在旧窗台@0.4s / 风把思念轻轻吹来@6s / 夜色慢慢白@13.2s / 雨滴敲醒沉睡的街@17.6s[快] / 月光还是那么温柔@22.8s，共 5 句 36 字）；
   - 逐片摆放算法（第十二轮「乱中有序」· `placeLine` + `placeChar`）：每句按 `patterns = ['stairR','row','scatter','stairL']` 轮换样式（快句固定 `fast`），**任何样式都不再量化落差、不再共用同一倾角**——逐片给出「理想落差 / 理想倾角 / 理想拍距」再按比例回退（落差 ×0.92→0.08、倾角理想值→×0.62→0→反向），并叠加逐片确定性微抖动（横向 ±6px、纵向 ±8px、拍距权重 0.78–1.22），所以每级台阶的高低、每片的倾斜、片与片的间距片片不同；`stairR/stairL` 是**带弧度的长阶梯**（首级陡、中段坡度沿 `bend` 弯折成弧形/直线，一路走到底）、`row` 是**波浪横排**（正弦波谷形，纵向 11–45px 起伏，跨度 ~770px）、`scatter` 是**左右两侧随机落点的大之字折返**、`fast` 是**快段窄阶梯**（横向 75–101px/字、纵向 29–50px/字，之字连续弹落）；句首先看上一片的出射方向，若那一侧横向行程不足 360px（上一句收在中路）就改探另一侧，再从探步片朝场地更宽的一侧横跨——探步片（k=0）与第二片（k=1）做两步前瞻，两级都通过才接受；**只返回通过 `validPlacement` 校验的位置，绝不返回未校验位置**；P1-2 自适应重排：逐句按样式候选队列做 DFS 回溯（预算 120 节点），句内 `placeLine` 支持换侧探步 + 12 档横向放宽，仍不行才退 `free` 兜底，全失败才交给容量守卫拦截；算力用**确定性调用次数预算**兜底（第一轮 60k 次校验 / 单句 1500 次；被截断则放宽单句预算补跑一轮，再不行走逐片兜底），同输入恒同结果。真实 demo 五句实测样式：`stairR`（月光落在旧窗台）→ `row`（风把思念轻轻吹来）→ `scatter`（夜色慢慢白）→ `fast`（雨滴敲醒沉睡的街）→ `stairL`（月光还是那么温柔）；
@@ -107,7 +107,7 @@
 | 180s 长曲成片 | **1.83Mbps / 1080×1920 VP9 / ≈33.16MiB** | `pickVideoBitrate` 自适应码率（第 6 轮线上 34,768,347 字节）；走直传单文件 `direct-single`，不再分片；第 7 轮 24bit WAV 源成片 32.91MiB、悬停 0.1s |
 | 51.8MB 24bit/48kHz 立体声 180s WAV | 重打包 **32.9MB** → 直传 **32.9MiB 成片** | 客户端 16-bit 重打包后直传单文件：上传 32.3s、试听 0.6s、节拍「节拍已对齐 · 312 拍」、成片直传、悬停 0.1s、`/api/audio` 0 次 |
 | 180s 长曲编辑器打开节拍就绪（51.8MB 24bit WAV → 32.9MiB 直传） | **1.5s · 缓存命中 · 0 次整段音频下载** | 第 8 轮：上传前本地预分析 312 拍随歌入库（`rhythm` 2674 字节）；`rhythmSource=cache`、`rhythmResolveMs 0`、`mountToRhythmResolvedMs 647ms`、`engineMs 245ms`、`audioByteFetchesThroughExport=0`（编辑器打开 + 导出全程零整段音频字节请求）；对比第 7 轮弱网整段下载分析 **182.2s**（↓99.2%） |
-| 本地单测 / 构建 | 全绿 | `verify:ai` 42 / `verify:isolation` 143 / `verify:ux` 185 / `verify:tts` 14 / `verify:voice` 12 / `verify:marble` / `verify:rhythm` 5/9 / **`verify:auto` 38**；`vite build` 通过 |
+| 本地单测 / 构建 | 全绿 | `verify:ai` 42 / `verify:isolation` 143 / `verify:ux` 185 / **`verify:no-tts` 14** / `verify:marble` / `verify:rhythm` 5/9 / **`verify:auto` 38**；`vite build` 通过 |
 | 无歌词一键生成 MV（v3.16，`hx.mp3` 89.9s 实测） | **一键：上传 → 自动氛围歌词 18 句 / 90 字 → 拨片 90/90 → 自动导出约 96s 出下载成片** | 无歌词 `marbleFrost` 不再 0 节点（修复无拨片/弹珠卡住）；`verify:auto:e2e` 10/10（无歌词 30s 示例曲自动生成 10 句 / 40 字、拨片 40/40、自动导出完成）；console 0 错 |
 | 纯音乐默认不生成/不渲染歌词（v3.17） | **上传后默认纯音乐氛围画面（不建拨片/弹珠，无球停顿）**；上传页/编辑器可单独开启「自动生成歌词」「渲染歌词」 | 上传页与编辑器开关默认关闭；无歌词/关闭渲染走 `_drawFrostAmbient`（霜墙 + 呼吸冷光 + 气泡 + 枫叶）；开启自动生成后 hx 18 句 / 90 字拨片 90/90；有歌词句间等待态 `ballBob` 轻微呼吸弹跳（不改物理/时序）；`verify:auto:e2e` 16/16、`verify:auto` 38/38、`verify:all -- --no-browser` 全绿 |
 | 巡检（本地全量 / GitHub Actions） | **266.8s · `ok: true`**（本地全量）<br>**11m10s · success**（CI `--quick`，run 50785268968） | functional **35/35**（本地 133.7s；CI 485.8s）· capture **20 图**无错（本地 32.8s；CI 122.9s）· prod-e2e export **45.2s**（渲染 30.8s + 上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；走查自动清理 10 videos / 10 songs / 11 visitors（CI 7+2 videos / 7+2 songs），删后 prod 零残留（`visitor_id IS NOT NULL` 0、`uploads` 0、存储无文件） |
@@ -140,15 +140,14 @@ docker compose up --build     # http://localhost:8108
 ```bash
 bun run patrol:prod       # 线上巡检（全量）：线上 prod 依次跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据（约 4–5 分钟）
 bun run patrol:prod:quick # 线上快速巡检：functional + capture（本地约 3 分钟；GitHub Actions patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败时若有 FEISHU_WEBHOOK secret 推飞书）
-bun run verify:all       # 一键：verify:ai + isolation + ux + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
+bun run verify:all       # 一键：verify:ai + isolation + ux + no-tts + auto + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
 bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化 + 分片上传 + 直传签发/归属/登记（含幂等恢复）+ 删除清理/惰性清扫单测（143 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化、分片上传/缺片/越权/旧记录兼容；第 6 节 33 项覆盖直传：无访客 400、平台无 public 能力静默回退、路径/扩展名、未 PUT 登记 400、跨访客盗用凭证 403 不消费、重复登记幂等 already:true 且记录数不增（R7-01）、成片/封面双凭证、旧分片清零；第 7 节 R6-02 删除清理 19 项：直传/分片成片与歌曲回收对象、list 前缀残留分片、相邻 id 不误删、/assets 站内与 site/ 不可删、单对象失败不阻断、B 删 A 对象留存、upload 凭证行一并删；第 8 节 R6-03 惰性清扫 14 项：过期未消费对象在/不在、未过期保留、已消费 7 天内/外、每次最多 20 行、新签发凭证保留、remove 抛错/表查询抛错吞掉不阻塞签发；第 9 节 R7-01 登记幂等与崩溃恢复 14 项：歌曲/成片凭证重放 already:true 不插行不覆盖不写 parts、B 访客 403/404、凭证已用但歌曲产物不存在→重新登记插入、成片 result_url 非本凭证 path→重新登记覆盖并清旧分片）
 bun run verify:ux        # 体验/性能单测（185 项，不联网：friendlyError 中文错误映射不漏英文、分片并发 3 路乱序合并、单片失败重试/4xx 不重试、onProgress 单调、小文件单次上传兼容、request 层网络/响应异常归一；第 6/7 节 21 项覆盖 ≤49MiB 直传优先（签发→XHR PUT 带进度→登记、不带访客头）、PUT 失败回退单次/分片、DIRECT_UPLOAD_UNAVAILABLE 回退分片、登记失败回退、>49MiB 仍走分片并发≤3、mediaSource 直链优先 fetch 失败回退 /api/audio、旧 .partN 直接走代理；第 6.5 节 R6-01 重试 22 项：网络错误后重试成功只登记 1 次且每次重新签发新 uploadId、TIMEOUT/503 重试、403 不重试直接回退、连续 3 次网络错误退避 1s+2s 后回退分片并发布 fallback 事件、ABORTED 不重试不回退、成片重试封面失败跳过；第 6.6 节 R6-04 码率 9 项：30s 封顶 6Mbps / 60s 5.74Mbps / 180s 1,829,341bps / 600s 触底 1.5Mbps / 单调不增；第 6.7 节 R7-01 登记重试 7 项：登记第 1 次 NETWORK_ERROR 第 2 次成功仍直传不落分片且只重发同一 uploadId、登记 409 UPLOAD_USED 回读恢复、成片登记重试/回读；第 6.8 节 R7-02 假时钟 12 项：持续有进度 200s 不超时、停滞 44% 后 45s 看门狗 abort 重新签发重试且进度单调不归零、49MiB 边界、>49MiB .wav 重打包不可用回退提示；第 6.9 节 R7-03 封面重试 8 项：封面第 1 次网络错第 2 次成功带 coverUploadId、成片 PUT 仅 1 次、同 URL、403 不重试；第 6.10 节 R7-04 重打包 36 项：encodeWav16/probeWavHeader/shouldRepackWav/repackWav16/prepareLargeWavUpload（成功 notice「（x MB）」/tooBig/失败）/uploadFile 集成（48kHz 原采样率解码、PUT 4044 字节、未回退）；第 6.11 节 R7-05 幂等请求重试 12 项：GET/PUT/DELETE 遇 504/503/502/断网重试 1 次、POST 不重试、404 不重试、ABORTED 不重试）
-bun run verify:tts       # 云函数 /api/tts KV 按字缓存单测（13 项，不联网）
-bun run verify:voice     # 念白偏好单测（多音字纠正解析/映射、开关与音量归一化，11 项）
+bun run verify:no-tts    # 无 TTS 单字念白回归（14 项，不联网：voice.js/tts.ts 已删，Editor/exporter 不引用念白，仅保留原声 + 瓷片叮当）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
 bun run verify:auto      # 无歌词自动氛围歌词单测（38 项：快/慢/无节拍/30–180s/混合节拍，校验通过且节点数==字数、确定性；不联网）
-bun run verify:auto:e2e  # 一键生成 MV 端到端（10 项，需先 bun run dev：无歌词上传 → 一键生成 → 自动歌词 + 拨片就位 + 自动导出出下载成片）
+bun run verify:auto:e2e  # 一键生成 MV 端到端（17 项，需先 bun run dev：默认纯音乐一键生成 + 开启自动歌词拨片就位 + 0 次 TTS 念白请求 + 自动导出出下载成片）
 bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
 bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与回退原因
 bun run verify:sweep     # 容量扫描：球 80–260 × 重力 300–1400 网格（去 clamp 后 1064 组/场景），5 个核心场景（约 5–6 分钟；可 -- --only=demo 单跑）
@@ -216,7 +215,7 @@ music-reel/
 | `MUSIC_MODEL` | 桥接实际模型（如 `minimax-music-3`） | `minimax-music-3` |
 | `MUSIC_STYLE_DEFAULT` | 默认风格提示词 | 抒情，钢琴与人声，治愈氛围 |
 
-> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机；**单字念白（`functions/tts.ts`）还必须在白名单放行 `fanyi.baidu.com`（及可选的 `dict.youdao.com`）**，否则线上云函数取不到发音、会自动静默降级为仅叮当声（本地 dev 由 `vite.config.js` 的 `/baidutts`、`/dictvoice` 代理兜底，生产构建不存在）。
+> `MUSIC_API_KEY` 属于凭据类参数，**不进 data.yml**，在平台控制台标为 secret 配置；桥接默认不校验，以后设了 `BRIDGE_TOKEN` 再填。出网需在 `FUNCTIONS_FETCH_ALLOWLIST` 白名单内填桥接主机（**v3.18 已移除 TTS 单字念白与 `functions/tts.ts`，不再需要放行发音源**）。
 >
 > **用户级前端配置（v3.4）**：以上 5 个环境变量都可以由访客在页面弹窗里临时填写（存本机 localStorage），优先级高于站点 env；请求带了 `aiConfig` 时整份以用户配置为准（不混用站点 `MUSIC_API_KEY`）。站点 env 仍可选作为「默认 AI 服务」兜底，缺省 `MUSIC_PROVIDER=none` 时前端会引导配置或载入示例作品。
 >

@@ -109,7 +109,7 @@ export interface ExternalFetchResponse {
 
 /**
  * 云函数出网请求：优先走平台受控 fetch（白名单 / 审计）；平台未放行该主机或未注入白名单时，
- * 回退运行时原生 fetch（与 functions/tts.ts 的 fetchAudio 同策略）。
+ * 回退运行时原生 fetch。
  * 用户自带的 AI 音乐服务主机五花八门，无法预先写进 FUNCTIONS_FETCH_ALLOWLIST，所以统一在这里兜底。
  */
 export async function externalFetch(

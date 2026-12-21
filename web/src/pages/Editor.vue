@@ -6,7 +6,6 @@ import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.j
 import { ReelEngine } from '../render/engine.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
-import { playVoice, preloadVoices, resumeVoice, normalizeVoicePrefs } from '../render/voice.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS } from '../render/themes.js'
 import { RHYTHM_VERSION, buildRunNodes } from '../render/marbleRun.js'
 import { fetchAudioBytes, playableUrl, releaseSessionAudio } from '../mediaSource.js'
@@ -190,16 +189,13 @@ function restart() {
 
 // 自动播放被浏览器策略拦截时，首次交互只解锁 WebAudio 上下文；
 // 不在这里调 audio.play()，避免与随后的按钮 click 切换竞态导致刚播放就被暂停。
-const unlock = () => { resumeAudio(); resumeVoice() }
+const unlock = () => { resumeAudio() }
 
 // 碰撞发声：消费物理引擎 begin-contact 产生的真实命中事件，逐声合成瓷片叮当
 function playHitSounds() {
   const hits = engine.takeHits()
-  const vs = normalizeVoicePrefs(config.voice)
   for (const h of hits) {
     playChime(h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan })
-    // 弹一下、念一个字：与该拨片对应的歌词字在同一命中时刻播出（T7 开关/音量，T4 多音字纠正）
-    if (h.text && vs.enabled) playVoice(h.text, { pan: h.pan, gain: vs.gain, overrides: vs.overrides })
   }
 }
 
@@ -288,7 +284,6 @@ watch(activeLine, async (idx) => {
 // ---------- 配置保存 ----------
 function syncOverride() {
   config.overrideLines = lines
-  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
 }
 
 // 标题输入框自适应高度（窄屏换行显示全称，不再截断，R1-06）
@@ -564,7 +559,6 @@ function maybeAutoFillLyrics() {
   config.renderLyrics = true
   syncOverride()
   engine?.setConfig(config)
-  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
   scheduleSave()
   checkFrostLayout()
   if (engine) restart()
@@ -660,7 +654,6 @@ const bindCard = (patch) => bindConfig({ card: { ...config.card, ...patch } })
 const bindText = (patch) => bindConfig({ text: { ...config.text, ...patch } })
 const bindBall = (patch) => bindConfig({ ball: { ...config.ball, ...patch } })
 const bindPhysics = (patch) => bindConfig({ physics: { ...config.physics, ...patch } })
-const bindVoice = (patch) => bindConfig({ voice: { ...(config.voice || {}), ...patch } })
 
 // ---------- 歌词编辑 ----------
 function onLineInput(i, e) {
@@ -762,7 +755,6 @@ async function onExport() {
       durationMs: song.durationMs,
       onProgress: (p) => { exportProgress.value = p },
       hits,
-      voice: normalizeVoicePrefs(config.voice),
       format: exportFormat.value,
     })
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
@@ -891,8 +883,8 @@ onMounted(async () => {
   for (const [key, def] of Object.entries(DEFAULT_NESTED)) {
     config[key] = { ...def, ...(config[key] || {}) }
   }
-  // T4/T7 单字念白偏好：旧作品缺省开启、音量 0.8、无多音字纠正
-  config.voice = { enabled: true, gain: 0.8, overrides: '', ...(config.voice || {}) }
+  // v3.18：单字念白（TTS 念歌词）已移除；清理旧作品残留的 config.voice，成片只用原曲 + 瓷片叮当声
+  delete config.voice
   const srcLines = (config.overrideLines?.length ? config.overrideLines : song?.lyrics?.lines ?? [])
   // v3.17 歌词设置向后兼容：
   // · 旧作品未写 renderLyrics：有歌词就渲染、无歌词即纯音乐（保持旧行为）；新上传默认两项都关由 Composer 写入 config。
@@ -905,8 +897,6 @@ onMounted(async () => {
   ready.value = true
   await nextTick()
   autoGrowTitle()
-  // 提前预取所有歌词单字的发音，首次命中即可即时念出
-  preloadVoices(lines.flatMap((l) => Array.from(String(l.text || '').replace(/\s/g, ''))), normalizeVoicePrefs(config.voice).overrides)
 
   await init()
 })
@@ -1172,9 +1162,6 @@ onBeforeUnmount(() => {
             <Icon :name="rhythmChip.spin ? 'loader' : rhythmChip.cls === 'ok' ? 'wave' : 'alert'" :size="12" :class="{ spin: rhythmChip.spin }" />
             {{ rhythmChip.text }}
           </span>
-          <span v-if="isFrost" class="status-chip" :class="config.voice?.enabled !== false ? 'ok' : ''">
-            <Icon name="mic" :size="12" />念白 {{ config.voice?.enabled !== false ? '开' : '关' }}
-          </span>
         </div>
 
         <p v-if="isFrost && rhythmState === 'fallback'" class="stage-note warn">未检测到节拍，已按歌词均分排片（命中时机可能偏差），可在右侧「声音」里重新分析节拍。</p>
@@ -1376,7 +1363,7 @@ onBeforeUnmount(() => {
                 <p class="insp-note">被弹珠撞到会轻弹一下再回位；重力越大下落越快、越省地方。排不下时先点「恢复推荐值」（球 160 / 重力 680）。</p>
                 <details class="insp-more">
                   <summary>了解更多</summary>
-                  <div>每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中同时念出该拨片对应的歌词字（单字念白）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力开放 300–1400：低重力弧线更平、更占横向空间，高重力下落更快更紧凑。</div>
+                  <div>每片拨片由墙上的 F 形金属架（两道横臂 + 螺旋弹簧 + 螺丝锁紧）固定，被弹珠撞到会沿法线击退一下、再由弹簧回弹复位（不摆动、不旋转）；墙面还装有固定的金属轨道支架（改变弹珠轨迹、被撞不退不回弹），弹珠飞行带烟雾尾迹、撞片时背面迸发火花；每次命中只响起瓷片叮当声（不再朗读歌词）；弹珠弹性 / 回摆速度 / 回摆阻尼 / 摆动幅度不适用于此模板，已隐藏。重力开放 300–1400：低重力弧线更平、更占横向空间，高重力下落更快更紧凑。</div>
                 </details>
               </template>
               <template v-else>
@@ -1392,19 +1379,10 @@ onBeforeUnmount(() => {
           <template v-else>
             <template v-if="isFrost">
               <div class="group">
-                <div class="group-head"><h4>单字念白</h4></div>
-                <ToggleSwitch :model-value="config.voice?.enabled !== false" label="弹一下念一个字（关闭后仅保留瓷片叮当声）" @update:model-value="bindVoice({ enabled: $event })" />
-                <RangeField label="念白音量" :min="0" :max="1.2" :step="0.05" :reset-value="0.8" :model-value="config.voice?.gain ?? 0.8" @update:model-value="bindVoice({ gain: $event })" />
-                <div class="field">
-                  <span class="field-label">多音字发音纠正</span>
-                  <input
-                    type="text"
-                    placeholder="如：长=常 重=众 行=形（用空格分隔）"
-                    :value="config.voice?.overrides || ''"
-                    @change="bindVoice({ overrides: $event.target.value })"
-                  />
+                <div class="group-head"><h4>声音</h4></div>
+                <div class="note-card">
+                  成片音轨 = <b>歌曲原声 + 拨片命中的瓷片叮当声</b>；已移除 TTS 朗读歌词，不再自动念字（除非歌曲本身有人声演唱）。预览与导出一致。
                 </div>
-                <p class="insp-note">单字念白直接按字取词典发音，多音字（长/重/行/了…）可能读错；填「原字=同音字」后，预览与导出都改用同音字发音，歌词显示仍是原字。</p>
               </div>
 
               <div class="group">
@@ -1436,7 +1414,7 @@ onBeforeUnmount(() => {
               <div class="group">
                 <div class="group-head"><h4>声音</h4></div>
                 <div class="note-card">
-                  单字念白与节拍分析仅用于「弹珠落片 · 霜玻风铃」模板。当前模板「{{ currentTemplateName }}」沿用歌曲原声，没有额外的声音选项。
+                  节拍分析仅用于「弹珠落片 · 霜玻风铃」模板。当前模板「{{ currentTemplateName }}」沿用歌曲原声（不朗读歌词），没有额外的声音选项。
                 </div>
               </div>
             </template>

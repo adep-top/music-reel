@@ -29,7 +29,7 @@ function extOfPath(p: string): string {
   return m ? m[1].toLowerCase() : ''
 }
 
-// 平台 cloud.fetch 的 headers 可能是 Headers 实例，也可能是普通对象（同 tts.ts）
+// 平台 cloud.fetch 的 headers 可能是 Headers 实例，也可能是普通对象
 function headerOf(headers: unknown, name: string): string {
   if (!headers) return ''
   const get = (headers as { get?: (k: string) => string | null }).get

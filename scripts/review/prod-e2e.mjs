@@ -141,7 +141,7 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     const mountToFetchedMs = (typeof t.setupAt === 'number' && typeof t.fetchedAt === 'number') ? Math.round(t.fetchedAt - t.setupAt) : null
     const mountToRhythmResolvedMs = (typeof t.setupAt === 'number' && typeof t.rhythmResolvedAt === 'number') ? Math.round(t.rhythmResolvedAt - t.setupAt) : null
     return {
-      // click→setup 包含「去编排 MV」里的 POST /api/videos（新建作品 + 念白预热等），与编辑器自身打开无关
+      // click→setup 包含「去编排 MV」里的 POST /api/videos（新建作品等），与编辑器自身打开无关
       clickToSetupMs: rel(t.setupAt), clickToFetchedMs: rel(t.fetchedAt), clickToRhythmResolvedMs: rel(t.rhythmResolvedAt), rhythmResolveMs: t.rhythmResolveMs ?? null,
       mountToFetchedMs, mountToRhythmResolvedMs,
       clickToBeforeEngineMs: rel(t.beforeEngineAt), engineMs: t.engineMs ?? null, clickToInitDoneMs: rel(t.initDoneAt),
@@ -154,12 +154,12 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     if (rhythmInfo.rhythmSource !== 'cache') fail(`编辑器节拍未命中入库缓存（data-rhythm-source=${JSON.stringify(rhythmInfo.rhythmSource)}，期望 cache）：${rhythmInfo.rhythmChip}`)
     if (audioByteFetches !== 0) fail(`编辑器打开有节拍缓存的歌曲仍发起整段音频字节请求 ${audioByteFetches} 次（应为 0）：${JSON.stringify(report.measurements.editorReady.audioFetchList)}`)
     if (timing.rhythmResolveMs == null || !(timing.rhythmResolveMs <= 200)) fail(`节拍缓存解析耗时异常（应 ≤200ms，直接命中、零解码）：${timing.rhythmResolveMs}ms`)
-    // R8 目标口径：编辑器打开（组件挂载）→ 节拍就绪 <2s（零整段音频下载）。click→setup 含 POST /api/videos 建作品+念白预热，不计入编辑器打开耗时
+    // R8 目标口径：编辑器打开（组件挂载）→ 节拍就绪 <2s（零整段音频下载）。click→setup 含 POST /api/videos 建作品，不计入编辑器打开耗时
     const openToRhythmMs = timing.mountToRhythmResolvedMs
     report.measurements.editorReady.rhythmReadySec = typeof openToRhythmMs === 'number' ? Math.round(openToRhythmMs) / 1000 : null
     if (!(typeof openToRhythmMs === 'number' && openToRhythmMs <= 2000)) fail(`编辑器打开→节拍就绪非秒级（R8 目标 <2s）：mountToRhythmResolvedMs=${openToRhythmMs}ms，timing=${JSON.stringify(timing)}`)
     if (typeof timing.clickToSetupMs === 'number' && timing.clickToSetupMs > 1000) {
-      report.measurements.editorReady.note = `点击去编排→编辑器挂载 ${timing.clickToSetupMs}ms（含 POST /api/videos 新建作品/念白预热）；编辑器挂载→节拍就绪 ${openToRhythmMs}ms（缓存解析 ${timing.rhythmResolveMs}ms）；引擎初始化 ${timing.engineMs}ms`
+      report.measurements.editorReady.note = `点击去编排→编辑器挂载 ${timing.clickToSetupMs}ms（含 POST /api/videos 新建作品）；编辑器挂载→节拍就绪 ${openToRhythmMs}ms（缓存解析 ${timing.rhythmResolveMs}ms）；引擎初始化 ${timing.engineMs}ms`
       console.log('NOTE', report.measurements.editorReady.note)
     }
     const m = /节拍已对齐\s*·\s*(\d+)\s*拍/.exec(rhythmInfo.rhythmChip || '')
