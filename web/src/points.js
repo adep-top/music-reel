@@ -52,6 +52,9 @@ export const pointsState = reactive({
   channels: [],
   // PAY-02：站点统一生成单价（0=免费）+ 站点音乐服务是否已配置；BYOK 路径不扣积分。
   pricing: { aiMusicCost: DEFAULT_AI_MUSIC_COST, siteConfigured: false },
+  // PAY-07：过期提醒读数 { expiringSoonPoints, earliestExpireAt, expireDays, remindDays, expireEnabled }；兑换码是否启用。
+  expiry: { expiringSoonPoints: 0, earliestExpireAt: null, expireDays: 365, remindDays: 7, expireEnabled: true },
+  redeemEnabled: false,
   loaded: false,
   loading: false,
 })
@@ -83,6 +86,15 @@ export async function refreshPoints() {
         aiMusicCost: Number(pricing?.aiMusicCost ?? DEFAULT_AI_MUSIC_COST),
         siteConfigured: !!pricing?.siteConfigured,
       }
+      const expiry = res?.expiry
+      pointsState.expiry = {
+        expiringSoonPoints: Number(expiry?.expiringSoonPoints ?? 0),
+        earliestExpireAt: expiry?.earliestExpireAt ? Number(expiry.earliestExpireAt) : null,
+        expireDays: Number(expiry?.expireDays ?? 365),
+        remindDays: Number(expiry?.remindDays ?? 7),
+        expireEnabled: expiry?.expireEnabled !== false,
+      }
+      pointsState.redeemEnabled = !!res?.redeemEnabled
       pointsState.loaded = true
     }
     return res

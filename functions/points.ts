@@ -13,8 +13,12 @@ import {
   resolvePaymentConfig,
 } from './_shared/payments'
 import {
+  OrderRateLimitError,
+  RedeemError,
+  checkOrderRateLimit,
   closePendingOrder,
   closeOrderWithRemote,
+  expirySummary,
   findOwnOrder,
   getBalance,
   isLedgerReason,
@@ -22,7 +26,12 @@ import {
   listLedger,
   listOrders,
   orderView,
+  resolveOrderTtlMinutes,
+  resolveRedeemEnabled,
+  redeemPoints,
   summarizeLedger,
+  sweepExpiredLots,
+  sweepExpiredOrders,
   syncOrderWithPlatform,
 } from './_shared/points'
 import { resolveMusicPricing } from './_shared/aiConfig'
@@ -58,13 +67,18 @@ export default async function points(ctx: AdepContext) {
   // ---------- GET /api/points ----------
   if (ctx.method === 'GET' && segs.length === 0) {
     if (!visitor) return visitorRequiredResp()
+    const resolved = resolvePaymentConfig(ctx)
+    // 惰性归位超时订单（平台已付不误关；异常不阻断列表）+ 过期批次 sweep；失败不影响读数。
+    await sweepExpiredOrders(ctx, resolved.config, visitor).catch(() => undefined)
+    await sweepExpiredLots(ctx, visitor).catch(() => undefined)
     const balance = await getBalance(ctx, visitor)
     const orders = await listOrders(ctx, visitor, { limit: 20 })
     const recent = await listLedger(ctx, visitor, { limit: 20 })
-    const resolved = resolvePaymentConfig(ctx)
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
     const pricing = resolveMusicPricing(ctx.env)
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items })
+    const expiry = await expirySummary(ctx, visitor)
+    const redeemEnabled = resolveRedeemEnabled(ctx)
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled })
   }
 
   // ---------- 流水/汇总共用筛选校验（reason / from / to / limit / offset） ----------
@@ -93,6 +107,8 @@ export default async function points(ctx: AdepContext) {
   // ---------- GET /api/points/orders（充值订单分页/筛选，严格访客隔离） ----------
   if (ctx.method === 'GET' && segs[0] === 'orders' && segs.length === 1) {
     if (!visitor) return visitorRequiredResp()
+    const resolved = resolvePaymentConfig(ctx)
+    await sweepExpiredOrders(ctx, resolved.config, visitor).catch(() => undefined)
     const q = (ctx.query ?? {}) as Record<string, unknown>
     const status = strParam(q.status)
     if (status && !isOrderStatus(status)) {
@@ -136,6 +152,16 @@ export default async function points(ctx: AdepContext) {
       return json(400, { ok: false, error: 'INVALID_CHANNEL', message: '请选择微信支付或支付宝' })
     }
 
+    // 下单频率限制：窗口内订单数超限 → 429，不调用平台、不产生订单（limit=0 关闭）。
+    try {
+      await checkOrderRateLimit(ctx, visitor)
+    } catch (e) {
+      if (e instanceof OrderRateLimitError) {
+        return json(429, { ok: false, error: 'RATE_LIMITED', message: e.message, retryAfter: e.retryAfter })
+      }
+      throw e
+    }
+
     const resolved = resolvePaymentConfig(ctx)
     if (!resolved.config) {
       return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
@@ -155,6 +181,8 @@ export default async function points(ctx: AdepContext) {
     const cfg = { ...baseCfg, channel: effectiveChannel }
     const orderId = genId()
     const ts = now()
+    const ttlMinutes = resolveOrderTtlMinutes(ctx)
+    const expiresAt = ttlMinutes > 0 ? ts + ttlMinutes * 60000 : null
     const orders = ctx.cloud.db.table('points_orders')
     await orders.insert({
       id: orderId,
@@ -169,6 +197,7 @@ export default async function points(ctx: AdepContext) {
       created_at: ts,
       updated_at: ts,
       paid_at: null,
+      expires_at: expiresAt,
     })
 
     try {
@@ -217,10 +246,6 @@ export default async function points(ctx: AdepContext) {
     const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
     const local = await findOwnOrder(ctx, orderId, visitor)
     if (!local) return json(404, { ok: false, error: 'ORDER_NOT_FOUND', message: '订单不存在' })
-    if (local.status === 'paid' || local.status === 'closed') {
-      const res = await syncOrderWithPlatform(ctx, { baseUrl: '', projectId: '', apiKey: '', channel: '', appPublicUrl: '' }, local)
-      return json(200, { ok: true, ...res, order: orderView(res.order ?? local) })
-    }
     const resolved = resolvePaymentConfig(ctx)
     if (!resolved.config) {
       return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
@@ -231,6 +256,23 @@ export default async function points(ctx: AdepContext) {
     } catch (error) {
       const safe = safeError(error, '查询支付状态失败，请稍后重试')
       return json(safe.status, { ok: false, error: safe.code, message: safe.message })
+    }
+  }
+
+  // ---------- POST /api/points/redeem（兑换码发放，幂等） ----------
+  if (ctx.method === 'POST' && segs[0] === 'redeem' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { code?: unknown }
+    const code = typeof body.code === 'string' ? body.code.trim() : ''
+    if (!code) return json(400, { ok: false, error: 'BAD_CODE', message: '请输入兑换码' })
+    try {
+      const res = await redeemPoints(ctx, visitor, code)
+      return json(200, { ok: true, already: res.already, points: res.points, balance: res.balance })
+    } catch (error) {
+      if (error instanceof RedeemError) {
+        return json(error.status, { ok: false, error: error.code, message: error.message })
+      }
+      throw error
     }
   }
 

@@ -81,6 +81,35 @@ const orderStatusFilter = ref('')
 const detailOrder = ref(null)
 const closingId = ref('')
 
+// ---------- PAY-07 订单倒计时 / 兑换码 ----------
+const nowTick = ref(Date.now())
+let countdownTimer = null
+const redeemCode = ref('')
+const redeeming = ref(false)
+const redeemError = ref('')
+const redeemNotice = ref('')
+
+/** 待支付订单剩余秒数；非 pending / 无过期时间 → null。到期返回 0。 */
+function orderCountdownSec(order) {
+  if (!order || order.status !== 'pending' || !order.expiresAt) return null
+  const sec = Math.ceil((Number(order.expiresAt) - nowTick.value) / 1000)
+  return sec > 0 ? sec : 0
+}
+
+function formatCountdown(sec) {
+  if (sec == null) return ''
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** 临近过期积分提示：有 X 积分将在 Y 天内过期（后端已按提醒天数过滤）。 */
+const expiryNotice = computed(() => {
+  const e = pointsState.expiry
+  if (!e.expireEnabled || !e.expiringSoonPoints || e.expiringSoonPoints <= 0) return null
+  return { points: e.expiringSoonPoints, days: e.remindDays, earliest: e.earliestExpireAt }
+})
+
 // ---------- 积分明细（流水分页/筛选/汇总/导出） ----------
 const ledgerState = reactive({
   items: [],
@@ -185,7 +214,7 @@ function startPay(order) {
   errorText.value = ''
   notice.value = ''
   payStatusText.value = '等待支付…'
-  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || activeChannel.value }
+  pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || activeChannel.value, expiresAt: order.expiresAt ?? null }
   pollCount = 0
   stopPoll()
   pollTimer = setInterval(() => {
@@ -273,6 +302,44 @@ async function buy(pkg) {
   } finally {
     creatingId.value = ''
   }
+}
+
+// ---------- 兑换码兑换（同访客同码幂等；成功/重复/错误反馈并刷新余额与明细） ----------
+async function submitRedeem() {
+  if (redeeming.value) return
+  const code = redeemCode.value.trim()
+  if (!code) {
+    redeemError.value = '请输入兑换码'
+    return
+  }
+  redeeming.value = true
+  redeemError.value = ''
+  redeemNotice.value = ''
+  try {
+    const res = await api.points.redeem(code)
+    redeemNotice.value = res?.already ? '该兑换码已兑换过，未重复发放' : `兑换成功，已到账 ${res?.points ?? ''} 积分`
+    redeemCode.value = ''
+    await reload()
+    if (ordersState.loaded) await loadOrders(true)
+    if (ledgerState.loaded) await loadLedger(true)
+  } catch (e) {
+    const code = e?.code || ''
+    if (code === 'REDEEM_CODE_EXHAUSTED' || e?.status === 409) redeemError.value = '兑换码已被领完'
+    else if (code === 'REDEEM_CODE_NOT_FOUND' || code === 'REDEEM_DISABLED' || e?.status === 404) redeemError.value = '兑换码无效或已禁用'
+    else redeemError.value = friendlyError(e, '兑换失败，请稍后重试')
+  } finally {
+    redeeming.value = false
+  }
+}
+
+/** 倒计时到点：当前收银台订单主动查单；列表里到期订单刷新状态（后端惰性归位，不误关已付订单）。 */
+function syncExpiredOrders() {
+  if (pay.value && orderCountdownSec(pay.value) === 0) {
+    syncCurrent(true)
+    return
+  }
+  const expired = ordersState.items.find((o) => o.status === 'pending' && orderCountdownSec(o) === 0)
+  if (expired) refreshOrder(expired)
 }
 
 // ---------- 订单列表 / 详情 ----------
@@ -755,6 +822,10 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
   reload()
+  countdownTimer = setInterval(() => {
+    nowTick.value = Date.now()
+    syncExpiredOrders()
+  }, 1000)
 })
 
 onBeforeUnmount(() => {
@@ -762,6 +833,10 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('keydown', onKeydown)
   stopPoll()
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
 })
 </script>
 
@@ -792,6 +867,9 @@ onBeforeUnmount(() => {
             <span class="pay-order-no">订单 {{ pay.id }}</span>
           </div>
           <div class="pay-stage-actions">
+            <span v-if="orderCountdownSec(pay) != null" class="pay-countdown" data-testid="pay-countdown">
+              剩余 {{ formatCountdown(orderCountdownSec(pay)) }}
+            </span>
             <span class="pay-status" data-testid="pay-status">{{ payStatusText }}</span>
             <button type="button" class="btn-ghost" data-testid="pay-sync" :disabled="syncing" @click="syncCurrent(false)">
               {{ syncing ? '查询中…' : '刷新支付状态' }}
@@ -840,8 +918,34 @@ onBeforeUnmount(() => {
           </button>
         </nav>
 
+        <!-- 临近过期积分提示（后端按提醒天数过滤；永不过期 / 无临近过期不显示） -->
+        <div v-if="expiryNotice" class="expiry-banner" data-testid="expiry-notice">
+          ⚠️ 有 {{ expiryNotice.points }} 积分将在 {{ expiryNotice.days }} 天内过期，请及时使用。
+        </div>
+
         <!-- 充值：现有购买套餐 / 渠道 / 收银台流程 -->
         <section v-show="activeTab === 'recharge'" class="tab-pane" data-testid="tab-pane-recharge">
+          <div v-if="pointsState.redeemEnabled" class="redeem-box" data-testid="redeem-box">
+            <label class="redeem-label" for="redeem-code">兑换码</label>
+            <div class="redeem-row">
+              <input
+                id="redeem-code"
+                v-model="redeemCode"
+                type="text"
+                maxlength="64"
+                placeholder="输入兑换码"
+                :disabled="redeeming"
+                autocomplete="off"
+                data-testid="redeem-input"
+                @keyup.enter="submitRedeem"
+              />
+              <button type="button" class="btn-buy" :disabled="redeeming" data-testid="redeem-submit" @click="submitRedeem">
+                {{ redeeming ? '兑换中…' : '兑换' }}
+              </button>
+            </div>
+            <p v-if="redeemNotice" class="redeem-notice" data-testid="redeem-notice">{{ redeemNotice }}</p>
+            <p v-if="redeemError" class="points-error" data-testid="redeem-error">{{ redeemError }}</p>
+          </div>
           <div class="pkg-section">
             <div v-if="channelOptions.length > 1" class="channel-row" role="radiogroup" aria-label="支付方式">
               <button
@@ -908,6 +1012,9 @@ onBeforeUnmount(() => {
                 <b>{{ o.points }} 积分</b>
                 <span>{{ fmtPrice(o.amountFen) }} · {{ channelLabel(o.channel) }} · {{ fmtTime(o.createdAt) }}</span>
                 <span class="order-id">{{ o.id }} · {{ o.platformOrderNo || '待平台生成单号' }}</span>
+                <span v-if="orderCountdownSec(o) != null" class="order-countdown" :data-testid="'order-countdown-' + o.id">
+                  剩余 {{ formatCountdown(orderCountdownSec(o)) }}
+                </span>
               </button>
               <span class="order-status" :class="o.status">{{ statusLabel(o.status) }}</span>
               <div class="order-actions">
@@ -1142,6 +1249,10 @@ onBeforeUnmount(() => {
           <div><dt>平台单号</dt><dd class="order-id">{{ detailOrder.platformOrderNo || '待平台生成' }}</dd></div>
           <div><dt>创建时间</dt><dd>{{ fmtDateTime(detailOrder.createdAt) }}</dd></div>
           <div><dt>支付时间</dt><dd>{{ detailOrder.paidAt ? fmtDateTime(detailOrder.paidAt) : '—' }}</dd></div>
+          <div v-if="orderCountdownSec(detailOrder) != null">
+            <dt>剩余支付时间</dt>
+            <dd class="order-countdown" data-testid="drawer-countdown">{{ formatCountdown(orderCountdownSec(detailOrder)) }}</dd>
+          </div>
         </dl>
         <div class="drawer-actions">
           <button
@@ -1334,6 +1445,15 @@ onBeforeUnmount(() => {
 .order-status.refunded { background: rgba(255, 199, 228, 0.16); color: #ffc7e4; }
 .order-status.pending { background: rgba(255, 208, 138, 0.14); color: #ffd08a; }
 .order-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.order-countdown, .pay-countdown { font-size: 11px; font-weight: 700; color: #ffd08a; white-space: nowrap; }
+
+.expiry-banner { margin: 0 0 12px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 208, 138, 0.12); border: 1px solid rgba(255, 208, 138, 0.3); color: #ffdca8; font-size: 12.5px; }
+.redeem-box { margin: 0 0 14px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.09); }
+.redeem-label { display: block; font-size: 12px; color: var(--text-2, #c3c8e6); margin-bottom: 8px; }
+.redeem-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.redeem-row input { flex: 1 1 180px; min-width: 0; padding: 9px 12px; border-radius: 10px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.12); color: var(--text, #fff); font-size: 13px; }
+.redeem-notice { margin: 8px 0 0; font-size: 12px; color: #a9f0d0; }
+.redeem-box .points-error { margin: 8px 0 0; }
 .btn-mini, .btn-ghost { padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07); color: var(--text, #eef0ff); font-size: 12px; cursor: pointer; }
 .btn-mini:hover, .btn-ghost:hover { background: rgba(255,255,255,0.14); }
 .btn-mini:disabled, .btn-ghost:disabled { opacity: 0.55; cursor: default; }

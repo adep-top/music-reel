@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS points_orders (
   channel            TEXT,                              -- wechatpay | alipay | sandbox
   created_at         INTEGER NOT NULL,
   updated_at         INTEGER NOT NULL,
-  paid_at            INTEGER
+  paid_at            INTEGER,
+  expires_at        INTEGER                            -- PAY-07 待支付订单超时时间（毫秒）；NULL = 未开启超时/永不过期
 );
 
 CREATE INDEX IF NOT EXISTS idx_points_orders_visitor ON points_orders (visitor_id, created_at DESC);
@@ -135,6 +136,53 @@ CREATE TABLE IF NOT EXISTS points_holds (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_points_holds_biz ON points_holds (biz_type, biz_id);
 CREATE INDEX IF NOT EXISTS idx_points_holds_visitor ON points_holds (visitor_id, created_at DESC);
+
+-- ---------- PAY-07 运营与风控：积分批次 / 批次使用 / 兑换码 ----------
+-- 积分批次（lots）：每笔正流入账（充值入账 / 兑换码 / 赠送 / 退款补回）生成一个批次，
+-- 记录来源、剩余与到期时间；扣减按「先到期先扣（FIFO by expires_at，永不过期排最后）」消耗批次。
+-- 旧数据 / 无批次的历史余额按「永不过期遗留余额」兼容，不强制迁移改写。
+CREATE TABLE IF NOT EXISTS points_lots (
+  id           TEXT PRIMARY KEY,
+  visitor_id   TEXT NOT NULL,
+  reason       TEXT NOT NULL,                           -- pay | grant | refund | admin_adjust（批次来源 reason）
+  biz_type     TEXT,                                    -- order | redeem | ai_music ...
+  biz_id       TEXT,                                    -- 来源业务单号（与 biz_type 组成来源幂等键）
+  points       INTEGER NOT NULL,                        -- 批次原始发放积分
+  remaining    INTEGER NOT NULL,                        -- 批次剩余积分（>= 0）
+  expires_at   INTEGER,                                 -- 到期时间（毫秒）；NULL = 永不过期
+  status       TEXT NOT NULL DEFAULT 'active',          -- active | expired（remaining=0）
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_points_lots_visitor ON points_lots (visitor_id, expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_points_lots_biz ON points_lots (biz_type, biz_id, reason);
+
+-- 批次使用记录（lot_usages）：每次消费扣减记录从哪些批次扣了多少，供退款冲正恢复 / 对账。
+CREATE TABLE IF NOT EXISTS points_lot_usages (
+  id           TEXT PRIMARY KEY,
+  lot_id       TEXT NOT NULL,
+  visitor_id   TEXT NOT NULL,
+  biz_type     TEXT NOT NULL,                           -- 消费业务类型（如 ai_music）
+  biz_id       TEXT NOT NULL,                           -- 消费业务单号
+  amount       INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_points_lot_usages_biz ON points_lot_usages (lot_id, biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_points_lot_usages_visitor ON points_lot_usages (visitor_id, created_at DESC);
+
+-- 兑换码（redeem_codes）：env `POINTS_REDEEM_CODES`（`CODE:POINTS[:MAX_USES]`，逗号分隔）
+-- 解析后落库记录已用次数；原子扣减 max_uses，耗尽 409、未知/禁用 404。同访客同码幂等。
+CREATE TABLE IF NOT EXISTS points_redeem_codes (
+  code         TEXT PRIMARY KEY,
+  points       INTEGER NOT NULL,
+  max_uses     INTEGER NOT NULL DEFAULT 0,              -- 0 = 不限次数
+  used_count   INTEGER NOT NULL DEFAULT 0,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_points_redeem_enabled ON points_redeem_codes (enabled);
 
 -- ---------- PAY-01 存量库幂等迁移 ----------
 -- 新列（biz_type/biz_id/memo/balance_after）由迁移按 CREATE TABLE 声明自动补齐缺列；

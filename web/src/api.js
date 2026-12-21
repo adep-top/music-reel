@@ -709,6 +709,8 @@ export const api = {
     ledger: (params) => request('points/ledger', { query: params }),
     /** 流水区间/类型汇总（后端聚合）：{ reason?, from?, to? } */
     ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
+    /** 兑换码兑换：{ code }；同访客同码幂等，重复返回 already:true。 */
+    redeem: (code) => request('points/redeem', { method: 'POST', json: { code } }),
   },
   // PAY-05 发票：服务端代理平台发票 API，项目 Key 不下发前端；访客隔离由服务端 x-visitor-id 强制。
   invoices: {

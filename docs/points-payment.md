@@ -148,6 +148,99 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - 线上静态包包含「发票」页签；headless 打开积分中心 → 发票页签，面板渲染「发票抬头 / 可开票订单 / 合计 / 提交开票申请 / 申请记录」，**console / pageerror 0 条**。
 - **测试申请处置**：冒烟产生的测试申请保留在生产，后续由管理端（PAY-06）驳回释放对应订单，不手工删除生产数据；平台开具回填（发票号 / 电子发票文件）与真实下载链路未在生产跑通，由本地 verify 覆盖。
 
+## PAY-07 运营与风控增强（2026-12-22）
+
+> 目标：在 PAY-01/02/03/05 底座上补齐订单超时归位、下单限流、积分有效期与 FIFO 扣减、兑换码发放、退款逆向、异常告警六类风控能力；每项都有 env 开关与幂等边界，过期 / 退款绝不产生负余额或重复流水。
+
+### 环境变量（全部 `clientVisible=false`，服务端读取；均可 0 关闭）
+
+| 键 | 缺省 / 取值 | 说明 |
+| --- | --- | --- |
+| `POINTS_ORDER_TTL_MINUTES` | `30`，`0`=关闭超时/倒计时 | 待支付订单超时时间（分钟）；订单视图下发 `expiresAt`，惰性扫描本人超时 pending 订单归位 |
+| `POINTS_ORDER_RATE_LIMIT_PER_HOUR` | `10`，`0`=关闭限流 | 下单频率上限：按访客统计窗口内订单数，超限 `429 RATE_LIMITED` + `retryAfter` 秒，不调用平台、不产生订单 |
+| `POINTS_ORDER_RATE_WINDOW_MINUTES` | `60` | 限流窗口（分钟） |
+| `POINTS_EXPIRE_DAYS` | `365`，`0`=永不过期 | 积分批次有效期；正流入账生成批次时按此计算 `expires_at`，`0` 为 `null`（永不过期） |
+| `POINTS_EXPIRE_REMIND_DAYS` | `7` | 过期提醒提前天数；`GET /api/points` 回传临近过期读数 |
+| `POINTS_REFUND_REVOKE_ENABLED` | `1`，`0`=只标记退款转人工 | 已支付订单平台退款时，是否自动撤销该充值批次的未消费剩余 |
+| `POINTS_ALERT_ENABLED` | `1`，`0`=仅本地日志 | 异常告警是否推送远程 webhook |
+| `POINTS_ALERT_WEBHOOK_URL` | 空 | 告警 webhook 地址；留空不远程推送；失败只记日志、不阻断主流程 |
+| `POINTS_REDEEM_ENABLED` | `0`，关闭 | 兑换码入口是否启用；未启用前端不展示兑换框 |
+| `POINTS_REDEEM_CODES` | 空 | 兑换码配置 `CODE:POINTS[:MAX_USES]`，逗号分隔；`MAX_USES` 缺省 `0`=不限次数；非法条目 fail loud（告警日志）且不生效 |
+
+### 数据模型（`database/schema.sql`，幂等迁移，兼容存量库）
+
+- `points_orders` 新增 `expires_at INTEGER`（毫秒；`null`=未开启超时/永不过期）。
+- `points_lots(id PK, visitor_id, reason, biz_type, biz_id, points, remaining, expires_at, status, created_at)`：积分批次。每笔正流入账（充值入账 / 兑换码 / 赠送 / 退款补回）生成一批，记来源、剩余与到期时间；`status`：`active` / `expired` / `revoked`。索引 `idx_points_lots_visitor(visitor_id, expires_at)`、唯一 `idx_points_lots_biz(biz_type, biz_id, reason)` 兜底来源幂等。
+- `points_lot_usages(id PK, lot_id, visitor_id, biz_type, biz_id, amount, created_at)`：批次使用记录，记录每次消费从哪些批次扣了多少，供退款冲正恢复 / 对账；唯一 `idx_points_lot_usages_biz(lot_id, biz_type, biz_id)`。
+- `points_redeem_codes(code PK, points, max_uses, used_count, enabled, created_at)`：兑换码与已用次数；`max_uses=0` 不限次数；原子扣减耗尽 `409`。
+- **历史兼容**：旧数据 / 无批次的历史余额按「永不过期遗留余额」兼容，不强制迁移改写；扣减时若批次不足，差额视为扣自遗留余额，不追记批次。
+
+### 1. 待支付订单超时自动归位
+
+- **下发**：下单按 `POINTS_ORDER_TTL_MINUTES` 计算 `expires_at`（`0` 为 `null`）；订单视图 `orderView` 带 `expiresAt`。
+- **惰性扫描**：`GET /api/points` 与 `GET /api/points/orders` 读取前调用 `sweepExpiredOrders`，每轮上限 10 笔；逐笔向平台核验：
+  - 平台已支付（`paid|fulfilled`）→ 按正常幂等入账，**不误关**；
+  - 平台仍 pending → 本地 CAS 关闭；
+  - 平台关闭 / 退款 → 落对应终态；
+  - 查单异常 → 记 `ORDER_SWEEP_FAILED` 告警，跳过该笔，**不阻断列表**。
+- **前端**：充值收银台 / 订单列表 / 详情抽屉展示待支付倒计时；到点自动触发查单 / 关单并刷新；已过期 / 已关闭显示正确；浮层卸载时清理定时器。`POINTS_ORDER_TTL_MINUTES=0` 时不开启超时与倒计时。
+
+### 2. 下单频率限制
+
+- `POST /api/points/order` 创建订单前 `checkOrderRateLimit`：按访客统计窗口（`POINTS_ORDER_RATE_WINDOW_MINUTES`）内订单数，达到上限（`POINTS_ORDER_RATE_LIMIT_PER_HOUR`）抛 `OrderRateLimitError` → `429 RATE_LIMITED`，响应带 `retryAfter`（秒）；**不调用平台、不产生订单**。
+- 按 `x-visitor-id` 隔离；窗口外旧订单不占额度；并发 / 重复提交由数据库计数兜底，基本限制不可绕过；`limit=0` 关闭限流。
+
+### 3. 积分有效期 / 过期提醒 / FIFO 扣减
+
+- **入账生成批次**：充值入账（`reason=pay`，`biz_type=order`）、`grantPoints`（赠送 / 兑换码等）落批次，`expires_at` 按 `POINTS_EXPIRE_DAYS` 计算（`0` 为 `null` 永不过期）。
+- **FIFO 扣减**：`holdPoints` 预扣时按「先到期先扣（`expires_at` 升序，永不过期批次排最后）」消耗批次，写 `points_lot_usages`；批次不足部分扣自遗留余额，不追记。
+- **惰性过期 sweep**：`sweepExpiredLots` 对已到期且有剩余的批次，幂等写 `reason=expire` 流水（`biz_type=lot`、`biz_id=批次id`，唯一索引兜底）；条件守卫扣余额**绝不产生负余额**，批次剩余置 `0`、`status=expired`；重复请求不重复过期；余额不足 / 并发撞唯一索引记 `EXPIRE_SWEEP_FAILED` 告警，不阻断其余批次。
+- **提醒读数**：`GET /api/points` 回传 `expiry { expiringSoonPoints, earliestExpireAt, expireDays, remindDays, expireEnabled }`；前端积分中心在临近过期时展示「有 X 积分将在 Y 天内过期」。过期 / 扣减后流水、余额、批次三者一致。
+
+### 4. 赠送 / 兑换码发放流水
+
+- **通用发放 helper**：`grantPoints(ctx, { visitor, amount, reason, bizType, bizId, memo, expiresAt })`——入账 upsert + 写 `grant` 流水 + 生成积分批次（遵循有效期）；同 `(visitor, biz_type, biz_id, reason)` 已有发放流水返回 `already:true`，不重复加积分；供运营脚本 / 兑换码 / 赠送场景复用。
+- **兑换码接口**：`POST /api/points/redeem { code }`（`redeemPoints`）：
+  - `POINTS_REDEEM_ENABLED=0` → `404 REDEEM_DISABLED`；
+  - 未知 / 禁用码 → `404 REDEEM_CODE_NOT_FOUND`；
+  - 同访客同码已有 `grant/redeem` 流水 → `already:true`，不重复扣次数 / 加积分；
+  - 次数耗尽（`max_uses` 已达上限）→ `409 REDEEM_CODE_EXHAUSTED`；
+  - 发放走 `reason=grant`、`biz_type=redeem`、`biz_id=code` 流水并生成积分批次；
+  - 配置解析严格：`CODE` 字母 / 数字 / `-` / `_` 1–64，`POINTS` 正整数，`MAX_USES` 非负整数；非法条目计入告警并排除，不生效。
+- **前端**：兑换码启用时在充值页签展示兑换码输入与兑换按钮（未启用不渲染）；成功 / 重复 / 错误分别提示并刷新余额与明细；不破坏现有充值 / 发票页签。
+
+### 5. 退款逆向处理策略与基础实现
+
+- **开关**：`POINTS_REFUND_REVOKE_ENABLED=1`（缺省）自动撤销；`0` 只标记退款并转人工审核，不动余额。
+- **触发路径**：平台订单在后续查单 / 回调中变为 `refunded` 时——`syncOrderWithPlatform`（主动查单 / 订单状态）、`points-pay-notify`（回调）统一观察；已支付订单触发 `revokePaidOrderRefund`，待支付订单仅落 `refunded` 口径。既有 pending / paid 行为不回归。
+- **撤销口径**：
+  - 找到对应充值批次（`biz_type=order`、`biz_id=订单id`），**仅撤销该批次未消费剩余（remaining）**；
+  - 已消费部分**绝不把余额扣成负数**：差额不追扣，余额扣到 0 为止，记 `REFUND_CONSUMED_MANUAL` 告警并转人工审核口径；
+  - 同订单退款冲正幂等：唯一流水键（`biz_type=order`、`biz_id=订单id`、`reason=refund`）+ 订单状态 CAS；重复调用不重复扣、不重复退款流水；
+  - 兼容无批次历史订单：标记人工审核（`no_lot`），**不误扣其他订单积分**；
+  - 撤销后批次剩余置 `0`、`status=revoked`，订单落 `refunded`。
+
+### 6. 支付回调 / 主动查单异常日志告警
+
+- **`alertPointsAnomaly(ctx, type, detail)`**：
+  - 本地一律 `console.error` 前缀 `[points-alert]`，结构化 `{ type, at, detail }`，剔除 `apiKey / token / authorization / secret / key` 等敏感字段，不落完整敏感数据；
+  - `POINTS_ALERT_ENABLED !== '0'` 且配置了 `POINTS_ALERT_WEBHOOK_URL` 时 POST JSON 到 webhook（5s 超时）；webhook 超时 / 失败只记日志，**绝不阻断主流程**；env `0` 关闭远程告警。
+- **已接入路径**：回调验单失败（`VERIFY_FAILED`）、金额 / 单号不一致（`AMOUNT_MISMATCH`，平台核验失败抛错）、查单平台异常（`PLATFORM_QUERY_FAILED`）、已关闭订单收到已支付（`CLOSED_ORDER_PAID`）、退款已消费转人工（`REFUND_CONSUMED_MANUAL`）、订单超时扫描失败（`ORDER_SWEEP_FAILED`）、兑换码配置非法（`REDEEM_CONFIG_INVALID`）、过期 sweep 失败（`EXPIRE_SWEEP_FAILED`）。
+
+### 运营与风控 Runbook（口径速查）
+
+- **订单超时归位**：无需定时任务，读单时惰性扫描；若大量 pending 堆积，先在平台侧核对真实支付状态，再依赖扫描归位；前端倒计时仅提示，关单以平台核验为准。
+- **下单限流**：默认 1 小时 10 笔；误拦访客等窗口过去即可，或临时把 `POINTS_ORDER_RATE_LIMIT_PER_HOUR` 调高；限流只拦下单，不影响既有订单查询 / 支付。
+- **积分有效期**：默认批次 365 天过期，7 天前在积分中心提醒；历史遗留余额不强制过期；过期 sweep 惰性执行，临近月底可关注 `EXPIRE_SWEEP_FAILED` 告警。
+- **兑换码**：默认关闭；启用后在 `POINTS_REDEEM_CODES` 配 `CODE:POINTS[:MAX_USES]`；同码同访客幂等，跨访客受 `MAX_USES` 限制；配置非法会写 `REDEEM_CONFIG_INVALID` 告警，需核对格式。
+- **退款逆向**：默认自动撤销未消费部分；已消费部分不追回、转人工审核；无批次老订单不扣其他积分；重复退款由唯一流水键幂等。需要人工介入的情形见 `REFUND_CONSUMED_MANUAL` 告警明细（订单号 / 原因 / 已撤销金额 / 批次剩余）。
+- **告警通道**：`POINTS_ALERT_WEBHOOK_URL` 填企业机器人 / 运维 webhook；`POINTS_ALERT_ENABLED=0` 仅留本地日志；告警通道故障不影响下单 / 支付 / 扣费主流程。
+
+### 测试
+
+- 新增 `scripts/verify/verify-points-risk.mjs`（`bun run verify:points-risk`，本地内存 mock DB + 本地平台 / webhook，不联网）：54 项断言覆盖 TTL 关闭 / 已付不误关 / 0 关闭、限流 429 与 retryAfter / 访客隔离 / 窗口 / 0 关闭、FIFO 顺序 / 到期 sweep 幂等 / 不负余额 / 提醒读数 / 0 永不过期、兑换码幂等 / 次数耗尽 / 未知禁用 / 批次生成 / 非法配置、退款未消费撤销 / 已消费不扣负 / 重复幂等 / 开关转人工 / 无批次兼容、告警 webhook 触发 / 脱敏 / 失败容错 / 0 关闭。
+- 已接入 `package.json`（`verify:points-risk`）与 `verify:all`；`verify:points` / `verify:points-music` / `verify:points-bills` / `verify:invoices` 无回归，`bun run build` 通过。
+
 ## 验收记录（2026-12-22）
 
 - API 冒烟：`GET /api/points` 套餐 3 档；`POST /api/points/order {packageId:"p10"}` → `channel=sandbox`、平台单 `ORD-20261221-*`、`payUrl` 主机 `adep.top`；伪造回调返回 `paid:false` 余额保持 0；平台沙盒模拟支付后平台单 `fulfilled`，平台回调自动入账余额 10，重复 `order-status`/`points-pay-notify` 均不再加余额。
