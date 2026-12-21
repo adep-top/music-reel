@@ -164,9 +164,8 @@ async function runExport(isDemo, expectedTitle) {
   if (directPctKey === undefined) fail(`导出上传阶段未捕获直传百分比文案「上传成片 x%」（实际捕获：${JSON.stringify(phaseTexts.slice(0, 24))}）`)
   if (phaseTexts.some((t) => /改用分片上传/.test(t)) || chunkKey !== undefined) fail(`导出上传出现分片回退（应直传单文件成功）：${JSON.stringify(phaseTexts.filter((t) => /改用分片上传|上传成片\s*\d+\/\d+/.test(t)))}`)
   const upSec = report.measurements.exportPhases.uploadSec
-  // 上传耗时受走查环境上行带宽限制（实测裸 curl PUT 14.0MB ≈12.4s，约 1.1MB/s；同一网络下 3 次运行 13.4 / 13.5 / 15.1s，第 4 轮分片基线 14.3s）：
-  // 直传把 5 片 5 次 RPC 合并为 1 次 PUT，耗时与带宽上限基本持平；门槛只防回退到分钟级，具体数值记录在 measurements 里做新旧对比
-  if (upSec === null || !(upSec <= 45)) fail(`导出直传上传耗时异常（>45s）：${upSec}s（上传阶段文案 ${JSON.stringify(phaseTexts.filter((t) => /上传成片/.test(t)).slice(0, 12))}）`)
+  // 上传耗时受走查环境上行带宽限制（实测 0.65–1.13MB/s）：14MB 约 13.4–15.1s、34.4MB（180s 自适应码率成片）约 35–55s（同带宽封顶）。
+  // 预算按 ≥0.5MB/s 给：max(45s, 成片字节/500KB/s)（等拿到 exportSize 后再断言，见下）；具体数值记录在 measurements 里做新旧对比
   step('export-phases', report.measurements.exportPhases)
   const dlHref = await page.locator('.download-btn').getAttribute('href')
   step('export-done', { exportSec: report.measurements.exportSec, hrefKind: String(dlHref || '').slice(0, 5), phases: report.measurements.exportPhases })
@@ -185,6 +184,10 @@ async function runExport(isDemo, expectedTitle) {
   // R6-04：>120s 长曲用自适应码率录制，成片必须 ≤45MiB（才能走直传单文件；目标 ≤42MiB）
   report.measurements.exportFile.sizeMB = Math.round((exportSize / 1048576) * 100) / 100
   if (exportProbe.duration > 120 && exportSize > 45 * 1024 * 1024) fail(`长曲（${Math.round(exportProbe.duration)}s）成片 ${(exportSize / 1048576).toFixed(1)}MiB > 45MiB 上限（会退回分片）`)
+  // 导出直传上传耗时预算：带宽感知（≥0.5MB/s 下界；14MB→45s，34.4MB→69s），只防回退到分钟级/分片
+  const upBudget = Math.max(45, Math.ceil(exportSize / 500_000))
+  report.measurements.exportPhases.uploadBudgetSec = upBudget
+  if (upSec === null || !(upSec <= upBudget)) fail(`导出直传上传耗时异常（>${upBudget}s 预算）：${upSec}s（成片 ${(exportSize / 1048576).toFixed(1)}MiB，上传阶段文案 ${JSON.stringify(phaseTexts.filter((t) => /上传成片/.test(t)).slice(0, 12))}）`)
 
   // 5) 接口记录核对（R5：直传单文件成片 → resultUrl 为 adep.top 公开直链、无 resultParts 分片清单）
   const list = await api('/api/videos')
@@ -277,12 +280,14 @@ async function runExport(isDemo, expectedTitle) {
     step('gallery-download', report.measurements.galleryDownload)
     if (galSize !== exportSize) fail(`作品库下载大小与导出不一致：${galSize} vs ${exportSize}`)
     if (galProbe.error) fail(`作品库下载 ffprobe 失败：${JSON.stringify(galProbe)}`)
-    // 走查环境下行会给到 ~0.15–0.45MB/s（波动大），直链下载耗时主要由网络决定：以 150KB/s 保守下限换算整片理论耗时作为预算，并同时记录 512KB 采样实测带宽
-    const dlBudget = Math.max(10, Math.round((exportSize / 153600) * 10) / 10)
+    // 走查环境下行会给到 ~0.14–0.45MB/s（波动大），直链下载耗时主要由网络决定：按 512KB Range 采样带宽 ×0.8（下限 110KB/s）换算预算，并记录实测采样带宽
+    const dlBps = Math.max(110_000, Math.round(netSample.bps * 0.8))
+    const dlBudget = Math.max(10, Math.round((exportSize / dlBps) * 10) / 10)
     report.measurements.galleryDownload.netBaselineSec = rawDl.sec
     report.measurements.galleryDownload.overheadSec = Math.round((dlSec - rawDl.sec) * 10) / 10
     report.measurements.galleryDownload.budgetSec = dlBudget
-    if (!(dlSec <= dlBudget)) fail(`作品库直链下载耗时 ${dlSec}s 超出保守网络预算 ${dlBudget}s（150KB/s 下限换算；512KB Range 采样 ≈ ${rawDl.bps}B/s → 整片理论 ${rawDl.sec}s）（应用路径应有界）`)
+    report.measurements.galleryDownload.budgetBps = dlBps
+    if (!(dlSec <= dlBudget)) fail(`作品库直链下载耗时 ${dlSec}s 超出带宽感知预算 ${dlBudget}s（采样 ${netSample.bps}B/s ×0.8 → ${dlBps}B/s；整片理论 ${rawDl.sec}s；应用路径应有界）`)
     if (audioReqLog.length !== 0) fail(`直传直取链路不应请求 /api/audio 代理：${audioReqLog.length} 次`)
   }
 }
@@ -323,7 +328,9 @@ try {
       fail(`歌曲直传未显示「上传中 x%」进度文案（按钮：${JSON.stringify(uploadBtnSeen)} 状态：${JSON.stringify(uploadSeen)}）`)
     }
     // 直传单 PUT 的耗时由走查环境上行带宽决定（同一网络实测 10.58MB：16.3s ≈ 0.65MB/s；第 4 轮 4 片分片基线 14.6s）：门槛只防回退到分钟级，具体数值记录在 measurements 做对比
-    if (!(report.measurements.uploadSec <= 45)) fail(`10MB 歌曲直传上传耗时异常（>45s）：${report.measurements.uploadSec}s`)
+    const songUpBudget = Math.max(45, Math.ceil(statSync(file).size / 500_000))
+    report.measurements.uploadBudgetSec = songUpBudget
+    if (!(report.measurements.uploadSec <= songUpBudget)) fail(`歌曲直传上传耗时异常（>${songUpBudget}s 预算）：${report.measurements.uploadSec}s`)
 
     // R5：直传单文件记录核对（无 audioParts 分片清单；audioUrl 为 adep.top 公开直链）
     const sl = await api('/api/songs')
@@ -347,14 +354,22 @@ try {
     const audioReadySec = Math.round((Date.now() - tPlay) / 100) / 10
     await sleep(600)
     await page.locator('.song-card .ap-btn').click()
-    await sleep(2600)
-    const listen = await page.evaluate(() => {
+    // R6：长曲（180s m4a）在弱网下 play() 后需等待缓冲起播：轮询 currentTime 最多 12s，记录采样轨迹便于诊断
+    const readListen = () => page.evaluate(() => {
       const a = document.querySelector('.song-card audio')
       const state = document.querySelector('.song-card .ap-state')?.textContent.trim() || ''
       const time = document.querySelector('.song-card .ap-time')?.textContent.trim() || ''
       return { src: String(a.currentSrc || a.src || ''), srcKind: String(a.currentSrc || a.src || '').slice(0, 8), readyState: a.readyState, duration: Math.round(a.duration * 10) / 10, paused: a.paused, currentTime: Math.round(a.currentTime * 100) / 100, state, time }
     })
-    report.measurements.songListen = { readySec: audioReadySec, ...listen }
+    const listenSamples = []
+    let listen = await readListen()
+    const tListen0 = Date.now()
+    while (!(listen.currentTime > 0.05) && !listen.paused && Date.now() - tListen0 < 12000) {
+      await sleep(500)
+      listen = await readListen()
+      listenSamples.push({ atMs: Date.now() - tListen0, currentTime: listen.currentTime, readyState: listen.readyState, paused: listen.paused })
+    }
+    report.measurements.songListen = { readySec: audioReadySec, samples: listenSamples.length, ...listen }
     step('song-listen', report.measurements.songListen)
     if (!(listen.currentTime > 0) || listen.paused) fail(`歌曲试听未播放：${JSON.stringify(listen)}`)
     if (!(listen.duration > 30)) fail(`歌曲试听时长异常：${listen.duration}`)
