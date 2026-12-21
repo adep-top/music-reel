@@ -32,10 +32,12 @@
     "verify:long:real": "bun scripts/verify/verify-long.mjs --audio=/assets/audio/long-180s.m4a",
     "verify:all": "bun scripts/verify/verify-all.mjs",
     "patrol:prod": "bun scripts/review/patrol.mjs",
-    "patrol:prod:quick": "bun scripts/review/patrol.mjs --quick"
+    "patrol:prod:quick": "bun scripts/review/patrol.mjs --quick",
+    "verify:export:precise": "bun scripts/verify/export-precise.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
+    "mediabunny": "^1.66.8",
     "planck": "1.5.1",
     "three": "^0.187.0",
     "vue": "^3.5.48",

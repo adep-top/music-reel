@@ -1,9 +1,15 @@
-// 代码合成导出：canvas.captureStream + 音频轨 → MediaRecorder 录 WebM。
-// 不调用任何文生视频模型；帧全部由 ReelEngine 逐帧绘制。
-// 音频优先用 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），混音失败时回退为仅原曲音轨。
+// 代码合成导出：不调用任何文生视频模型，帧全部由 ReelEngine 逐帧绘制。
+//
+// 两条通道（R9）：
+// A. 精确导出（WebCodecs + Mediabunny，见 ./preciseExport.js）：按帧序号生成时间戳，帧数恒等于 duration×fps，
+//    与预览逐帧一致、可精确 seek，慢机器/后台标签不丢帧；
+// B. 回退通道（canvas.captureStream + MediaRecorder）：老内核 / 编码器不可用 / 精确通道报错时使用。
+//
+// 音频两条路径完全相同：优先 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），失败回退为仅原曲音轨。
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
+import { hasWebCodecs, exportPrecise } from './preciseExport.js'
 
 // T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
 const EXPORT_FORMATS = {
@@ -46,6 +52,16 @@ export function exportFormats() {
     const hit = f.candidates.find(supportsMime) || null
     return { key, ext: f.ext, supported: !!hit, mime: hit }
   })
+}
+
+/** 当前导出的实际通道（UI 用来显示「精确帧」还是「实时录制」）。 */
+export function exportPipeline(format = 'webm') {
+  if (!hasWebCodecs()) return { engine: 'recorder', label: '实时录制' }
+  const f = EXPORT_FORMATS[format] || EXPORT_FORMATS.webm
+  const mimeOk = f.candidates.some(supportsMime)
+  return mimeOk || format === 'mp4'
+    ? { engine: 'webcodecs', label: '精确帧' }
+    : { engine: 'recorder', label: '实时录制' }
 }
 
 function pickMime(format = 'webm') {
@@ -107,6 +123,7 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
 }
 
 /**
+ * 导出成片：优先精确帧通道（WebCodecs），不可用/报错时回退实时录制（MediaRecorder）。
  * @param {object} opts
  * @param {import('./engine.js').ReelEngine} opts.engine
  * @param {string} opts.audioUrl
@@ -115,9 +132,59 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits) {
  * @param {(p:number)=>void} [opts.onProgress]
  * @param {number} [opts.fps]
  * @param {Array<{tMs:number,index:number,speed:number,pan:number}>} [opts.hits] 整条时间轴的命中事件（来自 engine.simulateAll）
- * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 录制）
+ * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 编码）
+ * @param {(info:{pipeline:'webcodecs'|'recorder',frames?:number,ms?:number})=>void} [opts.onPipeline] 实际使用的通道（诊断/巡检断言）
  */
-export async function exportVideo({ engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30, hits = [], format = 'webm' }) {
+export async function exportVideo({
+  engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30,
+  hits = [], format = 'webm', onPipeline,
+}) {
+  let total = durationMs || 0
+  const durationSec = (total || 30000) / 1000
+  const videoBps = pickVideoBitrate(durationSec)
+
+  // 离线混音（原曲 + 叮当声）。精确通道必须拿到 AudioBuffer 才能一起编码音频；失败则整条链路回退实时录制。
+  let mixed = null
+  if (total > 0) {
+    try {
+      mixed = await renderMixedTrack(audioUrl, audioParts, total, hits)
+    } catch (err) {
+      console.warn('[export] 离线混音失败：', err)
+    }
+  }
+
+  // 诊断/巡检可用：window.__FORCE_RECORDER__ = true 强制走回退通道，验证老链路仍然可用
+  const forceRecorder = typeof window !== 'undefined' && window.__FORCE_RECORDER__ === true
+  if (mixed && hasWebCodecs() && !forceRecorder) {
+    try {
+      const res = await exportPrecise({
+        engine,
+        durationMs: total,
+        fps,
+        format,
+        audioBuffer: mixed,
+        bitrate: videoBps,
+        audioBitrate: EXPORT_AUDIO_BPS,
+        onProgress,
+      })
+      onPipeline?.({ pipeline: 'webcodecs', frames: res.frames, ms: res.ms })
+      console.info(`[export] 精确帧导出完成：${res.frames} 帧 @ ${fps}fps · ${res.ms}ms · ${(res.blob.size / 1048576).toFixed(2)}MiB（${res.container}）`)
+      return res.blob
+    } catch (err) {
+      console.warn('[export] 精确帧通道失败，回退实时录制：', err)
+    }
+  }
+
+  onPipeline?.({ pipeline: 'recorder' })
+  return exportByRecorder({
+    engine, audioUrl, audioParts, total, hits, onProgress, fps, format, videoBps, mixed,
+  })
+}
+
+/** 回退通道：canvas.captureStream + MediaRecorder（实时时钟驱动，老内核兼容）。 */
+async function exportByRecorder({
+  engine, audioUrl, audioParts, total, onProgress, fps, format, videoBps, mixed,
+}) {
   // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
   // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
   // 不支持 requestFrame 的内核回退为 captureStream(fps) 自动捕获。
@@ -130,16 +197,14 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
   }
   const videoTrack = stream.getVideoTracks()[0]
 
-  let total = durationMs || 0
   let actx = null
   let audio = null
   let mixedSrc = null
   let audioPlayed = false
 
   // 路径 A：离线混音轨（原曲 + 叮当声）
-  if (hits.length && total > 0) {
+  if (mixed) {
     try {
-      const mixed = await renderMixedTrack(audioUrl, audioParts, total, hits)
       actx = new (window.AudioContext || window.webkitAudioContext)()
       if (actx.state === 'suspended') await actx.resume()
       const dest = actx.createMediaStreamDestination()
@@ -148,7 +213,7 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
       mixedSrc.buffer = mixed
       mixedSrc.connect(dest)
     } catch (err) {
-      console.warn('[export] 离线混音失败，回退为仅原曲音轨：', err)
+      console.warn('[export] 实时通道挂载离线混音失败，回退为仅原曲音轨：', err)
       if (actx) { await actx.close().catch(() => {}); actx = null }
       mixedSrc = null
     }
@@ -179,9 +244,8 @@ export async function exportVideo({ engine, audioUrl, audioParts = null, duratio
   const mime = pickMime(format)
   // R6-04：按曲长自适应码率（30s 仍 6Mbps；180s ≈1.83Mbps，目标单文件 ≤42MiB 走单文件直传）
   const durationSec = total / 1000
-  const videoBps = pickVideoBitrate(durationSec)
   const estMB = (((videoBps + EXPORT_AUDIO_BPS) * durationSec) / 8 / 1048576).toFixed(1)
-  console.info(`[export] 视频码率 ${Math.round(videoBps / 1000)}kbps（时长 ${durationSec.toFixed(1)}s，音频 128kbps，预计成片 ≈${estMB}MB，目标 ≤42MiB）`)
+  console.info(`[export] 实时录制通道 · 视频码率 ${Math.round(videoBps / 1000)}kbps（时长 ${durationSec.toFixed(1)}s，音频 128kbps，预计成片 ≈${estMB}MB，目标 ≤42MiB）`)
   const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBps })
   const chunks = []
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }

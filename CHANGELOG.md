@@ -2,6 +2,24 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 40 轮（v3.21）
+
+**导出通道升级：WebCodecs 精确帧导出 + MediaRecorder 回退**。对标开源社区同类方案（`docs/research/oss-benchmark.md`）后发现最大差距不在画面而在"成片确定性"：原 `captureStream + MediaRecorder` 按真实时钟抓帧，慢机器/后台标签会静默丢帧——同机 30s 曲实测只录到 **668/900 帧（丢 26%）**，且 WebM 无索引、拖动体验差。改为逐帧 `engine.render(t)` + 显式时间戳编码后，帧数恒等于 时长×fps，导出耗时从 31.1s 降到 14.0s。
+
+### 变更
+- 新增 `web/src/render/preciseExport.js`：基于 `mediabunny`（MPL-2.0，动态 `import()`，不进首屏包）的 `CanvasSource` 逐帧 `add(i/fps, 1/fps)`，时间戳由帧序号派生；`AudioBufferSource` 把离线混音（原曲 + 瓷片叮当）编进同一容器；WebM=VP9+Opus、MP4=H.264+AAC 且 `fastStart:'in-memory'`；关键帧间隔 2s；每 4 帧让出主线程保证进度条不假死；失败时 `output.cancel()` 清理。
+- `web/src/render/exporter.js`：`exportVideo` 改为「离线混音 → 精确帧优先 → 失败/不可用回退录制」；新增 `exportPipeline()`（UI 提示当前通道）与 `onPipeline` 回调；`window.__FORCE_RECORDER__` 可强制回退用于巡检；录制通道逻辑（rAF 停机、requestFrame、码率自适应）原样保留。
+- `web/src/pages/Editor.vue`：导出阶段文案区分「编码中 x%」（精确帧）与「渲染中 x%」（回退录制），格式下拉 title 显示当前通道。
+- 新增 `scripts/verify/export-precise.mjs` 与 `bun run verify:export:precise`：断言实际通道、帧数=时长×fps、音轨编码、`moov` 在 `mdat` 前、导出耗时 ≤ 曲长；`FORMAT=mp4` / `LEGACY=1` 两种变体。
+- 新增 `docs/research/oss-benchmark.md`（同类方案对标 + 已吸收项 + 优先级路线图）、`THIRD_PARTY_NOTICES.md`（mediabunny MPL-2.0 声明）。
+
+### 实测（1080×1920 / 30fps / 30s 同一作品）
+| 通道 | 帧数 | 耗时 | 体积 | seek |
+| --- | --- | --- | --- | --- |
+| MediaRecorder（回退） | 668/900 | 31.1s | 12.74 MiB | WebM 无索引 |
+| WebCodecs WebM（VP9+Opus） | 900/900 | 14.0s | 18.21 MiB | 精确 |
+| WebCodecs MP4（H.264+AAC） | 900/900 | 13.9s | 21.88 MiB | `moov` 前置 |
+
 ## [Unreleased] · 第 39 轮（v3.20）
 
 **视觉模板评审收敛：9 套 → 7 套，重写 6 套卡面模板**：逐帧评审后删除被 `marbleFrost` 完全覆盖的旧弹珠模板 `marble`/`marbleGlass`（读取旧作品/草稿自动归一化为 `marbleFrost`）；把原先「复制同一路径 + 叠滤镜」的 `mist`/`clean`/`neon`/`film`/`stage` 与随机散卡重叠的 `wind` 重写为 6 套各自独立的卡面视觉。

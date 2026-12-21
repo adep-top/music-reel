@@ -46,29 +46,27 @@ if (!rhythmInfo) {
 }
 await page.waitForTimeout(1200)
 
-const formats = await page.evaluate(() => [...document.querySelectorAll('select[title="导出格式"] option')].filter((o) => !o.disabled).map((o) => o.value))
+const formats = await page.evaluate(() => [...document.querySelectorAll('select.fmt-select option')].filter((o) => !o.disabled).map((o) => o.value))
 const firstFmt = formats.includes('webm') ? 'webm' : formats[0]
 const secondFmt = formats.includes('mp4') ? 'mp4' : firstFmt
 const plan = [[firstFmt, 'export-1'], [secondFmt, 'export-2']]
 
 async function runExport(fmt, tag) {
-  await page.selectOption('select[title="导出格式"]', fmt)
-  const prevHref = await page.evaluate((fmt) => document.querySelector(`a[download="reel.${fmt}"]`)?.href || '', fmt)
+  await page.selectOption('select.fmt-select', fmt)
+  // 记录点击前已存在的下载链接（上一轮的 blob URL）：上传阶段 download 名会先变、href 还是旧的，
+  // 必须把「href 相对上一轮发生变化」作为完成判据，否则会把上一轮的成片当成这一轮的产物。
+  const prevHref = await page.evaluate(() => document.querySelector('a.download-btn')?.href || '')
   const t0 = Date.now()
-  await page.click('button:has-text("导出视频")')
-  // 等导出完成：按钮恢复可用 + 下载链接 href 刷新为本次新 blob（同一格式连续导出也不会误判）
-  await page.waitForFunction((fmt) => {
-    const btn = [...document.querySelectorAll('button')].find((b) => /导出视频/.test(b.textContent || ''))
-    const a = document.querySelector(`a[download="reel.${fmt}"]`)
-    return !!a && !!a.href && !btn?.disabled
-  }, fmt, { timeout: 180000 })
+  await page.click('button.export-btn')
+  await page.waitForFunction(() => document.querySelector('button.export-btn')?.disabled === true, null, { timeout: 30000 })
   await page.waitForFunction(({ fmt, prevHref }) => {
-    const a = document.querySelector(`a[download="reel.${fmt}"]`)
-    return !!a && a.href && a.href !== prevHref
-  }, { fmt, prevHref }, { timeout: 180000 })
+    const a = document.querySelector('a.download-btn')
+    const btn = document.querySelector('button.export-btn')
+    return !!a && a.download === `reel.${fmt}` && !!a.href && a.href !== prevHref && !!btn && !btn.disabled
+  }, { fmt, prevHref }, { timeout: 240000 })
   const seconds = +((Date.now() - t0) / 1000).toFixed(1)
   const b64 = await page.evaluate(async (fmt) => {
-    const a = document.querySelector(`a[download="reel.${fmt}"]`)
+    const a = document.querySelector('a.download-btn')
     const blob = await (await fetch(a.href)).blob()
     const buf = new Uint8Array(await blob.arrayBuffer())
     let s = ''

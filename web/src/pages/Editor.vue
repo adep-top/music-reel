@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, UPLOAD_CHUNK_SIZE, DIRECT_UPLOAD_LIMIT } from '../api.js'
 import { fmtTime, friendlyError, toast, setMascotMood, mascotSay } from '../ui.js'
 import { ReelEngine } from '../render/engine.js'
-import { exportVideo, exportFormats } from '../render/exporter.js'
+import { exportVideo, exportFormats, exportPipeline } from '../render/exporter.js'
 import { playChime, resumeAudio, velocityFromSpeed } from '../render/pluck.js'
 import { PALETTES, TEMPLATES, PARTICLE_KINDS, normalizeTemplate } from '../render/themes.js'
 import { RHYTHM_VERSION, buildRunNodes } from '../render/marbleRun.js'
@@ -61,8 +61,7 @@ const bootTitle = computed(() => {
 const bootSub = computed(() => {
   if (oneClickFlow.value && exporting.value) {
     if (exportPhase.value === 'upload') return isChunkPhase.value ? `上传成片 ${Math.max(1, uploadDone.value)}/${uploadTotal.value}` : (uploadSaving.value ? '保存中…' : `上传成片 ${uploadPct.value}%`)
-    return `逐帧渲染并离线混音 ${Math.round(exportProgress.value * 100)}% · 请稍候，完成后会自动保存到作品库`
-  }
+    return `逐帧渲染并离线混音 ${Math.round(exportProgress.value * 100)}% · 请稍候，完成后会自动保存到作品库`  }
   if (oneClickFlow.value) return '载入完成后将自动渲染成片，无需手动点击导出'
   return bootPhaseText.value
 })
@@ -102,8 +101,11 @@ const exportBtnText = computed(() => {
     if (uploadSaving.value) return `保存中…${retry}`
     return `上传成片 ${uploadPct.value}%${retry}`
   }
-  return `渲染中 ${Math.round(exportProgress.value * 100)}%`
+  return `${exportPipelineUsed.value === 'webcodecs' ? '编码中' : '渲染中'} ${Math.round(exportProgress.value * 100)}%`
 })
+// R9：导出通道（精确帧 WebCodecs / 回退实时录制）。精确帧按帧序号写时间戳，成片可精确 seek 且不丢帧。
+const exportPipelineUsed = ref('')
+const pipelineLabel = computed(() => exportPipeline(exportFormat.value).label)
 const exportBarPct = computed(() => {
   if (exportPhase.value !== 'upload') return exportProgress.value * 100
   if (isChunkPhase.value) return Math.max(2, Math.min(100, (uploadDone.value / uploadTotal.value) * 100))
@@ -764,6 +766,7 @@ async function onExport() {
   exporting.value = true
   exportProgress.value = 0
   exportPhase.value = 'render'
+  exportPipelineUsed.value = exportPipeline(exportFormat.value).engine
   uploadDone.value = 0
   uploadTotal.value = 0
   uploadPct.value = 0
@@ -783,6 +786,7 @@ async function onExport() {
       onProgress: (p) => { exportProgress.value = p },
       hits,
       format: exportFormat.value,
+      onPipeline: (info) => { if (info?.pipeline) exportPipelineUsed.value = info.pipeline },
     })
     const outExt = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${outExt}`
@@ -1046,7 +1050,7 @@ onBeforeUnmount(() => {
       </button>
 
       <div class="studio-actions">
-        <select v-model="exportFormat" title="导出格式" class="fmt-select">
+        <select v-model="exportFormat" :title="`导出格式 · 当前通道：${pipelineLabel}`" class="fmt-select">
           <option
             v-for="f in fmtOptions"
             :key="f.key"
