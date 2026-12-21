@@ -33,19 +33,6 @@
     async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048 }) {
       try {
         level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director))
-        // 片头取景：墙上标题按「预卷那一刻的镜头」定位；短曲子镜头在 2.2s 预卷里横移可达 3 个单位，
-        // 标题会被推出画面。这里把标题挪到「预卷开始 ↔ 正片开始」两处镜头的中间，两头都读得到。
-        {
-          const [x0] = level.camAt(level.T0), [x1] = level.camAt(0)
-          const dx = (x1 - x0) / 2
-          if (Math.abs(dx) > 0.05) {
-            for (const d of level.decals || []) {
-              if (d.kind !== 'title' && d.kind !== 'sub') continue
-              d.x += dx
-              if (typeof d.cx === 'number') d.cx += dx
-            }
-          }
-        }
         stage = new Stage(canvas, { capture: true, shadowSize })
         await stage.setLevel(level, '')
         this.resize(w, h)
