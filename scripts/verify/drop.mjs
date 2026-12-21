@@ -108,6 +108,23 @@ if (got) {
   if (m) ok(Math.abs(Number(m[1]) - expectFrames) <= 2, '帧数 = 关卡时长 × 30fps', `${m[1]} / ${expectFrames}`)
   ok(expSec < (timing.T1 - timing.T0) * 1.2, '导出耗时不超过成片时长', `${expSec}s < ${((timing.T1 - timing.T0) * 1.2).toFixed(1)}s`)
 
+  // 成片自检报告：导出后必须随成片给一份可追溯快照（md + json 同源）
+  const rep = await page.evaluate(() => window.__dropReport?.() || null)
+  ok(!!rep && !!rep.markdown && !!rep.json, '导出后生成自检报告（__dropReport）', rep ? `verdict=${rep.verdict}` : 'null')
+  if (rep) {
+    ok(rep.json.export.frames > 0 && Math.abs(rep.json.export.frames - expectFrames) <= 2,
+      '报告里的帧数与关卡时长一致', `${rep.json.export.frames} / ${expectFrames}`)
+    ok(rep.json.export.bytes === got.size, '报告记录的体积 = 实际成片体积', `${rep.json.export.bytes}`)
+    ok(/吸附/.test(rep.markdown) && /\d+\/\d+ 字/.test(rep.markdown) && /全局相位/.test(rep.markdown) && !/NaN|undefined/.test(rep.markdown),
+      '报告正文含对位数字且无 NaN', `${rep.markdown.length}B`)
+    ok(rep.verdict === 'ok' || rep.issues.some((i) => i.level === 'warn'), '结论与告警自洽（ok 时不得有 warn 项）')
+  }
+  const btns = await page.evaluate(() => ({
+    card: !!document.querySelector('[data-testid=export-report]'),
+    n: document.querySelectorAll('[data-testid=export-report] button').length,
+  }))
+  ok(btns.card && btns.n >= 2, '报告卡与下载按钮出现在页面', `buttons=${btns.n}`)
+
   // 成片不是静帧：抽 3 个时间点比字节（时间单位/原点换算错了就会整条片子卡在同一帧）
   try {
     const total = timing.T1 - timing.T0

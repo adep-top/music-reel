@@ -8,12 +8,14 @@
 //      ⑥ 关卡数据：相位偏移 / 逐句微调 / 吸附统计 / 分段覆盖 auto:false
 //      ⑦ 分段覆盖按「时间锚点」寻址（段落重切不串段、失效可识别、旧配置下标兼容）
 //      ⑧ 起音表缓存载荷（版本校验 / int8 波形缩略往返 / 非法输入拒绝）+ 低置信度标记
+//      ⑨ 成片自检报告（markdown/json 同源、告警判定、无 NaN、文件名清洗）
 import { parseLrc, parseSrt, parseVtt, parseLyricsAny, searchLrclib, linesFromResult } from '../../web/src/lyricsSources.js'
 import {
   analyzeVocal, snapUnits, estimateGlobalOffset, shiftLines, peakEnvelope,
   onsetsPayload, onsetsFromPayload, ONSET_VERSION, LOW_CONF,
 } from '../../web/src/render/audioAlign.js'
 import { buildDropData, shiftRhythm, summarizeSections, lostSectionEdits } from '../../web/src/render/mdPlan.js'
+import { buildExportReport, reportFileName, REPORT_SCHEMA, LOOP_DIFF_WARN } from '../../web/src/render/exportReport.js'
 
 let pass = 0
 const fails = []
@@ -300,6 +302,71 @@ const TRUE_ONSETS = [0.5, 1.2, 1.9, 2.6, 3.3]
   )
   ok(strong.stats.lowConfidence === 0 && strong.lines[0].units[0].conf >= LOW_CONF,
     '强起音吸附算高置信', `conf=${strong.lines[0].units[0].conf}`)
+}
+
+// ---------------- ⑨ 成片自检报告 ----------------
+{
+  const baseIn = {
+    at: Date.parse('2026-12-22T13:04:11Z'),
+    video: { id: 12, title: '月光落在旧窗台' },
+    song: { id: 3, title: '霜玻风铃', artist: 'demo', durationMs: 33500 },
+    exportInfo: { mime: 'video/mp4', ext: 'mp4', width: 1080, height: 1920, fps: 30, frames: 1005, durationMs: 33500, bytes: 25500000, encodeMs: 8600, pipeline: 'webcodecs' },
+    alignment: {
+      offsetMs: -16, snap: true, snapped: 35, total: 36, meanShiftMs: 19, maxShiftMs: 31, lowConfidence: 6,
+      lowUnits: [{ t: 0.8, conf: 0.21, c: '月' }, { t: 2.4, conf: 0.3, c: '窗' }],
+    },
+    onsets: { count: 56, source: 'cache', analyzeMs: 0, peaks: 1400 },
+    lyrics: { lines: 5, source: 'song' },
+    sections: [
+      { index: 0, startSec: 0, name: '起', wall: '#123456', prop: 'cloud', density: 'auto', auto: false },
+      { index: 1, startSec: 12.38, name: '承', wall: '#654321', prop: 'star', density: 'beat', auto: true },
+    ],
+    sectionEdits: { manual: 1, lost: 0 },
+    precheck: { ran: true, frames: 7, blank: 0, loopDiff: 3 },
+    loop: true, safe: true, ambient: false,
+  }
+  const r = buildExportReport(baseIn)
+  ok(r.verdict === 'ok' && r.issues.every((i) => i.level === 'info'), '干净输入 → 自检通过、无告警', `issues=${r.issues.map((i) => `${i.level}:${i.key}`).join(',')}`)
+  ok(r.json.schema === REPORT_SCHEMA && r.json.export.frames === 1005 && r.json.alignment.offsetMs === -16,
+    'JSON 结构合法（schema / 帧数 / 相位）', r.json.schema)
+  ok(/35\/36 字/.test(r.markdown) && /-16ms/.test(r.markdown) && /1005 帧/.test(r.markdown),
+    'markdown 写入关键数字（吸附/相位/帧数）')
+  ok(r.markdown.includes('月') && r.markdown.includes('conf 0.21'), '低置信字列进报告（可复核）')
+  ok(!/NaN|undefined|Infinity/.test(r.markdown) && !/NaN/.test(JSON.stringify(r.json)), '报告里没有 NaN / undefined')
+
+  const blank = buildExportReport({ ...baseIn, precheck: { ran: true, frames: 7, blank: 2, loopDiff: 3 } })
+  ok(blank.verdict === 'warn' && blank.issues.some((i) => i.key === 'blank-frames'), '有空白帧 → 告警', `issues=${blank.issues.map((i) => i.key).join(',')}`)
+
+  const low = buildExportReport({ ...baseIn, alignment: { ...baseIn.alignment, lowConfidence: 18 } })
+  ok(low.verdict === 'warn' && low.issues.some((i) => i.key === 'low-confidence'), '低置信占比 50% → 告警')
+
+  const clamp = buildExportReport({ ...baseIn, alignment: { ...baseIn.alignment, offsetMs: 300 } })
+  ok(clamp.verdict === 'warn' && clamp.issues.some((i) => i.key === 'offset-clamped'), '相位顶到 ±300ms 上限 → 告警')
+
+  const rec = buildExportReport({
+    ...baseIn,
+    exportInfo: { ...baseIn.exportInfo, pipeline: 'recorder', frames: 0 },
+    precheck: { ran: true, frames: 7, blank: 0, loopDiff: 40 },
+    alignment: { ...baseIn.alignment, snapped: 34 },
+  })
+  ok(rec.verdict === 'ok' && rec.issues.some((i) => i.key === 'recorder-pipeline') && rec.issues.some((i) => i.key === 'loop-jump'),
+    '回退通道 / 首尾跳只记 info，不误判成告警', `verdict=${rec.verdict}`)
+  ok(rec.issues.some((i) => i.key === 'unsnapped') && rec.json.precheck.loopDiff === 40, '未吸附字与首尾差如实记录')
+
+  const skipped = buildExportReport({ ...baseIn, precheck: { ran: false, frames: 0, blank: 0, loopDiff: null } })
+  ok(skipped.verdict === 'ok' && skipped.issues.some((i) => i.key === 'precheck-skipped'), '跳过预检如实写「未验证」，不冒充通过')
+
+  const lost = buildExportReport({ ...baseIn, sectionEdits: { manual: 2, lost: 1 } })
+  ok(lost.verdict === 'warn' && lost.issues.some((i) => i.key === 'lost-section-edits'), '分段手调失效 → 告警')
+
+  const empty = buildExportReport()
+  ok(empty.json.video.id === null && empty.json.export.frames === 0 && !/NaN/.test(empty.markdown),
+    '空输入也能出报告（不抛错、不写 NaN）')
+  ok(empty.json.export.fps === 30 && LOOP_DIFF_WARN === 24, '缺省 fps / 循环阈值口径稳定')
+
+  const fn = reportFileName({ title: '月光/窗台 01' }, 'md', Date.parse('2026-12-22T13:04:11Z'))
+  ok(/^月光-窗台-01-\d{8}-\d{6}-report\.md$/.test(fn), '报告文件名清洗（去空格与路径符、带时间戳）', fn)
+  ok(reportFileName({ title: '' }, 'json').endsWith('.json') && reportFileName({ title: '' }, 'json').startsWith('reel-'), '空标题回退 reel-*.json')
 }
 
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : `✓ 全部通过（${pass} 项）`}`)

@@ -24,6 +24,7 @@ import {
 import { parseLyricsAny, searchLrclib, linesFromResult } from '../lyricsSources.js'
 import { startAmbient, stopAmbient, disposeAmbient, resizeAmbient } from '../render/ambient.js'
 import { exportVideo, exportFormats } from '../render/exporter.js'
+import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import Icon from '../components/Icon.vue'
@@ -53,6 +54,8 @@ const exportPct = ref(0)
 const exportPhase = ref('')
 const downloadUrl = ref('')
 const downloadName = ref('reel.mp4')
+// 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
+const exportReport = ref(null)
 
 // 校准台 / 歌词 / 分段 / 预检状态
 const originLines = ref([])        // 未平移的原始歌词行（与关卡里的行下标一一对应）
@@ -290,6 +293,10 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       lostEdits: lostEdits.value.length,
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
+    window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({
+      verdict: exportReport.value.verdict, issues: exportReport.value.issues,
+      json: exportReport.value.json, markdown: exportReport.value.markdown,
+    })) : null)
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
@@ -916,6 +923,7 @@ async function onExport() {
   if (!stage || exporting.value) return
   pause()
   // 渲染前抽帧预检：先确认每一段都有画面，别把空帧渲染成 30 秒成片
+  let pcInfo = { ran: false, frames: 0, blank: 0, loopDiff: null }
   if (!cfg.ignorePrecheck) {
     exporting.value = true
     exportPct.value = 0
@@ -927,11 +935,18 @@ async function onExport() {
       toast('预检未通过：有帧几乎是空白。可以看预检缩略图排查，或勾选「忽略预检」再导出。', 'error')
       return
     }
+    pcInfo = {
+      ran: true,
+      frames: (pc?.items || []).length,
+      blank: (pc?.items || []).filter((i) => i.blank).length,
+      loopDiff: pc?.loopDiff ?? null,
+    }
   }
   exporting.value = true
   exportPct.value = 0
   exportPhase.value = 'render'
   downloadUrl.value = ''
+  exportReport.value = null
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
     await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
@@ -941,6 +956,8 @@ async function onExport() {
       loopFadeMs: cfg.loop ? 500 : 0,
       durationMs: totalMs,
     })
+    // 精确帧通道会回报真实帧数与编码耗时：报告里写实际值，而不是「按 30fps 估算」
+    const pipe = { pipeline: '', frames: 0, encodeMs: 0 }
     const blob = await exportVideo({
       engine: adapter,
       audioUrl: song.value?.audioUrl,
@@ -950,19 +967,26 @@ async function onExport() {
       hits: [],
       format: exportFormat.value,
       onProgress: (p) => { exportPct.value = p * 100 },
+      onPipeline: (info) => {
+        pipe.pipeline = info.pipeline
+        pipe.frames = info.frames || 0
+        pipe.encodeMs = info.ms || 0
+      },
     })
-    exportPhase.value = 'upload'
-    exportPct.value = 0
     const ext = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${ext}`
+    // 成片先挂上：后面上传失败也至少能下载，且报告与成片一一对应
+    if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
+    downloadUrl.value = URL.createObjectURL(blob)
+    exportReport.value = makeExportReport({ blob, ext, pipe, totalMs, startSec, pc: pcInfo })
+    exportPhase.value = 'upload'
+    exportPct.value = 0
     const cover = await snapshotCover()
     await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
       exportPct.value = total > 0 ? (done / total) * 100 : 0
       if (info?.pct) exportPct.value = info.pct
     })
-    if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
-    downloadUrl.value = URL.createObjectURL(blob)
-    toast('成片已导出并保存到作品库', 'success')
+    toast('成片已导出并保存到作品库（附自检报告）', 'success')
   } catch (err) {
     console.error('[drop] 导出失败', err)
     toast(`导出失败：${friendlyError(err)}`, 'error')
@@ -971,6 +995,71 @@ async function onExport() {
     exportPhase.value = ''
     try { await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false }) } catch { /* 忽略 */ }
   }
+}
+
+/** 导出那一刻的全部判据 → 一份可下载的自检报告（纯文案生成在 exportReport.js 里，这里只取快照）。 */
+function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
+  const st = alignStats.value || {}
+  const rep = buildExportReport({
+    at: Date.now(),
+    video: { id: video.value?.id, title: title.value },
+    song: { id: song.value?.id, title: song.value?.title, artist: song.value?.artist, durationMs },
+    exportInfo: {
+      mime: blob.type, ext, width: EXPORT.w, height: EXPORT.h, fps: 30,
+      frames: pipe.frames || Math.round((totalMs / 1000) * 30),
+      durationMs: totalMs, bytes: blob.size, encodeMs: pipe.encodeMs, pipeline: pipe.pipeline,
+    },
+    alignment: {
+      offsetMs: offMs(), snap: cfg.snap,
+      snapped: st.snapped || 0, total: st.total || 0,
+      meanShiftMs: st.meanShiftMs || 0, maxShiftMs: st.maxShiftMs || 0,
+      lowConfidence: st.lowConfidence || 0, lowUnits: st.lowUnits || [],
+    },
+    onsets: { count: onsets.value.length, source: onsetsSource.value, analyzeMs: analyzeVocalMs.value, peaks: wavePeaks?.cols || 0 },
+    lyrics: { lines: originLines.value.length, source: lyricsSource.value },
+    sections: sections.value,
+    sectionEdits: {
+      manual: (cfg.sections || []).filter((e) => e && e.startSec !== undefined).length,
+      lost: lostEdits.value.length,
+    },
+    precheck: pc,
+    loop: cfg.loop, safe: cfg.safe, ambient: cfg.ambient,
+  })
+  return { ...rep, at: rep.json.generatedAt ? Date.parse(rep.json.generatedAt) : Date.now(), startSec }
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 4000)
+}
+
+/** 下载自检报告：md 给人看，json 给脚本批量核对（同一份数据） */
+function downloadReport(kind = 'md') {
+  const rep = exportReport.value
+  if (!rep) return
+  const at = Number(rep.at) || Date.now()
+  const video = rep.json?.video || { title: title.value }
+  if (kind === 'json') {
+    downloadBlob(new Blob([`${JSON.stringify(rep.json, null, 2)}\n`], { type: 'application/json' }), reportFileName(video, 'json', at))
+  } else {
+    downloadBlob(new Blob([rep.markdown], { type: 'text/markdown;charset=utf-8' }), reportFileName(video, 'md', at))
+  }
+}
+
+/** 复制报告正文：发到群里 / 贴进工单，比截图好检索 */
+async function copyReport() {
+  const rep = exportReport.value
+  if (!rep) return
+  try {
+    await navigator.clipboard.writeText(rep.markdown)
+    toast('自检报告已复制（Markdown）', 'success')
+  } catch { toast('复制失败，请用「下载 .md」', 'error') }
 }
 
 /** 封面 = 第一帧（参考项目同款口径）。 */
@@ -1070,6 +1159,34 @@ onBeforeUnmount(() => {
         <p class="stage-hint">
           安全区只是叠加提示，不进成片；氛围底也只铺在页面上，成片仍是纯代码渲染的纸墙画面。
         </p>
+
+        <div v-if="exportReport" class="report-card" data-testid="export-report">
+          <div class="rc-head">
+            <b :class="exportReport.verdict === 'ok' ? 'good' : 'warn'">
+              {{ exportReport.verdict === 'ok' ? '自检通过' : '自检有告警' }}
+            </b>
+            <span class="dim">
+              {{ (exportReport.json.export.ext || '').toUpperCase() }} · {{ exportReport.json.export.frames }} 帧
+              · {{ (exportReport.json.export.durationMs / 1000).toFixed(1) }}s
+              · {{ (exportReport.json.export.bytes / 1048576).toFixed(2) }}MiB
+            </span>
+          </div>
+          <p class="rc-line">
+            相位 {{ signed(exportReport.json.alignment.offsetMs) }}
+            · 吸附 {{ exportReport.json.alignment.snapped }}/{{ exportReport.json.alignment.total }} 字
+            · 低置信 {{ exportReport.json.alignment.lowConfidence }} 字
+            · 空白帧 {{ exportReport.json.precheck.blank }}/{{ exportReport.json.precheck.frames }}
+            · 首尾差 {{ exportReport.json.precheck.loopDiff ?? '—' }}
+          </p>
+          <ul v-if="exportReport.issues.length" class="rc-issues">
+            <li v-for="i in exportReport.issues" :key="i.key" :class="i.level">{{ i.text }}</li>
+          </ul>
+          <div class="rc-actions">
+            <button class="btn ghost sm" @click="downloadReport('md')">下载报告 .md</button>
+            <button class="btn ghost sm" @click="downloadReport('json')">.json</button>
+            <button class="btn ghost sm" @click="copyReport">复制结论</button>
+          </div>
+        </div>
       </div>
 
       <aside class="drop-side">
@@ -1285,6 +1402,20 @@ onBeforeUnmount(() => {
 .stage-mask .err { color: #ffb3b3; line-height: 1.6; }
 .spin-ring { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: #b79aff; animation: spin 900ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.report-card {
+  margin-top: 10px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.09);
+}
+.report-card .rc-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.report-card .rc-head b { font-size: 13px; }
+.report-card .rc-head b.good { color: #8ef0b6; }
+.report-card .rc-head b.warn { color: #ffb066; }
+.report-card .rc-line { margin: 6px 0 0; font-size: 12px; color: rgba(255,255,255,.62); }
+.report-card .rc-issues { margin: 8px 0 0; padding-left: 16px; font-size: 12px; color: rgba(255,255,255,.7); }
+.report-card .rc-issues li.warn { color: #ffb066; }
+.report-card .rc-issues li.info { color: rgba(255,255,255,.55); }
+.report-card .rc-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
 .export-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255,255,255,.12); }
 .export-strip i { display: block; height: 100%; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .2s; }
 .drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; }

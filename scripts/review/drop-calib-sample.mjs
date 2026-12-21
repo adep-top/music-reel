@@ -104,4 +104,18 @@ const ext = (got.name.split('.').pop() || 'mp4').toLowerCase()
 const file = join(outDir, `marble-drop-calib.${ext}`)
 writeFileSync(file, Buffer.from(got.b64, 'base64'))
 console.log(`成片 ${(got.size / 1048576).toFixed(2)}MiB · ${file} · ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+
+// 自检报告：随成片一起落盘（md 给人看、json 给脚本核对），并截一张带报告卡的图
+const rep = await page.evaluate(() => window.__dropReport?.() || null)
+if (rep) {
+  writeFileSync(join(outDir, 'marble-drop-calib-report.md'), rep.markdown)
+  writeFileSync(join(outDir, 'marble-drop-calib-report.json'), `${JSON.stringify(rep.json, null, 2)}\n`)
+  console.log(`自检报告 verdict=${rep.verdict} · issues=${rep.issues.map((i) => i.key).join(',') || '无'}`)
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-testid=export-report]')
+    card?.scrollIntoView({ block: 'center' })
+  })
+  await page.waitForTimeout(400)
+  writeFileSync(join(outDir, 'drop-report-ui.jpg'), await page.screenshot({ type: 'jpeg', quality: 88 }))
+} else console.log('自检报告未生成（__dropReport 为空）')
 await browser.close()

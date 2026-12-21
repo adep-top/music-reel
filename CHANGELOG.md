@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 44 轮（v3.27）
+
+**导出即附一份可追溯的自检报告**：把「相位偏多少、吸附几个字、有没有空白帧、哪几段手调过」从页面记忆变成随成片下载的 `.md` / `.json`。
+
+### 变更
+- `web/src/render/exportReport.js`（新）：`buildExportReport(input)` 纯函数一次产出 `{verdict, issues, markdown, json}`；判据分级——空白帧、低置信占比 ≥25%、相位顶 ±300ms、分段手调失效判 `warn`，未吸附少量字、首尾帧差 ≥24、回退录制通道、跳过预检判 `info`；`reportFileName()` 生成「标题-时间戳-report.md/json」。
+- `web/src/pages/Drop.vue`：接 `exportVideo` 的 `onPipeline` 记真实帧数与编码耗时；成片 blob 先挂下载、再生成报告、再上传（上传失败也拿得到成片与报告）；新增报告卡（`data-testid="export-report"`，结论 + 相位/吸附/低置信/空白帧/首尾差 + 告警逐条 + 下载 md/json + 复制结论）与 `window.__dropReport()`。
+- `scripts/review/drop-calib-sample.mjs`：`--auto` 走一键自动对位，并把 `marble-drop-calib-report.md/.json` 与报告卡截图落 `output/`。
+
+### 关键坑
+- 报告必须写**实际**帧数与体积：按 `duration×30` 估算在 recorder 回退通道会写错（实测只录到约 74% 帧），改由 `onPipeline` 回传；`verify:drop` 断言帧数=关卡时长×30、体积=实收字节。
+- 判据不能全塞 `warn`，否则报告天天红没人看：首尾帧差、少量未吸附、回退通道一律降为 `info`。
+- markdown 里出现 `NaN`/`undefined` 比没有报告更糟：所有字段走 `num()/int()` 兜底，单测与端到端双重断言。
+
+### 实测
+- `bun run verify:align`：75 项全绿（新增 16 项报告单测）。
+- `bun run verify:drop`：22 项全绿（1005 帧 / 24.34MiB / 8.1s，报告帧数与体积对得上、md 无 NaN、报告卡与 3 个按钮在）。
+- `bun run verify:drop:calib`：32 项全绿，无回归。
+- `bun run verify:all -- --no-browser`：全绿。
+- 样片（`--auto`）：相位 −16ms、吸附 35/36 字（平均 19ms、最大 31ms）、低置信 6 字、空白帧 0/7、首尾差 3、`verdict=ok`（1 条 info）。
+
 ## [Unreleased] · 第 43 轮（v3.25）
 
 **把上一轮的对位六项从「能跑」做到「可靠」**：修掉分段覆盖串段的隐患、把人声起音分析变成可复用的入库缓存、把五步手动流程收成一次点击并给吸附一个可信度。
