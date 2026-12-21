@@ -220,9 +220,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="pointsUi.open" class="points-overlay" role="dialog" aria-modal="true" aria-label="积分中心" data-testid="points-modal" @click.self="closeModal">
-    <div class="points-panel">
-      <header class="points-head">
+  <div v-if="pointsUi.open" class="points-overlay" :class="{ 'is-pay': !!pay }" role="dialog" aria-modal="true" aria-label="积分中心" data-testid="points-modal" @click.self="closeModal">
+    <div class="points-panel" :class="{ 'is-pay': !!pay }">
+      <header v-if="!pay" class="points-head">
         <div class="points-title">
           <p class="points-kicker">MUSIC REEL</p>
           <h2>积分中心</h2>
@@ -251,6 +251,7 @@ onBeforeUnmount(() => {
               {{ syncing ? '查询中…' : '刷新支付状态' }}
             </button>
             <button type="button" class="btn-ghost" data-testid="pay-cancel" @click="closeIframe">取消支付</button>
+            <button type="button" class="points-close pay-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
           </div>
         </div>
         <iframe
@@ -260,7 +261,6 @@ onBeforeUnmount(() => {
           data-testid="pay-iframe"
           allow="clipboard-write"
         ></iframe>
-        <p class="pay-tip">支付在平台托管收银台内完成，结果由收银台通过 postMessage 通知本页面并自动核验入账。</p>
       </div>
 
       <template v-else>
@@ -363,18 +363,33 @@ onBeforeUnmount(() => {
 .btn-mini:hover, .btn-ghost:hover { background: rgba(255,255,255,0.14); }
 .btn-mini:disabled, .btn-ghost:disabled { opacity: 0.55; cursor: default; }
 .btn-mini.ghost { background: transparent; }
+.points-overlay.is-pay { padding: 10px; }
+.points-panel.is-pay {
+  width: min(720px, 96vw);
+  height: min(96vh, 860px);
+  max-height: 96vh;
+  padding: 14px 16px;
+  display: flex; flex-direction: column; overflow: hidden;
+}
 .pay-stage { margin-top: 16px; padding: 12px; border-radius: 15px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12); }
+.points-panel.is-pay .pay-stage {
+  margin-top: 0; padding: 10px;
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+}
 .pay-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .pay-stage-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .pay-order-no { font-size: 11px; color: var(--text-3, #99a0c0); word-break: break-all; }
 .pay-stage-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pay-status { font-size: 12px; color: #ffd08a; }
+.pay-close { width: 30px; height: 30px; font-size: 12px; flex: 0 0 auto; }
 .pay-iframe { width: 100%; height: 500px; border: 0; border-radius: 12px; background: #fff; display: block; }
-.pay-tip { margin: 9px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
+.points-panel.is-pay .pay-iframe { flex: 1 1 0; height: auto; min-height: 0; }
 @media (max-width: 640px) {
   .points-overlay { padding: 10px; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }
   .pkg-grid { grid-template-columns: 1fr; }
+  .points-panel.is-pay { width: 96vw; height: 96dvh; max-height: 96dvh; padding: 10px; }
   .pay-iframe { height: 58vh; }
+  .points-panel.is-pay .pay-iframe { height: auto; }
 }
 </style>
