@@ -1133,29 +1133,39 @@ onBeforeUnmount(() => {
   <div class="drop-page">
     <canvas ref="ambientCanvas" class="ambient" :class="{ on: cfg.ambient }" />
     <header class="drop-head">
-      <RouterLink class="btn ghost" :to="video ? `/editor/${video.id}` : '/gallery'">
-        <Icon name="chevron-left" :size="16" />{{ video ? '回到编排台' : '作品库' }}
+      <RouterLink class="btn ghost" to="/gallery">
+        <Icon name="chevron-left" :size="16" />作品库
       </RouterLink>
       <div class="drop-title">
         <h1>{{ title || '小球坠落' }}</h1>
         <span class="tag">默认方案 · 3D 纸墙</span>
       </div>
       <div class="drop-actions">
-        <button class="btn ghost" :class="{ on: cfg.ambient }" :disabled="loading" @click="toggleAmbient">
-          <Icon name="sparkles" :size="15" />氛围底
-        </button>
-        <select v-model="exportFormat" class="fmt" :disabled="exporting">
-          <option v-for="f in fmtOptions" :key="f.key" :value="f.key" :disabled="!f.supported">
-            {{ f.key.toUpperCase() }}{{ f.supported ? '' : '（不支持）' }}
-          </option>
-        </select>
-        <a v-if="downloadUrl" class="btn ghost" :href="downloadUrl" :download="downloadName">
-          <Icon name="download" :size="16" />下载成片
-        </a>
-        <button class="btn primary" :disabled="exporting || loading || !stage" @click="onExport">
-          <Icon :name="exporting ? 'loader' : 'film'" :size="16" :class="{ spin: exporting }" />
-          {{ exporting ? exportHint : '导出并保存' }}
-        </button>
+        <div class="export-bar">
+          <button
+            class="amb" :class="{ on: cfg.ambient }" :disabled="loading"
+            :title="cfg.ambient ? '关闭氛围底（只铺页面，不进成片）' : '打开氛围底（只铺页面，不进成片）'"
+            @click="toggleAmbient"
+          >
+            <i class="dot" /><Icon name="sparkles" :size="14" />氛围底
+          </button>
+          <span class="vsep" />
+          <label class="fmt-field">
+            <span class="lab">格式</span>
+            <select v-model="exportFormat" class="fmt" :disabled="exporting">
+              <option v-for="f in fmtOptions" :key="f.key" :value="f.key" :disabled="!f.supported">
+                {{ f.key.toUpperCase() }}{{ f.supported ? '' : '（不支持）' }}
+              </option>
+            </select>
+          </label>
+          <a v-if="downloadUrl" class="btn ghost dl" :href="downloadUrl" :download="downloadName" title="下载成片">
+            <Icon name="download" :size="15" />下载
+          </a>
+          <button class="btn primary go" :disabled="exporting || loading || !stage" @click="onExport">
+            <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
+            {{ exporting ? exportHint : '导出并保存' }}
+          </button>
+        </div>
       </div>
     </header>
 
@@ -1405,11 +1415,44 @@ onBeforeUnmount(() => {
 .ambient.on { opacity: .5; }
 .drop-head, .drop-main { position: relative; z-index: 1; }
 .drop-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-.drop-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.drop-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .drop-title h1 { font-size: 20px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); color: #d8d2ff; }
-.drop-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fmt { background: rgba(255,255,255,.08); color: inherit; border: 1px solid rgba(255,255,255,.16); border-radius: 9px; padding: 7px 9px; font-size: 12px; }
+.tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); color: #d8d2ff; white-space: nowrap; }
+/* 导出工具条：一条胶囊装下「氛围底 / 格式 / 下载 / 导出」，避免全局 select{width:100%} 把按钮挤成三行 */
+.drop-actions { margin-left: auto; display: flex; min-width: 0; }
+.export-bar {
+  display: flex; align-items: center; gap: 6px; padding: 5px;
+  border-radius: 14px; background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(6px);
+}
+.export-bar .btn { height: 34px; padding: 0 13px; border-radius: 10px; font-size: 12.5px; white-space: nowrap; }
+.export-bar .go { min-width: 122px; justify-content: center; }
+.export-bar .dl { color: #b9f3d8; border-color: rgba(139,232,192,.4); background: rgba(139,232,192,.08); }
+.export-bar .vsep { width: 1px; height: 18px; background: rgba(255,255,255,.1); margin: 0 2px; }
+.export-bar .amb {
+  height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px;
+  border-radius: 10px; border: 1px solid transparent; background: transparent;
+  color: #b9b2d6; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+  transition: background .16s, color .16s, border-color .16s;
+}
+.export-bar .amb:hover:not(:disabled) { background: rgba(255,255,255,.06); color: #fff; }
+.export-bar .amb.on { background: rgba(160,140,255,.16); border-color: rgba(160,140,255,.45); color: #ded8ff; }
+.export-bar .amb:disabled { opacity: .5; cursor: not-allowed; }
+.export-bar .amb .dot { width: 6px; height: 6px; border-radius: 50%; background: #6b657f; }
+.export-bar .amb.on .dot { background: #b9a6ff; box-shadow: 0 0 6px rgba(185,166,255,.85); }
+.export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
+.export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; }
+.export-bar .fmt {
+  width: auto; min-width: 86px; height: 34px; padding: 0 30px 0 10px;
+  border-radius: 10px; font-size: 12px; font-weight: 600;
+  background-color: rgba(255,255,255,.05); border-color: rgba(255,255,255,.14);
+}
+@media (max-width: 760px) {
+  .drop-actions { width: 100%; }
+  .export-bar { width: 100%; flex-wrap: wrap; }
+  .export-bar .fmt-field { flex: 1 1 auto; }
+  .export-bar .go { flex: 1 1 130px; }
+}
 .drop-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
 @media (max-width: 980px) { .drop-main { grid-template-columns: minmax(0, 1fr); } }
 .stage-col { display: flex; flex-direction: column; align-items: center; gap: 10px; position: sticky; top: 12px; }
