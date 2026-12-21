@@ -31,3 +31,4 @@ samples/rhythm/*
 
 # 评审证据里的下载成片（大二进制，不入库；报告 json/截图已足够）
 docs/reviews/**/shots/*.webm
+output
