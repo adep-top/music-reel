@@ -1415,8 +1415,8 @@ onBeforeUnmount(() => {
 .ambient.on { opacity: .5; }
 .drop-head, .drop-main { position: relative; z-index: 1; }
 .drop-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-.drop-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.drop-title h1 { font-size: 20px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drop-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
+.drop-title h1 { font-size: 20px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); color: #d8d2ff; white-space: nowrap; }
 /* 导出工具条：一条胶囊装下「氛围底 / 格式 / 下载 / 导出」，避免全局 select{width:100%} 把按钮挤成三行 */
 .drop-actions { margin-left: auto; display: flex; min-width: 0; }
@@ -1448,6 +1448,9 @@ onBeforeUnmount(() => {
   background-color: rgba(255,255,255,.05); border-color: rgba(255,255,255,.14);
 }
 @media (max-width: 760px) {
+  .drop-title { flex: 1 1 0; }
+  .drop-title h1 { font-size: 17px; }
+  .tag { display: none; }            /* 窄屏省掉「默认方案」标签，把宽度让给标题，避免横向溢出 */
   .drop-actions { width: 100%; }
   .export-bar { width: 100%; flex-wrap: wrap; }
   .export-bar .fmt-field { flex: 1 1 auto; }
