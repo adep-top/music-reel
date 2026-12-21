@@ -18,6 +18,14 @@ const args = Object.fromEntries(
   })
 )
 const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
+
+// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言/截图的是旧版编排台，
+// 落到 drop 后显式转到 /editor-legacy/:id 继续，断言口径不变（prod-e2e 的指标迁移见 P2-24）。
+async function bridgeLegacy(p) {
+  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
+  if (!m) return
+  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+}
 const CASE = args.case || 'export'
 const OUT = resolve(args.out || 'output/prod-e2e')
 const TAG = args.tag || 'prod'
@@ -107,10 +115,12 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     await page.evaluate(() => { window.__editorClickAt = performance.now() })
     await page.locator('button:has-text("去编排 MV")').click()
   }
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
-  const videoId = page.url().match(/#\/editor\/([^/?#]+)/)?.[1] || ''
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  const videoId = page.url().match(/#\/(?:editor|drop)\/([^/?#]+)/)?.[1] || ''
   step('editor-open', { videoId, url: page.url() })
   report.measurements.videoId = videoId
+  // v3.28：默认落点已是 3D 纸墙；本脚本的节拍缓存 / 排布指标仍取自旧版编排台，先转过去再继续
+  await bridgeLegacy(page)
 
   // 2) 等排布 / 节拍就绪
   await page.waitForFunction(

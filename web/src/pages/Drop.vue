@@ -9,7 +9,7 @@
 //   4）分段方案可编辑（每段墙色 / 道具 / 节奏，改过的段标 auto:false）
 //   5）渲染前抽帧预检 + 平台安全区叠加 + 首尾无缝循环 + butterchurn 氛围底
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { api } from '../api.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
@@ -30,6 +30,7 @@ import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import Icon from '../components/Icon.vue'
 
 const props = defineProps({ id: { type: String, default: '' } })
+const route = useRoute()
 
 const PREVIEW = { w: 720, h: 1280, shadow: 1024 }
 const EXPORT = { w: 1080, h: 1920, shadow: 3072 }
@@ -872,7 +873,7 @@ async function init() {
     }
     title.value = video.value.title || '未命名作品'
     durationMs = Number(song.value?.durationMs) || Number(video.value?.durationMs) || 30000
-    document.title = `${title.value} · 小球坠落`
+    document.title = `${title.value} · 3D 纸墙`
     loadCfgFrom(video.value)
     loadingText.value = '正在对齐音乐节拍…'
     if (song.value) {
@@ -895,12 +896,28 @@ async function init() {
     // 人声分析放后台，别挡首屏
     analyzeVocalTrack()
     if (cfg.ambient) startAmbient(ambientCanvas.value, audio).catch(() => { cfg.ambient = false })
+    // 一键生成 MV（上传页 ?autoExport=1）：进来就自动导出，不用再点一次
+    maybeAutoExport()
   } catch (err) {
     loading.value = false
     errorText.value = err?.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err?.message || ''))
       ? '作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。'
       : `加载作品失败：${friendlyError(err)}`
   }
+}
+
+/** 上传页「一键生成 MV」带过来的自动导出标记：等首屏与歌词落定就出片，随后把标记从地址里清掉（刷新不重复导出）。 */
+function maybeAutoExport() {
+  if (route.query.autoExport !== '1') return
+  // 用原生 replaceState 清 query：RouterView 以 route.fullPath 作 key，走 router.replace 会把本组件重挂载、
+  // 正在跑的导出直接被卸载掉（自动出片变成静默不跑）。
+  try { window.history.replaceState(null, '', `#/drop/${props.id}`) } catch { /* 忽略 */ }
+  ;(async () => {
+    // 给排布/歌词/起音一点稳定时间；纯音乐没有歌词也照常出片
+    await new Promise((r) => setTimeout(r, 700))
+    if (!stage || exporting.value) return
+    await onExport()
+  })()
 }
 
 async function rebuild() {
@@ -1115,7 +1132,7 @@ onBeforeUnmount(() => {
       </RouterLink>
       <div class="drop-title">
         <h1>{{ title || '小球坠落' }}</h1>
-        <span class="tag">3D 纸墙 · 小球坠落</span>
+        <span class="tag">默认方案 · 3D 纸墙</span>
       </div>
       <div class="drop-actions">
         <button class="btn ghost" :class="{ on: cfg.ambient }" :disabled="loading" @click="toggleAmbient">

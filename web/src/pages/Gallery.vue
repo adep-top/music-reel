@@ -217,7 +217,7 @@ onMounted(load)
           <span class="thumb-shade"></span>
           <!-- R4-02：悬停后才按需取回分片成片，期间给出轻量加载反馈 -->
           <span v-if="loadingMap[v.id]" class="thumb-loading" role="status"><i class="thumb-spin"></i>正在加载成片…</span>
-          <RouterLink class="thumb-play" :to="`/editor/${v.id}`" aria-label="打开编排">
+          <RouterLink class="thumb-play" :to="`/drop/${v.id}`" aria-label="打开编排">
             <Icon name="play" :size="18" />
           </RouterLink>
         </div>
@@ -226,8 +226,7 @@ onMounted(load)
           <p class="meta"><Icon name="clock" :size="12" />{{ fmtDate(v.updatedAt) }}</p>
         </div>
         <div class="actions">
-          <RouterLink class="btn" :to="`/editor/${v.id}`"><Icon name="edit" :size="13" />编辑</RouterLink>
-          <RouterLink class="btn" :to="`/drop/${v.id}`" title="小球坠落（3D 纸墙）风格成片"><Icon name="film" :size="13" />3D 纸墙</RouterLink>
+          <RouterLink class="btn" :to="`/drop/${v.id}`"><Icon name="edit" :size="13" />编排</RouterLink>
           <button
             v-if="v.resultUrl"
             class="btn"

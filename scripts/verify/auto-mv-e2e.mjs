@@ -37,7 +37,14 @@ const uploadOpts = await page.evaluate(() => ({
 ok(uploadOpts.switches.length === 2 && uploadOpts.switches.every((v) => v === 'false'), `上传页歌词开关默认都关闭（${uploadOpts.switches.join(',')}）`)
 
 await page.getByTestId('one-click-mv').click()
-await page.waitForFunction(() => location.hash.startsWith('#/editor/'), null, { timeout: 60000 })
+await page.waitForFunction(() => /^#\/(drop|editor)\/./.test(location.hash), null, { timeout: 60000 })
+// v3.28：一键生成的默认落点是 3D 纸墙（#/drop/:id）；本脚本验证的是旧版编排台（?autoExport 的原有语义），
+// 拿到 id 后显式转到 /editor-legacy 再继续，断言口径不变。
+{
+  const m = /#\/drop\/([^/?#]+)(?:\?([^#]*))?/.exec(page.url())
+  // 保留 ?autoExport=1 等 query：桥接只是换页面，不能把「一键生成」的语义丢掉
+  if (m) await page.goto(`${DEV_URL}/#/editor-legacy/${m[1]}${m[2] ? '?' + m[2] : ''}`, { waitUntil: 'domcontentloaded' })
+}
 ok(true, '点击后自动上传、新建作品并进入编排台')
 let sawBoot = true
 try {

@@ -19,6 +19,14 @@ const args = Object.fromEntries(
 )
 const ROOT = resolve(import.meta.dir, '../..')
 const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
+
+// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言/截图的是旧版编排台，
+// 落到 drop 后显式转到 /editor-legacy/:id 继续，断言口径不变（prod-e2e 的指标迁移见 P2-24）。
+async function bridgeLegacy(p) {
+  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
+  if (!m) return
+  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+}
 const SHOTS = resolve(ROOT, args['shots-dir'] || 'docs/screenshots')
 const WORK = resolve(ROOT, args.work || 'output/assets-refresh')
 const PREVIEW = resolve(ROOT, args.preview || 'preview.webp')
@@ -77,7 +85,8 @@ try {
   await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(500)
   await page.locator('button:has-text("一键体验示例作品")').click()
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  await bridgeLegacy(page)
   const editorUrl = page.url()
   report.editorUrl = editorUrl
   await page.waitForFunction(

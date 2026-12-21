@@ -104,7 +104,7 @@ async function tryDemo() {
   try {
     const id = await openDemoProject()
     closeAiConfig()
-    router.push(`/editor/${id}`)
+    router.push(`/drop/${id}`)
   } catch (e) {
     toast(`载入示例作品失败：${friendlyError(e)}`, 'error')
   } finally {

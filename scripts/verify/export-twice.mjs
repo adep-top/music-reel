@@ -24,7 +24,7 @@ page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
-await page.goto(`${DEV_URL}/#/editor/${VIDEO_ID}`, { waitUntil: 'networkidle' })
+await page.goto(`${DEV_URL}/#/editor-legacy/${VIDEO_ID}`, { waitUntil: 'networkidle' })
 await page.waitForSelector('canvas', { timeout: 15000 })
 let rhythmInfo = null
 for (let k = 0; k < 80; k++) {

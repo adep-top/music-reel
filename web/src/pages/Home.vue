@@ -18,7 +18,7 @@ async function tryDemo() {
   demoBusy.value = true
   try {
     const id = await openDemoProject()
-    router.push(`/editor/${id}`)
+    router.push(`/drop/${id}`)
   } catch (err) {
     toast(`载入示例作品失败：${friendlyError(err)}`, 'error')
   } finally {
@@ -153,7 +153,7 @@ onMounted(async () => {
       <RouterLink class="more" to="/gallery">查看全部<Icon name="arrowRight" :size="15" /></RouterLink>
     </div>
     <div class="gallery-grid">
-      <RouterLink v-for="v in recent" :key="v.id" class="g-card" :to="`/editor/${v.id}`">
+      <RouterLink v-for="v in recent" :key="v.id" class="g-card" :to="`/drop/${v.id}`">
         <div class="thumb">
           <img v-if="v.coverUrl" :src="v.coverUrl" :alt="v.title" loading="lazy" />
           <DraftThumb v-else :video="v" />

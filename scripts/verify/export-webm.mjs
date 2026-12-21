@@ -1,4 +1,4 @@
-// 浏览器全流程导出验证（按需跑）：打开 #/editor/id_demo_frost → 等节拍表写入 → 点导出 → 保存 output/marbleFrost-sample.webm。
+// 浏览器全流程导出验证（按需跑）：打开 #/editor-legacy/id_demo_frost → 等节拍表写入 → 点导出 → 保存 output/marbleFrost-sample.webm。
 // 同时给出 P0 性能门槛判断：导出耗时 ≤ 1.5 × 曲长（30s → ≤45s）。
 // 用法：先 bun run dev（且本地库里有 id_demo_frost），再 bun run verify:export
 import { writeFileSync, mkdirSync } from 'node:fs'
@@ -20,7 +20,7 @@ page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
-await page.goto(`${DEV_URL}/#/editor/${VIDEO_ID}`, { waitUntil: 'networkidle' })
+await page.goto(`${DEV_URL}/#/editor-legacy/${VIDEO_ID}`, { waitUntil: 'networkidle' })
 await page.waitForSelector('canvas', { timeout: 15000 })
 // 等编辑器自动分析节奏并保存（config.rhythm 写回，带 sourceUrl）
 let rhythmInfo = null

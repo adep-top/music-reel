@@ -12,6 +12,14 @@ const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8787'
 const OUT_DIR = process.env.OUT_DIR || 'output/verify-ai'
 
 let fails = 0
+
+// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言的是旧版编排台的模板卡 / 容量守卫 / 歌词编辑，
+// 所以落点若是 #/drop/:id，就显式再转到 /editor-legacy/:id 继续，断言口径不变。
+async function toLegacy(page) {
+  const m = /#\/drop\/([^/?#]+)/.exec(page.url())
+  if (!m) return
+  await page.goto(`${BASE_URL}/#/editor-legacy/${m[1]}`, { waitUntil: 'domcontentloaded' })
+}
 function ok(cond, msg) {
   if (cond) console.log('  ✓', msg)
   else { fails++; console.error('  ✗', msg) }
@@ -88,7 +96,8 @@ try {
     await page.screenshot({ path: join(OUT_DIR, 'desktop-home.png') })
 
     await heroDemo.click()
-    await page.waitForURL(/#\/editor\/id_/, { timeout: 15000 })
+    await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
+    await toLegacy(page)
     await page.waitForSelector('canvas', { timeout: 15000 })
     // 等布局守卫给出结果（36 字全排下：拨片 36 / 36 片已就位）
     await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
@@ -172,7 +181,8 @@ try {
     ok(genCall?.body?.model === 'mock-model' && String(genCall?.body?.prompt || '').includes('测试风格') && String(genCall?.body?.prompt || '').includes('夏夜微雨'), '模型 / 默认风格 / 主题提示词按前端配置传入')
     await page.screenshot({ path: join(OUT_DIR, 'desktop-ai-generated.png') })
     await page.getByRole('button', { name: /去编排 MV/ }).click()
-    await page.waitForURL(/#\/editor\/id_/, { timeout: 10000 })
+    await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 10000 })
+    await toLegacy(page)
     await page.waitForSelector('canvas', { timeout: 15000 })
     await page.waitForTimeout(800)
     ok((await page.locator('.home, body').first().innerText()).includes('编排') || (await page.locator('canvas').count()) >= 1, '生成的歌曲成功进入编排台')
@@ -204,7 +214,8 @@ try {
     const statusText = await page.locator('.status-line').innerText()
     ok(!/环境变量/.test(statusText) && statusText.includes('配置 AI 服务'), `提示不再让用户改环境变量：${statusText.slice(0, 40)}…`)
     await page.locator('.ai-demo-btn').click()
-    await page.waitForURL(/#\/editor\/id_/, { timeout: 15000 })
+    await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
+    await toLegacy(page)
     await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
     ok(true, '弹窗内一键载入示例作品并进入编排台')
     await ctx.close()
@@ -234,7 +245,8 @@ try {
     // 移动端一键体验示例作品
     await page.goto(BASE_URL + '/#/', { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: /一键体验示例作品/ }).tap()
-    await page.waitForURL(/#\/editor\/id_/, { timeout: 15000 })
+    await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
+    await toLegacy(page)
     await page.waitForSelector('canvas', { timeout: 15000 })
     await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
     await page.waitForTimeout(1200)

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { friendlyError, toast } from '../ui.js'
@@ -9,6 +9,7 @@ import AudioPlayer from '../components/AudioPlayer.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { playableUrl } from '../mediaSource.js'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
+import { DEFAULT_AI_MUSIC_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 import { openDemoProject } from '../demo.js'
 import { preanalyzeAudioFile } from '../rhythm.js'
 
@@ -77,6 +78,23 @@ const uploadLabel = computed(() => {
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 const aiBaseHint = computed(() => shortBase(aiConfigState.config))
+
+// PAY-02：本次生成的幂等键（同一次提交重试复用，直到任务终态；服务端保证不再次扣费）。
+let pendingRequestId = ''
+function newRequestId() {
+  const bytes = new Uint8Array(12)
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+  return 'r_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 站点统一生成单价（0=免费）；BYOK 路径不扣积分；站点未配置走既有引导。
+const aiMusicCost = computed(() => Number(pointsState.pricing?.aiMusicCost ?? DEFAULT_AI_MUSIC_COST))
+const pricingHint = computed(() => {
+  if (aiConfigured.value) return { kind: 'byok', text: '自带 Key 生成 · 不扣积分' }
+  if (!pointsState.pricing?.siteConfigured) return { kind: 'none', text: '' }
+  if (aiMusicCost.value <= 0) return { kind: 'free', text: '站点统一生成 · 免费' }
+  return { kind: 'charge', text: `本次消耗 ${aiMusicCost.value} 积分 · 当前余额 ${pointsState.balance}` }
+})
 
 const MOODS = ['治愈', '忧伤', '空灵', '激昂', '浪漫', '怀旧']
 const STYLES = ['民谣', '流行', '电子', '古典', '国风', '爵士', 'R&B']
@@ -210,6 +228,7 @@ async function generate() {
     return
   }
   pendingAiConfig = toRequestConfig(rawCfg)
+  if (!pendingRequestId) pendingRequestId = newRequestId()
   aiBusy.value = true
   setStatus('正在提交生成任务…')
   try {
@@ -222,11 +241,22 @@ async function generate() {
       lyrics: ai.lyrics,
       title: ai.title,
       aiConfig: pendingAiConfig || undefined,
+      requestId: pendingRequestId,
     })
+    pendingRequestId = ''
+    // 提交后刷新积分余额（本次扣费 / 免费口径以服务端返回为准）。
+    await refreshPoints()
     if (res.song.status === 'running') poll(res.song.id)
     else showSong(res.song)
   } catch (err) {
     aiBusy.value = false
+    pendingRequestId = ''
+    if (err.code === 'INSUFFICIENT_POINTS') {
+      const needed = Number(err.needed ?? aiMusicCost.value)
+      setStatus(`积分余额不足：本次需要 ${needed} 积分，当前余额 ${err.balance ?? pointsState.balance}，请充值后再生成`, 'error')
+      openPointsCenter()
+      return
+    }
     if (err.code === 'PROVIDER_NONE' || err.code === 'AI_CONFIG_INVALID') {
       setStatus(friendlyError(err), 'error')
       openAiConfig()
@@ -242,7 +272,7 @@ async function loadDemo() {
   setStatus('正在载入示例作品…')
   try {
     const videoId = await openDemoProject()
-    router.push(`/editor/${videoId}`)
+    router.push(`/drop/${videoId}`)
   } catch (err) {
     setStatus(`载入示例作品失败：${friendlyError(err)}`, 'error')
   } finally {
@@ -257,9 +287,12 @@ function poll(id) {
       const { song: current } = await api.songs.poll(id, pendingAiConfig || undefined)
       if (current.status === 'succeeded') {
         stopPoll()
+        refreshPoints()
         showSong(current)
       } else if (current.status === 'failed') {
         stopPoll()
+        // 失败已由服务端幂等退款；刷新余额展示退回的积分。
+        refreshPoints()
         setStatus(current.error || '生成失败，请稍后重试', 'error')
         aiBusy.value = false
       }
@@ -334,7 +367,7 @@ async function upload(autoGenerate = false) {
       uploadBusy.value = true
       setStatus('上传完成，正在进入编排台并自动生成 MV 视频…', 'success')
       const res = await api.videos.create({ title: created.title, songId: created.id, config: pendingVideoConfig })
-      router.push({ path: `/editor/${res.video.id}`, query: { autoExport: '1' } })
+      router.push({ path: `/drop/${res.video.id}`, query: { autoExport: '1' } })
     }
   } catch (err) {
     setStatus(friendlyError(err), 'error')
@@ -360,11 +393,16 @@ async function goEditor() {
   try {
     const config = pendingVideoConfig || { renderLyrics: true, genLyrics: false, autoLyrics: false }
     const res = await api.videos.create({ title: song.value.title, songId: song.value.id, config })
-    router.push(`/editor/${res.video.id}`)
+    router.push(`/drop/${res.video.id}`)
   } catch (err) {
     toast(friendlyError(err), 'error')
   }
 }
+
+onMounted(() => {
+  // 拉取站点统一生成定价与当前余额（BYOK 路径不扣积分）。
+  refreshPoints().catch(() => undefined)
+})
 
 onBeforeUnmount(stopPoll)
 </script>
@@ -403,6 +441,10 @@ onBeforeUnmount(stopPoll)
             <Icon name="gear" :size="13" />{{ aiConfigured ? '修改配置' : '配置 AI 服务' }}
           </button>
         </div>
+
+        <p v-if="pricingHint.text" class="points-pricing-hint" :data-kind="pricingHint.kind">
+          <Icon name="sparkles" :size="12" />{{ pricingHint.text }}
+        </p>
 
         <div class="field-block">
           <label class="f-label" for="ai-prompt">主题 / 意象<small v-if="ai.prompt">{{ ai.prompt.length }} 字</small></label>
@@ -655,6 +697,14 @@ onBeforeUnmount(stopPoll)
 .ai-status-text b { font-size: 12.5px; font-weight: 650; color: var(--text); }
 .ai-status-text span { font-size: 11.5px; line-height: 1.5; color: var(--muted); word-break: break-all; }
 .ai-status-btn { flex: none; }
+.points-pricing-hint {
+  display: flex; align-items: center; gap: 6px;
+  margin: -6px 0 16px; padding: 7px 11px; border-radius: 12px;
+  font-size: 12px; line-height: 1.5; color: var(--muted);
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.points-pricing-hint[data-kind='charge'] { color: var(--gold); border-color: rgba(255, 208, 138, 0.28); background: rgba(255, 208, 138, 0.07); }
+.points-pricing-hint[data-kind='byok'], .points-pricing-hint[data-kind='free'] { color: var(--mint); border-color: rgba(139, 232, 192, 0.26); background: rgba(139, 232, 192, 0.06); }
 @media (max-width: 560px) {
   .ai-status-btn { width: 100%; justify-content: center; }
 }

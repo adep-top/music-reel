@@ -2,6 +2,26 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 46 轮（v3.29）
+
+**默认方案换成 3D 纸墙**：新作品的默认生成效果与默认编排台从 marbleFrost（2D）切到 3D 纸墙（`#/drop/:id`），旧版 2D 编排台归档为 `#/editor-legacy/:id`。
+
+### 变更
+- `web/src/router.js`：`/editor/:id` → `redirect` `/drop/:id`；`/editor` → `/composer`；新增 `/editor-legacy/:id` 挂旧 `Editor`。
+- 产品入口全部收敛到纸墙：`Home.vue`（示例作品、最近作品）、`Composer.vue`（去编排 / 一键生成 `?autoExport=1`）、`AiConfigDialog.vue`（`tryDemo`）、`Gallery.vue`（缩略图播放与「编排」按钮，并删掉原独立「3D 纸墙」按钮）。
+- `web/src/pages/Editor.vue`：顶部 `.legacy-bar`「旧版编排台（已停用）」横幅 + 「打开 3D 纸墙编排台」链接；`replaceState` 改 `#/editor-legacy/:id`。
+- `web/src/pages/Drop.vue`：新增 `maybeAutoExport()`，支持 `?autoExport=1` 自动出片；标题标注改「默认方案 · 3D 纸墙」。
+- 测试脚本：`functional` / `capture` / `refresh-assets` / `prod-e2e` / `wav-repack-e2e` / `verify-ai-config-ui` / `auto-mv-e2e` 增加 `bridgeLegacy()` 桥接到旧编排台（`auto-mv-e2e` 保留 `?autoExport=1`）；`export-precise/twice/webm` 直接打开 `#/editor-legacy/`。
+
+### 关键坑
+- **清 query 不能用 `router.replace`**：`RouterView` 以 `route.fullPath` 为 key，换 query 会重挂载组件，正在跑的 `onExport()` 被卸载成静默不跑（实测 117s 无进度）；改用 `window.history.replaceState`。
+- **桥接不能丢 query**：`auto-mv-e2e` 的自动出片全靠 `?autoExport=1`，桥接时原样带上（20/21 → 21/21）。
+
+### 实测
+- `bun run verify:align` 75 项、`bun run verify:drop` 22 项、`bun run verify:auto:e2e` 21 项、`bunx --bun vite build` 全绿。
+- 冒烟 9 项全绿：首页一键体验 → `#/drop/:id`（5 句 / 3 段）、`/editor/:id` 自动跳纸墙、作品库「编排」指向 `/drop/`、`?autoExport=1` 自动出片并出报告卡、导出后 query 已清、控制台 0 错。
+- 纯音乐（0 句）纸墙实测：10 段 / 0 句，墙上手写标题 + 道具 + 轨道，画面不空。
+
 ## [Unreleased] · 第 45 轮（v3.28）
 
 **PAY-01 积分流水与消费底座**：从只有充值入账流水，补到可审计、账实一致、写入幂等、访客隔离的消费闭环底座。

@@ -14,6 +14,14 @@ const args = Object.fromEntries(
   })
 )
 const BASE = args.base || 'http://127.0.0.1:5173'
+
+// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言/截图的是旧版编排台，
+// 落到 drop 后显式转到 /editor-legacy/:id 继续，断言口径不变（prod-e2e 的指标迁移见 P2-24）。
+async function bridgeLegacy(p) {
+  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
+  if (!m) return
+  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+}
 const OUT = resolve(args.out || 'output/review-shots')
 const TAG = args.tag || 'local'
 // 巡检/清理：--cleanup 或 --visitor-prefix=<prefix> 时注入唯一访客 id 并在结束时经 API 删除其作品/歌曲
@@ -136,7 +144,8 @@ async function runDesktop() {
   await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(500)
   await page.locator('button:has-text("一键体验示例作品")').click()
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  await bridgeLegacy(page)
   await sleep(5500)
   await shot(page, 'd-editor-play')
   await checkOverflow(page, 'd-editor')
@@ -208,7 +217,8 @@ async function runMobile() {
   await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(400)
   await page.locator('button:has-text("一键体验示例作品")').tap()
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  await bridgeLegacy(page)
   await sleep(5000)
   await shot(page, 'm-editor')
   await shot(page, 'm-editor-full', { fullPage: true })

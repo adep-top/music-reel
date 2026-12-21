@@ -19,6 +19,13 @@ const args = Object.fromEntries(
   })
 )
 const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
+
+// v3.28：默认落点已是 3D 纸墙；本脚本指标取自旧版编排台，先转过去再继续
+async function bridgeLegacy(p) {
+  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
+  if (!m) return
+  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+}
 const IS_PROD = /\/\/music-reel\.adep\.top$/.test(BASE)
 const FILE = resolve(args.file || '')
 const OUT = resolve(args.out || 'output/review-r7')
@@ -138,9 +145,10 @@ try {
   const bytesMark = songByteFetchLog.length
   const tEd = Date.now()
   await page.locator('button:has-text("去编排 MV")').click()
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
-  const videoId = page.url().match(/#\/editor\/([^/?#]+)/)?.[1] || ''
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  const videoId = page.url().match(/#\/(?:editor|drop)\/([^/?#]+)/)?.[1] || ''
   step('editor-open', { videoId })
+  await bridgeLegacy(page)
   await page.waitForFunction(() => /节拍已对齐/.test(document.body.innerText), null, { timeout: 240000 })
   report.measurements.beatReadySec = Math.round((Date.now() - tEd) / 100) / 10
   const chips = await page.evaluate(() => [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' ')))

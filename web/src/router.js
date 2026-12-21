@@ -1,4 +1,6 @@
-// Hash 路由：#/、#/composer、#/editor/:id、#/gallery、#/drop/:id
+// Hash 路由：#/、#/composer、#/drop/:id（默认编排台 = 3D 纸墙）、#/gallery
+// v3.28 起默认生成效果就是 3D 纸墙：/editor/:id 一律转到 /drop/:id，
+// 旧版编排台只在 /editor-legacy/:id 保留（回归与旧链接兼容，页面自带「已停用」提示）。
 import { createRouter, createWebHashHistory } from 'vue-router'
 import Home from './pages/Home.vue'
 import Composer from './pages/Composer.vue'
@@ -12,10 +14,13 @@ const router = createRouter({
   routes: [
     { path: '/', component: Home },
     { path: '/composer', component: Composer },
-    { path: '/editor/:id', component: Editor, props: true },
-    { path: '/editor', component: Editor, props: true },
+    // 旧链接一律落到 3D 纸墙（默认方案）
+    { path: '/editor/:id', redirect: (to) => `/drop/${to.params.id}` },
+    { path: '/editor', redirect: '/composer' },
+    // 旧版编排台：仅保留给回归测试与历史链接排查，产品入口不再指向这里
+    { path: '/editor-legacy/:id', component: Editor, props: true },
     { path: '/gallery', component: Gallery },
-    // 小球坠落（3D 纸墙）编排台：同一首歌唱片的另一种成片风格
+    // 3D 纸墙编排台（默认）：新作品的生成、试听、对位校准、导出都在这里
     { path: '/drop/:id', component: Drop, props: true },
     // 积分中心（模态浮层由 App 挂载；独立路径用于回跳 / 直达时自动打开浮层）
     { path: '/points', component: Home },

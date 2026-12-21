@@ -72,6 +72,14 @@ async function newPage(ctx, scope, opts = {}) {
 }
 
 // 慢速 CI / 软件渲染环境：等编辑器画布挂载 + 状态文案就绪，避免在加载中途继续点击/导航（导致 init 晚到拿不到 canvas）
+// v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言的是旧版编排台（模板卡 / 容量守卫 / studio-bar /
+// 键盘快捷键），所以落到 #/drop/:id 后显式转到 /editor-legacy/:id 继续，断言口径不变。
+async function bridgeLegacy(p) {
+  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
+  if (!m) return
+  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+}
+
 async function waitEditorReady(p, timeout = 60000) {
   await p.locator('.stage canvas').first().waitFor({ state: 'attached', timeout }).catch(() => {})
   await p.waitForFunction(() => /已就位|已对齐|片已排|未进入排布/.test(document.body.innerText || ''), null, { timeout: 15000 }).catch(() => {})
@@ -102,7 +110,8 @@ try {
     await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(400)
     await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
-    await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+    await bridgeLegacy(page)
     await waitEditorReady(page)
     await sleep(1200)
     const m = await page.evaluate(() => {
@@ -123,7 +132,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 })
 
   // A3. 预览舞台元素级高清截图（检查拨片/文字/轨道/阴影细节）
-  await page.goto(BASE + '/#/editor', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/#/editor-legacy', { waitUntil: 'networkidle' })
   await sleep(1200)
   const stage = page.locator('.stage, .preview-stage, .stage-wrap').first()
   if (await stage.count()) {
@@ -152,8 +161,9 @@ try {
     const go = page.locator('button:has-text("进入编排")')
     if (await go.count()) await go.click({ noWaitAfter: true }).catch(() => {})
   }
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
-  if (/#\/editor\//.test(page.url())) {
+  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
+  await bridgeLegacy(page)
+  if (/#\/(?:editor-legacy|editor)\//.test(page.url())) {
     await waitEditorReady(page)
     await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
     const body = await page.locator('.page-root').innerText()
@@ -174,9 +184,10 @@ try {
   await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
   if (await goEdit2.count()) {
     await goEdit2.click({ noWaitAfter: true }).catch(() => {})
-    await page.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
+    await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
+  await bridgeLegacy(page)
   }
-  if (/#\/editor/.test(page.url())) {
+  if (/#\/(?:editor-legacy|editor)/.test(page.url())) {
     await page.locator('.alert-banner').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
     const banner = await page.locator('.alert-banner').innerText().catch(() => '')
     await page.screenshot({ path: join(OUT, `${TAG}-blocked-banner.png`) })
@@ -189,7 +200,8 @@ try {
   await page.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(400)
   await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
-  await page.waitForURL(/#\/editor\//, { timeout: 30000 })
+await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  await bridgeLegacy(page)
   await waitEditorReady(page)
   await sleep(600)
   const before = errors.length
@@ -279,7 +291,8 @@ try {
   await mp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
   await sleep(500)
   await mp.locator('button:has-text("一键体验示例作品")').tap({ noWaitAfter: true })
-  await mp.waitForURL(/#\/editor\//, { timeout: 30000 })
+await mp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  await bridgeLegacy(mp)
   await waitEditorReady(mp)
   await sleep(800)
   const mEditorScroll = await mp.evaluate(() => window.scrollY)
@@ -382,7 +395,8 @@ let visitorADemoId = ''
     add('C2 上传结果使用深色试听播放器（无原生白底 audio）', playerInfo.hasCard && playerInfo.customPlayer && playerInfo.playBtn && playerInfo.nativeControls === 0 && audioSrcOk, playerInfo)
     await cp.screenshot({ path: join(OUT, `${TAG}-composer-upload-result.png`), fullPage: true })
     await cp.locator('button:has-text("去编排")').click({ noWaitAfter: true }).catch(() => {})
-    await cp.waitForURL(/#\/editor\//, { timeout: 30000 }).catch(() => {})
+    await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
+  await bridgeLegacy(cp)
     await waitEditorReady(cp)
     // C8. 线上存储直链与站点不同源（adep.top，无 CORS 头）：节拍分析须经 /api/audio 分片代理拿到音频字节，chip 显示已对齐
     let chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
@@ -445,9 +459,10 @@ let visitorADemoId = ''
     await cp.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(500)
     await cp.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
-    await cp.waitForURL(/#\/editor\//, { timeout: 30000 })
+await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+    await bridgeLegacy(cp)
     visitorAEditorUrl = cp.url()
-    visitorADemoId = (visitorAEditorUrl.match(/#\/editor\/([^/?]+)/) || [])[1] || ''
+    visitorADemoId = (visitorAEditorUrl.match(/#\/(?:editor|editor-legacy)\/([^/?]+)/) || [])[1] || ''
     await waitEditorReady(cp)
     await sleep(600)
     const apiUrls = await cp.evaluate(async () => {
@@ -547,7 +562,8 @@ let visitorADemoId = ''
     await dp2.goto(BASE + '/#/', { waitUntil: 'networkidle' })
     await sleep(400)
     await dp2.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
-    await dp2.waitForURL(/#\/editor\//, { timeout: 30000 })
+await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+    await bridgeLegacy(dp2)
     await waitEditorReady(dp2)
     await dp2.locator('.insp-tab').first().waitFor({ state: 'visible', timeout: 60000 })
     await sleep(600)

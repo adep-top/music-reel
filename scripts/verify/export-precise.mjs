@@ -29,7 +29,7 @@ page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 
 await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
-await page.goto(`${DEV_URL}/#/editor/${VIDEO_ID}`, { waitUntil: 'networkidle' })
+await page.goto(`${DEV_URL}/#/editor-legacy/${VIDEO_ID}`, { waitUntil: 'networkidle' })
 await page.waitForSelector('canvas', { timeout: 15000 })
 
 // 等节拍表写入（与 export-webm.mjs 同口径）
