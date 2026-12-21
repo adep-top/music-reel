@@ -31,6 +31,20 @@ export const BIZ_TYPE_LABELS = {
   admin: '管理调整',
 }
 
+// PAY-05 发票申请状态中文标签（pending 待处理 / issuing 处理中 / issued 已开具 / rejected 已驳回）。
+export const INVOICE_STATUS_LABELS = {
+  pending: '待处理',
+  issuing: '处理中',
+  issued: '已开具',
+  rejected: '已驳回',
+}
+
+// 发票抬头类别中文标签（company 企业 / personal 个人）。
+export const INVOICE_TITLE_TYPE_LABELS = {
+  personal: '个人',
+  company: '企业',
+}
+
 export const pointsState = reactive({
   balance: 0,
   packages: [],

@@ -26,6 +26,7 @@
     "verify:points": "bun scripts/verify/verify-points.mjs",
     "verify:points-music": "bun scripts/verify/verify-points-music.mjs",
     "verify:points-bills": "bun scripts/verify/verify-points-bills.mjs",
+    "verify:invoices": "bun scripts/verify/verify-invoices.mjs",
     "verify:ux": "bun scripts/verify/verify-ux.mjs",
     "verify:ai": "bun scripts/verify/verify-ai-config.mjs",
     "verify:no-tts": "bun scripts/verify/verify-no-tts.mjs",

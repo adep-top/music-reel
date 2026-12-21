@@ -697,4 +697,25 @@ export const api = {
     /** 流水区间/类型汇总（后端聚合）：{ reason?, from?, to? } */
     ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
   },
+  // PAY-05 发票：服务端代理平台发票 API，项目 Key 不下发前端；访客隔离由服务端 x-visitor-id 强制。
+  invoices: {
+    /** 发票抬头列表 */
+    titles: () => request('invoices/titles'),
+    /** 新增抬头：{ titleType, title, taxId, email, phone, address, bankName, bankAccount, isDefault } */
+    createTitle: (body) => request('invoices/titles', { method: 'POST', json: body }),
+    /** 修改抬头 */
+    updateTitle: (titleId, body) => request(`invoices/titles/${titleId}`, { method: 'PUT', json: body }),
+    /** 删除抬头 */
+    deleteTitle: (titleId) => request(`invoices/titles/${titleId}`, { method: 'DELETE' }),
+    /** 可开票订单（本人已支付且未开票）：{ limit, offset } */
+    eligibleOrders: (params) => request('invoices/eligible-orders', { query: params }),
+    /** 提交开票申请：{ titleId, orderIds, note } */
+    apply: (body) => request('invoices', { method: 'POST', json: body }),
+    /** 申请记录列表：{ limit, offset } */
+    applications: (params) => request('invoices', { query: params }),
+    /** 申请详情 */
+    detail: (id) => request(`invoices/${id}`),
+    /** 下载电子发票（JSON + base64：{ fileName, fileSize, contentType, dataBase64 }） */
+    download: (id) => request(`invoices/${id}/file`),
+  },
 }

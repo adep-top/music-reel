@@ -6,8 +6,10 @@ import {
   POINT_REASON_LABELS,
   ORDER_STATUS_LABELS,
   BIZ_TYPE_LABELS,
+  INVOICE_STATUS_LABELS,
+  INVOICE_TITLE_TYPE_LABELS,
 } from '../points.js'
-import { friendlyError } from '../ui.js'
+import { friendlyError, base64ToBytes, downloadBlob } from '../ui.js'
 import { buildCsv, csvBlob, csvFilename } from '../pointsCsv.js'
 
 const PAY_ORIGIN = 'https://adep.top'
@@ -41,6 +43,7 @@ const TABS = [
   { id: 'recharge', label: '充值', testid: 'tab-recharge' },
   { id: 'orders', label: '充值记录', testid: 'tab-orders' },
   { id: 'ledger', label: '积分明细', testid: 'tab-ledger' },
+  { id: 'invoices', label: '发票', testid: 'tab-invoices' },
 ]
 const ORDER_FILTERS = [
   { id: '', label: '全部' },
@@ -93,6 +96,45 @@ const ledgerReason = ref('')
 const ledgerFrom = ref('')
 const ledgerTo = ref('')
 const exporting = ref(false)
+
+// ---------- 发票（PAY-05）：抬头管理 / 可开票订单多选 / 申请记录 / 下载 ----------
+const invoiceState = reactive({
+  titles: [],
+  eligible: [],
+  applications: [],
+  titlesLoading: false,
+  eligibleLoading: false,
+  appsLoading: false,
+  titlesError: '',
+  eligibleError: '',
+  appsError: '',
+  titlesLoaded: false,
+  eligibleLoaded: false,
+  appsLoaded: false,
+  selected: new Set(),
+  submitting: false,
+  downloadingId: '',
+})
+const activeTitleId = ref('')
+const titleModalOpen = ref(false)
+const titleFormError = ref('')
+const confirmDeleteTitleId = ref('')
+const preselectOrderNo = ref('')
+const titleForm = reactive({
+  id: '',
+  titleType: 'personal',
+  title: '',
+  taxId: '',
+  email: '',
+  phone: '',
+  address: '',
+  bankName: '',
+  bankAccount: '',
+  isDefault: false,
+})
+
+const invoiceStatusLabel = (s) => INVOICE_STATUS_LABELS[s] || s || '—'
+const invoiceTitleTypeLabel = (t) => INVOICE_TITLE_TYPE_LABELS[t] || t || '—'
 
 const LEDGER_HEADERS = [
   { key: 'createdAt', label: '时间' },
@@ -238,6 +280,7 @@ function setTab(id) {
   activeTab.value = id
   if (id === 'orders' && !ordersState.loaded) loadOrders(true)
   if (id === 'ledger' && !ledgerState.loaded) loadLedger(true)
+  if (id === 'invoices') loadInvoices()
 }
 
 async function loadOrders(reset = false) {
@@ -423,6 +466,222 @@ async function exportLedgerCsv() {
   }
 }
 
+// ---------- 发票：抬头 / 可开票订单 / 申请记录 ----------
+async function loadTitles() {
+  if (invoiceState.titlesLoading) return
+  invoiceState.titlesLoading = true
+  invoiceState.titlesError = ''
+  try {
+    const res = await api.invoices.titles()
+    invoiceState.titles = Array.isArray(res?.titles) ? res.titles : []
+    invoiceState.titlesLoaded = true
+    const exists = invoiceState.titles.find((t) => t.id === activeTitleId.value)
+    const def = invoiceState.titles.find((t) => t.isDefault)
+    activeTitleId.value = exists ? activeTitleId.value : def?.id || invoiceState.titles[0]?.id || ''
+  } catch (e) {
+    invoiceState.titlesError = friendlyError(e, '发票抬头加载失败，请稍后重试')
+  } finally {
+    invoiceState.titlesLoading = false
+  }
+}
+
+async function loadEligible() {
+  if (invoiceState.eligibleLoading) return
+  invoiceState.eligibleLoading = true
+  invoiceState.eligibleError = ''
+  try {
+    const res = await api.invoices.eligibleOrders({ limit: 100, offset: 0 })
+    invoiceState.eligible = Array.isArray(res?.orders) ? res.orders : []
+    invoiceState.eligibleLoaded = true
+    // 从充值记录带入的订单预选：在可开票列表里则勾选，否则提示不可开票。
+    if (preselectOrderNo.value) {
+      const target = invoiceState.eligible.find((o) => (o.outTradeNo || o.id) === preselectOrderNo.value)
+      if (target) {
+        const s = new Set(invoiceState.selected)
+        s.add(target.id)
+        invoiceState.selected = s
+      } else {
+        toast('该订单已开票或暂不可开票', 'info')
+      }
+      preselectOrderNo.value = ''
+    }
+  } catch (e) {
+    invoiceState.eligibleError = friendlyError(e, '可开票订单加载失败，请稍后重试')
+  } finally {
+    invoiceState.eligibleLoading = false
+  }
+}
+
+async function loadApplications() {
+  if (invoiceState.appsLoading) return
+  invoiceState.appsLoading = true
+  invoiceState.appsError = ''
+  try {
+    const res = await api.invoices.applications({ limit: 100, offset: 0 })
+    invoiceState.applications = Array.isArray(res?.applications) ? res.applications : []
+    invoiceState.appsLoaded = true
+  } catch (e) {
+    invoiceState.appsError = friendlyError(e, '发票申请记录加载失败，请稍后重试')
+  } finally {
+    invoiceState.appsLoading = false
+  }
+}
+
+function loadInvoices() {
+  return Promise.all([loadTitles(), loadEligible(), loadApplications()])
+}
+
+const eligibleSelected = computed(() => invoiceState.eligible.filter((o) => invoiceState.selected.has(o.id)))
+const allEligibleSelected = computed(() => invoiceState.eligible.length > 0 && eligibleSelected.value.length === invoiceState.eligible.length)
+const selectedTotalMinor = computed(() => eligibleSelected.value.reduce((sum, o) => sum + Number(o.amountMinor || 0), 0))
+const activeTitle = computed(() => invoiceState.titles.find((t) => t.id === activeTitleId.value) || null)
+
+function toggleEligibleOrder(id) {
+  const s = new Set(invoiceState.selected)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  invoiceState.selected = s
+}
+
+function toggleAllEligible() {
+  const s = new Set()
+  if (!allEligibleSelected.value) invoiceState.eligible.forEach((o) => s.add(o.id))
+  invoiceState.selected = s
+}
+
+function validateTitleForm() {
+  if (!['personal', 'company'].includes(titleForm.titleType)) return '请选择抬头类型（个人 / 企业）'
+  if (!titleForm.title.trim()) return '请填写抬头名称'
+  if (titleForm.title.trim().length > 100) return '抬头名称不能超过 100 个字符'
+  if (titleForm.titleType === 'company' && !titleForm.taxId.trim()) return '企业抬头必须填写纳税人识别号'
+  const taxId = titleForm.taxId.trim().toUpperCase()
+  if (taxId && !/^[0-9A-Z]{15,20}$/.test(taxId)) return '纳税人识别号需为 15~20 位大写字母或数字'
+  if (!titleForm.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(titleForm.email.trim())) return '接收邮箱格式不正确'
+  if (titleForm.phone.trim() && !/^[0-9+\-\s]{3,40}$/.test(titleForm.phone.trim())) return '联系电话格式不正确（3~40 位数字、+、- 或空格）'
+  if (titleForm.address.trim().length > 200) return '地址不能超过 200 个字符'
+  if (titleForm.bankName.trim().length > 100) return '开户行不能超过 100 个字符'
+  if (titleForm.bankAccount.trim().length > 60) return '银行账号不能超过 60 个字符'
+  return ''
+}
+
+function openTitleForm(title = null) {
+  titleForm.id = title?.id || ''
+  titleForm.titleType = title?.titleType || 'personal'
+  titleForm.title = title?.title || ''
+  titleForm.taxId = title?.taxId || ''
+  titleForm.email = title?.email || ''
+  titleForm.phone = title?.phone || ''
+  titleForm.address = title?.address || ''
+  titleForm.bankName = title?.bankName || ''
+  titleForm.bankAccount = title?.bankAccount || ''
+  titleForm.isDefault = !!title?.isDefault
+  titleFormError.value = ''
+  confirmDeleteTitleId.value = ''
+  titleModalOpen.value = true
+}
+
+function closeTitleForm() {
+  titleModalOpen.value = false
+  titleFormError.value = ''
+}
+
+async function saveTitle() {
+  const err = validateTitleForm()
+  if (err) { titleFormError.value = err; return }
+  titleFormError.value = ''
+  const payload = {
+    titleType: titleForm.titleType,
+    title: titleForm.title.trim(),
+    taxId: titleForm.taxId.trim().toUpperCase(),
+    email: titleForm.email.trim(),
+    phone: titleForm.phone.trim(),
+    address: titleForm.address.trim(),
+    bankName: titleForm.bankName.trim(),
+    bankAccount: titleForm.bankAccount.trim(),
+    isDefault: titleForm.isDefault,
+  }
+  try {
+    if (titleForm.id) await api.invoices.updateTitle(titleForm.id, payload)
+    else await api.invoices.createTitle(payload)
+    closeTitleForm()
+    await loadTitles()
+    toast('发票抬头已保存', 'success')
+  } catch (e) {
+    titleFormError.value = friendlyError(e, '保存发票抬头失败，请稍后重试')
+  }
+}
+
+async function removeTitle(title) {
+  if (confirmDeleteTitleId.value !== title.id) {
+    confirmDeleteTitleId.value = title.id
+    return
+  }
+  try {
+    await api.invoices.deleteTitle(title.id)
+    confirmDeleteTitleId.value = ''
+    if (activeTitleId.value === title.id) activeTitleId.value = ''
+    await loadTitles()
+    toast('发票抬头已删除', 'success')
+  } catch (e) {
+    confirmDeleteTitleId.value = ''
+    toast(friendlyError(e, '删除发票抬头失败，请稍后重试'), 'error')
+  }
+}
+
+async function setDefaultTitle(title) {
+  try {
+    await api.invoices.updateTitle(title.id, { ...title, isDefault: true })
+    await loadTitles()
+  } catch (e) {
+    toast(friendlyError(e, '设置默认抬头失败，请稍后重试'), 'error')
+  }
+}
+
+async function submitInvoice() {
+  if (invoiceState.submitting) return
+  if (!activeTitle.value) { invoiceState.eligibleError.value = '请先添加并选择发票抬头'; return }
+  if (invoiceState.selected.size === 0) { invoiceState.eligibleError.value = '请选择需要开票的订单'; return }
+  invoiceState.submitting = true
+  invoiceState.eligibleError.value = ''
+  try {
+    await api.invoices.apply({ titleId: activeTitle.value.id, orderIds: [...invoiceState.selected], note: '' })
+    invoiceState.selected = new Set()
+    await Promise.all([loadApplications(), loadEligible()])
+    toast('开票申请已提交，开具完成后可在此下载电子发票', 'success')
+  } catch (e) {
+    const code = e?.code || ''
+    if (code === 'INVOICE_ORDER_ALREADY_APPLIED' || e?.status === 409) {
+      invoiceState.eligibleError.value = '订单已申请开票，请查看申请记录'
+      await Promise.all([loadEligible(), loadApplications()])
+    } else {
+      invoiceState.eligibleError.value = friendlyError(e, '提交开票申请失败，请稍后重试')
+    }
+  } finally {
+    invoiceState.submitting = false
+  }
+}
+
+async function downloadInvoice(app) {
+  if (invoiceState.downloadingId) return
+  invoiceState.downloadingId = app.id
+  try {
+    const res = await api.invoices.download(app.id)
+    const bytes = base64ToBytes(res?.dataBase64)
+    const blob = new Blob([bytes], { type: res?.fileContentType || 'application/pdf' })
+    downloadBlob(blob, res?.fileName || `invoice-${app.applyNo || app.id}.pdf`)
+    toast('电子发票已下载', 'success')
+  } catch (e) {
+    toast(friendlyError(e, '下载电子发票失败，请稍后重试'), 'error')
+  } finally {
+    invoiceState.downloadingId = ''
+  }
+}
+
+function applyInvoiceFromOrder(order) {
+  preselectOrderNo.value = order.outTradeNo || order.id
+  setTab('invoices')
+}
+
 function closeIframe() {
   stopPoll()
   pay.value = null
@@ -435,6 +694,8 @@ function closeModal() {
   stopPoll()
   pay.value = null
   detailOrder.value = null
+  titleModalOpen.value = false
+  confirmDeleteTitleId.value = ''
   errorText.value = ''
   notice.value = ''
   closePointsCenter()
@@ -445,6 +706,11 @@ function closeModal() {
 
 function onKeydown(ev) {
   if (ev.key !== 'Escape') return
+  if (titleModalOpen.value) {
+    closeTitleForm()
+    ev.stopPropagation()
+    return
+  }
   if (detailOrder.value) {
     closeOrderDetail()
     ev.stopPropagation()
@@ -648,6 +914,7 @@ onBeforeUnmount(() => {
                 <button v-if="o.status === 'pending' && o.payUrl" type="button" class="btn-mini" data-testid="order-pay" @click="startPay(o)">继续支付</button>
                 <button v-if="o.status === 'pending'" type="button" class="btn-mini ghost" :disabled="syncing" @click="refreshOrder(o)">刷新状态</button>
                 <button v-if="o.status === 'pending'" type="button" class="btn-mini danger" :disabled="closingId === o.id" data-testid="order-close" @click="closeOrder(o)">关闭订单</button>
+                <button v-if="o.status === 'paid'" type="button" class="btn-mini" data-testid="order-invoice" @click="applyInvoiceFromOrder(o)">申请开票</button>
               </div>
             </li>
           </ul>
@@ -731,6 +998,133 @@ onBeforeUnmount(() => {
             {{ ledgerState.loading ? '加载中…' : '加载更多' }}
           </button>
         </section>
+
+        <!-- 发票：抬头管理 / 可开票订单多选 / 申请记录 / 下载 -->
+        <section v-show="activeTab === 'invoices'" class="tab-pane" data-testid="tab-pane-invoices">
+          <!-- 抬头管理 -->
+          <div class="invoice-block">
+            <div class="invoice-block-head">
+              <b>发票抬头</b>
+              <button type="button" class="btn-mini" data-testid="invoice-title-add" @click="openTitleForm()">新增抬头</button>
+            </div>
+            <p v-if="invoiceState.titlesError" class="points-error" data-testid="invoice-titles-error">{{ invoiceState.titlesError }}</p>
+            <p v-else-if="!invoiceState.titlesLoading && !invoiceState.titles.length" class="orders-empty">还没有发票抬头，新增后即可为已支付订单申请开票。</p>
+            <ul v-else class="invoice-title-list">
+              <li v-for="t in invoiceState.titles" :key="t.id" class="invoice-title-row" :data-title-id="t.id">
+                <div class="invoice-title-main">
+                  <b>{{ t.title }}</b>
+                  <span class="invoice-title-meta">
+                    <span class="title-type">{{ invoiceTitleTypeLabel(t.titleType) }}</span>
+                    <span v-if="t.isDefault" class="title-default">默认</span>
+                  </span>
+                  <span class="order-id">
+                    <template v-if="t.taxId">税号：{{ t.taxId }} · </template>邮箱：{{ t.email }}
+                    <template v-if="t.phone"> · 电话：{{ t.phone }}</template>
+                    <template v-if="t.address"> · 地址：{{ t.address }}</template>
+                    <template v-if="t.bankName"> · 开户行：{{ t.bankName }}</template>
+                    <template v-if="t.bankAccount"> · 账号：{{ t.bankAccount }}</template>
+                  </span>
+                </div>
+                <div class="order-actions">
+                  <template v-if="confirmDeleteTitleId === t.id">
+                    <span class="title-confirm">确认删除该抬头？</span>
+                    <button type="button" class="btn-mini danger" @click="removeTitle(t)">确认删除</button>
+                    <button type="button" class="btn-mini ghost" @click="confirmDeleteTitleId = ''">取消</button>
+                  </template>
+                  <template v-else>
+                    <button v-if="!t.isDefault" type="button" class="btn-mini ghost" @click="setDefaultTitle(t)">设为默认</button>
+                    <button type="button" class="btn-mini" @click="openTitleForm(t)">编辑</button>
+                    <button type="button" class="btn-mini danger" @click="removeTitle(t)">删除</button>
+                  </template>
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <!-- 可开票订单 -->
+          <div class="invoice-block">
+            <div class="invoice-block-head">
+              <b>可开票订单</b>
+              <label v-if="invoiceState.eligible.length" class="invoice-select-all">
+                <input type="checkbox" :checked="allEligibleSelected" @change="toggleAllEligible" aria-label="全选订单" />
+                全选
+              </label>
+            </div>
+            <p v-if="invoiceState.eligibleError" class="points-error" data-testid="invoice-eligible-error">{{ invoiceState.eligibleError }}</p>
+            <p v-else-if="!invoiceState.eligibleLoading && !invoiceState.eligible.length" class="orders-empty">暂无可开票订单：已支付且未开票的订单会在这里显示。</p>
+            <ul v-else class="invoice-order-list">
+              <li v-for="o in invoiceState.eligible" :key="o.id" class="invoice-order-row">
+                <label class="invoice-order-pick">
+                  <input
+                    type="checkbox"
+                    :checked="invoiceState.selected.has(o.id)"
+                    @change="toggleEligibleOrder(o.id)"
+                    :aria-label="'选择订单 ' + (o.orderNo || o.outTradeNo)"
+                  />
+                  <span class="invoice-order-info">
+                    <b>{{ o.subject || '积分充值' }}</b>
+                    <span class="order-id">{{ o.orderNo || o.outTradeNo }}<template v-if="o.outTradeNo && o.outTradeNo !== o.orderNo"> · {{ o.outTradeNo }}</template></span>
+                    <span class="order-id">{{ fmtTime(o.paidAt || o.createdAt) }}</span>
+                  </span>
+                </label>
+                <span class="invoice-order-amount">{{ fmtPrice(o.amountMinor) }}</span>
+              </li>
+            </ul>
+
+            <div class="invoice-submit-row">
+              <label v-if="invoiceState.titles.length" class="invoice-title-pick">
+                <span>开票抬头</span>
+                <select v-model="activeTitleId" aria-label="选择发票抬头">
+                  <option v-for="t in invoiceState.titles" :key="t.id" :value="t.id">{{ t.title }}{{ t.isDefault ? '（默认）' : '' }}</option>
+                </select>
+              </label>
+              <span class="invoice-total">合计：{{ fmtPrice(selectedTotalMinor) }}</span>
+              <button
+                type="button"
+                class="btn-buy"
+                data-testid="invoice-submit"
+                :disabled="invoiceState.submitting || invoiceState.selected.size === 0 || !activeTitle"
+                @click="submitInvoice"
+              >
+                {{ invoiceState.submitting ? '提交中…' : '提交开票申请' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 申请记录 -->
+          <div class="invoice-block">
+            <div class="invoice-block-head"><b>申请记录</b></div>
+            <p v-if="invoiceState.appsError" class="points-error" data-testid="invoice-apps-error">{{ invoiceState.appsError }}</p>
+            <p v-else-if="!invoiceState.appsLoading && !invoiceState.applications.length" class="orders-empty">暂无发票申请记录。</p>
+            <ul v-else class="invoice-app-list">
+              <li v-for="app in invoiceState.applications" :key="app.id" class="invoice-app-row" :data-app-id="app.id">
+                <div class="invoice-app-main">
+                  <b>{{ app.title?.title || '—' }}</b>
+                  <span class="order-id">单号：{{ app.applyNo }}</span>
+                  <span class="order-id">订单：{{ app.orders.map((o) => o.orderNo || o.outTradeNo).filter(Boolean).join('、') || '—' }}</span>
+                  <span v-if="app.rejectReason" class="invoice-reject">驳回原因：{{ app.rejectReason }}</span>
+                  <span v-if="app.note" class="order-id">备注：{{ app.note }}</span>
+                </div>
+                <div class="invoice-app-meta">
+                  <span class="invoice-app-amount">{{ fmtPrice(app.amountMinor) }}</span>
+                  <span class="order-status" :class="app.status">{{ invoiceStatusLabel(app.status) }}</span>
+                  <span class="invoice-app-time">{{ fmtDateTime(app.createdAt) }}</span>
+                  <span v-if="app.invoiceNo" class="order-id">发票号：{{ app.invoiceNo }}</span>
+                  <button
+                    v-if="app.status === 'issued' && app.hasFile"
+                    type="button"
+                    class="btn-mini"
+                    data-testid="invoice-download"
+                    :disabled="invoiceState.downloadingId === app.id"
+                    @click="downloadInvoice(app)"
+                  >
+                    {{ invoiceState.downloadingId === app.id ? '下载中…' : '下载电子发票' }}
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </section>
       </template>
 
       <!-- 订单详情抽屉 -->
@@ -767,6 +1161,83 @@ onBeforeUnmount(() => {
           >
             关闭订单
           </button>
+          <button
+            v-if="detailOrder.status === 'paid'"
+            type="button"
+            class="btn-mini"
+            @click="applyInvoiceFromOrder(detailOrder); closeOrderDetail()"
+          >
+            申请开票
+          </button>
+        </div>
+      </div>
+
+      <!-- 发票抬头表单弹窗 -->
+      <div v-if="titleModalOpen" class="title-modal" role="dialog" aria-modal="true" aria-label="发票抬头编辑" data-testid="title-modal" @click.self="closeTitleForm">
+        <div class="title-modal-card">
+          <div class="drawer-head">
+            <b>{{ titleForm.id ? '编辑发票抬头' : '新增发票抬头' }}</b>
+            <button type="button" class="points-close" aria-label="关闭发票抬头编辑" data-testid="title-modal-close" @click="closeTitleForm">✕</button>
+          </div>
+          <div class="title-form">
+            <div class="form-field type-row" role="radiogroup" aria-label="抬头类型">
+              <button
+                type="button"
+                class="channel-option"
+                :class="{ active: titleForm.titleType === 'personal' }"
+                :aria-checked="titleForm.titleType === 'personal'"
+                @click="titleForm.titleType = 'personal'"
+              >
+                个人
+              </button>
+              <button
+                type="button"
+                class="channel-option"
+                :class="{ active: titleForm.titleType === 'company' }"
+                :aria-checked="titleForm.titleType === 'company'"
+                @click="titleForm.titleType = 'company'"
+              >
+                企业
+              </button>
+            </div>
+            <label class="form-field">
+              <span>{{ titleForm.titleType === 'company' ? '企业名称' : '抬头名称' }}<i>*</i></span>
+              <input v-model="titleForm.title" type="text" maxlength="100" placeholder="请填写名称" aria-label="抬头名称" />
+            </label>
+            <label v-if="titleForm.titleType === 'company'" class="form-field">
+              <span>纳税人识别号<i>*</i></span>
+              <input v-model="titleForm.taxId" type="text" maxlength="20" placeholder="统一社会信用代码 / 税号" aria-label="纳税人识别号" />
+            </label>
+            <label class="form-field">
+              <span>接收邮箱<i>*</i></span>
+              <input v-model="titleForm.email" type="email" maxlength="254" placeholder="电子发票接收邮箱" aria-label="接收邮箱" />
+            </label>
+            <label class="form-field">
+              <span>联系电话</span>
+              <input v-model="titleForm.phone" type="text" maxlength="40" placeholder="选填" aria-label="联系电话" />
+            </label>
+            <label class="form-field">
+              <span>地址</span>
+              <input v-model="titleForm.address" type="text" maxlength="200" placeholder="选填" aria-label="地址" />
+            </label>
+            <label class="form-field">
+              <span>开户行</span>
+              <input v-model="titleForm.bankName" type="text" maxlength="100" placeholder="选填" aria-label="开户行" />
+            </label>
+            <label class="form-field">
+              <span>银行账号</span>
+              <input v-model="titleForm.bankAccount" type="text" maxlength="60" placeholder="选填" aria-label="银行账号" />
+            </label>
+            <label class="form-field checkbox-field">
+              <input v-model="titleForm.isDefault" type="checkbox" aria-label="设为默认抬头" />
+              <span>设为默认抬头</span>
+            </label>
+            <p v-if="titleFormError" class="points-error" data-testid="title-form-error">{{ titleFormError }}</p>
+          </div>
+          <div class="drawer-actions">
+            <button type="button" class="btn-ghost" @click="closeTitleForm">取消</button>
+            <button type="button" class="btn-buy" data-testid="title-form-save" @click="saveTitle">保存抬头</button>
+          </div>
         </div>
       </div>
     </div>
@@ -926,6 +1397,63 @@ onBeforeUnmount(() => {
 .pay-alipay-hint { margin: 0; max-width: 390px; font-size: 13px; line-height: 1.7; color: #64748b; }
 .pay-alipay-btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 4px; padding: 12px 26px; border-radius: 12px; background: #1677ff; color: #fff; font-size: 15px; font-weight: 700; text-decoration: none; box-shadow: 0 8px 22px rgba(22, 119, 255, 0.28); }
 .pay-alipay-btn:hover { background: #0f65e0; }
+
+/* ---------- 发票页签 ---------- */
+.invoice-block { display: flex; flex-direction: column; gap: 10px; }
+.invoice-block + .invoice-block { margin-top: 16px; }
+.invoice-block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.invoice-block-head b { font-size: 14px; }
+.invoice-select-all { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2, #c3c8e6); cursor: pointer; }
+.invoice-title-list, .invoice-order-list, .invoice-app-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.invoice-title-row, .invoice-order-row, .invoice-app-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.09);
+}
+.invoice-title-main, .invoice-app-main { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.invoice-title-main b, .invoice-app-main b { font-size: 13px; color: var(--text, #fff); }
+.invoice-title-meta { display: inline-flex; align-items: center; gap: 6px; }
+.title-type { font-size: 10.5px; color: var(--text-3, #99a0c0); }
+.title-default { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 215, 138, 0.16); color: #ffd78a; }
+.title-confirm { font-size: 12px; color: #ffb3c0; }
+.invoice-order-pick { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; min-width: 0; cursor: pointer; }
+.invoice-order-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.invoice-order-info b { font-size: 13px; color: var(--text, #fff); }
+.invoice-order-amount, .invoice-app-amount { font-size: 13px; font-weight: 800; color: var(--text, #fff); white-space: nowrap; }
+.invoice-app-meta { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.invoice-app-time { font-size: 11px; color: var(--text-3, #99a0c0); white-space: nowrap; }
+.invoice-reject { font-size: 11.5px; color: #ffb3c0; }
+.invoice-submit-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.invoice-title-pick { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.invoice-title-pick select {
+  padding: 7px 10px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.07); color: var(--text, #fff); font-size: 12.5px; max-width: 220px;
+}
+.invoice-total { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--text, #fff); }
+.invoice-app-row .btn-mini { white-space: nowrap; }
+
+.order-status.issuing { background: rgba(143, 166, 255, 0.16); color: #93a6ff; }
+.order-status.issued { background: rgba(139, 232, 192, 0.16); color: #8be8c0; }
+.order-status.rejected { background: rgba(255, 199, 228, 0.16); color: #ffc7e4; }
+
+/* 抬头表单弹窗（面板内浮层） */
+.title-modal { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(10, 12, 24, 0.72); }
+.title-modal-card {
+  width: min(480px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 14px;
+  padding: 16px; border-radius: 16px; background: linear-gradient(180deg, rgba(38, 42, 70, 0.99), rgba(22, 24, 42, 0.99));
+  border: 1px solid rgba(255,255,255,0.16);
+}
+.title-form { display: flex; flex-direction: column; gap: 12px; }
+.form-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.form-field span i { color: #ffb3c0; font-style: normal; margin-left: 2px; }
+.form-field input[type='text'], .form-field input[type='email'] {
+  padding: 9px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.06); color: var(--text, #fff); font-size: 13px; outline: none;
+}
+.form-field input:focus { border-color: rgba(255, 215, 138, 0.55); }
+.type-row { flex-direction: row; gap: 8px; }
+.checkbox-field { flex-direction: row; align-items: center; gap: 8px; }
+.checkbox-field input { accent-color: #b8a4ff; }
+
 @media (max-width: 640px) {
   .points-overlay { padding: 10px; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }

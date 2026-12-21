@@ -105,6 +105,49 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - 浏览器：headless 390px 打开 `#/points`，三页签渲染、订单 / 明细空态、汇总卡片（累计充值 / 累计消费 / 当前余额）与「导出 CSV」按钮在；积分中心面板无横向溢出；console 0 报错。
   - **未在生产实测**：生产尚无真实支付 / 消费流水，明细带数据列表、真实入账与扣费 / 退款链路未在生产跑通，由本地 `verify:points` / `verify:points-music` / `verify:points-bills` 覆盖；待有真实订单后按本节口径复核 `consume` / `refund` 与幂等。
 
+## PAY-05 发票申请与记录（2026-12-22）
+
+### 服务端代理（`functions/invoices.ts` + `functions/_shared/invoices.ts`）
+
+- **配置复用，无新 env**：发票链路复用既有支付 env `ADEP_PAYMENT_BASE_URL / ADEP_PAYMENT_PROJECT_ID / ADEP_PAYMENT_API_KEY`；项目 Key 只从服务端 `ctx.env` 读取并出现在平台请求 `Authorization: Bearer …` 头，**绝不下发前端、不写日志、不进响应**。缺配置时 fail loud：`503 INVOICE_NOT_CONFIGURED`。
+- **访客隔离**：每个请求严格从 `x-visitor-id` 取访客并作为 `externalUserRef` 转发平台；不接受客户端 body / query 传入的访客标识或项目标识；无访客头 `400 VISITOR_REQUIRED`。跨访客读取抬头 / 申请 / 发票文件一律 `404`。
+- **代理路由**（平台基址 `https://adep.top`，项目路径 `/api/v1/projects/:projectId/invoices/...`）：
+
+| 方法与路径 | 说明 | 入参 / 出参要点 |
+| --- | --- | --- |
+| `GET /api/invoices/titles` | 本人发票抬头列表 | 出参 `titles[]`：`id/titleType/title/taxId/email/phone/address/bankName/bankAccount/isDefault/createdAt/updatedAt` |
+| `POST /api/invoices/titles` | 新增抬头 | body `{ titleType, title, taxId, email, phone, address, bankName, bankAccount, isDefault }`；出参 `title` |
+| `PUT /api/invoices/titles/:titleId` | 修改抬头 | 入参同上；出参 `title`；越权 / 不存在 `404` |
+| `DELETE /api/invoices/titles/:titleId` | 删除抬头 | 越权 / 不存在 `404` |
+| `GET /api/invoices/eligible-orders` | 本人已支付且未开票订单 | query `limit`（1–100，缺省 20）/ `offset`；出参 `{ orders, total }`，订单 `{ id, orderNo, outTradeNo, itemType, subject, amountMinor, currency, status, paidAt, createdAt }` |
+| `POST /api/invoices` | 提交开票申请 | body `{ titleId, orderIds[], note }`；金额由平台按订单实付合计，代理不信客户端金额；出参 `application` |
+| `GET /api/invoices` | 申请记录列表 | query `limit` / `offset`；出参 `{ applications, total }` |
+| `GET /api/invoices/:applicationId` | 申请详情 | 出参 `application`：`id/applyNo/title/amountMinor/currency/status/invoiceNo/rejectReason/note/hasFile/fileName/fileSize/fileContentType/orders[]/createdAt/issuedAt/rejectedAt` |
+| `GET /api/invoices/:applicationId/file` | 私有下载电子发票 | 仅 `issued` 且归属本访客可下；响应 JSON + base64 `{ fileName, fileSize, fileContentType, dataBase64 }`，`cache-control: no-store`；不产生公开 URL；文件上限 10 MiB；未开具 `403`、越权 `404` |
+
+- **校验口径（前端 + 服务端双重）**：抬头类型 `personal|company`；抬头名称 1–100 字符；**企业抬头税号必填**（15–20 位大写字母 / 数字）；邮箱必填且格式合法；电话 3–40 位数字 / `+` / `-` / 空格；地址 ≤200；开户行 ≤100；银行账号 ≤60；申请 `titleId` 必填；`orderIds` 非空字符串数组、去重、上限 50 笔；备注 ≤200。
+- **错误透传与兜底**：平台 4xx 错误码与中文文案透传（如重复开票 `409 INVOICE_ORDER_ALREADY_APPLIED`），不泄露上游地址 / Key / 内部细节；平台 401 按配置问题回落 `503`；超时 / 网络异常 / 上游 5xx 回落友好 `502 INVOICE_GATEWAY_ERROR`。
+
+### 前端页面（`PointsCenter.vue` / `api.js` / `points.js` / `ui.js`）
+
+- **发票页签**：积分中心在「充值 / 充值记录 / 积分明细」基础上新增「发票」页签，现有三页签功能与样式不回归。
+  - **抬头管理**：个人 / 企业切换；名称、税号（企业必填）、邮箱、电话、地址、开户行、账号、默认抬头；保存 / 编辑 / 删除（删除两步确认）；校验失败在表单内明确提示。
+  - **可开票订单**：展示本人已支付且未开票订单（订单号 / 平台单号 / 套餐 / 金额 / 时间）；支持多选与全选，实时显示合计金额；无抬头 / 无订单 / 无选择时禁用提交并给出引导。
+  - **提交申请**：调用云函数提交，提交中防重复点击；成功后刷新申请列表与可开票订单、清空选择并提示；重复 / 并发冲突（`409`）友好提示「订单已申请开票」并刷新列表。
+  - **申请记录**：申请号 / 抬头 / 金额 / 关联订单 / 状态（待处理 `pending` / 处理中 `issuing` / 已开具 `issued` / 已驳回 `rejected`）/ 申请时间；驳回展示 `rejectReason`；已开具展示发票号与「下载电子发票」按钮（base64 解码 → Blob → 浏览器保存，文件名安全）。
+- **充值记录入口**：已支付订单行与详情抽屉加「申请开票」按钮；点击切到发票页签并尽量预选该订单；若已不可开票（已申请 / 非已支付）则提示。
+- **体验**：移动端适配；空态 / 错误态 / 加载态友好；基础无障碍（`aria-label`、表单标签、Esc 先关抬头弹窗再关抽屉再关浮层）；不破坏 PAY-03 订单抽屉 / CSV 导出 / 汇总卡片 / 支付轮询。
+
+### 测试与线上冒烟
+
+- **本地回归（不联网）**：`scripts/verify/verify-invoices.mjs` 50 项——配置缺失 503 fail loud、缺访客拒绝、Key 仅服务端请求头且响应不泄露、`externalUserRef` 强制来自访客头、抬头校验与字段映射、抬头 CRUD、可开票订单映射、申请金额不信客户端、非法入参拒绝、409 重复开票透传、列表 / 详情 / 跨访客隔离、已开具文件 base64 内容与文件名安全、未开具 / 越权 403·404、网络异常 502 友好文案、状态 / 类型标签映射；已接入 `package.json`（`verify:invoices`）与 `verify:all`。`verify:points` / `verify:points-music` / `verify:points-bills` / `verify:ux` 无回归，`bun run build` 通过。
+- **线上冒烟（2026-12-22，测试访客 `smoke_e88afc0e276a4285`）**：
+  - `GET /api/invoices/titles`、`GET /api/invoices/eligible-orders`、`GET /api/invoices` 均 200；可开票订单 1 笔（`ORD-20261221-dc3c187f74`，Music Reel · 10 积分，100 分，`fulfilled`，2026-12-21 支付）。
+  - 个人抬头保存 `POST /api/invoices/titles` 200；提交开票申请 `POST /api/invoices` 200，**申请 ID `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`，状态 `pending`**（留给 PAY-06 管理端测试：查看 / 驳回释放订单）。
+  - 申请详情 `GET /api/invoices/:id` 200；未开具文件下载：本人 404 `BILLING_PROJECT_INVOICE_FILE_NOT_FOUND`、越权访客 404 `BILLING_PROJECT_INVOICE_NOT_FOUND`；越权访客读详情同样 404，访客隔离生效。
+  - 线上静态包包含「发票」页签；headless 打开积分中心 → 发票页签，面板渲染「发票抬头 / 可开票订单 / 合计 / 提交开票申请 / 申请记录」，**console / pageerror 0 条**。
+- **测试申请处置**：冒烟产生的测试申请保留在生产，后续由管理端（PAY-06）驳回释放对应订单，不手工删除生产数据；平台开具回填（发票号 / 电子发票文件）与真实下载链路未在生产跑通，由本地 verify 覆盖。
+
 ## 验收记录（2026-12-22）
 
 - API 冒烟：`GET /api/points` 套餐 3 档；`POST /api/points/order {packageId:"p10"}` → `channel=sandbox`、平台单 `ORD-20261221-*`、`payUrl` 主机 `adep.top`；伪造回调返回 `paid:false` 余额保持 0；平台沙盒模拟支付后平台单 `fulfilled`，平台回调自动入账余额 10，重复 `order-status`/`points-pay-notify` 均不再加余额。

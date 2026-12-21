@@ -34,6 +34,26 @@ const ERR_TIMEOUT = /timeout|timed out|aborted|^(TimeoutError|AbortError)$/i
  * @param {unknown} err 捕获到的错误（Error / 字符串 / 任意）
  * @param {string} [fallback] 纯英文未知错误的中文兜底
  */
+/** base64 → Uint8Array（发票文件等二进制载荷解码）。 */
+export function base64ToBytes(base64) {
+  const binary = atob(String(base64 || ''))
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+/** 触发浏览器下载：Blob + 临时 <a>，下载后回收 ObjectURL。 */
+export function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function friendlyError(err, fallback = '操作失败，请稍后重试') {
   const raw = typeof err === 'string' ? err : String(err?.message ?? err ?? '')
   const code = err && typeof err === 'object' ? String(err.code || err.name || '') : ''

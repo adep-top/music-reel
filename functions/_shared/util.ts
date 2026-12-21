@@ -103,6 +103,7 @@ export interface ExternalFetchInit {
 export interface ExternalFetchResponse {
   ok: boolean
   status: number
+  headers?: { get(name: string): string | null }
   json(): Promise<unknown>
   arrayBuffer(): Promise<ArrayBuffer>
 }
@@ -127,6 +128,7 @@ export async function externalFetch(
     return {
       ok: resp.ok,
       status: resp.status,
+      headers: resp.headers ? { get: (n: string) => resp.headers.get(n) } : undefined,
       json: () => resp.json(),
       arrayBuffer: () => resp.arrayBuffer(),
     }
