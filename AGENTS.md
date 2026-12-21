@@ -34,8 +34,8 @@
 ## 4. 必跑验证
 
 ```bash
-bun run patrol:prod                        # 线上巡检（全量，约 4–5 分钟）：线上 prod 跑 functional 34 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据
-bun run patrol:prod:quick                  # 线上快速巡检（约 3 分钟）：functional + capture；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档（失败且配置 FEISHU_WEBHOOK secret 时推飞书）
+bun run patrol:prod                        # 线上巡检（全量，约 4–5 分钟）：线上 prod 跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据
+bun run patrol:prod:quick                  # 线上快速巡检（本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
 bun run verify:all -- --no-browser          # 一键：AI 配置 + tts 缓存 + 念白偏好 + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/念白/多频段节拍 硬门槛
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）

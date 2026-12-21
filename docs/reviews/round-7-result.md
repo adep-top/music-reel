@@ -11,7 +11,7 @@
 | --- | --- |
 | DB | 无 schema 变更（`uploads` 表沿用第 5 轮）；`adep publish` 报「schema 无漂移」 |
 | 云函数 | `bun --bun adep publish --only functions`：assets v7 / audio v8 / lyrics v7 / repo v4 / **songs v9** / tts v11 / **videos v9**（`songs`/`videos` 含 R7-01 幂等登记返回，`_shared/uploads.ts` 含 `findClaimArtifact` + `claimDirectUpload` 幂等） |
-| 前端 | `bunx --bun vite build` → `site/assets/index-CNPlksE5.js`（1,122.14 kB / gzip 321.65 kB）+ `site/assets/index-C6NDloB1.css`（70.88 kB）；`bun --bun adep publish --only frontend`（静态直通 7 文件 + SPA 回退） |
+| 前端 | `bunx --bun vite build` → `site/assets/index-CEeHjV0X.js`（1,122.14 kB / gzip 321.65 kB）+ `site/assets/index-ujRpzPQH.css`（70.88 kB）；`bun --bun adep publish --only frontend`（静态直通 7 文件 + SPA 回退） |
 | 提交 | `fd28071` `fix(round-7): R7-01~R7-05 …`（origin + github 均已推送） |
 
 ## 2. 代码与接口变更
@@ -45,7 +45,7 @@
 ## 4. 验证结果（最终代码）
 
 - **本地**：
-  - `bun run verify:all -- --no-browser` 全绿（EXIT=0）：verify:ai 42 / verify:isolation **143** / verify:ux **185** / tts 14 / voice 12 / marble 13+16+3+8 / rhythm 5/9；`bunx --bun vite build` 通过（`index-CNPlksE5.js` 1,122.14 kB + `index-C6NDloB1.css` 70.88 kB）。
+  - `bun run verify:all -- --no-browser` 全绿（EXIT=0）：verify:ai 42 / verify:isolation **143** / verify:ux **185** / tts 14 / voice 12 / marble 13+16+3+8 / rhythm 5/9；`bunx --bun vite build` 通过（`index-CEeHjV0X.js` 1,122.14 kB + `index-ujRpzPQH.css` 70.88 kB）。
   - `verify:export`：30s 成片 **32.5s / 14,057,642 字节（13.41MiB）**，errors none（第 6 轮 31.9s / 14,043,534 字节持平）；`verify:export2`：31.6s / 31.5s（各 13.5MB，frames=733 pts=733 backwards=0 dups=0 injected=0）。
   - 本地 51.8MB 24bit/48kHz 立体声 180s WAV（`ffmpeg -i public/assets/audio/long-180s.m4a -c:a pcm_s24le -ar 48000 -ac 2` → 51,806,670 字节 / 49.41MiB / 179.88s；`wav-repack-e2e.mjs`，`output/review-r7/local7-wav-repack-report.json`）：重打包 **34,537,756 字节（32.94MiB）**，「转换中…」→「无损大文件已转为 16-bit WAV 直传（32.9 MB）」；本地 dev 存储模拟不支持直传（`DIRECT_UPLOAD_UNAVAILABLE`）→ 自动回退 11 片分片（「改用分片上传 1/11（0%）…11/11（100%）」）；试听就绪 **0.6s**（179.9s）；节拍 **3.1s**「节拍已对齐 · 312 拍」；导出 **186.0s**（渲染 184.4s + 上传 ≈1.3s）；成片 **34,573,973 字节（32.97MiB）**、179.82s、1080×1920 VP9/Opus；悬停首播 **0.3s**。
 - **线上 `https://music-reel.adep.top`**：
@@ -99,22 +99,28 @@
 
 - 退出码 0、`errors: []`；报告 `output/assets-refresh/report.json`（不入库）。
 - `docs/screenshots/` 6 张均 **1440×900**：`home.png`（顶栏「开源 + Star」+ 顶栏星数）、`composer.png`、`gallery.png`（3 条新草稿 + 示例作品共 4 条）、`editor-marbleFrost-hit.png`（0:04 / 0:30，风格检查器，52 节拍）、`editor-marbleFrost-late.png`（0:06 / 0:30，声音检查器）、`star-hover.png`（整屏含「喜欢就点个 Star ⭐」悬停气泡）。
-- `preview.webp`：640×1136 动画 WebP，**77 帧 / 13,066ms / 3,264,766 字节**（实时采样 13s，按 `performance.now()` 帧间隔写 `img2webp -d`；首轮固定 100ms 编码导致 73 帧/7.3s 已重录修正）。
-- `docs/social-preview.png`：1280×640（416,899 字节，新编排台截图 + 新文案「弹珠落片 × 单字念白 × 真实刚体物理 × 直传直取」/ v0.2.0）。
-- 检查：`repoLink: 1`、`footerOpenSource: true`、`starTipVisible: '1'`（顶栏「开源 + Star」与页脚「源码已开源」仍在）；清理 `mr-assets-mxx2nyz8`（4 videos / 1 song，`failed: []`）。
+- `preview.webp`：640×1136 动画 WebP，**87 帧 / 13,149ms / 3,688,268 字节（3.52MiB）**（实时采样 13s，按 `performance.now()` 帧间隔写 `img2webp -d`；首轮固定 100ms 编码导致 73 帧/7.3s 已重录修正；CSS 微调后再次刷新）。
+- `docs/social-preview.png`：1280×640（416,972 字节，新编排台截图 + 新文案「弹珠落片 × 单字念白 × 真实刚体物理 × 直传直取」/ v0.2.0）。
+- 检查：`repoLink: 1`、`footerOpenSource: true`、`starTipVisible: '1'`（顶栏「开源 + Star」与页脚「源码已开源」仍在）；清理 `mr-assets-mxx6euih`（4 videos / 1 song，`failed: []`）。
 
 ### 8.3 自动化巡检
 
 - **本地一条命令**：`bun run patrol:prod`（全量：functional + capture + prod-e2e `--case=export`）/ `bun run patrol:prod:quick`（functional + capture）。入口 `scripts/review/patrol.mjs`；报告写 `output/patrol/<时间戳>/`（不入库）；任一步失败、`errors` 非空、capture `overflow` 非空、prod-e2e `ok !== true` 或非 `direct-single` 即非零退出。
 - **清理**：`scripts/review/cleanup.mjs`（`cleanupVisitor` / `cleanupVisitors`）+ `functional.mjs` / `capture.mjs` / `prod-e2e.mjs` 的 `--cleanup` 与独立访客注入；走查结束按访客删除作品/歌曲（含存储对象与 `uploads` 行）。
 - **首跑（全量，2026-12-21 09:19:47–09:24:14 UTC，`output/patrol/20261221-091947/patrol-summary.json` 不入库）**：`ok: true`，总耗时 **266.8s**。
-  - functional：**34/34 PASS**、`errors: []`、133.7s；清理 8 访客 7 videos / 7 songs。
+  - functional：首跑 **34/34 PASS**（当时 A4b 分支未计入；CI 适配后本地/CI 均为 **35/35**）、`errors: []`、133.7s；清理 8 访客 7 videos / 7 songs。
   - capture：**20 图**、`errors: []`、`overflow: []`、`transient: []`、32.8s；清理 2 访客 2 videos / 2 songs。
   - prod-e2e export：**ok=true**、`errors: []`、97.3s；`exportSec 45.2`（渲染 30.8s + 直传 14.4s，`uploadMode: direct-single`）、`hoverReadySec 0.5`、`downloadSec 35.8`、`sizeMB 13.35`、`audioReqsOnOpen 0`；清理 `v_1747a20aa98393cab2391b5f`（1 video / 1 song）。
   - 清理后 prod：`videos` / `songs` 中 `visitor_id IS NOT NULL` 均 **0**、`uploads` **0**、`storage ls --prefix videos|songs|uploads` 均无文件。
-- **GitHub Actions**：`.github/workflows/patrol.yml`（每日 09:17 北京时间 `schedule` + `workflow_dispatch`；ubuntu-latest 安装 bun + `playwright-core install chromium`；跑 `verify:all -- --no-browser` + 线上 `--quick`；artifact `patrol-report` 保留 14 天；失败时若有 `FEISHU_WEBHOOK` secret 则 POST 飞书，未配置静默跳过）；`scripts/verify/browser.mjs` 的 `findChrome()` 增补 Linux / `~/.cache/ms-playwright` 路径。首跑结果见 `docs/releases/v0.2.0.md`「发布记录」。
+- **GitHub Actions**：`.github/workflows/patrol.yml`（每日 09:17 北京时间 `schedule` + `workflow_dispatch`；ubuntu-latest 安装 bun + `fonts-noto-cjk` + `playwright-core install chromium`；跑 `verify:all -- --no-browser` + 线上 `--quick`；artifact `patrol-report` 保留 14 天；失败时若有 `FEISHU_WEBHOOK` secret 则 POST 飞书，未配置静默跳过）；`scripts/verify/browser.mjs` 的 `findChrome()` 增补 Linux / `~/.cache/ms-playwright` 路径。
+- **CI 实战迭代（4 次 `workflow_dispatch`，3 败 1 胜）**：
+  - `50771636511`（16m22s，fail）：慢速无头 Linux 暴露 B1 抢跑、C1 吉祥物 rAF 被后台节流、C7 404 未等就绪、E5 弹窗未关完、A 晚到 init `new lF(null)`、D2 tab 点击超时 → commit `c35a38d`：`waitEditorReady()` + 防后台节流启动参数 + workflow 装 `fonts-noto-cjk` + 超时放宽（functional/prod-e2e 20min、capture 15min、job 50min）。
+  - `50776663284`（12m37s，fail）：C2 上传结果 3.5s 抢跑、C4 Noto CJK 下「弹珠落片 · 玻璃折射」1–2px 省略号、D2 `.seg 渐变底色` 点击 `waiting for scheduled navigations` 卡死 → commit `cd98388`：剩余点击统一 `noWaitAfter`、C2 等 `.song-card`/去编排 ≤45s、`.tpl-card` 字号 11.5→11px/内边距 8px/间距微调/字距 −0.01em（重新 build + `adep publish --only frontend`）。
+  - `50780341161`（17m59s，fail）：D2「声音」tab 稳定性等待被软件渲染 rAF 饿死 30s；平台网关偶发 `/assets/bg/frost-glass.jpg` 502 计入 errors → commit `e3e9ae7`：D2「声音」/「重新分析」改 `dispatchEvent('click')`、静态资源 502/503/504 记 `report.transient`（接口 5xx 仍 errors）、patrol summary 带 `transient`。
+  - **`50785268968`（11m10s，✅ success，2026-12-21 10:57:11 → 11:08:21 UTC）**：verify `verify:all -- --no-browser` 43s 通过；线上 `--quick` **611.7s ok=true**——functional **35/35 PASS / 0 FAIL / errors 0 / transient 0**（485.8s；cleanup 8 访客 7 videos/7 songs）、capture **20 图 / errors 0 / overflow 0**（122.9s；cleanup 2 访客 2 videos/2 songs）；artifact `patrol-report` 上传成功；`Notify Feishu on failure` 因未配置 `FEISHU_WEBHOOK` 打印跳过并退出 0。CI 跑后 prod 校验：`videos`/`songs` 中 `visitor_id IS NOT NULL` 均 **0**、`uploads` **0**、`storage ls --prefix videos|songs` 无文件。
 
 ### 8.4 文档回写与收尾
 
 - `docs/requirements-marbleFrost.md` → **v3.13**（v3.13 变更摘要、§4.0.3 代码映射、§6.4n 实测、§7 巡检边界、§8 交付物、时间线第 34 轮）；`docs/plan-marbleFrost.md` → **v1.22**（状态行 + P2-10 行）；`README.md`（v0.2.0 亮点、实测指标表、已知限制 v3.12 口径、`patrol:prod` / `patrol:prod:quick` / `refresh-assets.mjs` 验证命令、目录结构）；`AGENTS.md`（必跑验证加巡检命令与物料刷新说明）；`CHANGELOG.md`、`docs/releases/v0.2.0.md`。
-- 只改 music-reel；平台仓库未动；本轮无云函数/前端逻辑改动（线上 functions songs v9 / videos v9 等与前端构建保持第 7 轮发布版本）。
+- 只改 music-reel；平台仓库未动；云函数未改（仍为第 7 轮发布版本：songs v9 / videos v9 / assets v7 / audio v8 / lyrics v7 / repo v4 / tts v11）；前端仅 `web/src/style.css` 模板卡标题微调（适配 Linux Noto CJK / Windows 雅黑不省略号），已重新 `bunx --bun vite build` + `bun --bun adep publish --only frontend` 上线，其余前端逻辑不变。
+- GitHub 发布：tag `v0.2.0` 最终指向含 CI 适配与文档回写的收尾提交，Release「v0.2.0 · 直传直取与稳定性大版本」：https://github.com/adep-top/music-reel/releases/tag/v0.2.0；Actions 巡检工作流首绿 run：https://github.com/adep-top/music-reel/actions/runs/50785268968 。

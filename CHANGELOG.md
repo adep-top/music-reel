@@ -12,8 +12,8 @@
 - **超大无损 WAV 客户端 16-bit 重打包（第 7 轮 R7-04）**：新增 `web/src/audioRepack.js`。>49MiB 的 `.wav`（如 48kHz/24bit 立体声 180s ≈51.8MB）在浏览器解码后按原采样率/声道/时长重打包为 16-bit PCM WAV（≈32.9MB）→ 走直传单文件，UI 明示「无损大文件已转为 16-bit WAV 直传（xx MB）」；重打包后仍 >49MiB（如 ≥96kHz）/ 解码失败 / 非 WAV → 原样分片并提示「大文件改用分片上传」。
 - **长曲码率自适应（第 6 轮 R6-04）**：`web/src/render/exporter.js` 的 `pickVideoBitrate(durationSec)` 按曲长自适应，目标单文件 ≤42MiB（30s 封顶 6Mbps 不回归；180s ≈1.83Mbps）；保持 1080×1920 / VP9 / Opus / 念白 / 混音 / 音画同步不变。180s 成片 ≈33MiB 走直传单文件。
 - **存储回收与 `uploads` 惰性清扫（第 6 轮 R6-02 / R6-03）**：`DELETE /api/videos/:id`、`DELETE /api/songs` 删行后 best-effort `storage.remove()` 清理单文件、封面、全部分片、`videos/<id>.*` 前缀残留与关联 `uploads` 行（站内 `/assets/...` 不删，单对象失败不阻断响应）；`POST .../upload-url` 签发前惰性清扫 `sweepUploads`：未消费 >24h 先删对象再删行、已消费 >7 天只删行，每次最多 20 行，异常吞掉不阻塞签发。
-- **自动化巡检（v0.2.0）**：新增 `scripts/review/patrol.mjs`（`bun run patrol:prod` / `bun run patrol:prod:quick`）依次跑线上 `functional.mjs` + `capture.mjs` + `prod-e2e.mjs --case=export`，任一失败或 `errors` 非空即非零退出；报告输出 `output/patrol/<时间戳>/`（不入库）；走查自动注入独立访客 id 并在结束后清理 prod 访客数据（`scripts/review/cleanup.mjs`）。新增 GitHub Actions `.github/workflows/patrol.yml`：每日 09:17（北京时间）定时 + 手动触发，ubuntu 上装 bun + playwright-core chromium，跑 `verify:all -- --no-browser` 与线上 `--quick`；失败时若配置了 `FEISHU_WEBHOOK` secret 则推送飞书通知（未配置静默跳过）；巡检报告作为 artifact 保留 14 天。
-- **发版物料刷新（v0.2.0）**：新增 `scripts/review/refresh-assets.mjs` 按线上新 UI 重截 `docs/screenshots/` 6 张（1440×900）、重录 `preview.webp`（640×1136 动画 WebP，约 13s）、重制 `docs/social-preview.png`（1280×640）；新增 `CHANGELOG.md`、`docs/releases/v0.2.0.md`。
+- **自动化巡检（v0.2.0）**：新增 `scripts/review/patrol.mjs`（`bun run patrol:prod` / `bun run patrol:prod:quick`）依次跑线上 `functional.mjs`（35 项）+ `capture.mjs`（20 图）+ `prod-e2e.mjs --case=export`，任一失败或 `errors` 非空即非零退出；报告输出 `output/patrol/<时间戳>/`（不入库）；走查自动注入独立访客 id 并在结束后清理 prod 访客数据（`scripts/review/cleanup.mjs`）。新增 GitHub Actions `.github/workflows/patrol.yml`：每日 09:17（北京时间）定时 + 手动触发，ubuntu 上装 bun + `fonts-noto-cjk` + playwright-core chromium，跑 `verify:all -- --no-browser` 与线上 `--quick`；失败时若配置了 `FEISHU_WEBHOOK` secret 则推送飞书通知（未配置静默跳过）；巡检报告作为 artifact 保留 14 天；已针对无头 Linux 慢速环境做就绪等待/防后台节流/`noWaitAfter`/`dispatchEvent`/静态资源 5xx 记 `transient` 适配，run [50785268968](https://github.com/adep-top/music-reel/actions/runs/50785268968) 首绿（11m10s）。
+- **发版物料刷新（v0.2.0）**：新增 `scripts/review/refresh-assets.mjs` 按线上新 UI 重截 `docs/screenshots/` 6 张（1440×900）、重录 `preview.webp`（640×1136 动画 WebP，87 帧 / 13.15s / 3.52MiB）、重制 `docs/social-preview.png`（1280×640）；新增 `CHANGELOG.md`、`docs/releases/v0.2.0.md`；`.tpl-card` 标题字号/间距微调，适配 Linux Noto CJK / Windows 雅黑不省略号。
 
 ### 健壮性（第 6–7 轮）
 
@@ -43,7 +43,8 @@
 | 180s 长曲成片 | 1.83Mbps / 1080×1920 VP9 / ≈33.16MiB，`direct-single` 直传单文件 |
 | 51.8MB 24bit/48kHz 立体声 180s WAV | 客户端重打包 32.9MB → 直传单文件（上传 32.3s、试听 0.6s、成片 32.91MiB 直传、悬停 0.1s） |
 | 单元测试 / 构建 | `verify:all -- --no-browser` 全绿；isolation 143 / ux 185 / ai 42 / tts 14 / voice 12；`vite build` 通过 |
-| 巡检首跑（全量） | 266.8s：functional 34/34、capture 20 图无错、prod-e2e export 45.2s（上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；清理 10 videos / 10 songs，删后 prod 零残留 |
+| 巡检首跑（本地全量） | 266.8s · ok=true：functional 34/34（CI 适配后 35/35）、capture 20 图无错、prod-e2e export 45.2s（上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；清理 10 videos / 10 songs，删后 prod 零残留 |
+| GitHub Actions 每日巡检首绿 | run [50785268968](https://github.com/adep-top/music-reel/actions/runs/50785268968) · 11m10s · success：verify:all 43s + 线上 --quick 611.7s（functional 35/35、capture 20 图，清理 7+2 videos / 7+2 songs） |
 
 ### 已知限制
 

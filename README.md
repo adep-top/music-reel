@@ -39,7 +39,7 @@
 | --- | --- |
 | ![作品库](docs/screenshots/gallery.png) | ![开源入口](docs/screenshots/star-hover.png) |
 
-> 以上 6 张截图为 v0.2.0 按线上「Aurora Glass」新界面重截（1440×900，`scripts/review/refresh-assets.mjs`；含首页顶栏「开源 + Star」与页脚「源码已开源」）。弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP，v0.2.0 重录，约 13s 实时采样）。社交预览图 `docs/social-preview.png`（1280×640）同步按新 UI 重制。
+> 以上 6 张截图为 v0.2.0 按线上「Aurora Glass」新界面重截（1440×900，`scripts/review/refresh-assets.mjs`；含首页顶栏「开源 + Star」与页脚「源码已开源」）。弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP，v0.2.0 重录：87 帧 / 13.15s / 3.52MiB，按实时帧间隔编码）。社交预览图 `docs/social-preview.png`（1280×640）同步按新 UI 重制。
 
 ## 特性
 
@@ -106,7 +106,7 @@
 | 180s 长曲成片 | **1.83Mbps / 1080×1920 VP9 / ≈33.16MiB** | `pickVideoBitrate` 自适应码率（第 6 轮线上 34,768,347 字节）；走直传单文件 `direct-single`，不再分片；第 7 轮 24bit WAV 源成片 32.91MiB、悬停 0.1s |
 | 51.8MB 24bit/48kHz 立体声 180s WAV | 重打包 **32.9MB** → 直传 **32.9MiB 成片** | 客户端 16-bit 重打包后直传单文件：上传 32.3s、试听 0.6s、节拍「节拍已对齐 · 312 拍」、成片直传、悬停 0.1s、`/api/audio` 0 次 |
 | 本地单测 / 构建 | 全绿 | `verify:ai` 42 / `verify:isolation` 143 / `verify:ux` 185 / `verify:tts` 14 / `verify:voice` 12 / `verify:marble` / `verify:rhythm` 5/9；`vite build` 通过 |
-| 巡检首跑（全量） | 266.8s · `ok: true` | functional 34/34（133.7s）· capture 20 图无错（32.8s）· prod-e2e export 45.2s（渲染 30.8s + 上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；自动清理 10 videos / 10 songs / 11 visitors，删后 prod 零残留 |
+| 巡检（本地全量 / GitHub Actions） | **266.8s · `ok: true`**（本地全量）<br>**11m10s · success**（CI `--quick`，run 50785268968） | functional **35/35**（本地 133.7s；CI 485.8s）· capture **20 图**无错（本地 32.8s；CI 122.9s）· prod-e2e export **45.2s**（渲染 30.8s + 上传 14.4s `direct-single`、悬停 0.5s、下载 35.8s、13.35MiB、`/api/audio` 0 次）；走查自动清理 10 videos / 10 songs / 11 visitors（CI 7+2 videos / 7+2 songs），删后 prod 零残留（`visitor_id IS NOT NULL` 0、`uploads` 0、存储无文件） |
 
 > 逐轮对比与证据见 [`docs/reviews/round-7-result.md`](docs/reviews/round-7-result.md)、[`docs/reviews/round-6-result.md`](docs/reviews/round-6-result.md) 与 [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md)；本地 30s 导出回归 `verify:export` 32.5s / 14,057,642 字节（13.41MiB）。
 
@@ -133,8 +133,8 @@ docker compose up --build     # http://localhost:8108
 ### 验证（marbleFrost）
 
 ```bash
-bun run patrol:prod       # 线上巡检（全量）：线上 prod 依次跑 functional 34 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据（约 4–5 分钟）
-bun run patrol:prod:quick # 线上快速巡检：functional + capture（约 3 分钟；GitHub Actions patrol.yml 每日 09:17 北京时间跑此档）
+bun run patrol:prod       # 线上巡检（全量）：线上 prod 依次跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据（约 4–5 分钟）
+bun run patrol:prod:quick # 线上快速巡检：functional + capture（本地约 3 分钟；GitHub Actions patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败时若有 FEISHU_WEBHOOK secret 推飞书）
 bun run verify:all       # 一键：verify:ai + isolation + ux + tts + voice + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）
 bun run verify:ai        # AI 音乐前端配置 + 云函数解析单测（41 项，不联网：字段元数据/校验/优先级/密钥隔离/生成链路/provider-test/续查）
 bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化 + 分片上传 + 直传签发/归属/登记（含幂等恢复）+ 删除清理/惰性清扫单测（143 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化、分片上传/缺片/越权/旧记录兼容；第 6 节 33 项覆盖直传：无访客 400、平台无 public 能力静默回退、路径/扩展名、未 PUT 登记 400、跨访客盗用凭证 403 不消费、重复登记幂等 already:true 且记录数不增（R7-01）、成片/封面双凭证、旧分片清零；第 7 节 R6-02 删除清理 19 项：直传/分片成片与歌曲回收对象、list 前缀残留分片、相邻 id 不误删、/assets 站内与 site/ 不可删、单对象失败不阻断、B 删 A 对象留存、upload 凭证行一并删；第 8 节 R6-03 惰性清扫 14 项：过期未消费对象在/不在、未过期保留、已消费 7 天内/外、每次最多 20 行、新签发凭证保留、remove 抛错/表查询抛错吞掉不阻塞签发；第 9 节 R7-01 登记幂等与崩溃恢复 14 项：歌曲/成片凭证重放 already:true 不插行不覆盖不写 parts、B 访客 403/404、凭证已用但歌曲产物不存在→重新登记插入、成片 result_url 非本凭证 path→重新登记覆盖并清旧分片）
@@ -152,13 +152,13 @@ bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，�
 bun run verify:export    # 浏览器按需：为当前访客现建样板作品（scripts/verify/fixture-video.mjs）后走完整导出（门槛 ≤1.5×曲长）
 bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
 bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（33 项，需先 build + serve；BASE_URL 可指线上/本地）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
-bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（34 项：桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C8 + 第 3 轮 UI 回归 D1–D4 + 第 4 轮优化回归 E1–E5 + 第 5 轮直传回归 F1–F4：直链成片 <video src=adep.top> 且打开无 /api/audio 预取 / 悬停即播 / fetch 直链下载字节一致 / 歌曲优先直传（本地真实跨域预检 204+PUT 201、线上 route 拦截校验 XHR PUT 与不落旧 multipart））
+bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（35 项：桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C8 + 第 3 轮 UI 回归 D1–D4 + 第 4 轮优化回归 E1–E5 + 第 5 轮直传回归 F1–F4：直链成片 <video src=adep.top> 且打开无 /api/audio 预取 / 悬停即播 / fetch 直链下载字节一致 / 歌曲优先直传（本地真实跨域预检 204+PUT 201、线上 route 拦截校验 XHR PUT 与不落旧 multipart））
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5   # 线上真实端到端：示例导出（「渲染中 x%」→「上传成片 x%」直传进度）→ 单文件直链登记 → 下载 ffprobe → 作品库打开无 /api/audio 预取 → <video> 直链悬停即播 → fetch(直链) 下载校验（含 512KB Range 网络采样）
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --file=output/review-r3/big-60s.wav --out=docs/reviews/round-5/shots --tag=prod5   # 线上 10MB 音频：直传单 PUT（「上传中 x%」）→ 直链试听 → 节拍分析（直链 fetch，0 次 /api/audio）→ 导出 → 作品库 + 下载校验
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --file=public/assets/audio/long-180s.m4a --title="长曲直传实测 180s" --out=docs/reviews/round-6/shots --tag=prod6fix   # 线上 180s 长曲（R6-04）：成片应 ≤45MiB 且直传单文件（出现「改用分片上传」即失败）
 bun scripts/review/wav-repack-e2e.mjs --base=https://music-reel.adep.top --file=output/review-r7/long-180s-24bit.wav --out=docs/reviews/round-7/shots --tag=prod7wav   # 线上 51.8MB 24bit 48kHz 立体声 180s WAV（R7-04）：Composer 重打包 16-bit（「转换中…」→「无损大文件已转为 16-bit WAV 直传（xx MB）」）→ 直传单 PUT（无分片）→ 直链试听 → 节拍 → 导出成片 ≤45MiB 直传单文件 → 作品库悬停秒播；生成 51.8MB 样本：ffmpeg -i public/assets/audio/long-180s.m4a -c:a pcm_s24le -ar 48000 -ac 2 output/review-r7/long-180s-24bit.wav
 bun scripts/review/capture.mjs --out=output/review-r2 --tag=r2      # 评审全页截图（桌面 + 移动 + 溢出/报错报告；ERR_NETWORK_CHANGED 等设备网络切换瞬态单独记入 transient，不算应用错误）
-bun scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top   # 按线上新 UI 刷新发布物料：重截 docs/screenshots/ 6 张（1440×900）+ 重录 preview.webp（13s）+ 重制 docs/social-preview.png；结束清理走查访客数据
+bun scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top   # 按线上新 UI 刷新发布物料：重截 docs/screenshots/ 6 张（1440×900）+ 重录 preview.webp（640×1136 / 87 帧 / 13.15s）+ 重制 docs/social-preview.png（1280×640）；结束清理走查访客数据
 bun scripts/review/patrol.mjs --base=https://music-reel.adep.top --quick  # 巡检入口（等价 bun run patrol:prod:quick；--out= 指定报告目录，默认 output/patrol/<时间戳>）
 ```
 
