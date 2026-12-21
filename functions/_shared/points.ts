@@ -42,6 +42,14 @@ export interface PointsOrderRow {
   paid_at: number | null
 }
 
+/** 充值订单状态合法取值（PAY-03；refunded 为平台退款后落本地口径）。 */
+export const ORDER_STATUSES = ['pending', 'paid', 'closed', 'refunded'] as const
+export type OrderStatus = (typeof ORDER_STATUSES)[number]
+
+export function isOrderStatus(status: unknown): status is OrderStatus {
+  return typeof status === 'string' && (ORDER_STATUSES as readonly string[]).includes(status)
+}
+
 export function orderView(row: Record<string, unknown>) {
   return {
     id: String(row.id ?? ''),
@@ -80,14 +88,27 @@ export async function getBalance(ctx: AdepContext, visitor: string): Promise<num
   return row ? Number(row.balance ?? 0) : 0
 }
 
-export async function listOrders(ctx: AdepContext, visitor: string, limit = 20) {
-  const rows = await ctx.cloud.db
-    .table('points_orders')
-    .where('visitor_id', visitor)
-    .orderBy('created_at', 'desc')
-    .limit(limit)
-    .get()
-  return rows.map((row) => orderView(row))
+export interface OrderListFilter {
+  status?: string
+  limit?: number
+  offset?: number
+}
+
+function clampOrderInt(value: unknown, fallback: number, max: number): number {
+  const n = Math.floor(Number(value))
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(Math.max(n, 0), max)
+}
+
+export async function listOrders(ctx: AdepContext, visitor: string, filter: OrderListFilter = {}) {
+  if (!visitor) return { items: [], total: 0, limit: 20, offset: 0 }
+  const limit = clampOrderInt(filter.limit, 20, 100)
+  const offset = clampOrderInt(filter.offset, 0, 100000)
+  let q = ctx.cloud.db.table('points_orders').where('visitor_id', visitor)
+  if (filter.status) q = q.where('status', filter.status)
+  const total = await q.count()
+  const rows = await q.orderBy('created_at', 'desc').limit(limit).offset(offset).get()
+  return { items: rows.map((row) => orderView(row)), total, limit, offset }
 }
 
 export async function findOwnOrder(ctx: AdepContext, orderId: string, visitor: string) {
@@ -183,17 +204,28 @@ export async function closePendingOrder(ctx: AdepContext, orderId: string): Prom
     .update({ status: 'closed', updated_at: now() })
 }
 
+/** 按平台状态把本地待支付订单落为终态：refunded → 已退款，其余关闭类 → 已关闭。 */
+async function markOrderTerminal(ctx: AdepContext, orderId: string, remoteStatus: string): Promise<void> {
+  const status = remoteStatus === 'refunded' ? 'refunded' : 'closed'
+  await ctx.cloud.db
+    .table('points_orders')
+    .where('id', orderId)
+    .where('status', 'pending')
+    .update({ status, updated_at: now() })
+}
+
 export type SyncResult = {
   paid: boolean
   closed: boolean
   credited: boolean
   balance: number
+  status: string
   order: Record<string, unknown> | null
 }
 
 /**
  * 统一查单核验：pending 订单向平台按 outTradeNo 查询；
- * 平台 paid/fulfilled → 校验单号/金额/项目一致后幂等入账；平台关闭/退款 → 本地关单；其余保持 pending。
+ * 平台 paid/fulfilled → 校验单号/金额/项目一致后幂等入账；平台关闭/退款 → 本地落终态；其余保持 pending。
  */
 export async function syncOrderWithPlatform(
   ctx: AdepContext,
@@ -203,24 +235,74 @@ export async function syncOrderWithPlatform(
   const visitor = String(local.visitor_id ?? '')
   const orderId = String(local.id ?? '')
   if (local.status === 'paid') {
-    return { paid: true, closed: false, credited: false, balance: await getBalance(ctx, visitor), order: local }
+    return { paid: true, closed: false, credited: false, balance: await getBalance(ctx, visitor), status: 'paid', order: local }
   }
-  if (local.status === 'closed') {
-    return { paid: false, closed: true, credited: false, balance: await getBalance(ctx, visitor), order: local }
+  if (local.status === 'closed' || local.status === 'refunded') {
+    return { paid: false, closed: true, credited: false, balance: await getBalance(ctx, visitor), status: String(local.status), order: local }
   }
   // refresh=1：平台侧回调丢失/延迟时主动向支付渠道查单并幂等补偿履约。
   const remote = await platformFindOrder(ctx, cfg, orderId, { refresh: true })
   if (isPlatformPaid(remote)) {
     const res = await creditPaidOrder(ctx, local, remote as PlatformOrder, cfg)
     const fresh = await findOrderById(ctx, orderId)
-    return { paid: true, closed: false, credited: res.credited, balance: res.balance, order: fresh ?? local }
+    return { paid: true, closed: false, credited: res.credited, balance: res.balance, status: 'paid', order: fresh ?? local }
   }
   if (remote && ['closed', 'refunded', 'cancelled', 'expired'].includes(remote.status)) {
-    await closePendingOrder(ctx, orderId)
+    await markOrderTerminal(ctx, orderId, remote.status)
     const fresh = await findOrderById(ctx, orderId)
-    return { paid: false, closed: true, credited: false, balance: await getBalance(ctx, visitor), order: fresh ?? local }
+    const status = fresh ? String(fresh.status) : 'closed'
+    return { paid: false, closed: true, credited: false, balance: await getBalance(ctx, visitor), status, order: fresh ?? local }
   }
-  return { paid: false, closed: false, credited: false, balance: await getBalance(ctx, visitor), order: local }
+  return { paid: false, closed: false, credited: false, balance: await getBalance(ctx, visitor), status: 'pending', order: local }
+}
+
+export interface CloseOrderResult {
+  closed: boolean
+  paid: boolean
+  status: string
+  credited: boolean
+  balance: number
+  order: Record<string, unknown> | null
+}
+
+/**
+ * 用户主动关闭待支付订单：平台远端单由调用方核验配置后传入；
+ * 已支付 → 按正常入账并返回 paid，避免误关已付订单；平台已关闭/退款 → 本地落对应终态；
+ * 仍待支付 → CAS pending → closed。已终态订单不重复操作、不改余额。
+ */
+export async function closeOrderWithRemote(
+  ctx: AdepContext,
+  cfg: PaymentRuntimeConfig,
+  local: Record<string, unknown>,
+  remote: PlatformOrder | null
+): Promise<CloseOrderResult> {
+  const visitor = String(local.visitor_id ?? '')
+  const orderId = String(local.id ?? '')
+  if (local.status === 'paid') {
+    return { closed: false, paid: true, status: 'paid', credited: false, balance: await getBalance(ctx, visitor), order: local }
+  }
+  if (local.status === 'closed' || local.status === 'refunded') {
+    return { closed: true, paid: false, status: String(local.status), credited: false, balance: await getBalance(ctx, visitor), order: local }
+  }
+  if (isPlatformPaid(remote)) {
+    const res = await creditPaidOrder(ctx, local, remote as PlatformOrder, cfg)
+    const fresh = await findOrderById(ctx, orderId)
+    return { closed: false, paid: true, status: 'paid', credited: res.credited, balance: res.balance, order: fresh ?? local }
+  }
+  if (remote && ['closed', 'refunded', 'cancelled', 'expired'].includes(remote.status)) {
+    await markOrderTerminal(ctx, orderId, remote.status)
+    const fresh = await findOrderById(ctx, orderId)
+    const status = fresh ? String(fresh.status) : 'closed'
+    return { closed: true, paid: false, status, credited: false, balance: await getBalance(ctx, visitor), order: fresh ?? local }
+  }
+  await ctx.cloud.db
+    .table('points_orders')
+    .where('id', orderId)
+    .where('visitor_id', visitor)
+    .where('status', 'pending')
+    .update({ status: 'closed', updated_at: now() })
+  const fresh = await findOrderById(ctx, orderId)
+  return { closed: true, paid: false, status: 'closed', credited: false, balance: await getBalance(ctx, visitor), order: fresh ?? local }
 }
 
 // ---------- 原子消费：预扣 hold → 结算 settle / 退款 refund（PAY-01） ----------
@@ -499,4 +581,50 @@ export async function listLedger(ctx: AdepContext, visitor: string, filter: Ledg
   const total = await build().count()
   const rows = await build().orderBy('created_at', 'desc').limit(limit).offset(offset).get()
   return { items: rows.map((row) => ledgerView(row)), total, limit, offset }
+}
+
+// ---------- 流水区间汇总（后端聚合，避免前端只拿一页导致统计不准） ----------
+
+export interface LedgerSummary {
+  balance: number
+  /** 累计充值（reason=pay 正数和） */
+  recharge: number
+  /** 累计消费（reason=consume 扣减绝对值和） */
+  consume: number
+  /** 累计退款回补（reason=refund 正数和） */
+  refund: number
+  /** 累计赠送发放（reason=grant 正数和） */
+  grant: number
+  /** 累计过期扣减绝对值（reason=expire） */
+  expire: number
+  /** 管理员调整净额（reason=admin_adjust） */
+  adminAdjust: number
+  count: number
+}
+
+/** 按与 listLedger 相同的 reason/起止时间口径在后端聚合汇总；不翻页取全量匹配行。 */
+export async function summarizeLedger(ctx: AdepContext, visitor: string, filter: LedgerFilter = {}): Promise<LedgerSummary> {
+  const empty: LedgerSummary = { balance: 0, recharge: 0, consume: 0, refund: 0, grant: 0, expire: 0, adminAdjust: 0, count: 0 }
+  if (!visitor) return empty
+  let q = ctx.cloud.db.table('points_ledger').where('visitor_id', visitor)
+  if (filter.reason) q = q.where('reason', filter.reason)
+  if (filter.from) q = q.where('created_at', '>=', filter.from)
+  if (filter.to) q = q.where('created_at', '<=', filter.to)
+  const rows = await q.get()
+  const sums: LedgerSummary = { ...empty }
+  for (const row of rows) {
+    const d = Number(row.delta ?? 0)
+    switch (String(row.reason ?? '')) {
+      case 'pay': sums.recharge += d; break
+      case 'consume': sums.consume += -d; break
+      case 'refund': sums.refund += d; break
+      case 'grant': sums.grant += d; break
+      case 'expire': sums.expire += -d; break
+      case 'admin_adjust': sums.adminAdjust += d; break
+      default: break
+    }
+  }
+  sums.count = rows.length
+  sums.balance = await getBalance(ctx, visitor)
+  return sums
 }

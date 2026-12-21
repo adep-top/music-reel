@@ -1,7 +1,14 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { closePointsCenter, pointsState, pointsUi, refreshPoints } from '../points.js'
+import {
+  POINT_REASON_LABELS,
+  ORDER_STATUS_LABELS,
+  BIZ_TYPE_LABELS,
+} from '../points.js'
+import { friendlyError } from '../ui.js'
+import { buildCsv, csvBlob, csvFilename } from '../pointsCsv.js'
 
 const PAY_ORIGIN = 'https://adep.top'
 const PAY_CHANNELS = [
@@ -29,8 +36,24 @@ const MAX_POLLS = 240
 let pollTimer = null
 let pollCount = 0
 
+// ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
+const TABS = [
+  { id: 'recharge', label: '充值', testid: 'tab-recharge' },
+  { id: 'orders', label: '充值记录', testid: 'tab-orders' },
+  { id: 'ledger', label: '积分明细', testid: 'tab-ledger' },
+]
+const ORDER_FILTERS = [
+  { id: '', label: '全部' },
+  { id: 'pending', label: '待支付' },
+  { id: 'paid', label: '已支付' },
+  { id: 'closed', label: '已关闭' },
+  { id: 'refunded', label: '已退款' },
+]
+const activeTab = ref('recharge')
+
+const CHANNEL_LABELS = { wechatpay: '微信支付', alipay: '支付宝', sandbox: '沙盒测试' }
+
 const packages = computed(() => pointsState.packages)
-const orders = computed(() => pointsState.orders)
 const channelOptions = computed(() => {
   const enabled = Array.isArray(pointsState.channels) && pointsState.channels.length ? pointsState.channels : ['wechatpay']
   const matched = PAY_CHANNELS.filter((ch) => enabled.includes(ch.id))
@@ -48,6 +71,44 @@ const isAlipayRedirect = computed(() => {
     return false
   }
 })
+
+// ---------- 充值记录（订单分页/筛选/隔离） ----------
+const ordersState = reactive({ items: [], total: 0, limit: 20, offset: 0, loading: false, error: '', loaded: false })
+const orderStatusFilter = ref('')
+const detailOrder = ref(null)
+const closingId = ref('')
+
+// ---------- 积分明细（流水分页/筛选/汇总/导出） ----------
+const ledgerState = reactive({
+  items: [],
+  total: 0,
+  limit: 20,
+  offset: 0,
+  loading: false,
+  error: '',
+  loaded: false,
+  summary: { balance: 0, recharge: 0, consume: 0, refund: 0, grant: 0, expire: 0, adminAdjust: 0, count: 0 },
+})
+const ledgerReason = ref('')
+const ledgerFrom = ref('')
+const ledgerTo = ref('')
+const exporting = ref(false)
+
+const LEDGER_HEADERS = [
+  { key: 'createdAt', label: '时间' },
+  { key: 'reasonLabel', label: '类型' },
+  { key: 'delta', label: '变动积分' },
+  { key: 'balanceAfter', label: '变动后余额' },
+  { key: 'memo', label: '用途' },
+  { key: 'bizLabel', label: '业务类型' },
+  { key: 'bizId', label: '业务单号' },
+  { key: 'orderId', label: '关联订单' },
+]
+
+const reasonLabel = (r) => POINT_REASON_LABELS[r] || r || '—'
+const statusLabel = (s) => ORDER_STATUS_LABELS[s] || s || '—'
+const bizLabel = (b) => BIZ_TYPE_LABELS[b] || b || '—'
+const channelLabel = (c) => CHANNEL_LABELS[c] || c || '—'
 
 function selectChannel(channel) {
   if (creatingId.value) return
@@ -112,6 +173,7 @@ async function onPaid(res) {
   errorText.value = ''
   notice.value = `支付成功，已到账 ${pts} 积分`
   await reload()
+  if (ordersState.loaded) await loadOrders(true)
 }
 
 async function onClosed() {
@@ -121,6 +183,7 @@ async function onClosed() {
   notice.value = ''
   errorText.value = '订单已关闭，请重新下单'
   await reload()
+  if (ordersState.loaded) await loadOrders(true)
 }
 
 async function syncCurrent(silent) {
@@ -170,6 +233,49 @@ async function buy(pkg) {
   }
 }
 
+// ---------- 订单列表 / 详情 ----------
+function setTab(id) {
+  activeTab.value = id
+  if (id === 'orders' && !ordersState.loaded) loadOrders(true)
+  if (id === 'ledger' && !ledgerState.loaded) loadLedger(true)
+}
+
+async function loadOrders(reset = false) {
+  if (ordersState.loading) return
+  ordersState.loading = true
+  ordersState.error = ''
+  try {
+    const offset = reset ? 0 : ordersState.items.length
+    const res = await api.points.orders({
+      limit: ordersState.limit,
+      offset,
+      ...(orderStatusFilter.value ? { status: orderStatusFilter.value } : {}),
+    })
+    const items = Array.isArray(res?.items) ? res.items : []
+    ordersState.items = reset ? items : [...ordersState.items, ...items]
+    ordersState.total = Number(res?.total ?? items.length)
+    ordersState.offset = offset + items.length
+    ordersState.loaded = true
+  } catch (e) {
+    ordersState.error = friendlyError(e, '订单加载失败，请稍后重试')
+  } finally {
+    ordersState.loading = false
+  }
+}
+
+function applyOrderFilter(status) {
+  orderStatusFilter.value = status
+  loadOrders(true)
+}
+
+function openOrderDetail(order) {
+  detailOrder.value = order
+}
+
+function closeOrderDetail() {
+  detailOrder.value = null
+}
+
 async function refreshOrder(order) {
   errorText.value = ''
   syncing.value = true
@@ -178,11 +284,15 @@ async function refreshOrder(order) {
     if (res?.paid) {
       notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
       await reload()
+      if (ordersState.loaded) await loadOrders(true)
+      if (detailOrder.value?.id === order.id && res?.order) detailOrder.value = res.order
       return
     }
     if (res?.closed) {
       notice.value = '订单已关闭'
       await reload()
+      if (ordersState.loaded) await loadOrders(true)
+      if (detailOrder.value?.id === order.id && res?.order) detailOrder.value = res.order
       return
     }
     if (res?.order?.payUrl) {
@@ -191,10 +301,125 @@ async function refreshOrder(order) {
     }
     notice.value = '订单仍待支付'
     await reload()
+    if (ordersState.loaded) await loadOrders(true)
   } catch (e) {
-    errorText.value = e?.message || '查询支付状态失败'
+    errorText.value = friendlyError(e, '查询支付状态失败')
   } finally {
     syncing.value = false
+  }
+}
+
+async function closeOrder(order) {
+  if (closingId.value) return
+  closingId.value = order.id
+  errorText.value = ''
+  notice.value = ''
+  try {
+    const res = await api.points.closeOrder(order.id)
+    if (res?.paid) {
+      notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
+    } else if (res?.closed) {
+      notice.value = '订单已关闭'
+    }
+    await reload()
+    if (ordersState.loaded) await loadOrders(true)
+    if (detailOrder.value?.id === order.id) {
+      if (res?.order) detailOrder.value = res.order
+      else closeOrderDetail()
+    }
+  } catch (e) {
+    errorText.value = friendlyError(e, '关闭订单失败，请稍后重试')
+  } finally {
+    closingId.value = ''
+  }
+}
+
+// ---------- 明细列表 / 筛选 / 汇总 ----------
+function ledgerQuery() {
+  const q = {}
+  if (ledgerReason.value) q.reason = ledgerReason.value
+  if (ledgerFrom.value) q.from = new Date(ledgerFrom.value + 'T00:00:00').getTime()
+  if (ledgerTo.value) q.to = new Date(ledgerTo.value + 'T23:59:59.999').getTime()
+  return q
+}
+
+async function loadLedger(reset = false) {
+  if (ledgerState.loading) return
+  ledgerState.loading = true
+  ledgerState.error = ''
+  try {
+    const offset = reset ? 0 : ledgerState.items.length
+    const q = ledgerQuery()
+    const [res, sum] = await Promise.all([
+      api.points.ledger({ ...q, limit: ledgerState.limit, offset }),
+      api.points.ledgerSummary(q),
+    ])
+    const items = Array.isArray(res?.items) ? res.items : []
+    ledgerState.items = reset ? items : [...ledgerState.items, ...items]
+    ledgerState.total = Number(res?.total ?? items.length)
+    ledgerState.offset = offset + items.length
+    ledgerState.summary = { ...ledgerState.summary, ...sum }
+    ledgerState.loaded = true
+  } catch (e) {
+    ledgerState.error = friendlyError(e, '明细加载失败，请稍后重试')
+  } finally {
+    ledgerState.loading = false
+  }
+}
+
+function applyLedgerFilter() {
+  loadLedger(true)
+}
+
+function resetLedgerFilter() {
+  ledgerReason.value = ''
+  ledgerFrom.value = ''
+  ledgerTo.value = ''
+  loadLedger(true)
+}
+
+async function exportLedgerCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  errorText.value = ''
+  try {
+    const q = ledgerQuery()
+    const all = []
+    let offset = 0
+    const limit = 100
+    const MAX_ROWS = 1000
+    while (all.length < MAX_ROWS) {
+      const res = await api.points.ledger({ ...q, limit, offset })
+      const items = Array.isArray(res?.items) ? res.items : []
+      all.push(...items)
+      const total = Number(res?.total ?? all.length)
+      if (items.length < limit || all.length >= total) break
+      offset += limit
+    }
+    const rows = all.map((r) => ({
+      createdAt: fmtDateTime(r.createdAt),
+      reasonLabel: reasonLabel(r.reason),
+      delta: (r.delta > 0 ? '+' : '') + r.delta,
+      balanceAfter: r.balanceAfter ?? '',
+      memo: r.memo ?? '',
+      bizLabel: bizLabel(r.bizType),
+      bizId: r.bizId ?? '',
+      orderId: r.orderId ?? '',
+    }))
+    const csv = buildCsv(rows, LEDGER_HEADERS)
+    const blob = csvBlob(csv)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = csvFilename('积分明细')
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (e) {
+    errorText.value = friendlyError(e, '导出失败，请稍后重试')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -209,12 +434,23 @@ function closeModal() {
   if (creatingId.value) return
   stopPoll()
   pay.value = null
+  detailOrder.value = null
   errorText.value = ''
   notice.value = ''
   closePointsCenter()
   if (typeof window !== 'undefined' && window.location.hash.startsWith('#/points')) {
     window.location.hash = '#/'
   }
+}
+
+function onKeydown(ev) {
+  if (ev.key !== 'Escape') return
+  if (detailOrder.value) {
+    closeOrderDetail()
+    ev.stopPropagation()
+    return
+  }
+  closeModal()
 }
 
 function fmtPrice(fen) {
@@ -227,10 +463,10 @@ function fmtTime(ms) {
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function statusLabel(status) {
-  if (status === 'paid') return '已支付'
-  if (status === 'closed') return '已关闭'
-  return '待支付'
+function fmtDateTime(ms) {
+  const d = new Date(Number(ms) || 0)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 watch(
@@ -243,6 +479,7 @@ watch(
     } else {
       stopPoll()
       pay.value = null
+      detailOrder.value = null
     }
   }
 )
@@ -250,12 +487,14 @@ watch(
 onMounted(() => {
   window.addEventListener('message', onMessage)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  document.addEventListener('keydown', onKeydown)
   reload()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  document.removeEventListener('keydown', onKeydown)
   stopPoll()
 })
 </script>
@@ -320,65 +559,216 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <section class="pkg-section">
-          <h3>购买积分</h3>
-          <div v-if="channelOptions.length > 1" class="channel-row" role="radiogroup" aria-label="支付方式">
-            <button
-              v-for="ch in channelOptions"
-              :key="ch.id"
-              type="button"
-              role="radio"
-              class="channel-option"
-              :class="{ active: activeChannel === ch.id }"
-              :aria-checked="activeChannel === ch.id ? 'true' : 'false'"
-              :data-testid="'channel-' + ch.id"
-              :disabled="creatingId !== ''"
-              @click="selectChannel(ch.id)"
-            >
-              {{ ch.label }}<small>{{ ch.hint }}</small>
-            </button>
-          </div>
-          <p v-if="channelOptions.length > 1 && activeChannel === 'alipay'" class="channel-note" data-testid="channel-note">
-            支付宝会打开平台收银台后跳转支付宝完成支付，支付结果仍会自动核验入账。
-          </p>
-          <div class="pkg-grid">
-            <article v-for="pkg in packages" :key="pkg.id" class="pkg-card" :data-testid="'pkg-' + pkg.id">
-              <span class="pkg-label">{{ pkg.label }}</span>
-              <p class="pkg-points"><b>{{ pkg.points }}</b> 积分</p>
-              <p class="pkg-price">{{ fmtPrice(pkg.amountFen) }}</p>
-              <p class="pkg-desc">{{ pkg.desc }}</p>
+        <nav class="points-tabs" role="tablist" aria-label="积分中心页签">
+          <button
+            v-for="tab in TABS"
+            :key="tab.id"
+            type="button"
+            role="tab"
+            class="points-tab"
+            :aria-selected="activeTab === tab.id ? 'true' : 'false'"
+            :data-testid="tab.testid"
+            @click="setTab(tab.id)"
+          >
+            {{ tab.label }}
+          </button>
+        </nav>
+
+        <!-- 充值：现有购买套餐 / 渠道 / 收银台流程 -->
+        <section v-show="activeTab === 'recharge'" class="tab-pane" data-testid="tab-pane-recharge">
+          <div class="pkg-section">
+            <div v-if="channelOptions.length > 1" class="channel-row" role="radiogroup" aria-label="支付方式">
               <button
+                v-for="ch in channelOptions"
+                :key="ch.id"
                 type="button"
-                class="btn-buy"
+                role="radio"
+                class="channel-option"
+                :class="{ active: activeChannel === ch.id }"
+                :aria-checked="activeChannel === ch.id ? 'true' : 'false'"
+                :data-testid="'channel-' + ch.id"
                 :disabled="creatingId !== ''"
-                :data-testid="'buy-' + pkg.id"
-                @click="buy(pkg)"
+                @click="selectChannel(ch.id)"
               >
-                {{ creatingId === pkg.id ? '创建订单中…' : '购买' }}
+                {{ ch.label }}<small>{{ ch.hint }}</small>
               </button>
-            </article>
+            </div>
+            <p v-if="channelOptions.length > 1 && activeChannel === 'alipay'" class="channel-note" data-testid="channel-note">
+              支付宝会打开平台收银台后跳转支付宝完成支付，支付结果仍会自动核验入账。
+            </p>
+            <div class="pkg-grid">
+              <article v-for="pkg in packages" :key="pkg.id" class="pkg-card" :data-testid="'pkg-' + pkg.id">
+                <span class="pkg-label">{{ pkg.label }}</span>
+                <p class="pkg-points"><b>{{ pkg.points }}</b> 积分</p>
+                <p class="pkg-price">{{ fmtPrice(pkg.amountFen) }}</p>
+                <p class="pkg-desc">{{ pkg.desc }}</p>
+                <button
+                  type="button"
+                  class="btn-buy"
+                  :disabled="creatingId !== ''"
+                  :data-testid="'buy-' + pkg.id"
+                  @click="buy(pkg)"
+                >
+                  {{ creatingId === pkg.id ? '创建订单中…' : '购买' }}
+                </button>
+              </article>
+            </div>
           </div>
         </section>
 
-        <section class="orders-section">
-          <h3>我的订单 <span class="orders-sub">共 {{ orders.length }} 笔</span></h3>
-          <p v-if="!orders.length" class="orders-empty">还没有订单，购买积分后会在这里显示支付状态。</p>
+        <!-- 充值记录：订单分页 / 状态筛选 / 详情抽屉 -->
+        <section v-show="activeTab === 'orders'" class="tab-pane" data-testid="tab-pane-orders">
+          <div class="filter-row" role="group" aria-label="订单状态筛选">
+            <button
+              v-for="f in ORDER_FILTERS"
+              :key="f.id || 'all'"
+              type="button"
+              class="filter-chip"
+              :class="{ active: orderStatusFilter === f.id }"
+              :aria-pressed="orderStatusFilter === f.id ? 'true' : 'false'"
+              @click="applyOrderFilter(f.id)"
+            >
+              {{ f.label }}
+            </button>
+          </div>
+
+          <p v-if="ordersState.error" class="points-error" data-testid="orders-error">{{ ordersState.error }}</p>
+          <p v-else-if="!ordersState.loading && !ordersState.items.length" class="orders-empty" data-testid="orders-empty">
+            还没有充值记录，购买积分后会在这里显示支付状态。
+          </p>
           <ul v-else class="orders-list" data-testid="points-orders">
-            <li v-for="o in orders" :key="o.id" class="order-row" :data-order-id="o.id">
-              <div class="order-main">
+            <li v-for="o in ordersState.items" :key="o.id" class="order-row" :data-order-id="o.id">
+              <button type="button" class="order-main" :aria-label="'查看订单 ' + o.id" @click="openOrderDetail(o)">
                 <b>{{ o.points }} 积分</b>
-                <span>{{ fmtPrice(o.amountFen) }} · {{ fmtTime(o.createdAt) }}</span>
+                <span>{{ fmtPrice(o.amountFen) }} · {{ channelLabel(o.channel) }} · {{ fmtTime(o.createdAt) }}</span>
                 <span class="order-id">{{ o.id }} · {{ o.platformOrderNo || '待平台生成单号' }}</span>
-              </div>
+              </button>
               <span class="order-status" :class="o.status">{{ statusLabel(o.status) }}</span>
               <div class="order-actions">
                 <button v-if="o.status === 'pending' && o.payUrl" type="button" class="btn-mini" data-testid="order-pay" @click="startPay(o)">继续支付</button>
                 <button v-if="o.status === 'pending'" type="button" class="btn-mini ghost" :disabled="syncing" @click="refreshOrder(o)">刷新状态</button>
+                <button v-if="o.status === 'pending'" type="button" class="btn-mini danger" :disabled="closingId === o.id" data-testid="order-close" @click="closeOrder(o)">关闭订单</button>
               </div>
             </li>
           </ul>
+          <button
+            v-if="ordersState.items.length < ordersState.total"
+            type="button"
+            class="btn-ghost load-more"
+            :disabled="ordersState.loading"
+            @click="loadOrders(false)"
+          >
+            {{ ordersState.loading ? '加载中…' : '加载更多' }}
+          </button>
+        </section>
+
+        <!-- 积分明细：流水分页 / 类型与时间筛选 / 汇总卡片 / CSV 导出 -->
+        <section v-show="activeTab === 'ledger'" class="tab-pane" data-testid="tab-pane-ledger">
+          <div class="ledger-summary" aria-label="积分汇总">
+            <div class="sum-card">
+              <span>累计充值</span>
+              <b>+{{ ledgerState.summary.recharge }}</b>
+            </div>
+            <div class="sum-card">
+              <span>累计消费</span>
+              <b>-{{ ledgerState.summary.consume }}</b>
+            </div>
+            <div class="sum-card">
+              <span>当前余额</span>
+              <b>{{ ledgerState.summary.balance }}</b>
+            </div>
+          </div>
+
+          <div class="filter-row ledger-filters">
+            <label class="filter-field">
+              <span>类型</span>
+              <select v-model="ledgerReason" aria-label="流水类型筛选" @change="applyLedgerFilter">
+                <option value="">全部</option>
+                <option v-for="(label, key) in POINT_REASON_LABELS" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </label>
+            <label class="filter-field">
+              <span>开始日期</span>
+              <input type="date" v-model="ledgerFrom" aria-label="开始日期" @change="applyLedgerFilter" />
+            </label>
+            <label class="filter-field">
+              <span>结束日期</span>
+              <input type="date" v-model="ledgerTo" aria-label="结束日期" @change="applyLedgerFilter" />
+            </label>
+            <button type="button" class="btn-ghost" :disabled="exporting" data-testid="ledger-export" @click="exportLedgerCsv">
+              {{ exporting ? '导出中…' : '导出 CSV' }}
+            </button>
+            <button v-if="ledgerReason || ledgerFrom || ledgerTo" type="button" class="btn-mini ghost" @click="resetLedgerFilter">重置</button>
+          </div>
+
+          <p v-if="ledgerState.error" class="points-error" data-testid="ledger-error">{{ ledgerState.error }}</p>
+          <p v-else-if="!ledgerState.loading && !ledgerState.items.length" class="orders-empty" data-testid="ledger-empty">
+            暂无积分明细。
+          </p>
+          <ul v-else class="ledger-list" data-testid="points-ledger">
+            <li v-for="r in ledgerState.items" :key="r.id" class="ledger-row">
+              <div class="ledger-main">
+                <b>{{ reasonLabel(r.reason) }}</b>
+                <span>{{ r.memo || '—' }}</span>
+                <span class="order-id">
+                  {{ bizLabel(r.bizType) }}{{ r.bizId ? ' · ' + r.bizId : '' }}{{ r.orderId ? ' · 订单 ' + r.orderId : '' }}
+                </span>
+              </div>
+              <div class="ledger-meta">
+                <span class="ledger-delta" :class="r.delta >= 0 ? 'plus' : 'minus'">{{ r.delta >= 0 ? '+' : '' }}{{ r.delta }}</span>
+                <span class="ledger-balance">余额 {{ r.balanceAfter ?? '—' }}</span>
+                <span class="ledger-time">{{ fmtTime(r.createdAt) }}</span>
+              </div>
+            </li>
+          </ul>
+          <button
+            v-if="ledgerState.items.length < ledgerState.total"
+            type="button"
+            class="btn-ghost load-more"
+            :disabled="ledgerState.loading"
+            @click="loadLedger(false)"
+          >
+            {{ ledgerState.loading ? '加载中…' : '加载更多' }}
+          </button>
         </section>
       </template>
+
+      <!-- 订单详情抽屉 -->
+      <div v-if="detailOrder" class="order-drawer" role="dialog" aria-label="订单详情" data-testid="order-drawer">
+        <div class="drawer-head">
+          <b>订单详情</b>
+          <button type="button" class="points-close" aria-label="关闭订单详情" data-testid="drawer-close" @click="closeOrderDetail">✕</button>
+        </div>
+        <dl class="drawer-body">
+          <div><dt>状态</dt><dd><span class="order-status" :class="detailOrder.status">{{ statusLabel(detailOrder.status) }}</span></dd></div>
+          <div><dt>套餐积分</dt><dd>{{ detailOrder.points }} 积分</dd></div>
+          <div><dt>金额</dt><dd>{{ fmtPrice(detailOrder.amountFen) }}</dd></div>
+          <div><dt>支付渠道</dt><dd>{{ channelLabel(detailOrder.channel) }}</dd></div>
+          <div><dt>本地单号</dt><dd class="order-id">{{ detailOrder.id }}</dd></div>
+          <div><dt>平台单号</dt><dd class="order-id">{{ detailOrder.platformOrderNo || '待平台生成' }}</dd></div>
+          <div><dt>创建时间</dt><dd>{{ fmtDateTime(detailOrder.createdAt) }}</dd></div>
+          <div><dt>支付时间</dt><dd>{{ detailOrder.paidAt ? fmtDateTime(detailOrder.paidAt) : '—' }}</dd></div>
+        </dl>
+        <div class="drawer-actions">
+          <button
+            v-if="detailOrder.status === 'pending' && detailOrder.payUrl"
+            type="button"
+            class="btn-buy"
+            @click="startPay(detailOrder); closeOrderDetail()"
+          >
+            继续支付
+          </button>
+          <button
+            v-if="detailOrder.status === 'pending'"
+            type="button"
+            class="btn-mini danger"
+            :disabled="closingId === detailOrder.id"
+            @click="closeOrder(detailOrder)"
+          >
+            关闭订单
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -392,6 +782,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(10px);
 }
 .points-panel {
+  position: relative;
   width: min(880px, 96vw); max-height: 90vh; overflow: auto;
   padding: 22px 22px 24px;
   border-radius: 20px;
@@ -411,8 +802,19 @@ onBeforeUnmount(() => {
 .points-notice, .points-error { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; }
 .points-notice { background: rgba(139, 232, 192, 0.12); border: 1px solid rgba(139, 232, 192, 0.32); color: #a9f0d0; }
 .points-error { background: rgba(255, 120, 140, 0.12); border: 1px solid rgba(255, 120, 140, 0.32); color: #ffb3c0; }
-.pkg-section, .orders-section { margin-top: 18px; }
-.pkg-section h3, .orders-section h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--text, #eef0ff); }
+
+/* ---------- 页签 ---------- */
+.points-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
+.points-tab {
+  padding: 8px 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.05); color: var(--text-2, #c3c8e6); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.points-tab.active, .points-tab[aria-selected="true"] {
+  border-color: rgba(255, 215, 138, 0.6); background: rgba(255, 215, 138, 0.14); color: #fff;
+}
+.tab-pane { margin-top: 16px; }
+
+/* ---------- 充值套餐 ---------- */
 .channel-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
 .channel-option { display: inline-flex; align-items: baseline; gap: 6px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05); color: var(--text-2, #c3c8e6); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .channel-option small { font-size: 10.5px; font-weight: 500; color: var(--text-3, #99a0c0); }
@@ -420,7 +822,6 @@ onBeforeUnmount(() => {
 .channel-option.active small { color: #ffd78a; }
 .channel-option:disabled { opacity: 0.55; cursor: default; }
 .channel-note { margin: -2px 0 12px; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
-.orders-sub { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--text-3, #99a0c0); }
 .pkg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .pkg-card { position: relative; padding: 16px 14px 14px; border-radius: 15px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.11); display: flex; flex-direction: column; gap: 4px; }
 .pkg-label { align-self: flex-start; padding: 2px 8px; border-radius: 999px; background: rgba(255, 199, 228, 0.14); color: #ffc7e4; font-size: 11px; font-weight: 700; }
@@ -430,21 +831,71 @@ onBeforeUnmount(() => {
 .pkg-desc { margin: 2px 0 10px; font-size: 11.5px; color: var(--text-3, #99a0c0); min-height: 16px; }
 .btn-buy { margin-top: auto; padding: 9px 12px; border: none; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 13px; color: #1b1830; background: linear-gradient(135deg, #ffc7e4, #b8a4ff 55%, #8fd2ff); }
 .btn-buy:disabled { opacity: 0.6; cursor: default; }
+
+/* ---------- 筛选行 ---------- */
+.filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.filter-chip {
+  padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.05); color: var(--text-2, #c3c8e6); font-size: 12px; cursor: pointer;
+}
+.filter-chip.active { border-color: rgba(255, 215, 138, 0.6); background: rgba(255, 215, 138, 0.14); color: #fff; }
+.filter-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.filter-field select, .filter-field input {
+  padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.07); color: var(--text, #eef0ff); font-size: 12px;
+}
+
+/* ---------- 汇总卡片 ---------- */
+.ledger-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.sum-card { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.11); display: flex; flex-direction: column; gap: 4px; }
+.sum-card span { font-size: 11px; color: var(--text-3, #99a0c0); }
+.sum-card b { font-size: 20px; color: #ffd78a; line-height: 1.1; }
+
 .orders-empty { margin: 0; font-size: 12.5px; color: var(--text-3, #99a0c0); }
-.orders-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.orders-list, .ledger-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .order-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.09); flex-wrap: wrap; }
-.order-main { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.order-main { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2, #c3c8e6); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
 .order-main b { font-size: 13.5px; color: var(--text, #fff); }
 .order-id { font-size: 10.5px; color: var(--text-3, #8f96b8); word-break: break-all; }
-.order-status { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.1); color: var(--text-2, #c3c8e6); }
+.order-status { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.1); color: var(--text-2, #c3c8e6); white-space: nowrap; }
 .order-status.paid { background: rgba(139, 232, 192, 0.16); color: #8be8c0; }
 .order-status.closed { background: rgba(255,255,255,0.08); color: #99a0c0; }
+.order-status.refunded { background: rgba(255, 199, 228, 0.16); color: #ffc7e4; }
 .order-status.pending { background: rgba(255, 208, 138, 0.14); color: #ffd08a; }
-.order-actions { display: flex; gap: 6px; }
+.order-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn-mini, .btn-ghost { padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07); color: var(--text, #eef0ff); font-size: 12px; cursor: pointer; }
 .btn-mini:hover, .btn-ghost:hover { background: rgba(255,255,255,0.14); }
 .btn-mini:disabled, .btn-ghost:disabled { opacity: 0.55; cursor: default; }
 .btn-mini.ghost { background: transparent; }
+.btn-mini.danger { border-color: rgba(255, 120, 140, 0.35); color: #ffb3c0; }
+
+.ledger-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.09); flex-wrap: wrap; }
+.ledger-main { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.ledger-main b { font-size: 13px; color: var(--text, #fff); }
+.ledger-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ledger-delta { font-size: 14px; font-weight: 800; }
+.ledger-delta.plus { color: #8be8c0; }
+.ledger-delta.minus { color: #ffb3c0; }
+.ledger-balance { font-size: 11.5px; color: var(--text-2, #c3c8e6); }
+.ledger-time { font-size: 11px; color: var(--text-3, #99a0c0); white-space: nowrap; }
+.load-more { margin-top: 12px; width: 100%; }
+
+/* ---------- 订单详情抽屉 ---------- */
+.order-drawer {
+  position: absolute; inset: 12px; z-index: 5;
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 16px; border-radius: 16px; overflow: auto;
+  background: linear-gradient(180deg, rgba(38, 42, 70, 0.99), rgba(22, 24, 42, 0.99));
+  border: 1px solid rgba(255,255,255,0.16);
+}
+.drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.drawer-head b { font-size: 15px; }
+.drawer-body { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.drawer-body div { display: flex; flex-direction: column; gap: 2px; }
+.drawer-body dt { font-size: 11px; color: var(--text-3, #99a0c0); }
+.drawer-body dd { margin: 0; font-size: 13px; color: var(--text, #fff); }
+.drawer-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+
 .points-overlay.is-pay { padding: 10px; }
 .points-panel.is-pay {
   width: min(720px, 96vw);
@@ -479,6 +930,8 @@ onBeforeUnmount(() => {
   .points-overlay { padding: 10px; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }
   .pkg-grid { grid-template-columns: 1fr; }
+  .ledger-summary { grid-template-columns: 1fr; }
+  .drawer-body { grid-template-columns: 1fr; }
   .points-panel.is-pay { width: 96vw; height: 96dvh; max-height: 96dvh; padding: 10px; }
   .pay-iframe { height: 58vh; }
   .points-panel.is-pay .pay-iframe { height: auto; }

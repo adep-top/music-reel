@@ -688,5 +688,13 @@ export const api = {
     me: () => request('points'),
     createOrder: (packageId, channel) => request('points/order', { method: 'POST', json: channel ? { packageId, channel } : { packageId } }),
     syncOrder: (orderId) => request('points/order-status', { method: 'POST', json: { orderId } }),
+    /** 充值订单分页/筛选（严格按访客隔离）：{ limit, offset, status? } */
+    orders: (params) => request('points/orders', { query: params }),
+    /** 主动关闭本人待支付订单；关闭前后端先向平台核验，已支付则按正常入账返回 paid。 */
+    closeOrder: (orderId) => request('points/order-close', { method: 'POST', json: { orderId } }),
+    /** 分页流水：{ reason?, from?, to?, limit, offset } */
+    ledger: (params) => request('points/ledger', { query: params }),
+    /** 流水区间/类型汇总（后端聚合）：{ reason?, from?, to? } */
+    ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
   },
 }

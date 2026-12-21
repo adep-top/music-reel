@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS points_orders (
   package_id         TEXT NOT NULL,
   points             INTEGER NOT NULL,
   amount_fen         INTEGER NOT NULL,
-  status             TEXT NOT NULL DEFAULT 'pending',  -- pending | paid | closed
+  status             TEXT NOT NULL DEFAULT 'pending',  -- pending | paid | closed | refunded（平台退款后落本地口径）
   platform_order_no  TEXT,                              -- adep 平台收款单号
   pay_url            TEXT,                              -- 平台托管收银页地址（iframe 嵌入）
   channel            TEXT,                              -- wechatpay | alipay | sandbox

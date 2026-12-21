@@ -9,16 +9,20 @@ import {
   normalizeClientPaymentChannel,
   packageById,
   platformCreateOrder,
+  platformFindOrder,
   resolvePaymentConfig,
 } from './_shared/payments'
 import {
   closePendingOrder,
+  closeOrderWithRemote,
   findOwnOrder,
   getBalance,
   isLedgerReason,
+  isOrderStatus,
   listLedger,
   listOrders,
   orderView,
+  summarizeLedger,
   syncOrderWithPlatform,
 } from './_shared/points'
 import { resolveMusicPricing } from './_shared/aiConfig'
@@ -55,34 +59,68 @@ export default async function points(ctx: AdepContext) {
   if (ctx.method === 'GET' && segs.length === 0) {
     if (!visitor) return visitorRequiredResp()
     const balance = await getBalance(ctx, visitor)
-    const orders = await listOrders(ctx, visitor, 20)
+    const orders = await listOrders(ctx, visitor, { limit: 20 })
     const recent = await listLedger(ctx, visitor, { limit: 20 })
     const resolved = resolvePaymentConfig(ctx)
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
     const pricing = resolveMusicPricing(ctx.env)
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders, channels, pricing, ledger: recent.items })
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items })
+  }
+
+  // ---------- 流水/汇总共用筛选校验（reason / from / to / limit / offset） ----------
+  const parseLedgerFilter = () => {
+    const q = (ctx.query ?? {}) as Record<string, unknown>
+    const reason = strParam(q.reason)
+    if (reason && !isLedgerReason(reason)) {
+      return { error: json(400, { ok: false, error: 'BAD_REASON', message: '无效的流水类型' }) }
+    }
+    const fromRaw = strParam(q.from)
+    const toRaw = strParam(q.to)
+    if ((fromRaw && !/^\d+$/.test(fromRaw)) || (toRaw && !/^\d+$/.test(toRaw))) {
+      return { error: json(400, { ok: false, error: 'BAD_RANGE', message: '时间参数必须为毫秒时间戳' }) }
+    }
+    return {
+      filter: {
+        reason: reason || undefined,
+        from: fromRaw ? Number(fromRaw) : undefined,
+        to: toRaw ? Number(toRaw) : undefined,
+        limit: intParam(q.limit, 20, 100),
+        offset: intParam(q.offset, 0, 100000),
+      },
+    }
+  }
+
+  // ---------- GET /api/points/orders（充值订单分页/筛选，严格访客隔离） ----------
+  if (ctx.method === 'GET' && segs[0] === 'orders' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const q = (ctx.query ?? {}) as Record<string, unknown>
+    const status = strParam(q.status)
+    if (status && !isOrderStatus(status)) {
+      return json(400, { ok: false, error: 'BAD_STATUS', message: '无效的订单状态' })
+    }
+    const limit = intParam(q.limit, 20, 100)
+    const offset = intParam(q.offset, 0, 100000)
+    const result = await listOrders(ctx, visitor, { status: status || undefined, limit, offset })
+    return json(200, { ok: true, ...result })
   }
 
   // ---------- GET /api/points/ledger（流水 + 变动后余额，访客隔离） ----------
   if (ctx.method === 'GET' && segs[0] === 'ledger' && segs.length === 1) {
     if (!visitor) return visitorRequiredResp()
-    const q = (ctx.query ?? {}) as Record<string, unknown>
-    const reason = strParam(q.reason)
-    if (reason && !isLedgerReason(reason)) {
-      return json(400, { ok: false, error: 'BAD_REASON', message: '无效的流水类型' })
-    }
-    const fromRaw = strParam(q.from)
-    const toRaw = strParam(q.to)
-    if ((fromRaw && !/^\d+$/.test(fromRaw)) || (toRaw && !/^\d+$/.test(toRaw))) {
-      return json(400, { ok: false, error: 'BAD_RANGE', message: '时间参数必须为毫秒时间戳' })
-    }
-    const from = fromRaw ? Number(fromRaw) : undefined
-    const to = toRaw ? Number(toRaw) : undefined
-    const limit = intParam(q.limit, 20, 100)
-    const offset = intParam(q.offset, 0, 100000)
-    const result = await listLedger(ctx, visitor, { reason: reason || undefined, from, to, limit, offset })
+    const parsed = parseLedgerFilter()
+    if (parsed.error) return parsed.error
+    const result = await listLedger(ctx, visitor, parsed.filter!)
     const balance = await getBalance(ctx, visitor)
     return json(200, { ok: true, balance, ...result })
+  }
+
+  // ---------- GET /api/points/ledger-summary（区间/类型汇总，后端聚合） ----------
+  if (ctx.method === 'GET' && segs[0] === 'ledger-summary' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const parsed = parseLedgerFilter()
+    if (parsed.error) return parsed.error
+    const summary = await summarizeLedger(ctx, visitor, parsed.filter!)
+    return json(200, { ok: true, ...summary })
   }
 
   // ---------- POST /api/points/order ----------
@@ -192,6 +230,32 @@ export default async function points(ctx: AdepContext) {
       return json(200, { ok: true, ...res, order: orderView(res.order ?? local) })
     } catch (error) {
       const safe = safeError(error, '查询支付状态失败，请稍后重试')
+      return json(safe.status, { ok: false, error: safe.code, message: safe.message })
+    }
+  }
+
+  // ---------- POST /api/points/order-close（本人待支付订单主动关闭） ----------
+  if (ctx.method === 'POST' && segs[0] === 'order-close' && segs.length === 1) {
+    if (!visitor) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { orderId?: unknown }
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
+    const local = await findOwnOrder(ctx, orderId, visitor)
+    if (!local) return json(404, { ok: false, error: 'ORDER_NOT_FOUND', message: '订单不存在或不属于当前访客' })
+    if (local.status === 'paid' || local.status === 'closed' || local.status === 'refunded') {
+      const message = local.status === 'paid' ? '订单已支付，无法关闭' : '订单已关闭，无法重复操作'
+      return json(409, { ok: false, error: 'ORDER_NOT_CLOSABLE', message })
+    }
+    const resolved = resolvePaymentConfig(ctx)
+    if (!resolved.config) {
+      return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
+    }
+    try {
+      // 关闭前先向平台核验一次：若实际已支付则按正常入账返回 paid，避免误关已付订单。
+      const remote = await platformFindOrder(ctx, resolved.config, orderId, { refresh: true })
+      const result = await closeOrderWithRemote(ctx, resolved.config, local, remote)
+      return json(200, { ok: true, ...result, order: orderView(result.order ?? local) })
+    } catch (error) {
+      const safe = safeError(error, '关闭订单失败，请稍后重试')
       return json(safe.status, { ok: false, error: safe.code, message: safe.message })
     }
   }

@@ -85,7 +85,18 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 ## 查询接口
 
 - `GET /api/points`：余额 + 套餐 + 最近订单 + 渠道 + `pricing { aiMusicCost, siteConfigured }`，响应追加最近 20 条 `ledger`（流水视图含 `balanceAfter`）。
+- `GET /api/points/orders`：充值订单分页 + 状态筛选，严格按 `x-visitor-id` 隔离；查询参数 `limit`（1–100，缺省 20）、`offset`、`status`（`pending` / `paid` / `closed` / `refunded`，非法 400 `BAD_STATUS`）；响应 `{ items, total, limit, offset }`，订单视图含套餐积分、金额、渠道、平台单号、状态、创建/支付时间与收银台入口 `payUrl`。
+- `POST /api/points/order-close`：主动关闭本人待支付订单；请求体 `{ orderId }`。仅本人 `pending` 可关；关闭前先向平台 `order-by-out-trade?refresh=1` 核验一次：平台已支付（`paid|fulfilled`）则按正常幂等入账并返回 `paid:true`，避免误关已付订单；平台关闭 / 退款 / 取消 / 过期则本地落对应终态（`refunded` 保留退款口径，不折叠成 `closed`）；已支付 / 已关闭 / 已退款订单 409 `ORDER_NOT_CLOSABLE` 不可重复操作；跨访客或不存在 404 `ORDER_NOT_FOUND`；无访客头 400 `VISITOR_REQUIRED`。
 - `GET /api/points/ledger`：分页流水 + 当前余额；查询参数 `reason`（非法 400 `BAD_REASON`）、`from` / `to`（毫秒时间戳，非法 400 `BAD_RANGE`）、`limit` / `offset`；无 `x-visitor-id` 返回 400 `VISITOR_REQUIRED`，跨访客不泄露任何流水。
+- `GET /api/points/ledger-summary`：流水区间 / 类型汇总（后端聚合，不依赖前端翻页）；参数与 `ledger` 同口径（`reason` / `from` / `to`）。响应 `{ balance, recharge, consume, refund, grant, expire, adminAdjust, count }`：`recharge`=pay 正数和、`consume`=consume 扣减绝对值和、`refund`=refund 正数和、`grant`=grant 正数和、`expire`=expire 扣减绝对值、`adminAdjust`=管理员调整净额；`balance` 取账户当前余额。
+
+## PAY-03 账单与消费记录（2026-12-22）
+
+- **积分中心页签**：「充值」（保留现有套餐 / 渠道 / 收银台 iframe 流程）、「充值记录」、「积分明细」；结构便于后续 PAY-05 追加「发票」页签。
+- **充值记录**：展示套餐积分、金额、渠道、平台单号、状态、创建 / 支付时间；待支付支持「继续支付 / 刷新状态 / 关闭订单」；点击订单打开详情抽屉（完整本地单号、平台单号、时间线、金额、积分、渠道、收银台入口）；状态口径：`pending` 待支付 / `paid` 已支付 / `closed` 已关闭 / `refunded` 已退款。
+- **积分明细**：全量流水分页加载更多；列用途 `memo`、类型中文标签、±积分、变动后余额、关联业务类型 / 单号 / 订单、时间；支持按类型（pay/consume/refund/grant/expire/admin_adjust）与起止日期筛选；汇总卡片（累计充值 / 累计消费 / 当前余额）随筛选更新；「导出 CSV」拉取当前筛选全量结果（上限 1000 行）导出：UTF-8 BOM（Excel/WPS 中文不乱码）、逗号 / 引号 / 换行正确转义、`= + - @` 开头前置单引号防公式注入、中文表头、文件名含日期 `积分明细-YYYYMMDD.csv`。
+- **兼容与体验**：不破坏 PAY-02 支付轮询、postMessage 核验、支付宝跳转与订单继续支付；空态 / 错误态友好；窄屏单列、横向不溢出、按钮可点、抽屉可用；aria-label 完备，Esc 先关抽屉再关浮层。
+- **测试**：`verify:points-bills` 57 项（订单分页 / 状态筛选 / 跨访客隔离、关单前平台核验：已支付按入账不误关、终态不可重复操作、refunded 落本地口径、汇总与余额对账、CSV BOM / 转义 / 防公式注入 / 中文表头 / 文件名）；`verify:points` 44 项、`verify:points-music` 45 项无回归，`bun run build` 通过。
 
 ## 验收记录（2026-12-22）
 
