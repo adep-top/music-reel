@@ -2,6 +2,26 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 50 轮（v3.36 – v3.38）
+
+**打包瘦身 + 巡检迁口径 + 窄屏收口 + 上传超时**：首屏 JS 从 1233.9KB 降到 224.0KB（gzip 87.8KB）；每日线上巡检终于盯的是默认页面（3D 纸墙）；320–414px 横向溢出归零；「上传成片」不会再停在一个百分比上不动。
+
+### 变更
+- **首屏分包（v3.36）**：`router.js` 只静态 import `Home`，`Composer/Editor/Gallery/Drop` 改按需加载；新增 `web/src/idle.js`（`warmupBlocked()` 判 saveData/2G、`whenIdle` 失败静默）统一预热闸门，`enginePrefetch.js` 复用它；新增 `web/src/routeWarmup.js` 的空闲预热默认落点 chunk；`main.js` 先预热路由再预热引擎。three（约 600KB，只有旧版编排台用）不再进首屏。
+- **巡检迁到纸墙（v3.37）**：`Drop.vue` 的 `__dropTiming` 增 `rhythmSource / rhythmResolveMs / setupAt / rhythmResolvedAt`，标题区加「节拍 N 拍 · 缓存 · 零下载」chip（`data-rhythm-source`），导出/下载按钮补 `.export-btn/.download-btn`；`prod-e2e.mjs` 删 `bridgeLegacy`，直接读 `__dropTiming` 并新增 `beats>0 / hits>0 / sections>=1 / buildMs<=12000` 断言。
+- **窄屏溢出（v3.37）**：`1fr` 网格下限（390 屏被「人声/纯音乐」双按钮撑出 18px）、`.demo-link` 长文案超宽、顶栏在 360/320 屏超宽、`.hero-visual` 里隐藏浮签把移动端布局视口算成 370px——四处都修；320/360/375/390/414 五档 × 首页/音乐台/作品库/积分中心全部零横滚、`visualViewport.scale=1`。
+- **纸墙卡面（v3.37）**：作品库不再把纸墙作品画成旧 2D 霜玻风铃卡——亚麻纸 + 挂线 + 玻璃球 + 一行瓷片，`config.stage='drop'` 决定走哪套卡面（旧作品编辑一次即升级）。
+- **上传超时（v3.38）**：`api.js` 的 `requestOnce` 支持 `timeoutMs`（AbortController；超时抛 `NETWORK_ERROR` 会重试，用户主动取消仍是 `ABORTED` 不重试），成片分片 45s/片、合片 120s、单文件 90s。
+
+### 关键坑
+- **一条不报错也不返回的连接会永久挂住上传**：`uploadParts` 的重试只在请求抛错时生效；本地实测 8 个分片里有 1 个 fetch 已发出但永不返回，面板停在 89%、库里始终 `draft`，3 分钟无任何提示。必须给单请求加超时，让「卡住」变成「可重试的失败」。
+- **下载链接在上传开始前就挂上了**：`Drop.vue` 为了保证「上传失败也能下载」先建 `a[download]`，`verify:drop` 旧断言拿到链接就立刻查库，于是把正在上传误判为没落库；改成轮询等 `resultUrl`。
+- **元素截图会触发 hover**：卡片下半截被 `.thumb-shade` 压暗，差点误判「纸面没生效」，截图探针要先把鼠标移开。
+- **并行 Agent 污染工作区**：本轮验证不能在主树跑（另一个 Agent 半成品改动让 dev 页面起不来），改在干净 worktree `/tmp/mr-v337` + 独立 sqlite（`ADEP_SERVE_DB=sqlite`）+ 5191 端口跑全部浏览器回归。
+
+### 验证
+`verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:auto:e2e` 21/21（干净 worktree）、`verify:all --no-browser` 全绿、`vite build` 通过；五档宽度 × 四路由零横向溢出。
+
 ## [Unreleased] · 第 49 轮（v3.32）
 
 **纸墙编排台 loading 提速**：打开 `#/drop/:id` 的等待从「建 3 版舞台」变成「算 5 版、只建 1 版」，并给引擎资源加了缓存。线上冷启动 16.3s → 4.0s，二次进入 20.9s → 1.1s。
