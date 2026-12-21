@@ -51,7 +51,7 @@ export function isRetryableRequestError(err) {
 }
 
 async function requestOnce(fn, opts = {}) {
-  const { method = 'GET', json, form, query } = opts
+  const { method = 'GET', json, form, query, timeoutMs = 0 } = opts
   let url = `${BASE}/${fn}`
   if (query && Object.keys(query).length) {
     url += (url.includes('?') ? '&' : '?') + new URLSearchParams(query).toString()
@@ -62,17 +62,30 @@ async function requestOnce(fn, opts = {}) {
     init.body = JSON.stringify(json)
     init.headers['content-type'] = 'application/json'
   }
+  // 单请求超时（分片上传用）：一条卡住的连接不会自己报错，没有超时就会把「上传成片 89%」永久挂住
+  let timer = null
+  if (timeoutMs > 0 && typeof AbortController === 'function') {
+    const ctrl = new AbortController()
+    init.signal = ctrl.signal
+    timer = setTimeout(() => {
+      try { ctrl.abort(new DOMException('request timeout', 'TimeoutError')) } catch { ctrl.abort() }
+    }, timeoutMs)
+  }
   let resp
   try {
     resp = await fetch(url, init)
   } catch (cause) {
     // 网络层失败（断网 / 连接被重置 / DNS）：统一带 code，页面经 friendlyError 转成中文提示（原文留在 cause）
-    // 主动取消（AbortError）保留 ABORTED，不被当作网络错误自动重试
-    const aborted = cause?.name === 'AbortError' || cause?.code === 'ABORTED'
-    const err = new Error(cause?.message || 'Failed to fetch')
+    // 主动取消（AbortError）保留 ABORTED，不被当作网络错误自动重试；超时（TimeoutError）算可重试的瞬时失败
+    const timedOut = cause?.name === 'TimeoutError' || cause?.code === 'TIMEOUT'
+    const aborted = !timedOut && (cause?.name === 'AbortError' || cause?.code === 'ABORTED')
+    const err = new Error(timedOut ? `请求超时（${Math.round(timeoutMs / 1000)}s）` : (cause?.message || 'Failed to fetch'))
     err.code = aborted ? 'ABORTED' : 'NETWORK_ERROR'
+    err.timedOut = timedOut
     err.cause = cause
     throw err
+  } finally {
+    if (timer) clearTimeout(timer)
   }
   let data = {}
   let parsed = false
@@ -540,7 +553,7 @@ async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime },
     fd.append('file', blob, `reel.${ext}`)
     if (cover) fd.append('cover', cover, 'cover.jpg')
     onProgress?.(1, 1, { phase: 'single', pct: 100 })
-    return request(`videos/${id}/upload-result`, { method: 'POST', form: fd })
+    return request(`videos/${id}/upload-result`, { method: 'POST', form: fd, timeoutMs: 90000 })
   }
   const total = Math.max(1, Math.ceil(blob.size / UPLOAD_CHUNK_SIZE))
   const uploadId = newUploadId()
@@ -551,14 +564,14 @@ async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime },
     fd.append('uploadId', uploadId)
     fd.append('index', String(i))
     fd.append('total', String(n))
-    return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd })
+    return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd, timeoutMs: 45000 })
   }, (done, n) => onProgress?.(done, n, { phase: 'chunks', pct: Math.round((done / Math.max(1, n)) * 100) }))
   const fd = new FormData()
   fd.append('uploadId', uploadId)
   fd.append('total', String(total))
   fd.append('mime', mime)
   if (cover) fd.append('cover', cover, 'cover.jpg')
-  return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd })
+  return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd, timeoutMs: 120000 })
 }
 
 /**

@@ -141,13 +141,24 @@ if (got) {
   }
 }
 
-// 成片已落库
+// 成片已落库：下载链接在「上传成片」开始前就挂上了（保证上传失败也能下载），
+// 所以这里必须等上传真正结束（resultUrl 出现或超时），不能再拿到下载链接就立刻查库——
+// 否则大文件（30s 成片分片 10+ 片）会在上传途中被判成「没落库」。
+const tUp = Date.now()
 const saved = await page.evaluate(async (id) => {
-  const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' } }).then((x) => x.json())
-  const v = r.video || r
-  return { resultUrl: !!v?.resultUrl, cover: !!v?.coverUrl }
+  const vid = localStorage.getItem('music-reel-visitor-id') || ''
+  const deadline = Date.now() + 180000
+  let last = { status: '', resultUrl: false, cover: false }
+  while (Date.now() < deadline) {
+    const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': vid } }).then((x) => x.json())
+    const v = r.video || r
+    last = { status: v?.status || '', resultUrl: !!v?.resultUrl, cover: !!v?.coverUrl }
+    if (last.resultUrl) return last
+    await new Promise((res) => setTimeout(res, 500))
+  }
+  return last
 }, VIDEO_ID)
-ok(saved.resultUrl, '成片已保存到作品库（resultUrl）')
+ok(saved.resultUrl, '成片已保存到作品库（resultUrl）', `status=${saved.status} · 等待 ${((Date.now() - tUp) / 1000).toFixed(1)}s`)
 
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)
