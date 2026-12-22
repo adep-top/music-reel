@@ -350,6 +350,9 @@ function classify(local: Record<string, unknown> | null, remote: PlatformOrder |
     if (ls === 'closed' && PLATFORM_PAID.has(rs)) {
       return buildDiff('status_mismatch', 'error', local, remote, '本地已关闭，平台已支付/履约')
     }
+    // 终态一致：本地已关闭/已退款且平台同终态，属于正常对账结果，不能算差异。
+    if (ls === 'closed' && PLATFORM_CLOSED.has(rs)) return null
+    if (ls === 'refunded' && rs === 'refunded') return null
     return buildDiff('status_mismatch', 'error', local, remote, `状态不一致：本地 ${ls}，平台 ${rs}`)
   }
   if (remote && !local) {

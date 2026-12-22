@@ -413,6 +413,14 @@ async function diffFixture(local, platform, query = {}) {
 }
 
 {
+  // i2. 终态一致不算差异：本地 closed + 平台 closed / 本地 refunded + 平台 refunded
+  const r1 = await diffFixture({ id: 'ord_closed_same', status: 'closed' }, [platformOrder('ord_closed_same', 'closed')])
+  ok(r1.diffs.length === 0, '本地 closed + 平台 closed 无差异（不误报 status_mismatch）')
+  const r2 = await diffFixture({ id: 'ord_refunded_same', status: 'refunded', paidAt: Date.now() }, [platformOrder('ord_refunded_same', 'refunded')])
+  ok(r2.diffs.length === 0, '本地 refunded + 平台 refunded 无差异（不误报 status_mismatch）')
+}
+
+{
   // 分页拉全：5 笔平台订单（mock 每页 2），本地 5 笔一致 pending，应全部纳入比对且无差异
   const db = makeDb()
   const nowTs = Date.now()
