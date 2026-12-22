@@ -29,6 +29,7 @@ import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import Icon from '../components/Icon.vue'
+import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 
 const props = defineProps({ id: { type: String, default: '' } })
 
@@ -105,6 +106,44 @@ let cfgLoaded = false
 const currentT = ref(0)
 const exportFormat = ref('mp4')
 const fmtOptions = exportFormats()
+// PAY-12：免费基础导出保持「标准」；高清档按次预扣积分（价格由 GET /api/points pricing.exportHdCost 下发）
+const exportQuality = ref('standard')
+const hdCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST) || 0)))
+const hdLabel = computed(() => (hdCost.value > 0 ? `高清（${hdCost.value} 积分）` : '高清（免费）'))
+let activeHoldAttempt = ''
+
+function newExportAttemptId() {
+  const bytes = new Uint8Array(10)
+  const c = globalThis.crypto
+  if (c?.getRandomValues) c.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  return 'ex_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function settleHdHold(videoId, attemptId) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await api.points.exportSettle(videoId, attemptId)
+      if (res?.balance !== undefined) pointsState.balance = Number(res.balance)
+      return true
+    } catch (err) {
+      console.warn('[drop] 高清导出结算失败，准备重试：', err?.code || err?.message || err)
+      if (i < 2) await new Promise((r) => setTimeout(r, 800 * (i + 1)))
+    }
+  }
+  return false
+}
+
+async function refundHdHold(videoId, attemptId) {
+  try {
+    const res = await api.points.exportRefund(videoId, attemptId)
+    if (res?.balance !== undefined) pointsState.balance = Number(res.balance)
+    return !!(res?.refunded || res?.already || res?.free || res?.found === false)
+  } catch (err) {
+    console.warn('[drop] 高清导出退款失败，将由服务端超时自动退回：', err?.code || err?.message || err)
+    return false
+  }
+}
 
 const offMs = () => Number(cfg.offsetMs) || 0
 const offSec = () => offMs() / 1000
@@ -1032,6 +1071,32 @@ async function onExport() {
       loopDiff: pc?.loopDiff ?? null,
     }
   }
+  // PAY-12：高清档先预扣（余额不足 402 直接拦截，不进入渲染/上传，不产出成品）；失败/取消在下方自动退款。
+  const isHd = exportQuality.value === 'hd'
+  let heldAttempt = ''
+  if (isHd && hdCost.value > 0) {
+    if (pointsState.balance < hdCost.value) {
+      openPointsCenter()
+      toast(`积分不足：高清导出需要 ${hdCost.value} 积分，当前余额 ${pointsState.balance}`, 'error')
+      return
+    }
+    const attemptId = newExportAttemptId()
+    try {
+      const hold = await api.points.exportHold(video.value.id, attemptId)
+      heldAttempt = attemptId
+      activeHoldAttempt = attemptId
+      if (hold?.balance !== undefined) pointsState.balance = Number(hold.balance)
+    } catch (err) {
+      if (err?.code === 'INSUFFICIENT_POINTS' || err?.status === 402) {
+        if (err?.data?.balance !== undefined) pointsState.balance = Number(err.data.balance)
+        openPointsCenter()
+        toast(`积分不足：高清导出需要 ${hdCost.value} 积分，请先充值`, 'error')
+      } else {
+        toast(`高清导出预扣失败：${friendlyError(err)}`, 'error')
+      }
+      return
+    }
+  }
   exporting.value = true
   exportPct.value = 0
   exportPhase.value = 'render'
@@ -1056,6 +1121,7 @@ async function onExport() {
       audioPadMs: Math.max(0, -startSec * 1000),
       hits: [],
       format: exportFormat.value,
+      highQuality: isHd,
       onProgress: (p) => { exportPct.value = p * 100 },
       onPipeline: (info) => {
         pipe.pipeline = info.pipeline
@@ -1076,10 +1142,23 @@ async function onExport() {
       exportPct.value = total > 0 ? (done / total) * 100 : 0
       if (info?.pct) exportPct.value = info.pct
     })
-    toast('成片已导出并保存到作品库（附自检报告）', 'success')
+    // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
+    if (heldAttempt) {
+      const settled = await settleHdHold(video.value.id, heldAttempt)
+      if (settled) activeHoldAttempt = ''
+      else toast('成片已保存，但高清导出积分结算延迟，请稍后在积分明细核对', 'error')
+    }
+    toast(isHd ? '高清成片已导出并保存到作品库（附自检报告）' : '成片已导出并保存到作品库（附自检报告）', 'success')
   } catch (err) {
     console.error('[drop] 导出失败', err)
-    toast(`导出失败：${friendlyError(err)}`, 'error')
+    // 失败 / 取消 / 上传异常：自动退回本次高清档预扣积分（幂等；未完成超时也会由服务端自动退回）
+    if (heldAttempt) {
+      const refunded = await refundHdHold(video.value.id, heldAttempt)
+      activeHoldAttempt = ''
+      toast(`导出失败：${friendlyError(err)}${refunded ? '（已退回高清导出积分）' : '（积分将自动退回）'}`, 'error')
+    } else {
+      toast(`导出失败：${friendlyError(err)}`, 'error')
+    }
   } finally {
     exporting.value = false
     exportPhase.value = ''
@@ -1177,11 +1256,19 @@ function onResize() {
 
 onMounted(() => {
   init()
+  refreshPoints().catch(() => undefined)
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
 })
 
 onBeforeUnmount(() => {
+  // 导出进行中离开页面：视为取消，异步退回高清档预扣（幂等；服务端另有超时兜底）
+  if (activeHoldAttempt && video.value?.id) {
+    const vid = video.value.id
+    const aid = activeHoldAttempt
+    activeHoldAttempt = ''
+    api.points.exportRefund(vid, aid).catch(() => undefined)
+  }
   disposed = true
   pause()
   if (rebuildTimer) clearTimeout(rebuildTimer)
@@ -1221,6 +1308,13 @@ onBeforeUnmount(() => {
             <i class="dot" /><Icon name="sparkles" :size="14" />氛围底
           </button>
           <span class="vsep" />
+          <label class="fmt-field quality-field">
+            <span class="lab">画质</span>
+            <select v-model="exportQuality" class="fmt quality" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
+              <option value="standard">标准（免费）</option>
+              <option value="hd">{{ hdLabel }}</option>
+            </select>
+          </label>
           <label class="fmt-field">
             <span class="lab">格式</span>
             <select v-model="exportFormat" class="fmt" :disabled="exporting">

@@ -15,8 +15,12 @@ import {
 } from './_shared/payments'
 import {
   OrderRateLimitError,
+  PointsBalanceError,
   RedeemError,
   checkOrderRateLimit,
+  holdPoints,
+  settleHold,
+  refundHold,
   closePendingOrder,
   closeOrderWithRemote,
   expirySummary,
@@ -36,6 +40,13 @@ import {
   syncOrderWithPlatform,
 } from './_shared/points'
 import { resolveMusicPricing } from './_shared/aiConfig'
+import {
+  EXPORT_ATTEMPT_RE,
+  EXPORT_HOLD_BIZ,
+  exportAttemptBizId,
+  resolveExportHdCost,
+  resolveExportHoldTimeoutMinutes,
+} from './_shared/exportPricing'
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
 function json(status: number, body: unknown) {
@@ -61,6 +72,31 @@ function intParam(raw: unknown, fallback: number, max: number): number {
   return Math.min(Math.max(n, 0), max)
 }
 
+/** PAY-12：把本人超时未结算/未退款的高清导出预扣单自动退回（幂等，失败不阻断主流程）。 */
+async function sweepStaleExportHolds(ctx: AdepContext, owner: string): Promise<void> {
+  const timeoutMs = resolveExportHoldTimeoutMinutes(ctx.env) * 60000
+  const ts = now()
+  let rows: Record<string, unknown>[] = []
+  try {
+    rows = await ctx.cloud.db.table('points_holds').where('visitor_id', owner).get()
+  } catch {
+    return
+  }
+  for (const row of rows) {
+    if (row.biz_type !== EXPORT_HOLD_BIZ || row.status !== 'held') continue
+    const createdAt = Number(row.created_at ?? 0)
+    if (!Number.isFinite(createdAt) || ts - createdAt < timeoutMs) continue
+    try {
+      await refundHold(ctx, {
+        owner,
+        bizType: EXPORT_HOLD_BIZ,
+        bizId: String(row.biz_id ?? ''),
+        memo: '高清导出超时未完成自动退款',
+      })
+    } catch { /* 单笔退款失败不阻断其它预扣单 / 主流程 */ }
+  }
+}
+
 export default async function points(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'points')
   const identity = await resolveIdentity(ctx)
@@ -74,11 +110,13 @@ export default async function points(ctx: AdepContext) {
     // 惰性归位超时订单（平台已付不误关；异常不阻断列表）+ 过期批次 sweep；失败不影响读数。
     await sweepExpiredOrders(ctx, resolved.config, owner).catch(() => undefined)
     await sweepExpiredLots(ctx, owner).catch(() => undefined)
+    await sweepStaleExportHolds(ctx, owner)
     const balance = await getBalance(ctx, owner)
     const orders = await listOrders(ctx, owner, { limit: 20 })
     const recent = await listLedger(ctx, owner, { limit: 20 })
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
-    const pricing = resolveMusicPricing(ctx.env)
+    // PAY-12：pricing 同时下发站点 AI 单价与高清导出档位单价（0=免费）。
+    const pricing = { ...resolveMusicPricing(ctx.env), exportHdCost: resolveExportHdCost(ctx.env) }
     const expiry = await expirySummary(ctx, owner)
     const redeemEnabled = resolveRedeemEnabled(ctx)
     return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled })
@@ -303,6 +341,169 @@ export default async function points(ctx: AdepContext) {
       const safe = safeError(error, '关闭订单失败，请稍后重试')
       return json(safe.status, { ok: false, error: safe.code, message: safe.message })
     }
+  }
+
+  // ---------- PAY-12 高清导出付费档位：预扣 / 结算 / 失败退款（幂等业务键 videoId:attemptId） ----------
+  const parseExportAttempt = (body: Record<string, unknown>) => {
+    const videoId = typeof body.videoId === 'string' ? body.videoId.trim() : ''
+    const attemptId = typeof body.attemptId === 'string' ? body.attemptId.trim() : ''
+    if (!videoId || !attemptId || attemptId.length > 64 || !EXPORT_ATTEMPT_RE.test(attemptId)) {
+      return { error: json(400, { ok: false, error: 'BAD_EXPORT_ATTEMPT', message: '导出任务标识无效' }) }
+    }
+    return { videoId, attemptId }
+  }
+  const ownedVideoId = async (videoId: string) => {
+    const video = await ctx.cloud.db.table('videos').where('id', videoId).first()
+    return !!(video && video.visitor_id === owner)
+  }
+
+  if (ctx.method === 'POST' && segs[0] === 'export-hold' && segs.length === 1) {
+    if (!owner) return visitorRequiredResp()
+    const parsed = parseExportAttempt((ctx.body ?? {}) as Record<string, unknown>)
+    if (parsed.error) return parsed.error
+    if (!(await ownedVideoId(parsed.videoId))) {
+      return json(404, { ok: false, error: 'VIDEO_NOT_FOUND', message: '作品不存在或不属于当前账号' })
+    }
+    const cost = resolveExportHdCost(ctx.env)
+    let balance = await getBalance(ctx, owner)
+    if (cost <= 0) {
+      return json(200, { ok: true, free: true, attemptId: parsed.attemptId, amount: 0, balance, already: false })
+    }
+    await sweepStaleExportHolds(ctx, owner)
+    balance = await getBalance(ctx, owner)
+    const bizId = exportAttemptBizId(parsed.videoId, parsed.attemptId)
+    const existing = await ctx.cloud.db
+      .table('points_holds')
+      .where('biz_type', EXPORT_HOLD_BIZ)
+      .where('biz_id', bizId)
+      .first()
+    if (existing && existing.visitor_id !== owner) {
+      return json(409, { ok: false, error: 'EXPORT_ATTEMPT_CONFLICT', message: '导出任务标识冲突，请重试' })
+    }
+    if (existing?.status === 'refunded') {
+      return json(409, { ok: false, error: 'EXPORT_HOLD_REFUNDED', message: '该导出任务已退款，请重新发起导出' })
+    }
+    if (balance < cost) {
+      return json(402, {
+        ok: false,
+        error: 'INSUFFICIENT_POINTS',
+        message: `积分不足：高清导出需要 ${cost} 积分，当前余额 ${balance}`,
+        needed: cost,
+        balance,
+      })
+    }
+    try {
+      const res = await holdPoints(ctx, {
+        owner,
+        bizType: EXPORT_HOLD_BIZ,
+        bizId,
+        amount: cost,
+        memo: '高清导出 · 高码率成片',
+      })
+      return json(200, {
+        ok: true,
+        free: false,
+        attemptId: parsed.attemptId,
+        amount: cost,
+        balance: res.balance,
+        already: res.already,
+        holdStatus: res.hold?.status || 'held',
+      })
+    } catch (error) {
+      if (error instanceof PointsBalanceError) {
+        const latest = await getBalance(ctx, owner)
+        return json(402, {
+          ok: false,
+          error: 'INSUFFICIENT_POINTS',
+          message: `积分不足：高清导出需要 ${cost} 积分，当前余额 ${latest}`,
+          needed: cost,
+          balance: latest,
+        })
+      }
+      throw error
+    }
+  }
+
+  if (ctx.method === 'POST' && segs[0] === 'export-settle' && segs.length === 1) {
+    if (!owner) return visitorRequiredResp()
+    const parsed = parseExportAttempt((ctx.body ?? {}) as Record<string, unknown>)
+    if (parsed.error) return parsed.error
+    if (!(await ownedVideoId(parsed.videoId))) {
+      return json(404, { ok: false, error: 'VIDEO_NOT_FOUND', message: '作品不存在或不属于当前账号' })
+    }
+    const cost = resolveExportHdCost(ctx.env)
+    const balanceNow = await getBalance(ctx, owner)
+    if (cost <= 0) {
+      return json(200, { ok: true, free: true, attemptId: parsed.attemptId, settled: false, already: false, balance: balanceNow })
+    }
+    const bizId = exportAttemptBizId(parsed.videoId, parsed.attemptId)
+    const hold = await ctx.cloud.db
+      .table('points_holds')
+      .where('biz_type', EXPORT_HOLD_BIZ)
+      .where('biz_id', bizId)
+      .first()
+    if (!hold || hold.visitor_id !== owner) {
+      return json(404, { ok: false, error: 'EXPORT_HOLD_NOT_FOUND', message: '未找到本次高清导出的预扣记录' })
+    }
+    if (hold.status === 'refunded') {
+      return json(409, { ok: false, error: 'EXPORT_HOLD_REFUNDED', message: '本次导出预扣已退款，无法结算' })
+    }
+    if (hold.status === 'settled') {
+      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, settled: false, already: true, balance: balanceNow })
+    }
+    const res = await settleHold(ctx, { owner, bizType: EXPORT_HOLD_BIZ, bizId })
+    return json(200, {
+      ok: true,
+      free: false,
+      attemptId: parsed.attemptId,
+      settled: res.settled,
+      already: !res.settled,
+      balance: res.balance,
+    })
+  }
+
+  if (ctx.method === 'POST' && segs[0] === 'export-refund' && segs.length === 1) {
+    if (!owner) return visitorRequiredResp()
+    const parsed = parseExportAttempt((ctx.body ?? {}) as Record<string, unknown>)
+    if (parsed.error) return parsed.error
+    if (!(await ownedVideoId(parsed.videoId))) {
+      return json(404, { ok: false, error: 'VIDEO_NOT_FOUND', message: '作品不存在或不属于当前账号' })
+    }
+    const cost = resolveExportHdCost(ctx.env)
+    const balanceNow = await getBalance(ctx, owner)
+    if (cost <= 0) {
+      return json(200, { ok: true, free: true, attemptId: parsed.attemptId, found: true, refunded: false, already: true, balance: balanceNow })
+    }
+    const bizId = exportAttemptBizId(parsed.videoId, parsed.attemptId)
+    const hold = await ctx.cloud.db
+      .table('points_holds')
+      .where('biz_type', EXPORT_HOLD_BIZ)
+      .where('biz_id', bizId)
+      .first()
+    if (!hold || hold.visitor_id !== owner) {
+      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: false, refunded: false, already: false, balance: balanceNow })
+    }
+    if (hold.status === 'settled') {
+      return json(409, { ok: false, error: 'EXPORT_ALREADY_SETTLED', message: '本次高清导出已成功结算，无法退款' })
+    }
+    if (hold.status === 'refunded') {
+      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: true, refunded: false, already: true, balance: balanceNow })
+    }
+    const res = await refundHold(ctx, {
+      owner,
+      bizType: EXPORT_HOLD_BIZ,
+      bizId,
+      memo: '高清导出失败/取消自动退款',
+    })
+    return json(200, {
+      ok: true,
+      free: false,
+      attemptId: parsed.attemptId,
+      found: res.found,
+      refunded: res.refunded,
+      already: !res.refunded,
+      balance: res.balance,
+    })
   }
 
   return json(405, { ok: false, error: 'METHOD_NOT_ALLOWED', message: '不支持的请求' })

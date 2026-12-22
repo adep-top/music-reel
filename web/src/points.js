@@ -4,6 +4,7 @@ import { api } from './api.js'
 
 // 站点统一 AI 音乐生成定价的前端兜底（与服务端 DEFAULT_AI_MUSIC_COST 一致；真实口径以 GET /api/points 的 pricing 为准）。
 export const DEFAULT_AI_MUSIC_COST = 10
+export const DEFAULT_EXPORT_HD_COST = 6
 
 // 流水 reason 中文标签（与服务端 LEDGER_REASONS 对齐；CSV / 明细列表共用）。
 export const POINT_REASON_LABELS = {
@@ -27,6 +28,7 @@ export const ORDER_STATUS_LABELS = {
 export const BIZ_TYPE_LABELS = {
   order: '充值订单',
   ai_music: 'AI 音乐生成',
+  video_export: '高清视频导出',
   manual: '手工记录',
   admin: '管理调整',
 }
@@ -51,7 +53,7 @@ export const pointsState = reactive({
   orders: [],
   channels: [],
   // PAY-02：站点统一生成单价（0=免费）+ 站点音乐服务是否已配置；BYOK 路径不扣积分。
-  pricing: { aiMusicCost: DEFAULT_AI_MUSIC_COST, siteConfigured: false },
+  pricing: { aiMusicCost: DEFAULT_AI_MUSIC_COST, siteConfigured: false, exportHdCost: DEFAULT_EXPORT_HD_COST },
   // PAY-07：过期提醒读数 { expiringSoonPoints, earliestExpireAt, expireDays, remindDays, expireEnabled }；兑换码是否启用。
   expiry: { expiringSoonPoints: 0, earliestExpireAt: null, expireDays: 365, remindDays: 7, expireEnabled: true },
   redeemEnabled: false,
@@ -85,6 +87,7 @@ export async function refreshPoints() {
       pointsState.pricing = {
         aiMusicCost: Number(pricing?.aiMusicCost ?? DEFAULT_AI_MUSIC_COST),
         siteConfigured: !!pricing?.siteConfigured,
+        exportHdCost: Number(pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST),
       }
       const expiry = res?.expiry
       pointsState.expiry = {

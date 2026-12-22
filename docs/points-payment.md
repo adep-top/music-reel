@@ -464,3 +464,25 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - **线上验收**：无 secret 调 `/latest` → 401；GitHub Actions `.github/workflows/points-reconcile.yml` run `50953205419` 首次运行成功但暴露「本地 closed + 平台 closed 误报 `status_mismatch`」；修复 `96fc217` 后 `verify:reconcile` 84 项全绿，重新发布并复跑 run `50953867624` success（`platformCount=17, localCount=17, diffCount=10, newDiffCount=0, alertedCount=0, diffTypes={stale_pending:10}`，验证告警去重生效）；对历史 10 笔测试 pending 执行受保护 `repair/recheck` 10 笔（9 笔归位、1 笔平台仍 pending）；再次对账 run `50954150955` success：`diffCount=1, diffTypes={stale_pending:1}`。
 - **故障容错**：平台接口不可用时 run 落 `status=error` 并返回 502 `RECONCILE_PLATFORM_ERROR`，告警记录原因且不打印 Key（本地 mock 覆盖）；工作流非 2xx / `status=error` 退出 1。
 
+
+## PAY-12 高清导出付费档位（2026-12-22，已上线）
+
+### 产品口径
+- **免费基础导出不变**：画质默认「标准（免费）」，码率口径与之前完全一致（30s 封顶 6Mbps、按曲长自适应，目标 ≤42MiB）。
+- **高清导出**：用户在导出工具条「画质」选择「高清（N 积分）」后，按次预扣积分；最高 12Mbps、音频 192kbps、目标体积 ≤64MiB（30s 约 45MiB 可直传；更长歌曲走分片上传）。默认单价 **6 积分/次**，`EXPORT_HD_POINTS_COST` 可覆盖（0=免费，负数/非数字回落默认）。
+- **购买弹窗（积分中心充值页）**：新增「积分能做什么」卡片，展示 AI 音乐生成 / 高清导出各档位单价与「当前积分预计可用次数」；高清积分不足时提示「再充 X 积分即可解锁一次高清导出」并引导购买套餐。
+
+### 接口与幂等
+| 路由 | 入参 | 返回 / 错误 |
+| --- | --- | --- |
+| `POST /api/points/export-hold` | `{ videoId, attemptId }` | 200 `{ok, free, attemptId, amount, balance, already, holdStatus}`；余额不足 **402 `INSUFFICIENT_POINTS`**（附 `needed/balance`，不产生预扣/流水/成品）；作品非本人 404 `VIDEO_NOT_FOUND`；非法 attemptId 400 `BAD_EXPORT_ATTEMPT` |
+| `POST /api/points/export-settle` | `{ videoId, attemptId }` | 成片登记成功后调用；200 `{ok, settled, already, balance}`；重复结算幂等；已退款 409 `EXPORT_HOLD_REFUNDED` |
+| `POST /api/points/export-refund` | `{ videoId, attemptId }` | 导出失败/取消/离开页面调用；200 `{ok, refunded, already, balance}`；重复退款幂等；已结算 409 `EXPORT_ALREADY_SETTLED` |
+
+- 业务键 `biz_type=video_export`、`biz_id=<videoId>:<attemptId>`（`points_holds` 唯一索引兜底）；预扣写 `consume` 流水、退款写 `refund` 流水，复用 PAY-01 FIFO 批次链路。
+- 兜底：`GET /api/points` 与下一次预扣会把本人超过 `EXPORT_HOLD_TIMEOUT_MINUTES`（缺省 60 分钟）仍未结算/未退款的预扣单自动退款并标记 `refunded`。
+- `GET /api/points` 的 `pricing` 新增 `exportHdCost`；`web/src/render/exporter.js` 的 `exportVideo({ highQuality })` 走高清码率档，免费标准档逻辑不变。
+
+### 验收读数
+- `bun run verify:export-pay` **36 项全绿**（定价/env 覆盖/0=免费/非法回落、标准码率无回归、高清码率提升、402 不扣费、重复预扣不重复扣分、结算/退款幂等、跨访客 404、免费档空操作、超时自动退款）；`verify:ux`、`verify:points-music` 无回归，`bun run build` 通过。
+- 生产环境变量均为可选：`EXPORT_HD_POINTS_COST`（缺省 6）、`EXPORT_HOLD_TIMEOUT_MINUTES`（缺省 60）。

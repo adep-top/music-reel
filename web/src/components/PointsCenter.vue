@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
-import { closePointsCenter, pointsState, pointsUi, refreshPoints } from '../points.js'
+import { closePointsCenter, DEFAULT_EXPORT_HD_COST, pointsState, pointsUi, refreshPoints } from '../points.js'
 import { accountState, loginWithAdep, logoutAndReset } from '../account.js'
 import {
   POINT_REASON_LABELS,
@@ -56,6 +56,19 @@ const ORDER_FILTERS = [
 const activeTab = ref('recharge')
 
 const CHANNEL_LABELS = { wechatpay: '微信支付', alipay: '支付宝', sandbox: '沙盒测试' }
+
+// PAY-12：积分用途 / 各档位消耗 / 当前积分预计可用次数（0=免费；单价以后端 pricing 为准）。
+const aiMusicCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.aiMusicCost ?? 10) || 0)))
+const exportHdCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST) || 0)))
+const usageGuide = computed(() => {
+  const bal = Math.max(0, Number(pointsState.balance) || 0)
+  const uses = (cost) => (cost <= 0 ? '免费不限' : `${Math.floor(bal / cost)} 次`)
+  return [
+    { id: 'ai-music', title: 'AI 音乐生成', desc: '站点统一 AI 音乐模型按首生成（自带 Key 不扣积分）', cost: aiMusicCost.value, uses: uses(aiMusicCost.value) },
+    { id: 'export-hd', title: '高清视频导出', desc: '高码率成片（最高 12Mbps，标准导出仍免费）', cost: exportHdCost.value, uses: uses(exportHdCost.value) },
+  ]
+})
+const hdShortfall = computed(() => Math.max(0, exportHdCost.value - (Number(pointsState.balance) || 0)))
 
 const packages = computed(() => pointsState.packages)
 const channelOptions = computed(() => {
@@ -959,6 +972,28 @@ onBeforeUnmount(() => {
             <p v-if="redeemNotice" class="redeem-notice" data-testid="redeem-notice">{{ redeemNotice }}</p>
             <p v-if="redeemError" class="points-error" data-testid="redeem-error">{{ redeemError }}</p>
           </div>
+          <div class="usage-guide" data-testid="points-usage-guide">
+            <div class="usage-guide-head">
+              <b>积分能做什么</b>
+              <span>当前余额 <strong data-testid="usage-balance">{{ pointsState.balance }}</strong> 积分</span>
+            </div>
+            <div class="usage-grid">
+              <div v-for="u in usageGuide" :key="u.id" class="usage-card" :data-testid="'usage-' + u.id">
+                <div class="usage-title">{{ u.title }}</div>
+                <p class="usage-desc">{{ u.desc }}</p>
+                <div class="usage-meta">
+                  <span class="usage-cost">{{ u.cost > 0 ? `${u.cost} 积分 / 次` : '免费' }}</span>
+                  <span class="usage-uses">当前预计可用 <b>{{ u.uses }}</b></span>
+                </div>
+              </div>
+            </div>
+            <p v-if="hdShortfall > 0" class="usage-hint" data-testid="usage-hd-shortfall">
+              再充 <b>{{ hdShortfall }}</b> 积分即可解锁一次高清导出；也可继续使用免费标准导出。
+            </p>
+            <p v-else class="usage-hint good" data-testid="usage-hd-ready">
+              当前积分可进行 <b>{{ Math.floor((Number(pointsState.balance) || 0) / Math.max(1, exportHdCost)) }} 次高清导出</b>（实际以扣费时余额为准）。
+            </p>
+          </div>
           <div class="pkg-section">
             <div v-if="channelOptions.length > 1" class="channel-row" role="radiogroup" aria-label="支付方式">
               <button
@@ -1605,8 +1640,24 @@ onBeforeUnmount(() => {
 .checkbox-field { flex-direction: row; align-items: center; gap: 8px; }
 .checkbox-field input { accent-color: #b8a4ff; }
 
+.usage-guide { margin: 4px 0 14px; padding: 12px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.045); }
+.usage-guide-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 9px; font-size: 12px; color: var(--text-2, #c3c8e6); }
+.usage-guide-head b { font-size: 13px; color: var(--text, #fff); }
+.usage-guide-head strong { color: #ffe6b5; font-size: 15px; }
+.usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.usage-card { padding: 10px; border-radius: 11px; background: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.1); min-width: 0; }
+.usage-title { font-weight: 700; font-size: 13px; color: var(--text, #fff); }
+.usage-desc { margin: 4px 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--text-2, #c3c8e6); }
+.usage-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 11.5px; }
+.usage-cost { color: #ffd7ec; font-weight: 700; }
+.usage-uses { color: var(--text-2, #c3c8e6); }
+.usage-uses b { color: #b6f2d2; font-size: 13px; }
+.usage-hint { margin: 9px 0 0; font-size: 11.5px; line-height: 1.5; color: #ffd08a; }
+.usage-hint.good { color: #b6f2d2; }
+
 @media (max-width: 640px) {
   .points-overlay { padding: 10px; }
+  .usage-grid { grid-template-columns: 1fr; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }
   .pkg-grid { grid-template-columns: 1fr; }
   .ledger-summary { grid-template-columns: 1fr; }

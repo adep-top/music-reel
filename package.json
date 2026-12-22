@@ -46,7 +46,8 @@
     "verify:export:precise": "bun scripts/verify/export-precise.mjs",
     "verify:align": "node scripts/verify/align.mjs",
     "verify:drop:calib": "node scripts/verify/drop-calib.mjs",
-    "font:check": "python3 scripts/build/subset-hand-font.py --check"
+    "font:check": "python3 scripts/build/subset-hand-font.py --check",
+    "verify:export-pay": "bun scripts/verify/verify-export-pay.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

@@ -33,13 +33,22 @@ export const EXPORT_TARGET_BYTES = 42 * 1024 * 1024
 export const EXPORT_AUDIO_BPS = 128_000
 export const EXPORT_MIN_VIDEO_BPS = 1_500_000
 export const EXPORT_MAX_VIDEO_BPS = 6_000_000
+// PAY-12 高清导出档位：免费基础导出保持不变；高清档提高码率上限与目标体积（最高 12Mbps、目标 ≤64MiB）。
+export const EXPORT_HD_TARGET_BYTES = 64 * 1024 * 1024
+export const EXPORT_HD_AUDIO_BPS = 192_000
+export const EXPORT_HD_MIN_VIDEO_BPS = 2_500_000
+export const EXPORT_HD_MAX_VIDEO_BPS = 12_000_000
 
-/** 按曲长选视频码率（bps）。durationSec ≤ 0 / 非法按 30s 档处理。 */
-export function pickVideoBitrate(durationSec) {
+/** 按曲长选视频码率（bps）。durationSec ≤ 0 / 非法按 30s 档处理；highQuality=true 走高清档。 */
+export function pickVideoBitrate(durationSec, { highQuality = false } = {}) {
   const dur = Number(durationSec) > 0 ? Number(durationSec) : 30
-  const targetTotal = (EXPORT_TARGET_BYTES * 8) / dur
-  const budget = Math.floor(targetTotal - EXPORT_AUDIO_BPS)
-  return Math.round(Math.min(EXPORT_MAX_VIDEO_BPS, Math.max(EXPORT_MIN_VIDEO_BPS, budget)))
+  const targetBytes = highQuality ? EXPORT_HD_TARGET_BYTES : EXPORT_TARGET_BYTES
+  const audioBps = highQuality ? EXPORT_HD_AUDIO_BPS : EXPORT_AUDIO_BPS
+  const minBps = highQuality ? EXPORT_HD_MIN_VIDEO_BPS : EXPORT_MIN_VIDEO_BPS
+  const maxBps = highQuality ? EXPORT_HD_MAX_VIDEO_BPS : EXPORT_MAX_VIDEO_BPS
+  const targetTotal = (targetBytes * 8) / dur
+  const budget = Math.floor(targetTotal - audioBps)
+  return Math.round(Math.min(maxBps, Math.max(minBps, budget)))
 }
 
 function supportsMime(c) {
@@ -139,11 +148,12 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) 
  */
 export async function exportVideo({
   engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30,
-  hits = [], format = 'webm', onPipeline, audioPadMs = 0,
+  hits = [], format = 'webm', onPipeline, audioPadMs = 0, highQuality = false,
 }) {
   let total = durationMs || 0
   const durationSec = (total || 30000) / 1000
-  const videoBps = pickVideoBitrate(durationSec)
+  const videoBps = pickVideoBitrate(durationSec, { highQuality })
+  const audioBps = highQuality ? EXPORT_HD_AUDIO_BPS : EXPORT_AUDIO_BPS
 
   // 离线混音（原曲 + 叮当声）。精确通道必须拿到 AudioBuffer 才能一起编码音频；失败则整条链路回退实时录制。
   let mixed = null
@@ -166,7 +176,7 @@ export async function exportVideo({
         format,
         audioBuffer: mixed,
         bitrate: videoBps,
-        audioBitrate: EXPORT_AUDIO_BPS,
+        audioBitrate: audioBps,
         onProgress,
       })
       onPipeline?.({ pipeline: 'webcodecs', frames: res.frames, ms: res.ms })

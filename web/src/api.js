@@ -751,6 +751,10 @@ export const api = {
     ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
     /** 兑换码兑换：{ code }；同访客同码幂等，重复返回 already:true。 */
     redeem: (code) => request('points/redeem', { method: 'POST', json: { code } }),
+    /** PAY-12 高清导出：预扣（幂等 attemptId）/ 成功结算 / 失败或取消退款。 */
+    exportHold: (videoId, attemptId) => request('points/export-hold', { method: 'POST', json: { videoId, attemptId } }),
+    exportSettle: (videoId, attemptId) => request('points/export-settle', { method: 'POST', json: { videoId, attemptId } }),
+    exportRefund: (videoId, attemptId) => request('points/export-refund', { method: 'POST', json: { videoId, attemptId } }),
   },
   // PAY-09 账号登录：会话查询 / 授权发起 / 换票归并 / 退出；项目 Key 只在服务端，前端只持有会话 token。
   auth: {
