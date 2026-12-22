@@ -170,7 +170,7 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - **共享 helper**：`functions/_shared/points.ts` 新增 `findOrdersByAnyIds(ctx, ids)`（`id IN (...) OR platform_order_no IN (...)`，去重、最多 100 个）；`functions/_shared/invoices.ts` 新增 `isActiveInvoiceApplicationStatus` / `InvoiceOrderRef` / `invoiceApplicationMatchesOrder`（按 `outTradeNo`、平台 `orderNo`、平台订单 `orderId` 匹配）/ `findActiveInvoiceApplicationForOrder(ctx, cfg, owner, ref)`（按归属访客分页扫描申请列表，最多 20 页 × 100 = 2000 条；扫描完仍未命中且超限 → `503 INVOICE_LOOKUP_INCOMPLETE`「发票申请记录超过 2000 条，无法自动确认开票状态，请人工核实后再退款」，fail-closed 不静默视为未开票）。`functions/invoices.ts` 的 `safeError` 保留 `INVOICE_LOOKUP_INCOMPLETE` 的 503。
 - **退款发起侧互锁的现状**：参考项目在 `admin-orders` 退款前调用 `findActiveInvoiceApplicationForOrder`，命中有效申请返回 `409 PAYMENT_ORDER_INVOICED`，查询失败 / 超限按 fail-closed 返回 `503 PAYMENT_REFUND_INVOICE_CHECK_FAILED` / `INVOICE_LOOKUP_INCOMPLETE`。music-reel **没有管理员主动退款 / 原路退款入口**（`points.ts` 仅 `export-refund` 消费预扣退款；`points-ops.ts` 只有看板 / 审计 / 兑换码 / 人工发放；`revokePaidOrderRefund` 是平台已通知退款后的逆向撤销），因此该侧暂无可接入点。已移植并测试 `findActiveInvoiceApplicationForOrder`；**以后若新增管理端退款入口，必须在发起退款前调用它**：命中有效申请 → `409 PAYMENT_ORDER_INVOICED`，查询异常或 `INVOICE_LOOKUP_INCOMPLETE` → fail-closed 返回 503，不得先退后查。
 - **前端体验增强（`PointsCenter.vue`）**：开票申请新增备注输入（`note`，≤200 字，随申请提交）；可开票订单 100 条/页 + 「加载更多（还有 N 笔）」并展示过滤后总数，从充值记录带入的预选订单支持跨页查找；申请记录展示「共 N 条申请 · 有申请正在处理中，页面会自动刷新进度」；提交成功提示含申请号并高亮新申请行；`INVOICE_ORDER_NOT_ELIGIBLE` 显示明确文案并刷新可开票列表；文案明确「仅显示已支付且未申请开票的充值订单（已退款订单不可开票）」、从充值记录带入不可开票时提示包含「订单已退款」、已退款订单详情抽屉提示「该订单已退款……已退款订单不可申请开票」；修复 `submitInvoice` 误写 `eligibleError.value` 的响应式缺陷（改用 `submitError` / `submitOk`）。
-- **测试**：`bun run verify:invoices` 74 项（原 50 项 + 互锁 24 项：已退款过滤与 total 扣减、本地/平台滞后订单提交预检 409 且不 POST、`findOrdersByAnyIds`、`findActiveInvoiceApplicationForOrder` 分页匹配 + rejected 释放 + 2000 条 fail-closed 503）；`bun run verify:points-page` 新增 4d 8 项静态断言；`bunx --bun vite build` 通过。本次未改 schema / env，未执行生产发布（上线需部署 `invoices` 云函数与 SPA）。
+- **测试与上线**：`bun run verify:invoices` 74 项（原 50 项 + 互锁 24 项：已退款过滤与 total 扣减、本地/平台滞后订单提交预检 409 且不 POST、`findOrdersByAnyIds`、`findActiveInvoiceApplicationForOrder` 分页匹配 + rejected 释放 + 2000 条 fail-closed 503）；`bun run verify:points-page` 新增 4d 8 项静态断言；`bunx --bun vite build` 通过。2026-12-22 已上线：`invoices v12` 发布，SPA 构建 `2026-12-22T09:54:13.834Z`；线上 `GET /api/invoices/eligible-orders`（只读冒烟访客）200 `{ok:true,orders:[],total:0}`。
 
 ## PAY-07 运营与风控增强（2026-12-22）
 
@@ -595,3 +595,11 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 ### 测试
 - `bun run verify:points-mp`（新增，不联网）：53 项全绿——结构断言（schema / 路由 / 登录门槛 / 前端页签与轮询 / env 与配置脚本）、平台契约（凭据头、userId 只取会话归属、忽略 body.userId、缺分值兜底、qrcode body 仅 userId）、错误口径（未登录 401 / 未关注 409 / 缺密钥 503 / 网络故障 503 不泄露细节）、入账幂等（关注首次 +25、平台重放不重复加、账号隔离、签到首次 +2 / 同日重放不加 / 跨天 +2、入账异常回滚台账后可重试）。
 - 回归：`verify:points`、`verify:points-page`、`bunx --bun vite build` 全绿。
+
+### 上线记录（2026-12-22）
+- **平台登记**：以平台 `super_admin` 短窗口登记 `music-reel` app-rewards 应用（`followPoints=25 / checkinPoints=2`，响应后立即恢复 `ops@jajabjbj.top` 为 `user` 并复核 `/api/v1/admin/*` 重新返回 403 `AUTH_FORBIDDEN`）；应用凭据校验 `GET /api/v1/wechat/app-rewards/accounts` 200（`followPoints=25 / checkinPoints=2 / accounts=1`），`status` 探针 200 `bound=false / checkedInToday=false`。
+- **环境变量**：`scripts/set-mp-rewards-secret.mjs --all` 写入本地 `.env` 与线上 `music-reel` prod env（`ADEP_MP_REWARDS_BASE_URL / APP_KEY / APP_SECRET`，secret 仅掩码不回显，prod env 共 15 键）。
+- **数据库迁移**：`adep db migrate database/schema.sql --confirm-db music-reel` → 新建表 1（`points_mp_claims`）、新增列 0、已存在跳过 21。
+- **云函数**：`bun run deploy` 发布 12 函数（`points v22` 含 `mp-*` 路由、`invoices v12`、`songs v39`、`assets v29`、`audio v30`、`auth v10`、`lyrics v29`、`points-ops v6`、`points-pay-notify v20`、`points-reconcile v9`、`repo v26`、`videos v31`）；env 写入后复跑发布无变更（平台 env 动态生效）。
+- **前端**：从干净 HEAD `50bce2e` 临时 worktree 构建并 `site deploy site --spa`（构建 `2026-12-22T09:54:13.834Z`，线上 `index-BRMA9tu9.js / index-B4-lLFan.css`，首屏包不含 `WebGLRenderer`）。
+- **线上冒烟**：`smoke:points` 37/37；`POST /api/points/mp-status` 未登录 401 `LOGIN_REQUIRED`；`GET /api/invoices/eligible-orders` 200；`verify:points-mp` 53 项、`verify:invoices` 74 项本地回归通过。真实公众号关注/签到需登录账号后扫码完成（本轮未执行真实扫码）。

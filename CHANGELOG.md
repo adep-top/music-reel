@@ -17,7 +17,7 @@
 - 参考项目的「退款发起前互锁」（管理端退款命中有效发票申请 → `409 PAYMENT_ORDER_INVOICED`，查询异常/超限 fail-closed 503）在 music-reel 暂不生效：本站没有管理员主动退款 / 原路退款入口（仅平台通知已退款后的逆向撤销 `revokePaidOrderRefund`）。本次已移植 `findActiveInvoiceApplicationForOrder` 共享 helper 与测试；未来新增管理端退款入口时必须在发起退款前调用。
 
 ### 验收
-- `bun run verify:invoices` 74/74、`bun run verify:points-page`、`bunx --bun vite build` 全绿；未执行生产发布（上线需部署 `invoices` 云函数与 SPA）。
+- `bun run verify:invoices` 74/74、`bun run verify:points-page`、`bunx --bun vite build` 全绿；2026-12-22 已上线：`invoices v12` 与 SPA 构建 `2026-12-22T09:54:13.834Z`，线上 `GET /api/invoices/eligible-orders` 200。
 
 ## [Unreleased] · 免费领积分（公众号关注奖励 / 每日签到，PAY-15）
 
@@ -32,11 +32,12 @@
 - `.env.example` + `scripts/set-mp-rewards-secret.mjs`：新增 `ADEP_MP_REWARDS_BASE_URL/APP_KEY/APP_SECRET`（secret 仅服务端）与写本地 `.env` / 线上 `music-reel` prod env 的脚本（`isSecret=true`，校验原有键无丢失）。
 - `scripts/verify/verify-points-mp.mjs` + `verify:points-mp`：53 项不联网回归（结构断言/平台契约/错误口径/关注与签到入账幂等/账号隔离/入账异常回滚重试）。
 
-### 上线前置（待执行）
-1. 平台 `super_admin` 调 `POST /api/v1/admin/wechat/app-rewards/apps` 登记 `{"appKey":"music-reel","name":"Music Reel","followPoints":25,"checkinPoints":2}`，保存一次性返回的 secret；
-2. `ADEP_MP_REWARDS_APP_SECRET=<secret> node scripts/set-mp-rewards-secret.mjs --all`；
-3. 迁移数据库（新增 `points_mp_claims`）并发布云函数（`points` 含 mp-* 路由）；
-4. 平台侧需开启 `WECHAT_MP_ENABLED` 且公众号凭据齐备，出网白名单含 `adep.top`（当前已含）。
+### 上线记录（2026-12-22）
+1. 平台 `super_admin` 已登记 `{"appKey":"music-reel","name":"Music Reel","followPoints":25,"checkinPoints":2}`（登记后立即恢复 `ops@jajabjbj.top` 为 `user` 并复核 `/api/v1/admin/*` 403 `AUTH_FORBIDDEN`）；
+2. `node scripts/set-mp-rewards-secret.mjs --all` 已写入本地 `.env` 与线上 `music-reel` prod env（`ADEP_MP_REWARDS_BASE_URL/APP_KEY/APP_SECRET`，secret 仅掩码，prod 共 15 键）；
+3. 生产迁移新建 `points_mp_claims`（1 表 / 0 列 / 跳过 21），`bun run deploy` 发布 12 函数（`points v22` 含 mp-* 路由、`invoices v12` 等），SPA `site deploy --spa` 上线（构建 `2026-12-22T09:54:13.834Z`，`index-BRMA9tu9.js`）；
+4. 平台 `WECHAT_MP_ENABLED` 与公众号凭据已具备，出网白名单含 `adep.top`；平台凭据校验 `accounts` 200（25/2）；
+5. 线上冒烟：`smoke:points` 37/37、未登录 `POST /api/points/mp-status` 401 `LOGIN_REQUIRED`、`GET /api/invoices/eligible-orders` 200；真实关注/签到扫码待登录账号后操作。
 
 ### 验收
 - `bun run verify:points-mp` 53/53、`bun run verify:points`、`bun run verify:points-page`、`bunx --bun vite build` 全绿。
