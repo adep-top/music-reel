@@ -39,7 +39,7 @@
 - 线上 prod 禁 SW 冷 context：52 拍 ×3 `levelBuild 19/13/12`（中位 13，基线 20）；312 拍 ×3 `levelBuild 2560/2605/2668`（中位 2605，基线 2558，×1.02 无回归）；探针访客测后已清理。
 - 250 关快照 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922` 与基线逐字段一致；`md-v10 → md-v11`。
 - 回归：`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:marble`、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`stickers:check` 20、`font:check` 全绿；`prod-e2e` 三样本 navId 互不相同。
-- **遗留/边界**：本地合成夹具 `levelBuild` 随种子起伏（52 拍 A 组 `[11,10,169]`、120 夹具 58/61 超 short 基线 1.9×），属夹具伪迹，巡检基线判定不得被本地夹具触发，夹具 verdict 仅作对照。`patrol:prod:quick` 的 functional/capture 在本轮观测窗口受平台静态带宽抖动影响（vendor three 691KB 传输 35–47s），待平台带宽恢复复跑确认全绿；`prod-e2e` 建台观测步骤本身 ok=true、判定行落盘。
+- **遗留/边界**：本地合成夹具 `levelBuild` 随种子起伏（52 拍 A 组 `[11,10,169]`、120 夹具 58/61 超 short 基线 1.9×），属夹具伪迹，巡检基线判定不得被本地夹具触发，夹具 verdict 仅作对照。`patrol:prod:quick` 在带宽恢复后复跑已全绿（functional 35/35、capture 21 图、prod-e2e export ok=true，52 拍 `levelBuild` 中位 11ms / 基线 20ms，navId 互不相同；判定行落盘）。此前受平台静态带宽抖动影响（vendor three 691KB 传输 35–47s）的阻塞窗口已解除。
 - 报告 `docs/research/drop-build-observation.md` + `.json`。
 
 ## T10（v3.59 / 第 65 轮）快歌时序度量 ✅（2026-12-22，数据否决不改代码）
@@ -78,7 +78,7 @@
 **验收结果**：
 - 回归：`verify:marble`、`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`verify:fast-song-guard` 全绿；`stickers:check` 20 主题、`font:check` 三片全绿。
 - 真机路径取证（本地 dev）：A 档 375ms≈160BPM 切纯音乐后进纸墙（hits 113 / 0 句）；B 档 700ms≈86BPM 自动拆句成 6 短句、建台成功（hits 121 / violations 0）并导出 **1467 帧 / 37,010,500B（≈35.30MiB）/ 11.1s**；截图 `output/p241-ux/`（gitignored）。
-- 线上 `patrol:prod:quick` / `ab:stage`：平台静态限速（three.js 691,648B 复测 ≈34.0KB/s，20s 未取完）阻塞，按规则跳过并记录实测速率，待带宽恢复复跑；判据 `levelBuild` 中位 ≤ 基线 ×1.9。
+- 线上观测带宽恢复后复跑闭环：`patrol:prod:quick` functional 35/35、capture 21 图、prod-e2e export `ok=true`（24.28MiB / 35.6s），stage 判定正常（52 拍 `levelBuild` 中位 11ms / 基线 20ms，采样 11/12/11，navId 互不相同）；`ab:stage` 312 拍中位 2363 / 2349.5ms（基线 2558，×0.92 内无回归），52 拍为本地夹具种子伪迹（线上正常）。带宽此前 16–34KB/s 限速，恢复后 three.js 691,648B / 1.38s ≈500KB/s。
 - 报告 `docs/research/fast-song-guard-ux.md` + `.json`。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）

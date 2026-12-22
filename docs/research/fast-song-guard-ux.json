@@ -53,13 +53,27 @@
     "bandwidth": {
       "resource": "/marble-drop/vendor/three.module.min.js",
       "bytes": 691648,
-      "downloadedBytes": 401184,
-      "durationSec": 25,
-      "speedBpsApprox": 16047,
-      "note": "平台静态限速；ab:stage / patrol:prod:quick 浏览器段阻塞，按规则跳过，待带宽恢复复跑"
+      "durationSec": 1.38,
+      "speedBpsApprox": 500279,
+      "note": "此前平台静态限速 16–34KB/s、浏览器段阻塞；本轮带宽窗口恢复后复跑，三项观测已闭环"
     },
-    "ab:stage": "deferred-bandwidth",
-    "patrol:prod:quick": "deferred-bandwidth"
+    "patrol:prod:quick": {
+      "report": "output/patrol/20261222-172622/patrol-summary.json",
+      "functional": "35/35 PASS, errors 0",
+      "capture": "21 shots, errors 0, overflow 0",
+      "prodE2eExport": { "ok": true, "errors": 0, "exportSec": 35.6, "renderSec": 11.4, "uploadSec": 24.2, "uploadMode": "direct-single", "sizeMB": 24.28 },
+      "stageVerdict": "正常（short · 52 拍）",
+      "stage": { "levelBuildMedianMs": 11, "levelBuildSamplesMs": [11, 12, 11], "iframeBootMedianMs": 8.7, "libParseMedianMs": 55.2, "glInitMedianMs": 25.5, "setLevelMedianMs": 37.6, "otherMedianMs": 89.8, "baselineLevelBuildMedianMs": 20, "regressionRatio": 1.9 },
+      "navId": ["1797960669830.2", "1797960691897.7", "1797960700906.8"],
+      "navIdDistinct": true,
+      "note": "首次跑撞后端网关瞬时 502（/api/auth/me · /api/points · /api/videos），API 恢复后重跑全绿；502 为后端瞬时抖动"
+    },
+    "ab:stage": {
+      "mode": "local-dev fixture",
+      "fixture52": { "variantA": { "levelBuildSamplesMs": [16, 67], "medianMs": 41.5 }, "variantB": { "levelBuildSamplesMs": [13, 65], "medianMs": 39.0 }, "baselineMedianMs": 20, "thresholdMs": 38, "verdict": "本地夹具种子伪迹（慢样本单次抖动），线上 patrol 52 拍 levelBuild 中位 11ms 正常，非回归" },
+      "fixture312": { "variantA": { "levelBuildSamplesMs": [2933, 1793], "medianMs": 2363 }, "variantB": { "levelBuildSamplesMs": [2905, 1794], "medianMs": 2349.5 }, "baselineMedianMs": 2558, "thresholdMs": 4860, "verdict": "正常无回归（A ×0.924 / B ×0.919）" },
+      "navId": "fixture 模式返回体不采集 navId；navId 互不相同判定见 patrol:prod:quick 线上三次采样"
+    }
   },
   "browserEvidence": {
     "note": "本地 dev 真机路径取证（output/p241-ux.mjs，gitignored）：POST /api/songs（带歌词+入库节拍缓存）→ POST /api/videos → #/drop/:id。两档夹具与离线回归同源。",

@@ -17,7 +17,7 @@
 ### 验收
 - `verify:marble`、`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`verify:fast-song-guard` 全绿；`stickers:check` 20、`font:check` 三片全绿。
 - 真机路径取证（本地 dev）：A 档 375ms≈160BPM 切纯音乐后进纸墙（hits 113）；B 档 700ms≈86BPM 自动拆句成 6 短句、建台成功并导出 **1467 帧 / 37,010,500B（≈35.30MiB）/ 11.1s**；截图 `output/p241-ux/`（gitignored）。
-- 线上 `patrol:prod:quick` / `ab:stage` 受平台静态限速（three.js 691,648B 复测 ≈34.0KB/s，20s 未取完）阻塞，记录实测速率待带宽恢复复跑。
+- 线上 `patrol:prod:quick` 已绿：functional 35/35、capture 21 图、prod-e2e export `ok=true`（24.28MiB / 35.6s）；stage 子段判定正常（52 拍 `levelBuild` 中位 11ms / 基线 20ms，三次采样 11/12/11，navId 互不相同）。`ab:stage` 夹具：312 拍中位 2363 / 2349.5ms（基线 2558，×0.92 内无回归）；52 拍本地夹具种子伪迹（慢样本单次抖动），线上正常。带宽此前 16–34KB/s 限速，恢复后 three.js 691,648B / 1.38s ≈500KB/s 复跑闭环。
 
 ---
 

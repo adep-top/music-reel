@@ -103,9 +103,29 @@ T10 离线度量证明：160BPM 以上连续长句（375/250/220ms 拍距，4×1
 - 250 关快照 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922` 逐字段一致。
 - 只改 `web/src/*`，未动 `public/marble-drop/*`，`CACHE_VERSION` 维持 **md-v11**。
 
-## 6. 线上观测（受带宽阻塞）
+## 6. 线上观测（带宽恢复后复跑，已闭环）
 
-平台静态资源仍被限速：`/marble-drop/vendor/three.module.min.js` 691,648B，复测 20s 仅下 679,694B（≈34.0KB/s，20s 超时未取完）；HTML 0.48s 正常。`ab:stage`（52/312）与 `patrol:prod:quick` 浏览器段在该带宽窗口下会卡在 three 传输，按规则**未空转重试**，标记 `deferred-bandwidth`，待带宽恢复复跑；判据 `levelBuild` 中位 ≤ 基线 ×1.9。
+> 背景：此前平台静态资源被限速（`three.module.min.js` 691,648B 复测仅 16–34KB/s、20s 未取完），浏览器段卡在 three 传输，故上一轮标记 `deferred-bandwidth` 未空转重试。本轮带宽窗口恢复：`three.module.min.js` 691,648B / 1.38s ≈ **500KB/s**（HTML 0.48s 正常），两项观测均已跑完取真实数字；判据 `levelBuild` 中位 ≤ 基线 ×1.9 不变。
+
+### 6.1 `patrol:prod:quick`（线上 prod，`output/patrol/20261222-172622/patrol-summary.json`）
+
+- **functional 35/35 PASS，errors 0；capture 21 张截图，errors / overflow 0；prod-e2e export `ok=true`，errors 0**，总耗时 432.2s。
+- 导出成片：export 35.6s（render 11.4s / upload 24.2s，`direct-single`），体积 **24.28MiB**；巡检访客数据已清理。
+- **stage 子段判定：正常（class short · 52 拍）**，`levelBuild` 中位 **11ms / 基线 20ms**（回归比 1.9，阈值 38ms）。三次采样 `levelBuild` = **11 / 12 / 11ms**。
+  - 子段中位（ms）：`iframeBoot 8.7`（环境带 2000）· `libParse 55.2` · `glInit 25.5`（环境带 2500）· `levelBuild 11` · `setLevel 37.6` · `other 89.8`；`iframeBoot`/`glInit` 均在环境带内，无环境抬升。
+  - **`navId` 三次互不相同**：`1797960669830.2` / `1797960691897.7` / `1797960700906.8`（非 reload 重复采样）。
+- 备注：首次跑（`20261222-171345`）撞上后端网关瞬时 502（`/api/auth/me`、`/api/points`、`/api/videos`），关卡 240s 内未建成；复核 API 已恢复（`/api/auth/me` 200、`/api/points` 400 无会话正常）后重跑，即上表全绿。502 为后端瞬时抖动，非前端守卫退化。
+
+### 6.2 `ab:stage`（本地 dev 夹具，每变体 2 次；可比口径只有 `levelBuild.ms`）
+
+| 夹具 | 变体 A（空）采样 | A 中位 | 变体 B（stickerAll=1）采样 | B 中位 | 基线中位 | 比值 | 判定 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 52 拍（short） | 16 / 67ms | 41.5ms | 13 / 65ms | 39.0ms | 20ms（阈值 ×1.9 = 38ms） | A ×2.08 / B ×1.95 | 见下注：本地夹具种子伪迹，非回归 |
+| 312 拍（long） | 2933 / 1793ms | 2363ms | 2905 / 1794ms | 2349.5ms | 2558ms（阈值 ×1.9 = 4860ms） | A ×0.924 / B ×0.919 | 正常，无回归 |
+
+- **52 拍注**：本地合成夹具 `levelBuild` 随种子起伏（夹具伪迹，基线判定不得被本地夹具触发）；两档慢样本 67 / 65ms 为单次种子抖动，快样本 16 / 13ms 低于基线，线上 patrol 52 拍 `levelBuild` 中位 11ms 正常。
+- **312 拍**：两变体中位均在基线 ×1.9 内且低于基线，长曲建台无退化；Δ(B−A) `levelBuild` −13.5ms，stickerAll 对照无负向。
+- **`navId` 说明**：fixture 模式脚本返回体不采集 `navId`（每次新建/销毁本地 iframe）；`navId` 互不相同的硬断言在 prod-e2e patrol 的线上三次采样已核对（见 6.1）。
 
 ## 7. 边界与未做
 
