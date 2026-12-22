@@ -276,3 +276,62 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - **PAY-04 平台发票后端**（adep `b1cc28ac` / `eb54dc27` / `f12243e4`）：`invoice_titles / invoice_applications / invoice_orders` 三表 + 项目 API + super_admin 管理 API + 状态机 + EnvCipher 加密 + 私有文件 + 审计；`bunx vitest run server/domains/billing` 49 文件 / 700 例通过，db parity 157/157；已部署生产并验证三表与路由挂载。
 - **PAY-06 平台管理端 UI**（adep `6cb90bfc` / `59a6f043` / `6b1bcaa4`）：`/admin/invoices` 新增「空间发票 / 项目发票」页签，项目发票支持状态 / 项目 / 访客 / 起止时间筛选、分页、详情、开始处理、上传电子发票、20 位发票号 + 管理员备注开具、驳回释放订单、私有下载；后端补 `from/to` 与 `admin_note` 字段（SQLite `0139_futuristic_sebastian_shaw.sql`、PG `0122_chief_iron_patriot.sql`，项目侧不透出管理员备注）；billing 49 文件 / 705 例通过，typecheck、Nuxt 构建、db parity 157/157、validate:docs 通过。
 - **部署验收**：生产镜像 `adep:incr-20261222-060621`（`git.a.jajabjbj.top:6602/a/adep:latest` / `20261222-pay06-invoices`，回滚锚点 `rollback-20261222-0610`），`adep-app` running/healthy，`https://adep.top/` 200、`/admin/invoices` 200、`/api/v1/admin/project-invoices` 401（鉴权守卫生效）；生产 SQLite `invoice_applications.admin_note` 列已存在，前端产物含「项目发票」；测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b` 保留待管理端审核测试。
+
+## PAY-09 账号登录绑定与资产归并（2026-12-22）
+
+> 目标：解决付费资产跨设备找不回的问题——游客先充值 / 开票再登录绑定，资产自动归并到账号；同一账号换浏览器 / 设备可恢复；已绑定数据不能被伪造访客头或另一账号访问；冲突拒绝留审计，会话失效不回落游客态。
+
+### 登录与归并流程
+
+1. 前端顶栏 / 积分中心点「登录」→ 生成随机 state（sessionStorage `music-reel-auth-state`）→ `GET /api/auth/adep/start` 换取平台授权 URL（带 `redirect_uri`、`state`；项目 Key 不进 URL）→ 跳转平台授权。
+2. 平台回跳 `/auth/callback?code=&state=`：回调页校验 state 与 sessionStorage 一致 → `POST /api/auth/adep/callback { code }`（带当前 `x-visitor-id`）。
+3. 服务端用 Bearer Key 调平台 exchange 换账号（`adep_user_<平台userId>`），校验归属标识形状；按绑定规则判定冲突；正常游客先调平台 merge（`fromRef=游客, toRef=账号`，幂等），成功后本地事务迁移全部资产，写绑定记录与审计，签发会话 token（`mrs_` + 32 字节 base64url，服务端只存 sha256 摘要）。
+4. 前端保存 token，刷新账号身份与积分 / 订单 / 发票数据；登录后所有数据请求由服务端按会话归属，前端不把访客头改成账号 ref。
+
+### 数据模型（`database/schema.sql`，幂等迁移，兼容存量库）
+
+- `account_sessions(id PK, token_hash UNIQUE, account_ref, adep_user_id, display_name, email, expires_at, revoked_at, created_at, last_seen_at)`：会话；`token_hash` 唯一兜底重放；过期 / 撤销即失效。
+- `account_bindings(id PK, account_ref, visitor_id UNIQUE, adep_user_id, merge_summary JSON, created_at, updated_at)`：访客 ↔ 账号绑定；一个访客只绑一个账号。
+- `account_audit(id PK, action, account_ref, visitor_id, outcome, detail, created_at)`：登录成功 / 绑定冲突 / 归并失败 / 退出审计；不落明文 token / code / Key / 邮箱。
+
+### 本地归并范围
+
+平台侧订单 / 发票抬头 / 申请由平台 merge 迁移；本地迁移以下表：
+
+- 无业务唯一键，整体改归属：`songs / assets / videos / uploads / points_orders`。
+- 带业务唯一键：`points_ledger / points_holds / points_lots / points_lot_usages`——目标账号已有同业务键行时跳过源行（幂等可重复执行）。
+- `points_accounts`：两账户都有余额则相加到目标、删除源行；仅源行有数据则改归属。
+- 追加一条 `account_merge` 对账流水：`reason=admin_adjust`、`biz_type=account_merge`、`biz_id=<mergeId>`、`delta=0`、`balance_after=合并后余额`、`memo=账号绑定资产合并`；同 mergeId 重复执行不重复写。
+
+### 冲突策略
+
+- **游客已绑另一账号**：`409 ACCOUNT_VISITOR_CONFLICT`（中文：当前游客资产已绑定其他账号，请退出原账号或清除本地数据后再登录）；写审计 `login_conflict_visitor`，不调平台合并、不改本地数据、不发 token。
+- **同一游客同账号重复登录**：幂等，不重复迁移、不重复加余额、不重复写对账流水，仍签发新会话。
+- **账号间互并**：当前游客标识本身是 `adep_user_` 开头且与目标账号不同 → `409 ACCOUNT_CONFLICT`；相同则仅建会话。
+- **平台 merge 失败**：不落绑定、不发会话，审计 `login_merge_failure`，返回 `502 ACCOUNT_GATEWAY_ERROR`。
+
+### 防越权与身份解析
+
+- 会话 token 头 `x-adep-session`；`resolveIdentity`：无 token 保持游客态（owner=访客头）；有 token 但不存在 / 已撤销 / 已过期 → `401 SESSION_INVALID`，绝不回落游客态、绝不信任伪造的 `x-visitor-id`；有效会话 owner=账号 ref，访客头仅用于绑定 / 展示。
+- 持账号 A 会话 + 伪造访客头 B，仍只返回 A 数据；纯访客头读不到已归并的账号数据；撤销 / 过期 token 401，旧游客 / 新游客名下无账号资产。
+- `points-pay-notify` 按订单行自身 visitor_id 工作，不随会话归属改动。
+
+### 退出与会话过期
+
+- `POST /api/auth/logout`：有 token 置 `revoked_at`、审计 `logout`；无 token 也 200 幂等。
+- 前端退出：撤销会话 → 清 token → 复位账号 UI → 轮换本地访客 id → 刷新页面；积分中心 / 发票数据不残留他人资产。
+- 会话有效期 `ACCOUNT_SESSION_DAYS`（缺省 30 天）；过期后重新走登录流程。
+
+### 配置（全部服务端，`clientVisible=false`）
+
+| 键 | 缺省 | 说明 |
+| --- | --- | --- |
+| `ADEP_ACCOUNT_BASE_URL` / `ADEP_ACCOUNT_PROJECT_ID` / `ADEP_ACCOUNT_API_KEY` | 回落 `ADEP_PAYMENT_*` | 平台账号服务；生产复用支付 env，无需新增；Key 只在服务端请求头 |
+| `ADEP_ACCOUNT_REDIRECT_ORIGIN` | `APP_PUBLIC_URL`（`https://music-reel.adep.top`） | 登录回调允许 origin；开放重定向防护：仅允许同域 + 本机回环（127.0.0.1 / localhost） |
+| `ACCOUNT_SESSION_DAYS` | `30` | 会话有效期（天） |
+
+### 测试与迁移
+
+- 新增 `scripts/verify/verify-account.mjs`（本地内存 mock DB + 本地 HTTP mock 平台，不联网）：配置缺失 503、开放重定向 / state 校验、URL 不含 Key、me 未登录 / 无效 token 401；换票后会话只存摘要、逐表迁移与对账流水、平台 merge 方向与 Key 仅服务端、绑定与审计；同访客同账号幂等；跨设备合并余额相加；平台失败不落库；游客跨账号冲突 409、账号互并拒绝；伪造访客头越权、撤销 / 过期 401；前端静态断言（登录 / 退出 / 回调 / 清理 / 轮换 visitor）。接入 `package.json` `verify:account` 与 `verify:all`。
+- 回归：`verify:points` / `verify:points-music` / `verify:points-bills` / `verify:invoices` / `verify:points-risk` 全绿；`bun run build` 通过。
+- 生产迁移：`bun --bun adep db migrate database/schema.sql --plan` 复核后 `--confirm-db music-reel`（三张新表幂等创建，兼容存量库）。平台账号接口上线前不发布音乐站；上线后再执行迁移、`bun run deploy`、`bun run site:deploy` 与线上只读冒烟。
