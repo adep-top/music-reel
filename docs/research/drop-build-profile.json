@@ -1,0 +1,249 @@
+{
+  "generatedAt": "2026-12-22T12:01:55.441Z",
+  "baselineOnline": {
+    "beats52": {
+      "buildMs": 950,
+      "stageMs": 756
+    },
+    "beats312": {
+      "buildMs": 6291,
+      "pickMs": 2804,
+      "stageMs": 3478
+    }
+  },
+  "offlineBun": [
+    {
+      "cfg": "52",
+      "beats": 52,
+      "runs": 3,
+      "usedMean": 1,
+      "triesBudget": 24,
+      "buildLevelMsMean": 13,
+      "genTotalMsMean": 13.2,
+      "perVersionMeanMs": 13.2,
+      "decorateMsMean": 3.73,
+      "violationsMean": 0,
+      "versionViolations": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ]
+      ],
+      "hitsMean": 65,
+      "payloadBytesMean": 13288.67,
+      "perVersionMsAll": [
+        12.91,
+        18.19,
+        8.5
+      ]
+    },
+    {
+      "cfg": "120",
+      "beats": 120,
+      "runs": 3,
+      "usedMean": 1,
+      "triesBudget": 24,
+      "buildLevelMsMean": 41.33,
+      "genTotalMsMean": 41.5,
+      "perVersionMeanMs": 41.5,
+      "decorateMsMean": 2.32,
+      "violationsMean": 0,
+      "versionViolations": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ]
+      ],
+      "hitsMean": 150,
+      "payloadBytesMean": 28334,
+      "perVersionMsAll": [
+        33.24,
+        34.67,
+        56.59
+      ]
+    },
+    {
+      "cfg": "312",
+      "beats": 312,
+      "runs": 3,
+      "usedMean": 4.33,
+      "triesBudget": 6,
+      "buildLevelMsMean": 1524.67,
+      "genTotalMsMean": 1524.36,
+      "perVersionMeanMs": 357.68,
+      "decorateMsMean": 8.76,
+      "violationsMean": 1.33,
+      "versionViolations": [
+        [
+          2,
+          2,
+          3,
+          4
+        ],
+        [
+          2,
+          6,
+          5,
+          11
+        ],
+        [
+          5,
+          5,
+          6,
+          4,
+          0
+        ]
+      ],
+      "hitsMean": 362,
+      "payloadBytesMean": 72001.67,
+      "perVersionMsAll": [
+        226.2,
+        257.09,
+        623.45,
+        186.99,
+        294.43,
+        320.4,
+        501.29,
+        758.51,
+        316.27,
+        314.73,
+        320.23,
+        233.72,
+        219.76
+      ]
+    },
+    {
+      "cfg": "485",
+      "beats": 485,
+      "runs": 3,
+      "usedMean": 2.67,
+      "triesBudget": 6,
+      "buildLevelMsMean": 521.67,
+      "genTotalMsMean": 521.71,
+      "perVersionMeanMs": 190.01,
+      "decorateMsMean": 4.61,
+      "violationsMean": 0,
+      "versionViolations": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          3,
+          1,
+          0
+        ]
+      ],
+      "hitsMean": 482,
+      "payloadBytesMean": 57773,
+      "perVersionMsAll": [
+        217.1,
+        153.19,
+        164.61,
+        180.09,
+        116.43,
+        320.82,
+        221.22,
+        191.68
+      ]
+    }
+  ],
+  "browserLocal": [
+    {
+      "cfg": "52",
+      "beats": 52,
+      "runs": 3,
+      "bootstrapMsMean": 33.3,
+      "buildLevelMsMean": 75.83,
+      "stageCtorMsMean": 51.57,
+      "setLevelMsMean": 28.2,
+      "geoMsMean": 8.93,
+      "fontWaitMsMean": 13.77,
+      "stickerWaitMsMean": 0,
+      "payloadBytesMean": 29193,
+      "usedMean": 1.67,
+      "violationsMean": 0,
+      "hitsMean": 65
+    },
+    {
+      "cfg": "120",
+      "beats": 120,
+      "runs": 3,
+      "bootstrapMsMean": 32.9,
+      "buildLevelMsMean": 123,
+      "stageCtorMsMean": 23.57,
+      "setLevelMsMean": 8.37,
+      "geoMsMean": 5.27,
+      "fontWaitMsMean": 1.13,
+      "stickerWaitMsMean": 0,
+      "payloadBytesMean": 44773,
+      "usedMean": 1.33,
+      "violationsMean": 0,
+      "hitsMean": 150
+    },
+    {
+      "cfg": "312",
+      "beats": 312,
+      "runs": 3,
+      "bootstrapMsMean": 34.7,
+      "buildLevelMsMean": 2223.27,
+      "stageCtorMsMean": 21.9,
+      "setLevelMsMean": 13.23,
+      "geoMsMean": 8.67,
+      "fontWaitMsMean": 2.1,
+      "stickerWaitMsMean": 0.03,
+      "payloadBytesMean": 88119,
+      "usedMean": 4.67,
+      "violationsMean": 4.33,
+      "hitsMean": 390
+    },
+    {
+      "cfg": "485",
+      "beats": 485,
+      "runs": 3,
+      "bootstrapMsMean": 33.2,
+      "buildLevelMsMean": 401.2,
+      "stageCtorMsMean": 22.57,
+      "setLevelMsMean": 15.77,
+      "geoMsMean": 9.1,
+      "fontWaitMsMean": 4.4,
+      "stickerWaitMsMean": 0,
+      "payloadBytesMean": 74960,
+      "usedMean": 1,
+      "violationsMean": 0,
+      "hitsMean": 485
+    }
+  ],
+  "threeBundle": {
+    "vendorRawB": 691648,
+    "vendorGzipB": 171516,
+    "namedWithEnvRawB": 593663,
+    "namedWithEnvGzipB": 149881,
+    "namedNoEnvRawB": 589839,
+    "namedNoEnvGzipB": 148958,
+    "rawSavedB": 97985,
+    "rawSavedPct": 14.2,
+    "gzipSavedB": 21635,
+    "gzipSavedPct": 12.6
+  },
+  "snapshot": {
+    "file": "output/bench/snapshot-baseline.json",
+    "sha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
+    "match": true
+  }
+}

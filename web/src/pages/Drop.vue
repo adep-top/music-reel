@@ -336,6 +336,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     w: size.w, h: size.h, shadowSize: size.shadow,
     // A/B 诊断：#/drop/:id?stickerAll=1 强制旧行为（贴纸全解后才首帧），用于同帧像素对比
     stickerAll: /[?&]stickerAll=1(?:&|$)/.test(window.location.hash),
+    // P2-39 剖析：?profile=1 打开引擎内分段计时（默认关闭）
+    profile: /[?&]profile=1(?:&|$)/.test(window.location.search + window.location.hash),
   })
   const stageMs = Math.round(performance.now() - stageClock)
   if (disposed) { s.dispose(); return }
@@ -399,6 +401,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       pickMs, stageMs,
       // 关卡内部：版本预算 / 实际跑了几版 / 单版耗时 / 违规数（长曲排得下排不下看 violations）
       levelBuild: best.levelBuild || null, violations: best.violations ?? null,
+      // P2-39 分段剖析（?profile=1）：buildLevel / Stage 构造 / setLevel 几何·字体·贴纸等待
+      profile: best.profile || null,
       // 贴纸两级解码诊断（v3.50）：awaitedDecodes/deferred/firstFrameMs/allMs
       stickers: best.stickersTiming || null,
       seedFromCache: !!cached,

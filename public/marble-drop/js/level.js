@@ -94,6 +94,12 @@ export const STYLES = {
   mic: { ...ZIG },
 };
 
+// 诊断（v3.57 / P2-39）：profile 模式下记录 tries 循环每版耗时与违规曲线；默认关闭，生产零开销。
+// 开关由 host.build 传 profile / 父页面 ?profile=1 调 enableProfile() 打开，不读全局变量（模块导入早于模块体）。
+const PROF = { on: false, versions: [], decorateMs: 0 }
+function enableProfile() { PROF.on = true }
+export { enableProfile }
+
 // 图片立牌道具（assets/props 里的图，plan 里写 "pic:pets" / "pic:pets/cat"）：碰撞外形一律按圆算。
 // build 时登记一次；浏览器里读 level.json 时（attach）再登记一次
 export function registerPics(pics) {
@@ -1118,13 +1124,21 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   const tries = Math.max(1, Math.min(24, plan.tries ?? 24));
   const deadlineMs = Math.max(0, Number(plan.deadlineMs) || 0);
   const benchT0 = Date.now();
+  if (PROF.on) { PROF.versions = []; PROF.decorateMs = 0; }
   let best = null;
   let stale = 0;                 // 连续多少版没有改善
   let used = 0;                  // 实际跑了几版（诊断用）
   const staleStop = Math.max(1, plan.staleStop ?? 3);
   for (let a = 0; a < tries; a++) {
     used = a + 1;
-    const lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
+    let lv;
+    if (PROF.on) {
+      const g0 = performance.now();
+      lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
+      PROF.versions.push({ ms: +(performance.now() - g0).toFixed(2), violations: lv.violations });
+    } else {
+      lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
+    }
     if (!best || lv.violations < best.violations) { best = lv; stale = 0; } else stale++;
     if (best.violations === 0) break;
     // 长曲（312 拍 / 450+ 次碰撞）单版就要 1s 以上，而且 violations 常常停在同一个数上再也不降：
@@ -1134,7 +1148,7 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   }
   const lv = best;
   // 诊断：实际跑了几版、预算多少、单版耗时（线上 `__dropTiming` 与巡检靠这几个数判断「建台慢」是版数问题还是引擎问题）
-  lv.build = { tries, used, deadlineMs, ms: Date.now() - benchT0 };
+  lv.build = { tries, used, deadlineMs, ms: Date.now() - benchT0, prof: PROF.on ? { versions: PROF.versions, decorateMs: +PROF.decorateMs.toFixed(2) } : null };
   const ss = plan.sections;
   lv.camSx = plan.camera?.lazy;
   lv.secs = ss.map((s, k) => {
@@ -1150,7 +1164,9 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   for (const r of lv.rails) if (r.sec > 0) lv.secs[r.sec].t0 = r.t0;
   lv.pics = Object.fromEntries(Object.entries(pics || {}).filter(([n]) => lv.hits.some(h => h.prop === n)));
   attach(lv);
+  const d0 = PROF.on ? performance.now() : 0;
   decorate(lv, plan, manifest);
+  if (PROF.on) { PROF.decorateMs = +(performance.now() - d0).toFixed(2); lv.build.prof.decorateMs = PROF.decorateMs; }
   // 逐句歌词（画面下方一句一句显示，唱到哪个字哪个字亮）
   lv.lyrics = lyrics && mode === 'hud' ? lyrics.lines.map(l => ({
     t0: l.t0, t1: l.t1, text: l.text, units: l.units.map(u => ({ c: u.c, t: u.t, ...(u.gap ? { gap: 1 } : {}) })),

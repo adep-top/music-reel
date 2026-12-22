@@ -2,6 +2,21 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 长曲建台热点剖析 + three 包体度量（v3.57 / P2-39）
+
+**先度量后动手：本轮不落地建台优化；`?profile=1` gated 诊断埋点 + 剖析报告；three 包体只度量不改。**
+
+### 变更
+- `public/marble-drop/js/level.js`：新增 `enableProfile()` 诊断开关——打开后 tries 循环逐版记 `{ ms, violations }`、后处理 `decorate()` 单独计时；关闭走原分支，生产零开销。排布 / 物理 / 预算语义不变，250 关快照逐字段一致。
+- `public/marble-drop/host.html`：`build()` 按 profile 标记拆 `buildLevel / Stage 构造 / setLevel` 三段，`host.info.profile` 透出；`scene.js` `setLevel` 拆 `geo / fontWait / stickerWait` 等待。
+- `web/src/render/marbleDrop.js` / `web/src/pages/Drop.vue`：`profile` 透传并记入 `__dropTiming.profile`；未开 profile 时 `profile:null`。
+- `docs/research/drop-build-profile.md` + `.json`：52/120/312/485 拍各 3 次剖析。**结论**：312 拍本地 buildLevel 占 stageMs 98.4%；是单版贵不是版数失控（312 4.67/6 版、485 1–2.67/6 版，已被 `staleStop`/`deadlineMs` 压住）；decorate 一次性 2–9ms；同源 iframe 无 postMessage 序列化。**B 不落地**：≥700ms 收益需砍 buildLevel ~31%，只能改 generate 搜索/采样，会移动排布输出，快照一致与 violations 不升无法保证。three 按需 bundle 593,663B raw / 149,881B gzip（含 RoomEnvironment），对比 vendor 691,648B / 171,516B，省 −14.2% / −12.6%；WebGLRenderer 闭包拖拽核心、vendor 已缓存，不值得改 importmap。
+
+### 验收
+- 250 关快照 sha256 `211b99a2…` 与基线逐字段一致；`violations` 口径不变。
+- 回归：`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:marble`、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`stickers:check` 20、`font:check` 全绿。
+- `public/marble-drop/js/level.js` + `scene.js` + `host.html` 属 `public/marble-drop/*`，`sw.js` `CACHE_VERSION md-v9 → md-v10`（防老访客读旧引擎）。
+
 ## [Unreleased] · 贴纸预取同源取包 + 字体中片命中率度量（v3.56 / P2-38）
 
 **① 修贴纸预取过度抓取：预测端与引擎走同一份取包条件；② 字体中片/扩片触发率度量（只出报告，不切字体、不动产物/引擎）。**

@@ -37,10 +37,11 @@ export class DropStage {
     this.violations = host.info.violations ?? null
     this.stickersTiming = host.info.stickers || null
     this.stickerFiles = host.info.stickerFiles || []
+    this.profile = host.info.profile || null
   }
 
   /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧） */
-  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false }) {
+  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false, profile = false }) {
     const iframe = document.createElement('iframe')
     iframe.src = HOST_SRC
     iframe.setAttribute('aria-hidden', 'true')
@@ -55,7 +56,7 @@ export class DropStage {
     try {
       const host = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__host)
       const win = iframe.contentWindow
-      await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll })
+      await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile })
       if (!host.ready) throw new Error(host.error || '小球坠落引擎初始化失败')
       return new DropStage(iframe, win, host, { w, h, shadowSize })
     } catch (err) {

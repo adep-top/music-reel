@@ -24,10 +24,11 @@
 <script type="module">
   // 宿主页：把「关卡构建 → 3D 逐帧渲染」封成一个纯函数式画布，供父页面（Vue）逐帧调用。
   // 时间 t 是音乐时间（秒，片头导入段为负），画面是 t 的纯函数，所以可以任意跳帧、逐帧导出。
-  import { buildLevel, attach } from './js/level.js'
+  import { buildLevel, attach, enableProfile } from './js/level.js'
   import { Stage } from './js/scene.js'
 
   const canvas = document.getElementById('stage')
+  const modT0 = performance.now()
   let stage = null
   let level = null
 
@@ -36,11 +37,19 @@
     ready: false,
     error: '',
     info: null,
-    async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false }) {
+    async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false, profile = false }) {
       try {
-        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director))
-        stage = new Stage(canvas, { capture: true, shadowSize })
-        await stage.setLevel(level, '', { stickerAll, w, h })
+        if (profile) enableProfile();
+        let b0 = 0, b1 = 0, s0 = 0, s1 = 0, l0 = 0, l1 = 0;
+        if (profile) b0 = performance.now();
+        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director));
+        if (profile) b1 = performance.now();
+        if (profile) s0 = performance.now();
+        stage = new Stage(canvas, { capture: true, shadowSize });
+        if (profile) s1 = performance.now();
+        if (profile) l0 = performance.now();
+        await stage.setLevel(level, '', { stickerAll, w, h, profile });
+        if (profile) l1 = performance.now();
         this.resize(w, h)
         stage.render(level.T0)
         this.ready = true
@@ -55,8 +64,15 @@
           // 贴纸两级解码诊断（v3.50）：awaitedDecodes=建台路径内解的张数、deferred=二级后台解的张数、
           // firstFrameMs=一级解完相对建台开始的 ms、allMs=全解完 ms
           stickers: stage.stickerTiming || null,
-          // 实际落位贴纸文件清单（v3.56）：预取对照按引擎真正取包主题算，不按段主题全集
+          // 实际落位贴纸文件清单（v3.56）：预取对照按引擎真正取包主题算，不按段主题
           stickerFiles: level.stickers.map((s) => s.file),
+          // P2-39 分段剖析（?profile=1 开启）：buildLevel / Stage 构造 / setLevel（几何/字体/贴纸等待）
+          profile: profile ? {
+            buildLevelMs: +(b1 - b0).toFixed(2), stageCtorMs: +(s1 - s0).toFixed(2),
+            setLevelMs: +(l1 - l0).toFixed(2), setLevel: stage.stageTiming || null,
+            totalMs: +(l1 - b0).toFixed(2), moduleEvalAt: +modT0.toFixed(2),
+            payloadBytes: JSON.stringify({ plan, beats, lyrics, manifest, pics }).length,
+          } : null,
         }
         return this.info
       } catch (e) {

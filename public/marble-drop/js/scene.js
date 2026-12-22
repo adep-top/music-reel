@@ -478,6 +478,7 @@ export class Stage {
     ]).catch(() => {});
 
     const buildStart = performance.now();
+    const tGeo0 = buildStart;
     const stickerTex = {};
     const stickerTiming = { awaitedDecodes: 0, deferred: 0, firstFrameMs: null, allMs: null };
     // 首帧可见集合：与 render 的 cull 同一套判据（留 2px 余量，宁可多解 2 张也不能漏——漏了首帧就缺贴纸）
@@ -636,12 +637,23 @@ export class Stage {
       this.cull.push({ obj: m, x: d.x, y: d.y, r: d.hw + 1, on: false });
       return { d, m };
     };
+    this.stageTiming = null;
+    const tFontW = performance.now();
     await fontReady;                     // 贴字要用字体，几何已经建完，这里才等
+    const fontWaitMs = performance.now() - tFontW;
     this.decals = lv.decals.map(addDecal);
     if (lp) lv.decals.filter(d => d.t === undefined && d.y > GY).forEach(d => this.decals.push(addDecal({ ...d, x: d.x + gx, y: d.y + gy })));
 
     // 贴纸（带一层淡淡的投影，像真的贴在墙上）；一级（首帧可见集合）已解完才建组，二级后台补纹理
+    const tStkW = performance.now();
     await stickersFrameReady;
+    const stickerWaitMs = performance.now() - tStkW;
+    if (opts.profile) this.stageTiming = {
+      geoMs: +(tFontW - tGeo0).toFixed(2),
+      fontWaitMs: +fontWaitMs.toFixed(2),
+      stickerWaitMs: +stickerWaitMs.toFixed(2),
+      buildMs: +(performance.now() - buildStart).toFixed(2),
+    };
     this.stickers = [];
     // 待补文件 → 组回调注册表（pendingCbs / mats / applyFile / flushStickers）已在 IIFE 之前声明，见上
     const addSticker = (s, i) => {
