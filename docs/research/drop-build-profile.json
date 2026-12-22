@@ -320,5 +320,42 @@
       "stageMsMean": 15074
     },
     "patrol": "functional 35/0 · capture 17 shots 0 error 0 overflow"
+  },
+  "reviewRerun": {
+    "by": "organizer (independent, same probe, SW blocked cold context)",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "fixture": "312-beat",
+        "buildMs": 44300,
+        "pickMs": 2876,
+        "stageMs": 41399,
+        "levelBuildMs": 2566,
+        "profile": null,
+        "hits": 485,
+        "violations": 3
+      },
+      {
+        "fixture": "312-beat",
+        "buildMs": 20801,
+        "pickMs": 2744,
+        "stageMs": 18047,
+        "levelBuildMs": 2541,
+        "profile": null,
+        "hits": 485,
+        "violations": 3
+      },
+      {
+        "fixture": "52-beat-control",
+        "buildMs": 3003,
+        "pickMs": 210,
+        "stageMs": 2781,
+        "levelBuildMs": 14,
+        "profile": null,
+        "hits": 81,
+        "violations": 0
+      }
+    ],
+    "conclusion": "levelBuild stable vs baseline (312: 2596->2541/2566; 52: 20->14) while stageMs inflates 3-12x; profile:null in all runs; scene.js/host.html diff is timing-only => inflation lives in iframe boot + three parse + GL/shader compile, not buildLevel. buildMs is only comparable in same-machine interleaved A/B."
   }
 }

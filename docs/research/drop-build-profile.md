@@ -169,6 +169,24 @@
 
 短曲 `levelBuild` 13–30ms、首版收敛、violations 0、hits 81 不变；stageMs 波动同样来自冷 GL/资源。`patrol:prod:quick`：functional 35/0、capture 17 图 0 错 0 溢出。
 
+### 7.3 独立复跑与「哪个口径可比」的坐实（复核，非作者自测）
+
+需求方复核时用同一探针（`output/bench/p239-online.mjs` / `-52.mjs`，`serviceWorkers:'block'` 冷 context）另行复跑，目的是排除「v3.57 插桩把默认路径拖慢」的可能：
+
+| 夹具 | 次 | buildMs | pickMs | stageMs | levelBuild ms | profile 字段 | hits / violations |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 312 拍 | 1 | 44300 | 2876 | 41399 | 2566 | `null` | 485 / 3 |
+| 312 拍 | 2 | 20801 | 2744 | 18047 | 2541 | `null` | 485 / 3 |
+| 52 拍（控制组） | 1 | 3003 | 210 | 2781 | 14 | `null` | 81 / 0 |
+
+三条支撑：
+
+1. **默认路径未被插桩影响**：三次采集 `profile:null`，说明 `?profile=1` 未开时走原分支；
+2. **控制组给出决定性证据**：52 拍 `levelBuild` 20ms → 14ms（未变、属噪声），而 `stageMs` 从基线 756ms 抬到 2781ms；312 拍 `levelBuild` 基线 2596 → 2541/2566（未变），`stageMs` 3478 → 18.0s / 41.4s。**同一进程里 `buildLevel` 稳、`stageMs` 抬 3–12 倍，抬升只能落在「iframe 装载 + three 解析 + GL 上下文/着色器编译」这一段**，与 `buildLevel` 与排布无关；
+3. **代码面已核对**：`98175cd` 对 `scene.js` / `host.html` 的改动全部是 `if (profile)` 计时分支与 `profile` 字段，无渲染/材质/贴纸逻辑变更；250 关快照 sha256 仍为 `211b99a2…`。
+
+**因此**：本轮线上 `buildMs / stageMs` 绝对值**不可与旧基线（6291 / 3478）直接比**，headless SwiftShader 冷编译与机器资源竞争是主因；可比的只有 `levelBuild.ms`（同为 312 拍 5/6 版、violations 3、hits 485、sections 9）。后续凡涉及 `buildMs` 的线上对照，必须是**同机同会话交错 A/B**（同一探针进程内交替跑改动前后），否则 `stageMs` 段会把结论带偏。
+
 ## 8. 边界与遗留
 
 - 本地 warm 浏览器数字与线上冷 JS / 慢机型存在差异；线上 312 拍 `stageMs 3478` 比本地 warm 2258ms 高约 1.2s，差额主要是冷 JS 编译 / GC / 机型与资源竞争，占比结构（buildLevel 为大头）不变。
