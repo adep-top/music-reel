@@ -116,6 +116,21 @@
 
 **结论：❌ 不值得落地（数据否决，门限不动）**。否决依据：①物理层无轨道余量；②排布层 R1/R2 覆盖率均不足 1/3；③R3 合并不扩承诺面。未改 `MARBLE_LIMITS`、≤40ms / 240Hz / ≤2px / `violations` / 守卫门限；慢歌 250 关快照 sha256 `211b99a2…` 逐字段一致；未改 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。报告 `docs/research/fast-song-domain.md` + `.json`；复算 `bun scripts/research/fast-song-domain.mjs`。
 
+## P2-44（v3.63 / T11 续 / 第 69 轮）快段长句门限 800ms 下探评估 ❌ 维持 0.8s（2026-12-23）
+
+**目标**：P2-43 残余线索——R3 合并到 750ms 物理干净（44/44、max 12.5ms、净空 76px），评估「快段长句 ≥0.8s」门限能否收回 50ms 余量；先扫参、再看真实病例，任一条不成立就维持 0.8s。
+
+**实现（离线原型，不进产品）**：
+- `scripts/research/fast-song-gate.mjs`（新增）：复用 `verify/lib.mjs` 同一份物理口径；网格 10/11/12 字 × 700/725/750/775/800ms，每格 5 组变体（句长 2/3/4、起始时刻、词序偏移）；判据缺一不可——丢字 0、命中=片数、P95/max ≤40ms、净空 ≥10px、0 超容差穿透。
+
+**度量结果**：
+- 700/725ms：10 字多句场景丢字（前两句排下后第三句墙面碰撞落不下；命中片时序 12.5ms、0 穿透）。
+- 750ms 起五组全过；但 11 字 @750ms 最差净空 14.41px（余量 4.41px，偏薄）；通过档时序余量 ≥27.5ms。
+- 真实病例：14 样本（7 CC0 器乐 mdn + 合成 312 拍 wav + 本地库 6 首只读）中，≥10 字且 750–800ms 长句 **0 首 0 句**；本地库最长句 8 字，器乐无歌词。
+
+**结论：❌ 不改门限，维持快段长句 ≥0.8s（数据否决）**。依据：①无真实病例，下探无可验证收益；②离线余量不干净，11 字 @750ms 净空逼近门槛；③放宽需校验层与守卫同源阈值、`autoRepairLines` 建议阈值、UI 数字一起改并补边界回归，风险高于收益。未改 `MARBLE_LIMITS`、≤40ms / 240Hz / ≤2px / `violations` / 密度极限档引导纯音乐；快照 sha256 `211b99a2…` 逐字段一致；未改 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11；未发布上线。报告 `docs/research/fast-song-domain.md` P2-44 节 + `docs/research/fast-song-gate.json`；复算 `bun scripts/research/fast-song-gate.mjs`。
+
+
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 
 **① 修过度抓取（真问题，已改）**：v3.53 预测端按 `plan.sections[].stickers` 全集预测，落在采样窗口外的尾奏段 / 被落位判据刷掉的主题会被白抓。
