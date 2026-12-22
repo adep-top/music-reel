@@ -10,6 +10,7 @@ const Editor = () => import('./pages/Editor.vue')
 const Gallery = () => import('./pages/Gallery.vue')
 const Drop = () => import('./pages/Drop.vue')
 const AuthCallback = () => import('./pages/AuthCallback.vue')
+const PointsPage = () => import('./pages/PointsPage.vue')
 import Home from './pages/Home.vue'
 import { clearToasts } from './ui.js'
 
@@ -28,8 +29,8 @@ const router = createRouter({
     { path: '/drop/:id', component: Drop, props: true },
     // 账号登录回调（平台回跳携带 code/state；页面内完成换票与归并）
     { path: '/auth/callback', component: AuthCallback },
-    // 积分中心（模态浮层由 App 挂载；独立路径用于回跳 / 直达时自动打开浮层）
-    { path: '/points', component: Home },
+    // PAY-13 积分中心独立页面（可深链 ?tab=orders&order=...）；旧浮层入口保留供页面内快捷唤起
+    { path: '/points', component: PointsPage },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

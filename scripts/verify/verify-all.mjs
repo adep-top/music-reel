@@ -31,6 +31,7 @@ steps.push(['访客归属隔离 + 存储 URL 归一化', 'bun', ['scripts/verify
 steps.push(['积分流水底座 + 原子消费幂等', 'bun', ['scripts/verify/verify-points.mjs']])
 steps.push(['PAY-02 站点统一 AI 音乐生成扣费链路', 'bun', ['scripts/verify/verify-points-music.mjs']])
 steps.push(['PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款', 'bun', ['scripts/verify/verify-export-pay.mjs']])
+steps.push(['PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询', 'bun', ['scripts/verify/verify-points-page.mjs']])
 steps.push(['PAY-03 账单与消费记录：订单分页/关单/汇总/CSV', 'bun', ['scripts/verify/verify-points-bills.mjs']])
 steps.push(['PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离', 'bun', ['scripts/verify/verify-invoices.mjs']])
 steps.push(['PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警', 'bun', ['scripts/verify/verify-points-risk.mjs']])

@@ -47,7 +47,8 @@
     "verify:align": "node scripts/verify/align.mjs",
     "verify:drop:calib": "node scripts/verify/drop-calib.mjs",
     "font:check": "python3 scripts/build/subset-hand-font.py --check",
-    "verify:export-pay": "bun scripts/verify/verify-export-pay.mjs"
+    "verify:export-pay": "bun scripts/verify/verify-export-pay.mjs",
+    "verify:points-page": "bun scripts/verify/verify-points-page.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

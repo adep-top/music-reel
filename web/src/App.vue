@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import ToastHost from './components/ToastHost.vue'
 import RepoStar from './components/RepoStar.vue'
 import MarbleMascot from './components/MarbleMascot.vue'
@@ -8,13 +8,15 @@ import AiConfigDialog from './components/AiConfigDialog.vue'
 import PointsCenter from './components/PointsCenter.vue'
 import Icon from './components/Icon.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
-import { openPointsCenter, pointsState } from './points.js'
+import { pointsState } from './points.js'
 import { accountState, initAccount, loginWithAdep, logoutAndReset } from './account.js'
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 
 // 编排台是「一屏工作台」：桌面端由 body.app-editor 切换为固定视口高度布局（R1-04）
 const route = useRoute()
+const router = useRouter()
+function goPoints() { if (route.path !== '/points') router.push('/points') }
 const isEditor = computed(() => route.path.startsWith('/editor'))
 watchEffect(() => {
   if (typeof document !== 'undefined') document.body.classList.toggle('app-editor', isEditor.value)
@@ -40,10 +42,6 @@ onBeforeUnmount(() => {
   document.body.classList.remove('app-editor')
 })
 
-// 直达 /#/points 或在收银台回跳时自动打开积分中心浮层
-watchEffect(() => {
-  if (route.path === '/points') openPointsCenter()
-})
 </script>
 
 <template>
@@ -98,7 +96,7 @@ watchEffect(() => {
         aria-label="打开积分中心"
         title="积分中心 · 购买积分与查看订单"
         data-testid="points-entry"
-        @click="openPointsCenter"
+        @click="goPoints"
       >
         <span class="points-glyph" aria-hidden="true">✦</span>
         <span class="points-entry-label">积分</span>

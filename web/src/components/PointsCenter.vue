@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { closePointsCenter, DEFAULT_EXPORT_HD_COST, pointsState, pointsUi, refreshPoints } from '../points.js'
 import { accountState, loginWithAdep, logoutAndReset } from '../account.js'
@@ -10,8 +10,16 @@ import {
   INVOICE_STATUS_LABELS,
   INVOICE_TITLE_TYPE_LABELS,
 } from '../points.js'
-import { friendlyError, base64ToBytes, downloadBlob } from '../ui.js'
+import { friendlyError, base64ToBytes, downloadBlob, toast } from '../ui.js'
 import { buildCsv, csvBlob, csvFilename } from '../pointsCsv.js'
+
+// PAY-13：embedded=true 时作为 #/points 独立页面内容渲染（不再套固定遮罩浮层）；默认仍是兼容旧入口的模态浮层。
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+  initialTab: { type: String, default: '' },
+  initialOrder: { type: String, default: '' },
+  initialInvoice: { type: String, default: '' },
+})
 
 const PAY_ORIGIN = 'https://adep.top'
 const PAY_CHANNELS = [
@@ -45,6 +53,7 @@ const TABS = [
   { id: 'orders', label: '充值记录', testid: 'tab-orders' },
   { id: 'ledger', label: '积分明细', testid: 'tab-ledger' },
   { id: 'invoices', label: '发票', testid: 'tab-invoices' },
+  { id: 'redeem', label: '兑换码', testid: 'tab-redeem' },
 ]
 const ORDER_FILTERS = [
   { id: '', label: '全部' },
@@ -163,6 +172,12 @@ const titleModalOpen = ref(false)
 const titleFormError = ref('')
 const confirmDeleteTitleId = ref('')
 const preselectOrderNo = ref('')
+const invoiceFocusId = ref('')
+const invoiceKnownStatuses = new Map()
+let invoicePollTimer = null
+let invoicePolling = false
+let invoiceInitialized = false
+let deepLinkReady = false
 const titleForm = reactive({
   id: '',
   titleType: 'personal',
@@ -357,8 +372,20 @@ function syncExpiredOrders() {
 }
 
 // ---------- 订单列表 / 详情 ----------
+/** PAY-13：独立页面下把当前页签与订单写回地址栏（#/points?tab=orders&order=...），刷新 / 直达保持一致。 */
+function syncEmbeddedUrl(tab = activeTab.value, orderId = '') {
+  if (!props.embedded || typeof window === 'undefined') return
+  const params = new URLSearchParams()
+  if (tab) params.set('tab', tab)
+  if (orderId) params.set('order', orderId)
+  const qs = params.toString()
+  try { window.history.replaceState(null, '', `#/points${qs ? `?${qs}` : ''}`) } catch { /* 忽略隐私模式/历史限制 */ }
+}
+
 function setTab(id) {
+  if (!TABS.some((t) => t.id === id)) return
   activeTab.value = id
+  syncEmbeddedUrl(id)
   if (id === 'orders' && !ordersState.loaded) loadOrders(true)
   if (id === 'ledger' && !ledgerState.loaded) loadLedger(true)
   if (id === 'invoices') loadInvoices()
@@ -394,10 +421,12 @@ function applyOrderFilter(status) {
 
 function openOrderDetail(order) {
   detailOrder.value = order
+  syncEmbeddedUrl('orders', order?.id || '')
 }
 
 function closeOrderDetail() {
   detailOrder.value = null
+  syncEmbeddedUrl(activeTab.value)
 }
 
 async function refreshOrder(order) {
@@ -593,23 +622,118 @@ async function loadEligible() {
   }
 }
 
-async function loadApplications() {
-  if (invoiceState.appsLoading) return
-  invoiceState.appsLoading = true
-  invoiceState.appsError = ''
+function stopInvoicePoll() {
+  if (invoicePollTimer) {
+    clearInterval(invoicePollTimer)
+    invoicePollTimer = null
+  }
+}
+
+function startInvoicePoll() {
+  if (!props.embedded || invoicePollTimer) return
+  invoicePollTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return
+    if (activeTab.value !== 'invoices' || pay.value) return
+    loadApplications(true)
+  }, 10000)
+}
+
+const INVOICE_STATUS_UPDATE_TEXT = {
+  issuing: '正在处理',
+  issued: '已开具，可下载电子发票',
+  rejected: '已驳回，请查看驳回原因',
+  pending: '待处理',
+}
+
+/** PAY-13：申请记录加载 + 状态变化提示；有处理中申请时每 10s 自动轮询（独立页/浮层共用）。 */
+async function loadApplications(silent = false) {
+  if (invoicePolling) return
+  invoicePolling = true
+  if (!silent) invoiceState.appsLoading = true
+  if (!silent) invoiceState.appsError = ''
   try {
     const res = await api.invoices.applications({ limit: 100, offset: 0 })
-    invoiceState.applications = Array.isArray(res?.applications) ? res.applications : []
+    const list = Array.isArray(res?.applications) ? res.applications : []
+    const updates = []
+    if (invoiceInitialized) {
+      for (const app of list) {
+        const prev = invoiceKnownStatuses.get(app.id)
+        if (prev && prev !== app.status) {
+          updates.push(`${app.applyNo || app.id} 状态更新为「${invoiceStatusLabel(app.status)}」${INVOICE_STATUS_UPDATE_TEXT[app.status] ? `（${INVOICE_STATUS_UPDATE_TEXT[app.status]}）` : ''}`)
+        }
+      }
+    }
+    for (const app of list) invoiceKnownStatuses.set(app.id, app.status)
+    invoiceInitialized = true
+    invoiceState.applications = list
     invoiceState.appsLoaded = true
+    if (updates.length) {
+      notice.value = `发票状态更新：${updates.join('；')}`
+      toast(`发票状态更新：${updates[0]}`, 'success')
+    }
+    if (props.embedded && list.some((a) => a.status === 'pending' || a.status === 'issuing')) startInvoicePoll()
+    else if (props.embedded && !list.some((a) => a.status === 'pending' || a.status === 'issuing')) stopInvoicePoll()
   } catch (e) {
-    invoiceState.appsError = friendlyError(e, '发票申请记录加载失败，请稍后重试')
+    if (!silent) invoiceState.appsError = friendlyError(e, '发票申请记录加载失败，请稍后重试')
   } finally {
-    invoiceState.appsLoading = false
+    invoicePolling = false
+    if (!silent) invoiceState.appsLoading = false
   }
 }
 
 function loadInvoices() {
   return Promise.all([loadTitles(), loadEligible(), loadApplications()])
+}
+
+async function refreshInvoices() {
+  await loadInvoices()
+  toast('发票状态已刷新', 'success')
+}
+
+/** PAY-13 深链初始化：#/points?tab=...&order=... / &invoice=...。 */
+async function initDeepLink() {
+  if (!props.embedded || deepLinkReady) return
+  deepLinkReady = true
+  const want = TABS.some((t) => t.id === props.initialTab) ? props.initialTab : 'recharge'
+  activeTab.value = want
+  if (want === 'orders') {
+    await loadOrders(true)
+    if (props.initialOrder) {
+      const key = props.initialOrder
+      let found = ordersState.items.find((o) => o.id === key || o.orderNo === key || o.platformOrderNo === key)
+      if (!found) {
+        try {
+          const res = await api.points.orders({ limit: 100, offset: 0 })
+          const list = Array.isArray(res?.items) ? res.items : []
+          found = list.find((o) => o.id === key || o.orderNo === key || o.platformOrderNo === key)
+          if (found) {
+            ordersState.items = list
+            ordersState.total = Number(res?.total ?? list.length)
+            ordersState.offset = list.length
+            ordersState.loaded = true
+          }
+        } catch { /* 保持列表加载结果 */ }
+      }
+      if (found) {
+        detailOrder.value = found
+        syncEmbeddedUrl('orders', found.id)
+      } else {
+        notice.value = '未找到对应订单，可能不属于当前账号或已不存在'
+      }
+    }
+  } else if (want === 'ledger') {
+    await loadLedger(true)
+  } else if (want === 'invoices') {
+    await loadInvoices()
+    if (props.initialInvoice) {
+      invoiceFocusId.value = props.initialInvoice
+      await nextTick()
+      try {
+        const el = document.querySelector(`[data-app-id="${CSS.escape(props.initialInvoice)}"]`)
+        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      } catch { /* 忽略选择器/滚动异常 */ }
+    }
+  }
 }
 
 const eligibleSelected = computed(() => invoiceState.eligible.filter((o) => invoiceState.selected.has(o.id)))
@@ -836,6 +960,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
   reload()
+  if (props.embedded) initDeepLink()
   countdownTimer = setInterval(() => {
     nowTick.value = Date.now()
     syncExpiredOrders()
@@ -847,6 +972,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('keydown', onKeydown)
   stopPoll()
+  stopInvoicePoll()
   if (countdownTimer) {
     clearInterval(countdownTimer)
     countdownTimer = null
@@ -855,8 +981,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="pointsUi.open" class="points-overlay" :class="{ 'is-pay': !!pay }" role="dialog" aria-modal="true" aria-label="积分中心" data-testid="points-modal" @click.self="closeModal">
-    <div class="points-panel" :class="{ 'is-pay': !!pay }">
+  <div
+    v-if="embedded || pointsUi.open"
+    :class="[embedded ? 'points-page-wrap' : 'points-overlay', { 'is-pay': !!pay }]"
+    :role="embedded ? 'region' : 'dialog'"
+    :aria-modal="embedded ? undefined : 'true'"
+    aria-label="积分中心"
+    :data-testid="embedded ? 'points-embedded' : 'points-modal'"
+    @click.self="!embedded && closeModal()"
+  >
+    <div class="points-panel" :class="{ 'is-pay': !!pay, embedded: embedded }">
       <header v-if="!pay" class="points-head">
         <div class="points-title">
           <p class="points-kicker">MUSIC REEL</p>
@@ -867,17 +1001,18 @@ onBeforeUnmount(() => {
           <b data-testid="points-balance">{{ pointsState.balance }}</b>
           <span>积分</span>
         </div>
-        <button type="button" class="points-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
+        <button v-if="!embedded" type="button" class="points-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
       </header>
 
       <div v-if="accountState.loginEnabled" class="account-bar" data-testid="points-account-bar">
         <template v-if="accountState.loggedIn">
           <span class="account-bar-name">{{ accountState.account?.displayName || '已登录' }}</span>
           <span class="account-bar-tag">账号已绑定</span>
+          <span class="account-bar-hint" data-testid="account-ownership-hint">资产归属：平台账号（跨设备同步；游客资产已归并）</span>
           <button type="button" class="account-bar-btn" @click="logoutAndReset">退出登录</button>
         </template>
         <template v-else>
-          <p class="account-bar-hint">登录后积分 / 订单 / 发票跨设备同步；游客先充值 / 开票再登录会自动归并到账号。</p>
+          <p class="account-bar-hint" data-testid="account-ownership-hint">资产归属：当前游客（仅本浏览器可见）。登录后积分 / 订单 / 发票跨设备同步；游客先充值 / 开票再登录会自动归并到账号。</p>
           <button type="button" class="account-bar-btn" @click="loginWithAdep">登录账号</button>
         </template>
       </div>
@@ -901,7 +1036,7 @@ onBeforeUnmount(() => {
               {{ syncing ? '查询中…' : '刷新支付状态' }}
             </button>
             <button type="button" class="btn-ghost" data-testid="pay-cancel" @click="closeIframe">取消支付</button>
-            <button type="button" class="points-close pay-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
+            <button v-if="!embedded" type="button" class="points-close pay-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
           </div>
         </div>
         <div v-if="isAlipayRedirect" class="pay-alipay" data-testid="pay-alipay-panel">
@@ -951,27 +1086,6 @@ onBeforeUnmount(() => {
 
         <!-- 充值：现有购买套餐 / 渠道 / 收银台流程 -->
         <section v-show="activeTab === 'recharge'" class="tab-pane" data-testid="tab-pane-recharge">
-          <div v-if="pointsState.redeemEnabled" class="redeem-box" data-testid="redeem-box">
-            <label class="redeem-label" for="redeem-code">兑换码</label>
-            <div class="redeem-row">
-              <input
-                id="redeem-code"
-                v-model="redeemCode"
-                type="text"
-                maxlength="64"
-                placeholder="输入兑换码"
-                :disabled="redeeming"
-                autocomplete="off"
-                data-testid="redeem-input"
-                @keyup.enter="submitRedeem"
-              />
-              <button type="button" class="btn-buy" :disabled="redeeming" data-testid="redeem-submit" @click="submitRedeem">
-                {{ redeeming ? '兑换中…' : '兑换' }}
-              </button>
-            </div>
-            <p v-if="redeemNotice" class="redeem-notice" data-testid="redeem-notice">{{ redeemNotice }}</p>
-            <p v-if="redeemError" class="points-error" data-testid="redeem-error">{{ redeemError }}</p>
-          </div>
           <div class="usage-guide" data-testid="points-usage-guide">
             <div class="usage-guide-head">
               <b>积分能做什么</b>
@@ -1031,6 +1145,35 @@ onBeforeUnmount(() => {
                 </button>
               </article>
             </div>
+          </div>
+        </section>
+
+        <!-- 兑换码：独立页签（PAY-13；PAY-14 后台生成兑换码后同一入口使用） -->
+        <section v-show="activeTab === 'redeem'" class="tab-pane" data-testid="tab-pane-redeem">
+          <div v-if="pointsState.redeemEnabled" class="redeem-box" data-testid="redeem-box">
+            <label class="redeem-label" for="redeem-code">兑换码</label>
+            <div class="redeem-row">
+              <input
+                id="redeem-code"
+                v-model="redeemCode"
+                type="text"
+                maxlength="64"
+                placeholder="输入兑换码"
+                :disabled="redeeming"
+                autocomplete="off"
+                data-testid="redeem-input"
+                @keyup.enter="submitRedeem"
+              />
+              <button type="button" class="btn-buy" :disabled="redeeming" data-testid="redeem-submit" @click="submitRedeem">
+                {{ redeeming ? '兑换中…' : '兑换' }}
+              </button>
+            </div>
+            <p class="redeem-help">输入运营发放的积分兑换码，兑换成功后积分立即到账并写入积分明细。</p>
+            <p v-if="redeemNotice" class="redeem-notice" data-testid="redeem-notice">{{ redeemNotice }}</p>
+            <p v-if="redeemError" class="points-error" data-testid="redeem-error">{{ redeemError }}</p>
+          </div>
+          <div v-else class="orders-empty" data-testid="redeem-disabled">
+            当前暂未开启兑换码活动；如有活动兑换码，请稍后再试或联系运营。
           </div>
         </section>
 
@@ -1248,11 +1391,16 @@ onBeforeUnmount(() => {
 
           <!-- 申请记录 -->
           <div class="invoice-block">
-            <div class="invoice-block-head"><b>申请记录</b></div>
+            <div class="invoice-block-head">
+              <b>申请记录</b>
+              <button type="button" class="btn-mini ghost" data-testid="invoice-refresh" :disabled="invoiceState.appsLoading" @click="refreshInvoices">
+                {{ invoiceState.appsLoading ? '刷新中…' : '刷新状态' }}
+              </button>
+            </div>
             <p v-if="invoiceState.appsError" class="points-error" data-testid="invoice-apps-error">{{ invoiceState.appsError }}</p>
             <p v-else-if="!invoiceState.appsLoading && !invoiceState.applications.length" class="orders-empty">暂无发票申请记录。</p>
             <ul v-else class="invoice-app-list">
-              <li v-for="app in invoiceState.applications" :key="app.id" class="invoice-app-row" :data-app-id="app.id">
+              <li v-for="app in invoiceState.applications" :key="app.id" class="invoice-app-row" :class="{ 'is-focused': invoiceFocusId === app.id }" :data-app-id="app.id">
                 <div class="invoice-app-main">
                   <b>{{ app.title?.title || '—' }}</b>
                   <span class="order-id">单号：{{ app.applyNo }}</span>
@@ -1655,8 +1803,13 @@ onBeforeUnmount(() => {
 .usage-hint { margin: 9px 0 0; font-size: 11.5px; line-height: 1.5; color: #ffd08a; }
 .usage-hint.good { color: #b6f2d2; }
 
+.points-page-wrap { width: 100%; }
+.points-page-wrap .points-panel.embedded { width: 100%; max-height: none; overflow: visible; padding: 20px; box-shadow: 0 18px 50px rgba(0,0,0,0.28); }
+.redeem-help { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
+.invoice-app-row.is-focused { border-color: rgba(255, 215, 138, 0.65); box-shadow: 0 0 0 2px rgba(255, 215, 138, 0.18); }
 @media (max-width: 640px) {
   .points-overlay { padding: 10px; }
+  .points-page-wrap .points-panel.embedded { padding: 14px 12px 16px; border-radius: 16px; }
   .usage-grid { grid-template-columns: 1fr; }
   .points-panel { padding: 16px 14px 18px; border-radius: 16px; }
   .pkg-grid { grid-template-columns: 1fr; }

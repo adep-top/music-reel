@@ -486,3 +486,11 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 ### 验收读数
 - `bun run verify:export-pay` **36 项全绿**（定价/env 覆盖/0=免费/非法回落、标准码率无回归、高清码率提升、402 不扣费、重复预扣不重复扣分、结算/退款幂等、跨访客 404、免费档空操作、超时自动退款）；`verify:ux`、`verify:points-music` 无回归，`bun run build` 通过。
 - 生产环境变量均为可选：`EXPORT_HD_POINTS_COST`（缺省 6）、`EXPORT_HOLD_TIMEOUT_MINUTES`（缺省 60）。
+
+## PAY-13 积分中心独立页与发票体验（2026-12-22，已上线）
+
+- **独立路由**：`#/points` 由 `web/src/pages/PointsPage.vue` 承载，页面头部显示返回首页、快捷入口（购买积分 / 充值记录 / 积分明细 / 发票 / 兑换码）与当前账号/游客身份；顶栏积分入口改为跳转 `#/points`；`PointsCenter.vue` 新增 `embedded` 模式复用同一套购买/订单/明细/发票/兑换码逻辑，原 `openPointsCenter()` 模态浮层保留供 Composer / Drop 余额不足时快捷唤起。
+- **深链与刷新保持**：支持 `#/points?tab=recharge|orders|ledger|invoices|redeem`、`#/points?tab=orders&order=<本地单号|商户单号|平台单号>`（自动加载订单并打开详情抽屉，多取 100 条兜底查找；不存在/不属于本人给出明确提示）、`#/points?tab=invoices&invoice=<申请id>`（定位并高亮申请）；独立页内切页签/打开订单会写回地址栏（`history.replaceState`，不触发重挂载），刷新后保持当前页签/订单。
+- **账号归属**：页面头部与页内账号条均展示登录状态；游客提示「资产归属：当前游客（仅本浏览器可见）」并说明登录后归并；已登录提示「资产归属：平台账号（跨设备同步；游客资产已归并）」。
+- **发票体验**：申请记录新增「刷新状态」按钮；存在 `pending` / `issuing` 申请时独立页每 10s 自动轮询（页面不可见/收银台浮层打开时跳过，组件卸载清理定时器）；状态变化写 `notice` + `toast`（如「已开具（可下载电子发票）」）；已开具且有文件可下载；页签/深链支持移动端布局（≤640px 媒体查询）。
+- **验收读数**：`bun run verify:points-page` 全绿（路由/旧浮层兼容/深链/5 页签/账号归属/发票刷新与轮询/移动端样式）；`verify:account`、`verify:points-bills`、`verify:points-risk` 无回归；`bun run build` 通过；线上部署后浏览器验收读数见最终汇报。

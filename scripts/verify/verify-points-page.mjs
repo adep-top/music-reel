@@ -1,0 +1,57 @@
+// PAY-13 积分中心独立页回归（静态结构断言，不联网）：路由/深链/页签/账号归属提示/发票刷新与轮询/旧浮层兼容。
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+let fails = 0
+const ok = (c, m) => { if (c) console.log('  ✓', m); else { fails++; console.error('  ✗', m) } }
+const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+
+const router = read('../../web/src/router.js')
+const app = read('../../web/src/App.vue')
+const page = read('../../web/src/pages/PointsPage.vue')
+const center = read('../../web/src/components/PointsCenter.vue')
+const points = read('../../web/src/points.js')
+const drop = read('../../web/src/pages/Drop.vue')
+const composer = read('../../web/src/pages/Composer.vue')
+
+console.log('\n== 1. 独立路由与顶栏入口 ==')
+ok(router.includes("const PointsPage = () => import('./pages/PointsPage.vue')"), 'router 懒加载 PointsPage')
+ok(/\{\s*path:\s*'\/points',\s*component:\s*PointsPage\s*\}/.test(router), '路由 #/points 渲染独立页 PointsPage（不再挂 Home）')
+ok(app.includes('function goPoints()') && app.includes('@click="goPoints"'), '顶栏积分入口点击跳转独立页')
+ok(!/if \(route\.path === '\/points'\) openPointsCenter\(\)/.test(app), '不再在 /points 自动弹旧浮层（避免与独立页重复）')
+ok(center.includes('v-if="embedded || pointsUi.open"') && points.includes('export function openPointsCenter()'), '旧浮层入口保留（embedded 参数复用同一组件）')
+ok(drop.includes('openPointsCenter()') && composer.includes('openPointsCenter()'), 'Drop/Composer 余额不足仍可快捷唤起浮层（兼容）')
+
+console.log('\n== 2. 深链支持 ==')
+ok(page.includes("q('tab')") && page.includes("q('order')") && page.includes("q('invoice')"), 'PointsPage 读取 ?tab / ?order / ?invoice')
+ok(page.includes(':initial-tab="initialTab"') && page.includes(':initial-order="initialOrder"'), '初始页签/订单透传 PointsCenter')
+ok(page.includes('data-testid="points-nav-orders"') && page.includes('data-testid="points-nav-invoices"'), '购买/充值记录/积分明细/发票/兑换码快捷入口（含订单与发票直达）')
+ok(center.includes('function syncEmbeddedUrl') && center.includes('window.history.replaceState'), '独立页页签/订单状态写回地址栏（刷新保持）')
+ok(center.includes('function initDeepLink') && center.includes("want === 'orders'") && center.includes('detailOrder.value = found'), '深链 ?tab=orders&order=... 自动加载并打开订单详情')
+ok(center.includes('props.initialOrder') && center.includes('o.id === key || o.orderNo === key || o.platformOrderNo === key'), '订单深链按本地单号/商户单号/平台单号查找')
+ok(center.includes('未找到对应订单'), '深链订单不存在/不属于本人时有明确提示')
+
+console.log('\n== 3. 页签与账号归属 ==')
+for (const id of ['recharge', 'orders', 'ledger', 'invoices', 'redeem']) {
+  ok(center.includes(`id: '${id}'`), `页签包含 ${id}`)
+}
+ok(center.includes('data-testid="tab-pane-redeem"') && center.includes('data-testid="redeem-input"'), '兑换码独立页签 + 输入框')
+ok(page.includes('accountState.loggedIn') && page.includes('points-page-identity'), '页面头部展示账号登录状态')
+ok(center.includes('data-testid="account-ownership-hint"') && center.includes('资产归属：当前游客') && center.includes('资产归属：平台账号'), '页面内展示游客/账号资产归属提示')
+ok(center.includes('账号已绑定') && center.includes('accountState'), '保留账号已绑定标识')
+
+console.log('\n== 4. 发票刷新/轮询/下载 ==')
+ok(center.includes('data-testid="invoice-refresh"') && center.includes('async function refreshInvoices()'), '发票申请记录提供手动刷新状态按钮')
+ok(center.includes('function startInvoicePoll()') && center.includes('setInterval(') && center.includes('loadApplications(true)'), '处理中申请自动轮询（10s）')
+ok(center.includes("a.status === 'pending' || a.status === 'issuing'"), '仅 pending/issuing 申请触发轮询')
+ok(center.includes('发票状态更新：') && center.includes('toast(`发票状态更新'), '状态变化有站内提示（notice + toast）')
+ok(center.includes('app.status === \'issued\' && app.hasFile') && center.includes('downloadInvoice(app)'), '已开具可下载电子发票')
+ok(center.includes('invoiceFocusId') && center.includes('is-focused'), '?invoice= 深链定位并高亮对应申请')
+ok(center.includes('stopInvoicePoll()'), '组件卸载清理轮询定时器')
+
+console.log('\n== 5. 移动端布局与构建 ==')
+ok(center.includes('.points-page-wrap .points-panel.embedded') && center.includes('@media (max-width: 640px)'), '独立页嵌入样式 + 移动端媒体查询')
+ok(page.includes('@media (max-width: 640px)'), '独立页头部移动端适配')
+
+if (fails) { console.error(`\n✗ verify:points-page 失败 ${fails} 项`); process.exit(1) }
+console.log('\n✓ verify:points-page 全部通过')
