@@ -484,8 +484,9 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - `GET /api/points` 的 `pricing` 新增 `exportHdCost`；`web/src/render/exporter.js` 的 `exportVideo({ highQuality })` 走高清码率档，免费标准档逻辑不变。
 
 ### 验收读数
-- `bun run verify:export-pay` **36 项全绿**（定价/env 覆盖/0=免费/非法回落、标准码率无回归、高清码率提升、402 不扣费、重复预扣不重复扣分、结算/退款幂等、跨访客 404、免费档空操作、超时自动退款）；`verify:ux`、`verify:points-music` 无回归，`bun run build` 通过。
+- `bun run verify:export-pay` **38 项全绿**（定价/env 覆盖/0=免费/非法回落、标准码率无回归、高清码率提升、402 不扣费、重复预扣不重复扣分、结算/退款幂等、跨访客 404、免费档空操作、超时自动退款）；`verify:ux`、`verify:points-music` 无回归，`bun run build` 通过。
 - 生产环境变量均为可选：`EXPORT_HD_POINTS_COST`（缺省 6）、`EXPORT_HOLD_TIMEOUT_MINUTES`（缺省 60）。
+- **上线后补验（2026-12-22，随 PAY-14 后台兑换码）**：线上用测试兑换码给两个测试访客各兑 6 积分，完整走通 `export-hold → export-settle`（余额 6→0、重复预扣/结算幂等、流水 `video_export consume -6`）与 `export-hold → export-refund`（余额 0→6、重复退款幂等），**10/10 通过**；同时在线上发现并修复「余额恰好用完时同一 attemptId 重复预扣误返回 402」的边界问题（幂等判断提前到余额校验之前，`8ff6b22`，`verify:export-pay` 新增 3 项覆盖，现 38 项全绿）。
 
 ## PAY-13 积分中心独立页与发票体验（2026-12-22，已上线）
 
@@ -494,3 +495,38 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - **账号归属**：页面头部与页内账号条均展示登录状态；游客提示「资产归属：当前游客（仅本浏览器可见）」并说明登录后归并；已登录提示「资产归属：平台账号（跨设备同步；游客资产已归并）」。
 - **发票体验**：申请记录新增「刷新状态」按钮；存在 `pending` / `issuing` 申请时独立页每 10s 自动轮询（页面不可见/收银台浮层打开时跳过，组件卸载清理定时器）；状态变化写 `notice` + `toast`（如「已开具（可下载电子发票）」）；已开具且有文件可下载；页签/深链支持移动端布局（≤640px 媒体查询）。
 - **验收读数**：`bun run verify:points-page` 全绿（路由/旧浮层兼容/深链/5 页签/账号归属/发票刷新与轮询/移动端样式）；`verify:account`、`verify:points-bills`、`verify:points-risk` 无回归；`bun run build` 通过；线上部署后浏览器验收读数见最终汇报。
+
+## PAY-14 积分运营后台与积分看板（2026-12-22，已上线）
+
+### 数据模型
+- `points_ops_vouchers`：`id / code_hash UNIQUE / code_mask / points / max_uses / used_count / status / note / batch_id / expires_at / created_by / created_at / disabled_at`，索引 `(status, created_at)`。仅存 sha256 哈希与 `MR-****-****-末4位` 掩码，明文只在创建响应返回一次。
+- `points_ops_audit`：`id / actor / action / target / detail / created_at`，索引 `created_at`；动作 `voucher_create`（仅存掩码/面额/数量/批次，绝不存明文）、`voucher_disable`、`voucher_enable`、`manual_grant`；`actor` 取 `x-ops-actor`（前端 `encodeURIComponent`，服务端解码清洗，最多 32 字，缺省 `ops-admin`）。
+
+### 后端接口（`functions/points-ops.ts` + `functions/_shared/{ops,voucher}.ts`）
+- **鉴权**：全部路由先校验 `x-ops-secret`（常量时间比较）；密钥解析顺序 `POINTS_OPS_SECRET` → `POINTS_RECONCILE_SECRET` → `POINTS_ADMIN_SECRET`；未配置 `503 OPS_NOT_CONFIGURED`、缺失/错误 `401 OPS_UNAUTHORIZED`，未知路由无密钥也先 401；不接受访客头/账号会话替代。响应 `Cache-Control: no-store`，错误统一 `{ ok:false, error, message }`，不返回哈希/明文/密钥、不打印日志。
+- `GET /api/points-ops/dashboard?days=7..90&owner=`：汇总（账户数、总余额、期间发放/扣减/退款/净增、已支付订单数与金额、付费账号数、客单价、期间支付、待支付订单、期间过期积分、生效兑换码/已核销次数、最近对账 run 状态/差异数/时间）、按北京时间日界的日趋势、最近流水 20/订单 20/兑换码 ≤100/审计 30；传 `owner` 返回单归属余额 + 流水 20 + 订单 10 + 兑换记录 10（非法归属 400 `OPS_BAD_OWNER`）。
+- `GET /api/points-ops/audit?limit=`：最近审计日志 1..200。
+- `POST /api/points-ops/vouchers`：`{ points(1..100000), count(1..50), maxUses(0..1000), expiresAt(可选且必须未来), note? }` → 返回批次与明文 `codes` 一次；生成 `MR-XXXX-XXXX-XXXX`（32 字符表，12 位约 60bit）。写 `voucher_create` 审计。
+- `POST /api/points-ops/vouchers/:id/status`：`{ status: 'active' | 'disabled' }`，幂等；仅状态变化时写 `voucher_enable` / `voucher_disable` 审计。
+- `POST /api/points-ops/grants`：`{ owner(v_... / adep_user_...), points(1..100000), requestId(8..64 安全字符), note? }`；`points_ledger` 以 `biz_type='ops_grant', biz_id=requestId, reason='grant'` 全局查重——同归属重复请求返回 200 `already:true` 不加分，跨归属复用 409 `OPS_GRANT_CONFLICT`；入账走既有 `grantPoints` 批次链路并写 `manual_grant` 审计。
+- **兑换码核销（`_shared/points.ts` `redeemPoints`）**：规范化（trim/大写/去空白）后按哈希查后台码，不受 env `POINTS_REDEEM_ENABLED` 限制；校验 active/过期/次数；同访客以 `biz_type='redeem', biz_id='voucher:<id>'` 幂等；`writeQuery` 原子自增 `used_count` 防超发后再 `grantPoints`；未知码才回落原 env 兑换码逻辑（旧开关与旧测试保持兼容）。`GET /api/points` 的 `redeemEnabled = env 开关 || 存在有效后台码`。
+
+### 管理入口前端（`#/ops`，`web/src/pages/OpsPage.vue`）
+- 页脚新增「运营后台」入口；页面未通过密钥校验前只显示门禁页，不请求/不渲染任何运营数据；密钥通过 `x-ops-secret` 头发送，只存本标签页 `sessionStorage`（不落 localStorage、不硬编码进构建），退出清除并回到门禁。
+- 看板卡片 + 近 14 天发放/扣减条形趋势；单归属查询；兑换码批量生成（明文仅本批显示一次 + 复制全部 + 刷新后只剩掩码列表）与启用/禁用；人工发放（自动生成 `requestId`、成功/幂等/冲突 toast）；最近审计与最近流水表格；760px/440px 移动端适配。
+
+### 测试与线上验收读数（2026-12-22）
+- `bun run verify:points-ops` **77 项全绿**（鉴权/常量时间/回落/未知路由先鉴权；后台码仅哈希与掩码、明文一次、审计不含明文；核销幂等/次数/过期/禁用/启用/env 旧码兼容；人工发放幂等/跨归属冲突/审计；看板聚合与新增指标/owner 查询/缺省 30 天；前端门禁/sessionStorage/无硬编码密钥/移动端静态断言）；已接入 `verify:all` 与 `package.json`。
+- 回归：`verify:export-pay` 38 项、`verify:points-ops` 77 项、`verify:all --no-browser` 通过、`bun run build` 通过。
+- 生产迁移：`adep db migrate database/schema.sql --plan` 确认仅 `+table points_ops_vouchers` / `+table points_ops_audit`；`--confirm-db music-reel` 执行结果 **新建表 2、新增列 0、已存在跳过 19**。
+- 生产 env：`POINTS_OPS_SECRET` 为随机 48 位 hex，写入平台 prod 加密 env（仅 `~/.config/music-reel/ops-secret.env` 本机 600 权限保存，供人工登录运营后台；未写入仓库/提示词/记忆）；未改平台 `adep` 代码，本轮无 `adep.top` 发布。
+- 部署：`bun run deploy` 发布 12 函数（最终 `points v17`、`points-ops v2`，`assets v24 / audio v26 / auth v6 / invoices v8 / lyrics v25 / points-pay-notify v16 / points-reconcile v5 / repo v22 / songs v27 / videos v27`）；`bun run site:deploy` 上线 SPA（构建 `2026-12-22T03:06:43.813Z`）。
+- 线上 API **23/23 通过**：无密钥/错误密钥/未知路由均 401，正确密钥 200（看板字段含 `latestReconcile` 等）；批量生成 2 张测试码、列表仅掩码、无哈希/明文；测试访客兑 7 分成功、同访客重复兑幂等不加分、他人用耗尽码 409 `REDEEM_CODE_EXHAUSTED`、禁用后兑换 404 不加分；人工发放 12 分、同 `requestId` 幂等、跨归属 409 `OPS_GRANT_CONFLICT`；单归属余额/流水一致；审计含 `voucher_create/voucher_disable/manual_grant` 且中文操作人解码正确；响应不含密钥/哈希/明文。
+- 线上浏览器 **26/26 通过**（无头 Chrome）：页脚入口与源码链接、`#/ops` 门禁、错误密钥提示、正确密钥进入看板、密钥仅 sessionStorage、UI 生成兑换码仅显示一次明文、掩码列表、UI 禁用生效、审计出现禁用记录、UI 人工发放与归属查询余额一致、审计出现发放记录、退出清除密钥；390px 移动端 `#/ops` 门禁/看板与 `#/points?tab=invoices` 横向溢出均为 **0px**。
+- 线上 PAY-12 真实预扣/结算/退款 **10/10**（见 PAY-12 节补验）；`smoke:points` **37/37**；首页 HTTP 200；`GET /api/points-reconcile/latest` 无密钥 HTTP 401。
+
+### 限制与注意
+- 运营后台为单密钥模式（`x-ops-secret`），没有平台 `super_admin` 细粒度角色；密钥泄露需在平台 env 轮换 `POINTS_OPS_SECRET` 并通知运营重新登录（会话自动 401 退出）。审计操作人来自前端自报 `x-ops-actor`，已清洗但非强身份。
+- 看板聚合按单次最多读取 accounts 5000 / ledger 10000 / orders 5000 / audit 500 行设计，适合当前项目规模；数据量放大后需改为 SQL 聚合分页。
+- 兑换码明文仅创建时返回一次，遗失只能禁用后重新生成；禁用/过期/耗尽不删除记录。人工发放 `requestId` 全局唯一且跨归属冲突，重试请复用同一 `requestId`。
+- PAY-10 外部阻塞仍未解除：站点 AI 供应商密钥未配置（`GET /api/points` `siteConfigured:false`），平台管理员登录态缺失导致测试发票 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b` 仍 pending；PAY-08 支付宝未启用。均未伪造。
