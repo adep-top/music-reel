@@ -1202,9 +1202,9 @@ kbd {
   .topbar-right { gap: 6px; }
   .nav a { padding: 6px 7px; }
 }
-/* v3.37：≤380 屏上顶栏（导航 + 积分 + AI + 开源 Star）一行放不下（360 屏差 27px）。
+/* v3.37 / PAY-13：≤430 屏上顶栏（导航 + 积分 + AI + 开源 Star）一行放不下（390 屏溢出 58px）。
    折成两行：品牌一行、操作区一行，比裁掉入口稳妥；--topbar-h 由 ResizeObserver 跟随。 */
-@media (max-width: 380px) {
+@media (max-width: 430px) {
   .topbar { flex-wrap: wrap; row-gap: 8px; }
   .topbar-right { width: 100%; justify-content: space-between; gap: 4px; }
   .nav { flex: 1 1 auto; justify-content: space-between; }

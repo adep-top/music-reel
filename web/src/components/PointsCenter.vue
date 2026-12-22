@@ -49,7 +49,7 @@ let pollCount = 0
 
 // ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
 const TABS = [
-  { id: 'recharge', label: '充值', testid: 'tab-recharge' },
+  { id: 'recharge', label: '购买积分', testid: 'tab-recharge' },
   { id: 'orders', label: '充值记录', testid: 'tab-orders' },
   { id: 'ledger', label: '积分明细', testid: 'tab-ledger' },
   { id: 'invoices', label: '发票', testid: 'tab-invoices' },
