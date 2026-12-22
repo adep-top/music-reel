@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-22T23:33:32.237Z",
+  "generatedAt": "2026-12-22T23:44:33.529Z",
   "criteria": {
     "dropped": 0,
     "hitsEqNodes": true,
@@ -1189,7 +1189,31 @@
     }
   ],
   "trueFloor": 750,
-  "cases": [
+  "realCase": {
+    "source": ".adep/data/project.sqlite（只读）",
+    "total": 170,
+    "evaluable": 148,
+    "longLines": 128,
+    "intervalHits": [
+      {
+        "title": "P241-A 快歌救不了",
+        "id": "id_54e7c",
+        "chars": 11,
+        "gapMs": 750,
+        "fixture": true
+      },
+      {
+        "title": "P241-A 快歌救不了",
+        "id": "id_231d6",
+        "chars": 11,
+        "gapMs": 750,
+        "fixture": true
+      }
+    ],
+    "fixtureHits": 2,
+    "realHits": 0
+  },
+  "auxCases": [
     {
       "source": "samples/rhythm",
       "file": "mdn-multitrack-bass.mp3",
@@ -1261,65 +1285,6 @@
       "bpm": 76,
       "lyrics": "合成 312 拍长曲（无自带歌词）",
       "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "示例作品 · 月光落在旧窗台 (id_d04a2)",
-      "durationMs": 30000,
-      "beatPeriodMs": 790,
-      "bpm": 76,
-      "lyrics": "5 句 / 36 字",
-      "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "夏夜微雨，测试风格 (r_dcf52b)",
-      "durationMs": 30000,
-      "beatPeriodMs": 220,
-      "bpm": 273,
-      "lyrics": "2 句 / 11 字",
-      "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "示例作品 · 月光落在旧窗台 (id_414d9)",
-      "durationMs": 30000,
-      "beatPeriodMs": 790,
-      "bpm": 76,
-      "lyrics": "5 句 / 36 字",
-      "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "示例作品 · 月光落在旧窗台 (id_e220d)",
-      "durationMs": 30000,
-      "beatPeriodMs": 790,
-      "bpm": 76,
-      "lyrics": "5 句 / 36 字",
-      "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "示例作品 · 月光落在旧窗台 (id_2bf2c)",
-      "durationMs": 30000,
-      "beatPeriodMs": 790,
-      "bpm": 76,
-      "lyrics": "5 句 / 36 字",
-      "longLines750_800": []
-    },
-    {
-      "source": ".adep/sim（本地库只读）",
-      "file": "霜玻风铃 · 验收夹具 (id_0b251)",
-      "durationMs": 30000,
-      "beatPeriodMs": 790,
-      "bpm": 76,
-      "lyrics": "5 句 / 36 字",
-      "longLines750_800": []
     }
-  ],
-  "realCase": {
-    "songSamples": 14,
-    "songsWithLongLine750_800": 0,
-    "longLineCount": 0
-  }
+  ]
 }

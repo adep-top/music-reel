@@ -9,7 +9,7 @@
 ### 变更
 - `scripts/research/fast-song-gate.mjs`（新增）：复用 `verify/lib.mjs` 同一份 240Hz 子步 / 命中时序 / 净空 / 穿透口径；每格 5 组变体；判据丢字 0 / 命中=片数 / P95·max ≤40ms / 净空 ≥10px / 0 超容差穿透。
 - 扫参：700/725ms 在 10 字多句场景丢字；750ms 起全过，但 11 字 @750ms 最差净空 14.41px（余量 4.41px，偏薄）。
-- 真实病例：14 样本（7 CC0 器乐 mdn + 合成 312 拍 wav + 本地库 6 首只读）中 ≥10 字且 750–800ms 长句 0 首 0 句；本地最长句 8 字，器乐无歌词。
+- 真实病例（只读 `.adep/data/project.sqlite`，与校验层同口径）：170 首 / 148 可评估 / 128 句 ≥10 字长句；[750,800)ms 命中 2 句均为 P2-41 合成夹具，真实歌曲 0 句；辅助 mdn 器乐 + 合成 wav 无歌词，示例作品最长句 8 字。
 - **未改**：`MARBLE_LIMITS` 阈值、≤40ms / 240Hz / ≤2px / `violations` / 密度极限档引导纯音乐；快照 sha256 `211b99a2…` 逐字段一致；未动 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11；未发布上线。
 - 报告 `docs/research/fast-song-domain.md` P2-44 节 + `docs/research/fast-song-gate.json`。
 

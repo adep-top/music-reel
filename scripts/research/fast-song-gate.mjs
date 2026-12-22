@@ -6,7 +6,7 @@
 // 第 2 步：列夹具清单 / 来源 / BPM / 实测字间隔，统计「≥10 字长句且句间隔 750–800ms」的歌数/句数。
 //
 // 用法：bun scripts/research/fast-song-gate.mjs [--out=output/bench/fast-song-gate.json]
-import { writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -178,39 +178,51 @@ if (existsSync(wav)) {
     cases.push({ source: 'output/review-r7', file: 'long-180s-24bit.wav', error: String(e).slice(0, 120) })
   }
 }
-// 2c. 本地 .adep/sim 库 songs（只读，不动线上访客数据）
-const dbPath = join(ROOT, '.adep/sim/db.json')
-if (existsSync(dbPath)) {
-  const db = JSON.parse(readFileSync(dbPath, 'utf8'))
-  for (const s of Object.values(db.songs?.rows || [])) {
+// 2c. 本地产品库 `.adep/data/project.sqlite`（只读，不动线上访客数据）：
+//     与校验层同口径（planRunTiming 行内相邻字间隔中位数）扫全部 songs。
+import { Database } from 'bun:sqlite'
+const sqlitePath = join(ROOT, '.adep/data/project.sqlite')
+const sqliteStats = { total: 0, evaluable: 0, longLines: 0, intervalHits: [], fixtureHits: 0, realHits: 0 }
+if (existsSync(sqlitePath)) {
+  const db = new Database(sqlitePath, { readonly: true })
+  const rows = db.query('SELECT id,title,source,duration_ms,lyrics_json,rhythm_json FROM songs').all()
+  for (const s of rows) {
+    sqliteStats.total++
     let lyrics = null, rhythm = null
     try { lyrics = JSON.parse(s.lyrics_json || 'null') } catch {}
     try { rhythm = JSON.parse(s.rhythm_json || 'null') } catch {}
     const lines = lyrics?.lines || []
-    if (!lines.length) continue
-    const rh = rhythm ? { beats: rhythm.beats, fast: rhythm.fast, beatPeriod: rhythm.beatPeriod } : null
+    if (!lines.length || !rhythm) continue
+    sqliteStats.evaluable++
+    const rh = { beats: rhythm.beats, fast: rhythm.fast, beatPeriod: rhythm.beatPeriod }
     const groups = planRunTiming(lines, s.duration_ms || 30000, rh)
-    const longLines = []
+    const hits = []
     groups.forEach((g) => {
       const n = g.cs.length
       const dts = []
       for (let k = 1; k < n; k++) dts.push(g.cs[k].t - g.cs[k - 1].t)
       dts.sort((a, b) => a - b)
       const gapMs = Math.round(dts.length ? dts[Math.floor(dts.length / 2)] : 0)
-      if (n >= 10 && gapMs >= 750 && gapMs <= 800) longLines.push({ chars: n, gapMs })
+      if (n >= 10) {
+        sqliteStats.longLines++
+        if (gapMs >= 750 && gapMs < 800) hits.push({ chars: n, gapMs })
+      }
     })
-    cases.push({
-      source: '.adep/sim（本地库只读）', file: (s.title || '') + ` (${(s.id || '').slice(0, 8)})`,
-      durationMs: s.duration_ms, beatPeriodMs: rhythm?.beatPeriod,
-      bpm: rhythm?.beatPeriod ? Math.round(60000 / rhythm.beatPeriod) : null,
-      lyrics: `${lines.length} 句 / ${lines.reduce((a, l) => a + (l.text || '').length, 0)} 字`,
-      longLines750_800: longLines,
-    })
+    if (hits.length) {
+      // P241-A/B 是 P2-41 离线夹具（合成 750ms 长句），不是真实歌曲；其余 demo/示例/走查标题单列标注。
+      const isFixture = /P241/.test(s.title || '')
+      hits.forEach((h) => {
+        sqliteStats.intervalHits.push({ title: s.title, id: String(s.id || '').slice(0, 8), ...h, fixture: isFixture })
+      })
+      if (isFixture) sqliteStats.fixtureHits += hits.length
+      else sqliteStats.realHits += hits.length
+    }
   }
+  db.close()
 }
 
-const songCount = cases.length
-const lineCount = cases.reduce((a, c) => a + (c.longLines750_800?.length || 0), 0)
+// 2d. 辅助样本：samples/rhythm CC0 器乐 + 合成 312 拍 wav（均无自带歌词，单列备查，不计入产品库病例）。
+const auxCases = cases
 
 // ---------- 输出 ----------
 console.log('== P2-44 长句门限扫参（每格 5 组） ==')
@@ -221,9 +233,10 @@ const scanTable = scan.map((s) => ({
 }))
 console.table(scanTable)
 console.log(`\n真下限（跨字数全过的最低间隔）: ${trueFloor}ms`)
-console.log('\n== 真实病例清单 ==')
+console.log('\n== 辅助样本（器乐/合成，无自带歌词，不计入产品库病例） ==')
 console.table(cases.map((c) => ({ source: c.source, file: c.file, bpm: c.bpm, 拍距ms: c.beatPeriodMs, 歌词: c.lyrics, 长句750to800: (c.longLines750_800 || []).length, error: c.error || '' })))
-console.log(`\n含 ≥10 字且句间隔 750–800ms：歌曲 ${songCount} 首样本中命中 ${cases.filter((c) => (c.longLines750_800 || []).length).length} 首，句数 ${lineCount}`)
+console.log(`\n产品库（project.sqlite）：${sqliteStats.total} 首 / 可评估 ${sqliteStats.evaluable} 首 / ≥10 字长句 ${sqliteStats.longLines} 句 / [750,800) 命中 ${sqliteStats.intervalHits.length} 句（夹具 ${sqliteStats.fixtureHits} / 真实 ${sqliteStats.realHits}）`)
+if (sqliteStats.intervalHits.length) console.table(sqliteStats.intervalHits)
 
 const outIdx = process.argv.findIndex((a) => a.startsWith('--out='))
 if (outIdx >= 0) {
@@ -232,7 +245,13 @@ if (outIdx >= 0) {
   writeFileSync(out, JSON.stringify({
     generatedAt: new Date().toISOString(),
     criteria: { dropped: 0, hitsEqNodes: true, p95MaxMs: 40, maxMs: 40, minGapPx: 10, overTolFrames: 0 },
-    scan, trueFloor, cases, realCase: { songSamples: songCount, songsWithLongLine750_800: lineCount ? cases.filter((c) => (c.longLines750_800 || []).length).length : 0, longLineCount: lineCount },
+    scan, trueFloor,
+    realCase: {
+      source: '.adep/data/project.sqlite（只读）',
+      total: sqliteStats.total, evaluable: sqliteStats.evaluable, longLines: sqliteStats.longLines,
+      intervalHits: sqliteStats.intervalHits, fixtureHits: sqliteStats.fixtureHits, realHits: sqliteStats.realHits,
+    },
+    auxCases,
   }, null, 2))
   console.log('\n已写:', out)
 }
