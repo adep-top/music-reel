@@ -4,7 +4,9 @@
 
 ## [Unreleased] · 第 59 轮（v3.52 手写体第三片，频次三片切分）
 
-**把 v3.44 的两片（常用片 451,744B 永远下 + 扩展片 422,696B 按需）按真实中文频次切成热 / 中 / 扩三片，首帧永远下载的字体字节从 451.7KB 压到 129.2KB（−71.3%），一个字形不掉系统字体。**
+**把 v3.44 的两片（常用片 451,744B 永远下 + 扩展片 422,696B 按需）按真实中文频次切成热 / 中 / 扩三片，首帧阻塞下载的字体字节从 451.7KB 压到 129.2KB（−71.3%），一个字形不掉系统字体。**
+
+> 总字节口径：热+中 458,504B，比旧常用单片 451,744B 多 6,760B（+1.5%，三片表头/切片开销）——泛中文歌词总字体字节基本打平略增，**不是总量下降**；本方案压的是首帧阻塞字节，纯音乐 / 短歌词 / 英文场景才是总字节真降。
 
 ### 变更
 - **频次依据**：`scripts/build/gen-hand-freq.py` 用 wordfreq 3.1.1（代码 Apache-2.0、语料 CC-BY-SA 4.0）生成 `scripts/build/data/zhfreq-wordfreq.json`（top 5000 字 rank/freq/cumPct + SHA-256 + jieba 0.42.1 交叉校验：重叠 0.9115 / Spearman 0.9134；仓库语料旁证 0.6725 / 0.4801）。Jun Da 字表复测不可达（`http=000` / exit 60），未采用，未用 GB2312 顺序/笔画数冒充频次。
@@ -16,10 +18,12 @@
 - **N 拐点**：800/1000/1200/1400/1600/2000 六档实测表见 `docs/research/hand-font-frequency.md`；选 N=1200（自动歌词池覆盖 89.2%，热片边际收益拐点）。任务示例阈值「热片 ≤90KB 且覆盖 ≥98%」任何档位都达不到，已在报告如实说明。
 - **缓存版本**：`public/sw.js` `CACHE_VERSION` `md-v7` → `md-v8`。
 
-### 验收（本地，dev 5173，52 拍示例冷 context ×3）
-- 字体请求链：热片 132,268B @136–195ms、中片 326,236B @2.27–2.38s、扩片未请求；示例歌词无扩片字。
+### 验收（本地，dev 5173，冷 context ×3）
+- 52 拍示例：`buildMs 244/250/243`、`stageMs 236/242/235`、`firstFrameMs 38/39/35`、`allMs 206/219/201`；字体请求链：热片 132,268B @136–195ms、中片 326,236B @2.27–2.38s、扩片未请求；示例歌词无扩片字。
+- 312 拍级长曲夹具（180s / 150 字 / beats=300）：`buildMs 5823/5717/5737`、`stageMs 5812/5709/5729`、`firstFrameMs 58/52/52`、`allMs 698/696/686`，`hits 371`、`sections 9`；热片 @150–268ms、中片 @12.46–12.72s 按需、扩片未请求。
+- 请求数对照：v3.44 两片（1 永远下 + 1 按需）52 拍 / 长曲各 1 个字体请求；v3.52 三片（热永远 + 中/扩按需）各 2 个切片被拉（热 + 中），扩片未请求。
 - 生僻字串 `魑魍魉饕餮缱绻龌龊旖旎瞭啰擩` 全落扩片，BallHand 宽 147.2px = TTF 920/1000×160（宽度差 0），截图 `output/bench/rare-char.png`。
-- `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`stickers:check` 20 主题全绿、`verify:long` 180s 引擎级通过；`verify:drop:calib` 30/32（lrclib `http=000` / 8.0s / exit 28 阻塞 2 项，待网络恢复复跑）。
+- `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`stickers:check` 20 主题全绿、`verify:long` 180s 引擎级通过；`verify:drop:calib` **32/32 全绿**（本轮 lrclib `http=200` / 0.85–1.79s ×3，检索 results=8；前轮 000/exit 28 为瞬时网络窗口，阻塞已解除）。
 
 ### 线上实测（发布后，`serviceWorkers:'block'` + 新 context 绕 SW 真冷启动 ×3）
 
