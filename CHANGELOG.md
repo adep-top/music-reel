@@ -16,6 +16,7 @@
 - 隔离探针（160px canvas）：常用串只拉 451,528B、扩展片保持 `unloaded`；出现二级字才拉 423,416B；两种情况逐字宽度与全量字体完全一致。
 - 真实纸墙页（干净 worktree + 5192 dev）：52 拍示例 `buildMs 1395ms`（`pickMs 188 + stageMs 1198`），`performance` 里只有常用片一个字体请求（452,044B）。
 - 回归：`verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:auto:e2e` 21/21、`verify:marble` 通过、`verify:auto` 38/38。
+- 线上（`4cec4f7` 发布后，绕过 SW 的真冷启动）：引擎 23 个请求 / 1,191,233B，字体只有常用片 452,044B / `dur 588ms`（改前 872KB / ≈1.9s）；`buildMs 2368ms`（`pickMs 218 + stageMs 2086`）。`patrol:prod:quick` 全绿（functional 35 PASS、capture 21 图 / 溢出 0 / errors 0，纸墙 `buildMs 600ms` / `hits 81` / `rhythmCache`）。
 
 ### 关键坑
 - **静态子集化不能砍字**：歌词是任意用户文本，切到 3755 字会把二级字（魑魅魍魉、饕餮、缱绻…）掉到系统字体，视觉不一致；用 `unicode-range` 分片才能既省字节又不丢字。
