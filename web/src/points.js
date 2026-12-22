@@ -14,6 +14,8 @@ export const POINT_REASON_LABELS = {
   grant: '赠送发放',
   expire: '过期扣减',
   admin_adjust: '管理员调整',
+  mp_follow: '关注公众号奖励',
+  mp_checkin: '每日签到奖励',
 }
 
 // 充值订单状态中文标签（refunded 为平台退款后落本地口径）。
@@ -31,6 +33,7 @@ export const BIZ_TYPE_LABELS = {
   video_export: '高清视频导出',
   manual: '手工记录',
   admin: '管理调整',
+  mp_reward: '免费领积分',
 }
 
 // PAY-05 发票申请状态中文标签（pending 待处理 / issuing 处理中 / issued 已开具 / rejected 已驳回）。

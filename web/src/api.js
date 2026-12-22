@@ -755,6 +755,11 @@ export const api = {
     ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
     /** 兑换码兑换：{ code }；同访客同码幂等，重复返回 already:true。 */
     redeem: (code) => request('points/redeem', { method: 'POST', json: { code } }),
+    /** 免费领积分（公众号关注奖励 / 每日签到；仅登录账号可领，奖励绑定账号）。 */
+    mpStatus: () => request('points/mp-status', { method: 'POST', json: {} }),
+    mpQrcode: () => request('points/mp-qrcode', { method: 'POST', json: {} }),
+    mpClaimFollow: () => request('points/mp-claim-follow', { method: 'POST', json: {} }),
+    mpCheckin: () => request('points/mp-checkin', { method: 'POST', json: {} }),
     /** PAY-12 高清导出：预扣（幂等 attemptId）/ 成功结算 / 失败或取消退款。 */
     exportHold: (videoId, attemptId) => request('points/export-hold', { method: 'POST', json: { videoId, attemptId } }),
     exportSettle: (videoId, attemptId) => request('points/export-settle', { method: 'POST', json: { videoId, attemptId } }),

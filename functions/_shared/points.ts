@@ -162,8 +162,17 @@ export async function alertPointsAnomaly(
 
 // ---------- 流水取值与校验 ----------
 
-/** 流水 reason 合法取值（PAY-01；旧 spend 已归并为 consume）。 */
-export const LEDGER_REASONS = ['pay', 'consume', 'refund', 'grant', 'expire', 'admin_adjust'] as const
+/** 流水 reason 合法取值（PAY-01；旧 spend 已归并为 consume；mp_follow / mp_checkin 为免费领积分）。 */
+export const LEDGER_REASONS = [
+  'pay',
+  'consume',
+  'refund',
+  'grant',
+  'expire',
+  'admin_adjust',
+  'mp_follow',
+  'mp_checkin',
+] as const
 export type LedgerReason = (typeof LEDGER_REASONS)[number]
 
 export function isLedgerReason(reason: unknown): reason is LedgerReason {
@@ -274,6 +283,38 @@ export async function findOwnOrder(ctx: AdepContext, orderId: string, visitor: s
 export async function findOrderById(ctx: AdepContext, orderId: string) {
   if (!orderId) return null
   return await ctx.cloud.db.table('points_orders').where('id', orderId).first()
+}
+
+export interface PointsOrderLookup {
+  orderId: string
+  visitorId: string
+  status: string
+  platformOrderNo: string | null
+}
+
+/**
+ * 按本地订单号 / 平台订单号批量查订单（P10-T1 发票互锁用：判断所选订单是否已退款）。
+ * 入参去重并限制最多 100 个，避免超长 IN 列表；本地无对应订单时返回 []。
+ */
+export async function findOrdersByAnyIds(ctx: AdepContext, ids: readonly string[]): Promise<PointsOrderLookup[]> {
+  const uniq: string[] = []
+  for (const raw of ids) {
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    if (id !== '' && !uniq.includes(id)) uniq.push(id)
+    if (uniq.length >= 100) break
+  }
+  if (uniq.length === 0) return []
+  const marks = uniq.map(() => '?').join(', ')
+  const rows = await ctx.cloud.db.query(
+    `SELECT id, visitor_id, status, platform_order_no FROM points_orders WHERE id IN (${marks}) OR platform_order_no IN (${marks})`,
+    [...uniq, ...uniq],
+  )
+  return (Array.isArray(rows) ? rows : []).map((row: Record<string, unknown>) => ({
+    orderId: String(row.id ?? ''),
+    visitorId: String(row.visitor_id ?? ''),
+    status: String(row.status ?? 'pending'),
+    platformOrderNo: row.platform_order_no ? String(row.platform_order_no) : null,
+  }))
 }
 
 // ---------- 充值入账（幂等，兼容旧流水） ----------
@@ -1372,6 +1413,11 @@ export async function summarizeLedger(ctx: AdepContext, visitor: string, filter:
       case 'consume': sums.consume += -d; break
       case 'refund': sums.refund += d; break
       case 'grant': sums.grant += d; break
+      case 'mp_follow':
+      case 'mp_checkin':
+        // 免费领积分（公众号关注 / 每日签到）计入累计赠送发放
+        sums.grant += d
+        break
       case 'expire': sums.expire += -d; break
       case 'admin_adjust': sums.adminAdjust += d; break
       default: break

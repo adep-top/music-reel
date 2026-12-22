@@ -25,8 +25,10 @@ import {
   applyInvoice,
   listApplications,
   getApplication,
+  assertOrdersInvoiceable,
   downloadInvoiceFile,
 } from './_shared/invoices'
+import { findOrdersByAnyIds } from './_shared/points'
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
 
@@ -50,8 +52,14 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 
 function safeError(error: unknown): { status: number; code: string; message: string } {
   if (error instanceof InvoiceGatewayError) {
-    // 4xx 业务状态（400/404/409/413/503）原样透传；其余落 502 友好文案，不泄露上游细节。
-    const status = error.status >= 400 && error.status < 500 ? error.status : 502
+    // 4xx 业务状态（400/404/409/413）原样透传；INVOICE_LOOKUP_INCOMPLETE 保留 503；
+    // 其余落 502 友好文案，不泄露上游细节。
+    const status =
+      error.status >= 400 && error.status < 500
+        ? error.status
+        : error.code === 'INVOICE_LOOKUP_INCOMPLETE'
+          ? 503
+          : 502
     return { status, code: error.code, message: error.message }
   }
   return { status: 502, code: 'INVOICE_GATEWAY_ERROR', message: '发票服务暂时不可用，请稍后再试' }
@@ -117,7 +125,13 @@ export default async function invoices(ctx: AdepContext) {
       const limit = intParam(q.limit, 20, 100)
       const offset = intParam(q.offset, 0, 100000)
       const res = await listEligibleOrders(ctx, cfg, owner, limit, offset)
-      return json(200, { ok: true, ...res })
+      // 应用侧兜底（P10-T1）：平台可能滞后返回已退款订单；平台 status=refunded 或
+      // 本地 points_orders（outTradeNo = 本地订单号）已退款的一律过滤，并同步扣减 total。
+      const localOrders = await findOrdersByAnyIds(ctx, res.orders.map((o) => o.outTradeNo))
+      const refundedLocal = new Set(localOrders.filter((o) => o.status === 'refunded').map((o) => o.orderId))
+      const orders = res.orders.filter((o) => o.status !== 'refunded' && !refundedLocal.has(o.outTradeNo))
+      const hidden = res.orders.length - orders.length
+      return json(200, { ok: true, orders, total: Math.max(0, res.total - hidden) })
     }
 
     // ---------- 申请列表 / 提交申请 ----------
@@ -132,6 +146,8 @@ export default async function invoices(ctx: AdepContext) {
       if (ctx.method === 'POST') {
         const v = validateApplyInput(ctx.body)
         if (!v.ok) return json(400, { ok: false, error: v.code, message: v.message })
+        // 提交前预检（P10-T1）：拒绝已退款 / 已开票 / 已不在平台可开票列表中的订单，不发起申请。
+        await assertOrdersInvoiceable(ctx, cfg, owner, v.orderIds)
         const application = await applyInvoice(ctx, cfg, owner, v)
         return json(200, { ok: true, application })
       }

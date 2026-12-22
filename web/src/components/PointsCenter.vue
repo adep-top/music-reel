@@ -51,6 +51,7 @@ let syncQueued = false
 // ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
 const TABS = [
   { id: 'recharge', label: '购买积分', testid: 'tab-recharge' },
+  { id: 'earn', label: '免费领积分', testid: 'tab-earn' },
   { id: 'orders', label: '充值记录', testid: 'tab-orders' },
   { id: 'ledger', label: '积分明细', testid: 'tab-ledger' },
   { id: 'invoices', label: '发票', testid: 'tab-invoices' },
@@ -151,12 +152,17 @@ const ledgerTo = ref('')
 const exporting = ref(false)
 
 // ---------- 发票（PAY-05）：抬头管理 / 可开票订单多选 / 申请记录 / 下载 ----------
+const INVOICE_ELIGIBLE_PAGE = 100
+const INVOICE_NOTE_MAX = 200
 const invoiceState = reactive({
   titles: [],
   eligible: [],
+  eligibleTotal: 0,
   applications: [],
+  appsTotal: 0,
   titlesLoading: false,
   eligibleLoading: false,
+  eligibleLoadingMore: false,
   appsLoading: false,
   titlesError: '',
   eligibleError: '',
@@ -165,7 +171,11 @@ const invoiceState = reactive({
   eligibleLoaded: false,
   appsLoaded: false,
   selected: new Set(),
+  note: '',
   submitting: false,
+  submitError: '',
+  submitOk: '',
+  highlightAppId: '',
   downloadingId: '',
 })
 const activeTitleId = ref('')
@@ -372,6 +382,212 @@ async function submitRedeem() {
   }
 }
 
+// ---------- 免费领积分：公众号关注奖励 / 每日签到（仅登录账号可领，奖励绑定账号） ----------
+const MP_POLL_INTERVAL_MS = 3000
+const mpStatus = ref(null)
+const mpLoading = ref(false)
+const mpLoaded = ref(false)
+const mpError = ref('')
+const mpBusy = ref(false)
+const mpQr = ref(null)
+const mpQrExpired = ref(false)
+const mpLoginBusy = ref(false)
+let mpPollTimer = null
+let mpUnmounted = false
+
+function mpErrorText(e, fallback = '操作失败，请稍后重试') {
+  return e?.message || fallback
+}
+
+function stopMpPoll() {
+  if (mpPollTimer) {
+    clearInterval(mpPollTimer)
+    mpPollTimer = null
+  }
+}
+
+function resetMpState() {
+  stopMpPoll()
+  mpStatus.value = null
+  mpLoaded.value = false
+  mpError.value = ''
+  mpQr.value = null
+  mpQrExpired.value = false
+  mpBusy.value = false
+  mpLoading.value = false
+}
+
+function applyMpResult(result) {
+  const base = mpStatus.value
+  if (!base || !result) return
+  mpStatus.value = {
+    ...base,
+    bound: !!result.bound,
+    followed: !!result.followed,
+    followClaimed: !!result.followClaimed,
+    checkedInToday: !!result.checkedInToday,
+    followPoints: Number(result.followPoints ?? base.followPoints),
+    checkinPoints: Number(result.checkinPoints ?? base.checkinPoints),
+    balance: Number(result.balance ?? base.balance),
+    dateKey: result.dateKey || base.dateKey,
+  }
+}
+
+async function loadMpStatus(silent = false) {
+  if (!accountState.loggedIn) {
+    resetMpState()
+    return
+  }
+  if (!silent) {
+    mpLoading.value = true
+    mpError.value = ''
+  }
+  try {
+    const status = await api.points.mpStatus()
+    if (mpUnmounted) return
+    mpStatus.value = {
+      account: status.account || { id: 'mp', name: '公众号', description: '' },
+      bound: !!status.bound,
+      followed: !!status.followed,
+      followClaimed: !!status.followClaimed,
+      checkedInToday: !!status.checkedInToday,
+      followPoints: Number(status.followPoints ?? 25),
+      checkinPoints: Number(status.checkinPoints ?? 2),
+      balance: Number(status.balance ?? 0),
+      dateKey: status.dateKey || '',
+    }
+    mpLoaded.value = true
+    mpError.value = ''
+    // 平台轮询发现已关注：停止轮询并自动领取一次性关注奖励
+    if (mpStatus.value.followed) {
+      stopMpPoll()
+      mpQr.value = null
+      mpQrExpired.value = false
+      if (!mpStatus.value.followClaimed && !mpBusy.value) await doClaimFollow(true)
+    }
+  } catch (e) {
+    if (mpUnmounted || silent) return
+    mpError.value = mpErrorText(e, '免费领积分状态读取失败，请稍后重试')
+    mpLoaded.value = true
+  } finally {
+    if (!silent) mpLoading.value = false
+  }
+}
+
+function startMpPoll() {
+  stopMpPoll()
+  mpPollTimer = setInterval(() => {
+    if (mpQr.value && Date.now() > Number(mpQr.value.expiresAt || 0)) {
+      stopMpPoll()
+      mpQrExpired.value = true
+      return
+    }
+    void loadMpStatus(true)
+  }, MP_POLL_INTERVAL_MS)
+}
+
+async function refreshMpStatusManually() {
+  if (mpBusy.value) return
+  await loadMpStatus(false)
+  if (!mpUnmounted && mpStatus.value && !mpStatus.value.followed) {
+    toast('还没检测到关注，请确认已关注公众号后稍等片刻再试', 'info')
+  }
+}
+
+async function showMpQr() {
+  if (mpBusy.value) return
+  mpBusy.value = true
+  mpError.value = ''
+  try {
+    const qr = await api.points.mpQrcode()
+    if (mpUnmounted) return
+    mpQr.value = {
+      scene: qr.scene || '',
+      qrImageUrl: qr.qrImageUrl || '',
+      expiresAt: Number(qr.expiresAt || 0),
+      account: qr.account || mpStatus.value?.account || { id: 'mp', name: '公众号' },
+      followPoints: Number(qr.followPoints ?? mpStatus.value?.followPoints ?? 25),
+      checkinPoints: Number(qr.checkinPoints ?? mpStatus.value?.checkinPoints ?? 2),
+    }
+    mpQrExpired.value = false
+    startMpPoll()
+  } catch (e) {
+    if (mpUnmounted) return
+    mpError.value = mpErrorText(e, '获取关注二维码失败，请稍后重试')
+  } finally {
+    if (!mpUnmounted) mpBusy.value = false
+  }
+}
+
+async function doClaimFollow(silent = false) {
+  if (mpBusy.value) return
+  mpBusy.value = true
+  try {
+    const result = await api.points.mpClaimFollow()
+    if (mpUnmounted) return
+    applyMpResult(result)
+    mpError.value = ''
+    if (result.credited) {
+      toast(`关注成功，+${result.points} 积分已到账`, 'success')
+      await reload()
+      if (ledgerState.loaded) await loadLedger(true)
+    } else if (!silent) {
+      toast('关注奖励已经领取过了', 'info')
+    }
+  } catch (e) {
+    if (mpUnmounted) return
+    const message = mpErrorText(e, '领取关注奖励失败，请稍后重试')
+    mpError.value = message
+    if (!silent) toast(message, 'error')
+  } finally {
+    if (!mpUnmounted) mpBusy.value = false
+  }
+}
+
+async function doCheckin() {
+  if (mpBusy.value || mpStatus.value?.checkedInToday) return
+  mpBusy.value = true
+  mpError.value = ''
+  try {
+    const result = await api.points.mpCheckin()
+    if (mpUnmounted) return
+    applyMpResult(result)
+    if (result.credited) {
+      toast(`签到成功，+${result.points} 积分已到账`, 'success')
+      await reload()
+      if (ledgerState.loaded) await loadLedger(true)
+    } else {
+      toast('今天已经签到过了，明天再来', 'info')
+    }
+  } catch (e) {
+    if (mpUnmounted) return
+    const message = mpErrorText(e, '签到失败，请稍后重试')
+    mpError.value = message
+    toast(message, 'error')
+  } finally {
+    if (!mpUnmounted) mpBusy.value = false
+  }
+}
+
+async function mpLogin() {
+  if (mpLoginBusy.value) return
+  mpLoginBusy.value = true
+  try {
+    await loginWithAdep()
+  } catch (e) {
+    mpLoginBusy.value = false
+    toast(mpErrorText(e, '登录跳转失败，请稍后重试'), 'error')
+  }
+}
+
+watch(
+  () => accountState.loggedIn,
+  () => {
+    resetMpState()
+    if (activeTab.value === 'earn') void loadMpStatus(false)
+  }
+)
+
 /** 倒计时到点：当前收银台订单主动查单；列表里到期订单刷新状态（后端惰性归位，不误关已付订单）。 */
 function syncExpiredOrders() {
   if (pay.value && orderCountdownSec(pay.value) === 0) {
@@ -397,6 +613,7 @@ function setTab(id) {
   if (!TABS.some((t) => t.id === id)) return
   activeTab.value = id
   syncEmbeddedUrl(id)
+  if (id === 'earn') void loadMpStatus(false)
   if (id === 'orders' && !ordersState.loaded) loadOrders(true)
   if (id === 'ledger' && !ledgerState.loaded) loadLedger(true)
   if (id === 'invoices') loadInvoices()
@@ -606,30 +823,71 @@ async function loadTitles() {
   }
 }
 
-async function loadEligible() {
+async function loadEligible(keepSelection = true) {
   if (invoiceState.eligibleLoading) return
   invoiceState.eligibleLoading = true
   invoiceState.eligibleError = ''
   try {
-    const res = await api.invoices.eligibleOrders({ limit: 100, offset: 0 })
+    const res = await api.invoices.eligibleOrders({ limit: INVOICE_ELIGIBLE_PAGE, offset: 0 })
     invoiceState.eligible = Array.isArray(res?.orders) ? res.orders : []
+    invoiceState.eligibleTotal = Number(res?.total ?? invoiceState.eligible.length)
     invoiceState.eligibleLoaded = true
+    // 刷新时剔除已失效（已开票/已退款）的勾选，避免继续提交不可开票订单。
+    if (keepSelection) {
+      const valid = new Set(invoiceState.eligible.map((o) => o.id))
+      const next = new Set()
+      for (const id of invoiceState.selected) if (valid.has(id)) next.add(id)
+      invoiceState.selected = next
+    }
     // 从充值记录带入的订单预选：在可开票列表里则勾选，否则提示不可开票。
     if (preselectOrderNo.value) {
-      const target = invoiceState.eligible.find((o) => (o.outTradeNo || o.id) === preselectOrderNo.value)
+      const want = preselectOrderNo.value
+      preselectOrderNo.value = ''
+      let target = invoiceState.eligible.find((o) => (o.outTradeNo || o.id) === want)
+      // 目标可能不在第一页：按剩余页继续查找（最多 19 页，与后端分页上限同口径）。
+      let offset = invoiceState.eligible.length
+      for (let page = 0; !target && offset < invoiceState.eligibleTotal && page < 19; page += 1) {
+        try {
+          const moreRes = await api.invoices.eligibleOrders({ limit: INVOICE_ELIGIBLE_PAGE, offset })
+          const more = Array.isArray(moreRes?.orders) ? moreRes.orders : []
+          if (!more.length) break
+          invoiceState.eligible = [...invoiceState.eligible, ...more]
+          invoiceState.eligibleTotal = Number(moreRes?.total ?? invoiceState.eligibleTotal)
+          offset += more.length
+          target = more.find((o) => (o.outTradeNo || o.id) === want)
+        } catch {
+          break
+        }
+      }
       if (target) {
         const s = new Set(invoiceState.selected)
         s.add(target.id)
         invoiceState.selected = s
       } else {
-        toast('该订单已开票或暂不可开票', 'info')
+        toast('该订单暂不可开票（可能已申请过开票、订单已退款或尚未支付成功）', 'info')
       }
-      preselectOrderNo.value = ''
     }
   } catch (e) {
     invoiceState.eligibleError = friendlyError(e, '可开票订单加载失败，请稍后重试')
   } finally {
     invoiceState.eligibleLoading = false
+  }
+}
+
+/** 可开票订单分页「加载更多」（追加到列表，不丢已勾选）。 */
+async function loadEligibleMore() {
+  if (invoiceState.eligibleLoadingMore || invoiceState.eligible.length >= invoiceState.eligibleTotal) return
+  invoiceState.eligibleLoadingMore = true
+  invoiceState.eligibleError = ''
+  try {
+    const res = await api.invoices.eligibleOrders({ limit: INVOICE_ELIGIBLE_PAGE, offset: invoiceState.eligible.length })
+    const more = Array.isArray(res?.orders) ? res.orders : []
+    invoiceState.eligible = [...invoiceState.eligible, ...more]
+    invoiceState.eligibleTotal = Number(res?.total ?? invoiceState.eligible.length)
+  } catch (e) {
+    invoiceState.eligibleError = friendlyError(e, '加载更多可开票订单失败，请稍后重试')
+  } finally {
+    invoiceState.eligibleLoadingMore = false
   }
 }
 
@@ -677,6 +935,7 @@ async function loadApplications(silent = false) {
     for (const app of list) invoiceKnownStatuses.set(app.id, app.status)
     invoiceInitialized = true
     invoiceState.applications = list
+    invoiceState.appsTotal = Number(res?.total ?? list.length)
     invoiceState.appsLoaded = true
     if (updates.length) {
       notice.value = `发票状态更新：${updates.join('；')}`
@@ -707,7 +966,9 @@ async function initDeepLink() {
   deepLinkReady = true
   const want = TABS.some((t) => t.id === props.initialTab) ? props.initialTab : 'recharge'
   activeTab.value = want
-  if (want === 'orders') {
+  if (want === 'earn') {
+    await loadMpStatus(false)
+  } else if (want === 'orders') {
     await loadOrders(true)
     if (props.initialOrder) {
       const key = props.initialOrder
@@ -751,18 +1012,21 @@ const eligibleSelected = computed(() => invoiceState.eligible.filter((o) => invo
 const allEligibleSelected = computed(() => invoiceState.eligible.length > 0 && eligibleSelected.value.length === invoiceState.eligible.length)
 const selectedTotalMinor = computed(() => eligibleSelected.value.reduce((sum, o) => sum + Number(o.amountMinor || 0), 0))
 const activeTitle = computed(() => invoiceState.titles.find((t) => t.id === activeTitleId.value) || null)
+const hasProcessingInvoiceApps = computed(() => invoiceState.applications.some((a) => a.status === 'pending' || a.status === 'issuing'))
 
 function toggleEligibleOrder(id) {
   const s = new Set(invoiceState.selected)
   if (s.has(id)) s.delete(id)
   else s.add(id)
   invoiceState.selected = s
+  invoiceState.submitOk = ''
 }
 
 function toggleAllEligible() {
   const s = new Set()
   if (!allEligibleSelected.value) invoiceState.eligible.forEach((o) => s.add(o.id))
   invoiceState.selected = s
+  invoiceState.submitOk = ''
 }
 
 function validateTitleForm() {
@@ -855,23 +1119,33 @@ async function setDefaultTitle(title) {
 
 async function submitInvoice() {
   if (invoiceState.submitting) return
-  if (!activeTitle.value) { invoiceState.eligibleError.value = '请先添加并选择发票抬头'; return }
-  if (invoiceState.selected.size === 0) { invoiceState.eligibleError.value = '请选择需要开票的订单'; return }
+  invoiceState.submitError = ''
+  invoiceState.submitOk = ''
+  if (!activeTitle.value) { invoiceState.submitError = '请先添加并选择发票抬头'; return }
+  if (invoiceState.selected.size === 0) { invoiceState.submitError = '请选择需要开票的订单'; return }
   invoiceState.submitting = true
-  invoiceState.eligibleError.value = ''
   try {
-    await api.invoices.apply({ titleId: activeTitle.value.id, orderIds: [...invoiceState.selected], note: '' })
+    const note = String(invoiceState.note || '').trim().slice(0, INVOICE_NOTE_MAX)
+    const res = await api.invoices.apply({ titleId: activeTitle.value.id, orderIds: [...invoiceState.selected], note })
+    const app = res?.application || {}
     invoiceState.selected = new Set()
-    await Promise.all([loadApplications(), loadEligible()])
+    invoiceState.note = ''
+    invoiceState.highlightAppId = app.id || ''
+    invoiceState.submitOk = `开票申请已提交${app.applyNo ? `（申请号 ${app.applyNo}）` : ''}，可在下方申请记录中查看进度。`
+    await Promise.all([loadApplications(), loadEligible(false)])
     toast('开票申请已提交，开具完成后可在此下载电子发票', 'success')
   } catch (e) {
     const code = e?.code || ''
-    if (code === 'INVOICE_ORDER_ALREADY_APPLIED' || e?.status === 409) {
-      invoiceState.eligibleError.value = '订单已申请开票，请查看申请记录'
-      await Promise.all([loadEligible(), loadApplications()])
+    if (code === 'INVOICE_ORDER_NOT_ELIGIBLE') {
+      invoiceState.submitError = friendlyError(e, '所选订单已退款或当前状态不可开票，请刷新可开票列表后重试')
+      await loadEligible(true)
+    } else if (code === 'INVOICE_ORDER_ALREADY_APPLIED' || e?.status === 409) {
+      invoiceState.submitError = '订单已申请开票，请查看申请记录'
+      await Promise.all([loadEligible(true), loadApplications()])
     } else {
-      invoiceState.eligibleError.value = friendlyError(e, '提交开票申请失败，请稍后重试')
+      invoiceState.submitError = friendlyError(e, '提交开票申请失败，请稍后重试')
     }
+    toast(invoiceState.submitError, 'error')
   } finally {
     invoiceState.submitting = false
   }
@@ -894,6 +1168,10 @@ async function downloadInvoice(app) {
 }
 
 function applyInvoiceFromOrder(order) {
+  if (order?.status === 'refunded') {
+    toast('已退款订单不可申请开票', 'info')
+    return
+  }
   preselectOrderNo.value = order.outTradeNo || order.id
   setTab('invoices')
 }
@@ -969,8 +1247,10 @@ watch(
       errorText.value = ''
       notice.value = ''
       reload()
+      if (activeTab.value === 'earn') void loadMpStatus(false)
     } else {
       stopPoll()
+      stopMpPoll()
       pay.value = null
       detailOrder.value = null
     }
@@ -990,11 +1270,13 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  mpUnmounted = true
   window.removeEventListener('message', onMessage)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('keydown', onKeydown)
   stopPoll()
   stopInvoicePoll()
+  stopMpPoll()
   if (countdownTimer) {
     clearInterval(countdownTimer)
     countdownTimer = null
@@ -1171,6 +1453,141 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- 兑换码：独立页签（PAY-13；PAY-14 后台生成兑换码后同一入口使用） -->
+        <section v-show="activeTab === 'earn'" class="tab-pane earn-pane" data-testid="tab-pane-earn">
+          <div class="earn-grid">
+            <div class="earn-card mp-card" data-testid="mp-reward-card">
+              <div class="earn-head">
+                <div class="earn-title-wrap">
+                  <span class="earn-ico mp" aria-hidden="true">关</span>
+                  <div>
+                    <h3>关注公众号领积分</h3>
+                    <p class="earn-sub">首次关注领奖励，每天签到再领</p>
+                  </div>
+                </div>
+                <span v-if="mpStatus?.followed" class="earn-badge ok">已关注</span>
+                <span v-else-if="mpStatus" class="earn-badge">未关注</span>
+              </div>
+
+              <div v-if="!accountState.loggedIn" class="mp-login" data-testid="mp-login-required">
+                <p class="hint">免费积分奖励绑定平台账号（跨设备同步），登录后即可参与；游客充值与订单不受影响。</p>
+                <button type="button" class="btn-mini earn-action" :disabled="mpLoginBusy" data-testid="mp-login-btn" @click="mpLogin">
+                  {{ mpLoginBusy ? '正在跳转…' : '登录账号后领取' }}
+                </button>
+              </div>
+
+              <p v-else-if="!mpLoaded && !mpError && !mpStatus" class="hint state-hint">
+                {{ mpLoading ? '正在读取公众号任务…' : '正在读取…' }}
+              </p>
+
+              <template v-else-if="mpStatus">
+                <p class="mp-lead">
+                  关注「{{ mpStatus.account?.name || '公众号' }}」，首次关注立得
+                  <strong>+{{ mpStatus.followPoints }}</strong> 积分，之后每天签到再领
+                  <strong>+{{ mpStatus.checkinPoints }}</strong> 积分。
+                </p>
+                <p v-if="mpStatus.account?.description" class="hint fine">{{ mpStatus.account.description }}</p>
+
+                <template v-if="!mpStatus.followed">
+                  <p class="hint fine">已经关注过？直接扫码也能绑定并领取奖励。</p>
+                  <div v-if="mpQr && !mpQrExpired" class="mp-qr-box">
+                    <div class="qr-frame">
+                      <img class="mp-qr-img" :src="mpQr.qrImageUrl" alt="公众号关注二维码" />
+                    </div>
+                    <p class="hint">请用微信扫一扫关注「{{ mpQr.account?.name || mpStatus.account?.name || '公众号' }}」，关注成功后自动到账。</p>
+                    <button type="button" class="btn-ghost earn-action" :disabled="mpBusy" data-testid="mp-refresh-follow" @click="refreshMpStatusManually">
+                      我已关注，刷新状态
+                    </button>
+                  </div>
+                  <div v-else class="mp-actions">
+                    <button type="button" class="btn-buy earn-action" :disabled="mpBusy" data-testid="mp-qrcode-btn" @click="showMpQr">
+                      {{ mpBusy ? '获取中…' : mpQrExpired ? '二维码已过期，重新获取' : `获取关注二维码 · 领 ${mpStatus.followPoints} 分` }}
+                    </button>
+                  </div>
+                </template>
+
+                <template v-else-if="!mpStatus.followClaimed">
+                  <p class="hint">公众号已关注，点击领取关注奖励。</p>
+                  <div class="mp-actions">
+                    <button type="button" class="btn-buy earn-action" :disabled="mpBusy" data-testid="mp-claim-follow-btn" @click="doClaimFollow(false)">
+                      {{ mpBusy ? '领取中…' : `领取 ${mpStatus.followPoints} 积分` }}
+                    </button>
+                  </div>
+                </template>
+
+                <template v-else>
+                  <p class="hint">
+                    关注奖励 <strong>+{{ mpStatus.followPoints }}</strong> 已领取，每天签到还能领
+                    <strong>+{{ mpStatus.checkinPoints }}</strong> 积分。
+                  </p>
+                  <div class="mp-actions">
+                    <button
+                      type="button"
+                      class="btn-buy earn-action"
+                      :disabled="mpBusy || mpStatus.checkedInToday"
+                      data-testid="mp-checkin-btn"
+                      @click="doCheckin"
+                    >
+                      {{
+                        mpStatus.checkedInToday
+                          ? '今日已签到 ✓'
+                          : mpBusy
+                            ? '签到中…'
+                            : `每日签到 +${mpStatus.checkinPoints} 积分`
+                      }}
+                    </button>
+                  </div>
+                  <p v-if="mpStatus.checkedInToday" class="hint fine">明天再来签到还能继续领 {{ mpStatus.checkinPoints }} 分。</p>
+                </template>
+
+                <p v-if="mpError" class="points-error mp-error" data-testid="mp-error">{{ mpError }}</p>
+              </template>
+
+              <div v-else class="mp-unavailable" data-testid="mp-unavailable">
+                <p class="hint">{{ mpError || '公众号任务暂时不可用' }}</p>
+                <button type="button" class="btn-ghost earn-action" :disabled="mpLoading" @click="refreshMpStatusManually">
+                  {{ mpLoading ? '读取中…' : '重试' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="earn-card redeem-card" data-testid="earn-redeem-card">
+              <div class="earn-head">
+                <div class="earn-title-wrap">
+                  <span class="earn-ico redeem" aria-hidden="true">券</span>
+                  <div>
+                    <h3>兑换码充值</h3>
+                    <p class="earn-sub">一码一用，即时到账</p>
+                  </div>
+                </div>
+              </div>
+              <template v-if="pointsState.redeemEnabled">
+                <p class="hint">输入运营发放的积分兑换码，兑换成功后积分立即到账并写入积分明细。</p>
+                <div class="redeem-row">
+                  <input
+                    id="earn-redeem-code"
+                    v-model="redeemCode"
+                    type="text"
+                    maxlength="64"
+                    placeholder="输入兑换码"
+                    :disabled="redeeming"
+                    autocomplete="off"
+                    data-testid="earn-redeem-input"
+                    @keyup.enter="submitRedeem"
+                  />
+                  <button type="button" class="btn-buy earn-redeem-btn" :disabled="redeeming" data-testid="earn-redeem-submit" @click="submitRedeem">
+                    {{ redeeming ? '兑换中…' : '兑换' }}
+                  </button>
+                </div>
+                <p v-if="redeemNotice" class="redeem-notice" data-testid="earn-redeem-notice">{{ redeemNotice }}</p>
+                <p v-if="redeemError" class="points-error" data-testid="earn-redeem-error">{{ redeemError }}</p>
+              </template>
+              <p v-else class="hint fine">当前暂未开启兑换码活动；如有活动兑换码，请稍后再试或联系运营。</p>
+            </div>
+          </div>
+
+          <p class="hint rule-note">积分仅为本工具内的消费权益（AI 音乐生成 / 高清导出），不折现、不转让；每日签到按北京时间自然日一次。</p>
+        </section>
+
         <section v-show="activeTab === 'redeem'" class="tab-pane" data-testid="tab-pane-redeem">
           <div v-if="pointsState.redeemEnabled" class="redeem-box" data-testid="redeem-box">
             <label class="redeem-label" for="redeem-code">兑换码</label>
@@ -1370,8 +1787,9 @@ onBeforeUnmount(() => {
                 全选
               </label>
             </div>
+            <p class="invoice-block-sub">仅显示已支付且未申请开票的充值订单（已退款订单不可开票）· 可合并多笔一起开票</p>
             <p v-if="invoiceState.eligibleError" class="points-error" data-testid="invoice-eligible-error">{{ invoiceState.eligibleError }}</p>
-            <p v-else-if="!invoiceState.eligibleLoading && !invoiceState.eligible.length" class="orders-empty">暂无可开票订单：已支付且未开票的订单会在这里显示。</p>
+            <p v-else-if="!invoiceState.eligibleLoading && !invoiceState.eligible.length" class="orders-empty">暂无可开票订单：已支付且未退款、未开票的订单会在这里显示。</p>
             <ul v-else class="invoice-order-list">
               <li v-for="o in invoiceState.eligible" :key="o.id" class="invoice-order-row">
                 <label class="invoice-order-pick">
@@ -1390,6 +1808,16 @@ onBeforeUnmount(() => {
                 <span class="invoice-order-amount">{{ fmtPrice(o.amountMinor) }}</span>
               </li>
             </ul>
+            <button
+              v-if="invoiceState.eligible.length && invoiceState.eligible.length < invoiceState.eligibleTotal"
+              type="button"
+              class="btn-ghost load-more"
+              data-testid="invoice-eligible-more"
+              :disabled="invoiceState.eligibleLoadingMore"
+              @click="loadEligibleMore"
+            >
+              {{ invoiceState.eligibleLoadingMore ? '加载中…' : `加载更多（还有 ${invoiceState.eligibleTotal - invoiceState.eligible.length} 笔）` }}
+            </button>
 
             <div class="invoice-submit-row">
               <label v-if="invoiceState.titles.length" class="invoice-title-pick">
@@ -1399,6 +1827,18 @@ onBeforeUnmount(() => {
                 </select>
               </label>
               <span class="invoice-total">合计：{{ fmtPrice(selectedTotalMinor) }}</span>
+            </div>
+            <div class="invoice-note-row">
+              <input
+                v-model="invoiceState.note"
+                class="invoice-note-input"
+                type="text"
+                data-testid="invoice-note"
+                :maxlength="INVOICE_NOTE_MAX"
+                placeholder="备注（选填）：如发票内容要求等，最多 200 字"
+                aria-label="开票备注"
+                @input="invoiceState.submitOk = ''"
+              />
               <button
                 type="button"
                 class="btn-buy"
@@ -1409,6 +1849,9 @@ onBeforeUnmount(() => {
                 {{ invoiceState.submitting ? '提交中…' : '提交开票申请' }}
               </button>
             </div>
+            <p v-if="invoiceState.submitError" class="points-error" data-testid="invoice-submit-error">{{ invoiceState.submitError }}</p>
+            <p v-if="invoiceState.submitOk" class="invoice-success" data-testid="invoice-submit-ok">{{ invoiceState.submitOk }}</p>
+            <p class="invoice-submit-hint">提交后由平台审核开具电子发票，处理期间请留意本页状态；开具完成后可在此直接下载。</p>
           </div>
 
           <!-- 申请记录 -->
@@ -1419,10 +1862,13 @@ onBeforeUnmount(() => {
                 {{ invoiceState.appsLoading ? '刷新中…' : '刷新状态' }}
               </button>
             </div>
+            <p class="invoice-block-sub" data-testid="invoice-apps-total">
+              共 {{ invoiceState.appsTotal }} 条申请{{ hasProcessingInvoiceApps ? ' · 有申请正在处理中，页面会自动刷新进度' : '' }}
+            </p>
             <p v-if="invoiceState.appsError" class="points-error" data-testid="invoice-apps-error">{{ invoiceState.appsError }}</p>
             <p v-else-if="!invoiceState.appsLoading && !invoiceState.applications.length" class="orders-empty">暂无发票申请记录。</p>
             <ul v-else class="invoice-app-list">
-              <li v-for="app in invoiceState.applications" :key="app.id" class="invoice-app-row" :class="{ 'is-focused': invoiceFocusId === app.id }" :data-app-id="app.id">
+              <li v-for="app in invoiceState.applications" :key="app.id" class="invoice-app-row" :class="{ 'is-focused': invoiceFocusId === app.id || invoiceState.highlightAppId === app.id }" :data-app-id="app.id">
                 <div class="invoice-app-main">
                   <b>{{ app.title?.title || '—' }}</b>
                   <span class="order-id">单号：{{ app.applyNo }}</span>
@@ -1472,6 +1918,9 @@ onBeforeUnmount(() => {
             <dd class="order-countdown" data-testid="drawer-countdown">{{ formatCountdown(orderCountdownSec(detailOrder)) }}</dd>
           </div>
         </dl>
+        <p v-if="detailOrder.status === 'refunded'" class="drawer-refund-hint" data-testid="drawer-refunded-hint">
+          该订单已退款，款项将按原支付渠道退回；已退款订单不可申请开票。
+        </p>
         <div class="drawer-actions">
           <button
             v-if="detailOrder.status === 'pending' && detailOrder.payUrl"
@@ -1779,6 +2228,20 @@ onBeforeUnmount(() => {
 .invoice-app-time { font-size: 11px; color: var(--text-3, #99a0c0); white-space: nowrap; }
 .invoice-reject { font-size: 11.5px; color: #ffb3c0; }
 .invoice-submit-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.invoice-block-sub { margin: -4px 0 2px; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
+.invoice-note-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.invoice-note-input {
+  flex: 1 1 240px; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.06); color: var(--text, #fff); font-size: 13px; outline: none;
+}
+.invoice-note-input:focus { border-color: rgba(255, 215, 138, 0.55); }
+.invoice-note-row .btn-buy { flex: 0 0 auto; }
+.invoice-success { margin: 0; font-size: 12.5px; line-height: 1.6; color: #8be8c0; }
+.invoice-submit-hint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
+.drawer-refund-hint {
+  margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.6; color: #ffd5dd;
+  background: rgba(255, 179, 192, 0.1); border: 1px solid rgba(255, 179, 192, 0.25);
+}
 .invoice-title-pick { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2, #c3c8e6); }
 .invoice-title-pick select {
   padding: 7px 10px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
@@ -1829,6 +2292,42 @@ onBeforeUnmount(() => {
 .points-page-wrap .points-panel.embedded { width: 100%; max-height: none; overflow: visible; padding: 20px; box-shadow: 0 18px 50px rgba(0,0,0,0.28); }
 .redeem-help { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
 .invoice-app-row.is-focused { border-color: rgba(255, 215, 138, 0.65); box-shadow: 0 0 0 2px rgba(255, 215, 138, 0.18); }
+
+/* ---------- 免费领积分（公众号关注奖励 / 每日签到 + 兑换码） ---------- */
+.earn-pane { display: flex; flex-direction: column; gap: 12px; }
+.earn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.earn-card { padding: 14px; border-radius: 15px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.11); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.earn-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.earn-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.earn-ico { width: 36px; height: 36px; border-radius: 11px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+.earn-ico.mp { background: rgba(139, 232, 192, 0.16); color: #8be8c0; }
+.earn-ico.redeem { background: rgba(255, 199, 228, 0.16); color: #ffc7e4; }
+.earn-head h3 { margin: 0; font-size: 14.5px; font-weight: 800; color: var(--text, #fff); }
+.earn-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--text-3, #99a0c0); }
+.earn-badge { flex: none; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 10px; color: var(--text-3, #99a0c0); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); }
+.earn-badge.ok { color: #8be8c0; background: rgba(139, 232, 192, 0.14); border-color: transparent; }
+.earn-card .hint { font-size: 12.5px; color: var(--text-2, #c3c8e6); line-height: 1.65; margin: 8px 0 4px; }
+.earn-card .hint strong { color: #ffd78a; }
+.earn-card .hint.fine { font-size: 11.5px; color: var(--text-3, #99a0c0); opacity: 0.92; margin-top: 2px; }
+.state-hint { margin-top: 10px !important; }
+.mp-lead { font-size: 13px; line-height: 1.7; margin: 10px 0 4px; color: var(--text, #fff); }
+.mp-lead strong { color: #ffd78a; }
+.mp-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.earn-action { margin-top: 0; min-height: 38px; padding: 0 16px; border-radius: 10px; font-size: 12.5px; }
+.mp-qr-box { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px; }
+.qr-frame { padding: 7px; border-radius: 14px; background: #fff; border: 1px solid rgba(255,255,255,0.16); }
+.mp-qr-img { width: 180px; height: 180px; object-fit: contain; display: block; border-radius: 8px; }
+.mp-qr-box .hint { text-align: center; margin: 0; }
+.mp-unavailable, .mp-login { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.mp-unavailable .hint, .mp-login .hint { margin: 0; flex: 1 1 200px; }
+.mp-error { margin: 10px 0 0; }
+.earn-card .redeem-row { margin-top: 10px; }
+.earn-redeem-btn { margin-top: 0; align-self: stretch; }
+.rule-note { text-align: center; margin: 2px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
+@media (max-width: 640px) {
+  .earn-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 640px) {
   .points-tab { min-height: 40px; padding: 9px 14px; }
 

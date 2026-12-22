@@ -29,6 +29,7 @@
     "verify:long": "bun scripts/verify/verify-long.mjs",
     "verify:isolation": "bun scripts/verify/verify-isolation.mjs",
     "verify:points": "bun scripts/verify/verify-points.mjs",
+    "verify:points-mp": "bun scripts/verify/verify-points-mp.mjs",
     "verify:points-music": "bun scripts/verify/verify-points-music.mjs",
     "verify:points-bills": "bun scripts/verify/verify-points-bills.mjs",
     "verify:invoices": "bun scripts/verify/verify-invoices.mjs",

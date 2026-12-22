@@ -211,6 +211,19 @@ CREATE TABLE IF NOT EXISTS points_ops_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_points_ops_audit_created ON points_ops_audit (created_at);
 
+-- ---------- 免费领积分：公众号关注奖励 / 每日签到幂等台账（WECHAT-APP-REWARD） ----------
+-- 平台侧按 (appKey, userId, reason, periodKey) 幂等发放并返回 entryId / periodKey；
+-- 本应用再用 (owner_id, claim_key) 主键兜底本地入账幂等：同一账号同一关注奖励（mp_follow，终身一次）
+-- 或同一自然日签到（mp_checkin:YYYY-MM-DD）只入账一次，平台重放 / 重复点击不重复加分。
+CREATE TABLE IF NOT EXISTS points_mp_claims (
+  owner_id          TEXT NOT NULL,                        -- 数据归属：登录账号 ref（奖励绑定账号跨设备同步）
+  claim_key         TEXT NOT NULL,                        -- mp_follow | mp_checkin:YYYY-MM-DD（平台 periodKey）
+  platform_entry_id TEXT NOT NULL DEFAULT '',             -- 平台发放流水 id（对账用）
+  points            INTEGER NOT NULL,
+  created_at        INTEGER NOT NULL,
+  PRIMARY KEY (owner_id, claim_key)
+);
+
 
 -- ---------- PAY-09 账号登录绑定与资产归属 ----------
 -- 账号会话：前端 localStorage 保存会话 token（`mrs_` 前缀 + 32 字节 base64url）；

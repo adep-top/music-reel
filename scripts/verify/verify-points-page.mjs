@@ -65,6 +65,16 @@ ok(composer.includes('使用自带 Key') && composer.includes('v-else>尚未配�
 ok(!composer.includes('setInterval(async') && composer.includes('串行轮询') && composer.includes('setTimeout(run, delay)'), 'AI 生成轮询改为串行 setTimeout，避免请求重叠堆积')
 ok(composer.includes('AI 正在谱曲'), '轮询期间展示谱曲进度提示而非停留提交中')
 
+console.log('\n== 4d. 发票互锁与体验增强（对齐 image-text-edit P10-T1） ==')
+ok(center.includes('data-testid="invoice-note"') && center.includes('INVOICE_NOTE_MAX'), '开票申请支持备注输入（最多 200 字）')
+ok(center.includes("String(invoiceState.note || '').trim()") && center.includes('orderIds: [...invoiceState.selected], note }'), '提交申请携带备注 note')
+ok(center.includes('async function loadEligibleMore()') && center.includes('data-testid="invoice-eligible-more"'), '可开票订单支持分页「加载更多」')
+ok(center.includes('data-testid="invoice-apps-total"') && center.includes('hasProcessingInvoiceApps'), '申请记录展示总条数与处理中自动刷新提示')
+ok(center.includes("code === 'INVOICE_ORDER_NOT_ELIGIBLE'") && center.includes('所选订单已退款或当前状态不可开票'), '不可开票错误码有明确文案并刷新可开票列表')
+ok(center.includes('开票申请已提交${app.applyNo') && center.includes('highlightAppId'), '提交成功提示含申请号并高亮新申请')
+ok(center.includes('已退款订单不可开票') && center.includes('已退款订单不可申请开票'), '已退款订单不可开票提示（可开票列表 + 订单详情）')
+ok(!center.includes('eligibleError.value'), '提交校验/错误写入响应式字段（不再误用 eligibleError.value）')
+
 console.log('\n== 5. 移动端布局与构建 ==')
 ok(center.includes('.points-page-wrap .points-panel.embedded') && center.includes('@media (max-width: 640px)'), '独立页嵌入样式 + 移动端媒体查询')
 ok(page.includes('@media (max-width: 640px)'), '独立页头部移动端适配')

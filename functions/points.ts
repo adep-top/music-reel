@@ -44,6 +44,16 @@ import {
 import { resolveMusicPricing } from './_shared/aiConfig'
 import { hasActiveOpsVoucher } from './_shared/voucher'
 import {
+  MP_FOLLOW_CLAIM_KEY,
+  MpRewardError,
+  claimMpCheckin,
+  claimMpFollow,
+  creditMpReward,
+  fetchMpRewardQr,
+  fetchMpRewardStatus,
+  mpCheckinClaimKey,
+} from './_shared/mpRewards'
+import {
   EXPORT_ATTEMPT_RE,
   EXPORT_HOLD_BIZ,
   exportAttemptBizId,
@@ -182,6 +192,144 @@ export default async function points(ctx: AdepContext) {
     if (parsed.error) return parsed.error
     const summary = await summarizeLedger(ctx, owner, parsed.filter!)
     return json(200, { ok: true, ...summary })
+  }
+
+  // ---------- 免费领积分：公众号关注奖励 / 每日签到（WECHAT-APP-REWARD）----------
+  // 仅登录账号可领（owner = account_ref）：奖励绑定账号而不是游客 visitor_id，避免清本地存储重复领。
+  // 平台调用契约与本地幂等台账见 _shared/mpRewards.ts；平台错误统一归一成稳定错误码。
+
+  const mpLoginRequired = () => {
+    if (identity.loggedIn) return null
+    return json(401, {
+      ok: false,
+      error: 'LOGIN_REQUIRED',
+      message: '登录账号后才能领取免费积分（奖励绑定账号，跨设备同步）',
+    })
+  }
+
+  const mpFailure = (error: unknown) => {
+    if (error instanceof MpRewardError) {
+      return json(error.status, { ok: false, error: error.code, message: error.message })
+    }
+    return null
+  }
+
+  // ---------- POST /api/points/mp-status（关注 / 签到状态与分值）----------
+  if (ctx.method === 'POST' && segs[0] === 'mp-status' && segs.length === 1) {
+    const denied = mpLoginRequired()
+    if (denied) return denied
+    try {
+      const status = await fetchMpRewardStatus(ctx, owner)
+      return json(200, {
+        ok: true,
+        account: status.account,
+        bound: status.bound,
+        followed: status.followed,
+        followClaimed: status.followClaimed,
+        checkedInToday: status.checkedInToday,
+        followPoints: status.followPoints,
+        checkinPoints: status.checkinPoints,
+        balance: status.balance,
+        dateKey: status.dateKey,
+      })
+    } catch (error) {
+      const resp = mpFailure(error)
+      if (resp) return resp
+      throw error
+    }
+  }
+
+  // ---------- POST /api/points/mp-qrcode（签发关注公众号带参二维码）----------
+  if (ctx.method === 'POST' && segs[0] === 'mp-qrcode' && segs.length === 1) {
+    const denied = mpLoginRequired()
+    if (denied) return denied
+    try {
+      const qr = await fetchMpRewardQr(ctx, owner)
+      return json(200, {
+        ok: true,
+        scene: qr.scene,
+        qrImageUrl: qr.qrImageUrl,
+        expiresAt: qr.expiresAt,
+        account: qr.account,
+        followPoints: qr.followPoints,
+        checkinPoints: qr.checkinPoints,
+      })
+    } catch (error) {
+      const resp = mpFailure(error)
+      if (resp) return resp
+      throw error
+    }
+  }
+
+  // ---------- POST /api/points/mp-claim-follow（领取关注公众号一次性奖励）----------
+  if (ctx.method === 'POST' && segs[0] === 'mp-claim-follow' && segs.length === 1) {
+    const denied = mpLoginRequired()
+    if (denied) return denied
+    try {
+      const result = await claimMpFollow(ctx, owner)
+      const credit = await creditMpReward(ctx, {
+        owner,
+        claimKey: MP_FOLLOW_CLAIM_KEY,
+        points: result.points,
+        reason: 'mp_follow',
+        platformEntryId: result.entryId,
+        now: now(),
+      })
+      return json(200, {
+        ok: true,
+        outcome: result.outcome,
+        points: result.points,
+        credited: credit.credited,
+        balance: credit.balance,
+        bound: result.bound,
+        followed: result.followed,
+        followClaimed: result.followClaimed,
+        checkedInToday: result.checkedInToday,
+        followPoints: result.followPoints,
+        checkinPoints: result.checkinPoints,
+        dateKey: result.dateKey,
+      })
+    } catch (error) {
+      const resp = mpFailure(error)
+      if (resp) return resp
+      throw error
+    }
+  }
+
+  // ---------- POST /api/points/mp-checkin（公众号每日签到奖励，北京时间自然日一次）----------
+  if (ctx.method === 'POST' && segs[0] === 'mp-checkin' && segs.length === 1) {
+    const denied = mpLoginRequired()
+    if (denied) return denied
+    try {
+      const result = await claimMpCheckin(ctx, owner)
+      const periodKey = result.periodKey || result.dateKey
+      const credit = await creditMpReward(ctx, {
+        owner,
+        claimKey: mpCheckinClaimKey(periodKey),
+        points: result.points,
+        reason: 'mp_checkin',
+        platformEntryId: result.entryId,
+        now: now(),
+      })
+      return json(200, {
+        ok: true,
+        outcome: result.outcome,
+        points: result.points,
+        credited: credit.credited,
+        balance: credit.balance,
+        bound: result.bound,
+        followed: result.followed,
+        followClaimed: result.followClaimed,
+        checkedInToday: result.checkedInToday,
+        followPoints: result.followPoints,
+        checkinPoints: result.checkinPoints,
+        dateKey: result.dateKey,
+      })
+    } catch (error) {
+      const resp = mpFailure(error)
+      if (resp) return resp
+      throw error
+    }
   }
 
   // ---------- POST /api/points/order ----------

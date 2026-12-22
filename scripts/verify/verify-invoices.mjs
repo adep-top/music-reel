@@ -9,10 +9,22 @@
 //  7) 申请列表/详情、跨访客隔离；409 重复开票错误透传；
 //  8) 已开具文件下载：base64 内容/文件名安全；未开具/越权不可下；
 //  9) 网络/超时异常回落 502 友好文案；
-// 10) 前端状态/类型标签映射（points.js）。
+// 10) 前端状态/类型标签映射（points.js）；
+// 11) P10-T1 开票/退款互锁：本地/平台已退款订单过滤与 total 扣减、提交前预检 409 INVOICE_ORDER_NOT_ELIGIBLE、
+//     findActiveInvoiceApplicationForOrder 分页匹配 / 2000 条 fail-closed 503、findOrdersByAnyIds 双单号查询。
 // 运行：bun run verify:invoices
 import invoices from '../../functions/invoices.ts'
-import { INVOICE_STATUS_LABELS, INVOICE_TITLE_TYPE_LABELS } from '../../functions/_shared/invoices.ts'
+import {
+  INVOICE_ACTIVE_APPLICATION_STATUSES,
+  INVOICE_APPLICATION_LOOKUP_MAX_PAGES,
+  INVOICE_STATUS_LABELS,
+  INVOICE_TITLE_TYPE_LABELS,
+  findActiveInvoiceApplicationForOrder,
+  invoiceApplicationMatchesOrder,
+  isActiveInvoiceApplicationStatus,
+  resolveInvoiceConfig,
+} from '../../functions/_shared/invoices.ts'
+import { findOrdersByAnyIds } from '../../functions/_shared/points.ts'
 
 let fails = 0
 function ok(cond, msg) {
@@ -35,6 +47,8 @@ const db = {
   apps: new Map(),
   titleSeq: 0,
   appSeq: 0,
+  /** 本地充值订单（模拟 points_orders，仅互锁过滤/回查用）。 */
+  localOrders: [],
   orderPool: [
     { id: 'ord-001', orderNo: 'PO-20261222-0001', outTradeNo: 'local-1001', subject: '500 积分充值', amountMinor: 5000, currency: 'CNY', status: 'paid', paidAt: '2026-12-22T08:00:00Z', createdAt: '2026-12-22T07:59:00Z' },
     { id: 'ord-002', orderNo: 'PO-20261222-0002', outTradeNo: 'local-1002', subject: '1000 积分充值', amountMinor: 9800, currency: 'CNY', status: 'paid', paidAt: '2026-12-22T08:10:00Z', createdAt: '2026-12-22T08:09:00Z' },
@@ -239,7 +253,17 @@ function makeCtx({ method, path, query = {}, body = null, visitor = VISITOR_A, e
     body,
     headers: visitor ? { 'x-visitor-id': visitor } : {},
     env,
-    cloud: { fetch: async () => { throw new Error('FN_FETCH_FORBIDDEN') } },
+    cloud: {
+      fetch: async () => { throw new Error('FN_FETCH_FORBIDDEN') },
+      db: {
+        // 只实现 findOrdersByAnyIds 的 `id IN (...) OR platform_order_no IN (...)` 双段占位查询。
+        query: async (_sql, params) => {
+          const all = Array.isArray(params) ? params.map(String) : []
+          const ids = all.slice(0, all.length / 2)
+          return db.localOrders.filter((o) => ids.includes(o.id) || (o.platform_order_no && ids.includes(o.platform_order_no)))
+        },
+      },
+    },
     __fetchImpl: fetchImpl,
   }
 }
@@ -360,6 +384,35 @@ async function main() {
     ok(o1.subject === '500 积分充值' && o1.status === 'paid', '套餐 / 支付状态映射正确')
   }
 
+  // 8b) P10-T1：可开票订单剔除已退款（本地 refunded 兜底 + 平台 status=refunded）并扣减 total
+  {
+    db.localOrders.push({ id: 'local-1002', visitor_id: VISITOR_A, status: 'refunded', platform_order_no: 'PO-20261222-0002' })
+    const origStatus = db.orderPool[2].status
+    db.orderPool[2].status = 'refunded'
+    try {
+      const resp = await call(makeCtx({ method: 'GET', path: '/api/invoices/eligible-orders' }))
+      ok(resp.status === 200, '可开票订单（含已退款）200')
+      ok(resp.body.orders.length === 1 && resp.body.orders[0].id === 'ord-001', '本地已退款（outTradeNo 对齐）与平台 status=refunded 订单都被过滤')
+      ok(resp.body.total === 1, '被过滤笔数从 total 同步扣减（3 → 1）')
+    } finally {
+      db.orderPool[2].status = origStatus
+      db.localOrders.length = 0
+    }
+  }
+
+  // 8c) P10-T1：findOrdersByAnyIds 按本地订单号 / 平台单号去重查询
+  {
+    db.localOrders.push({ id: 'local-abc', visitor_id: VISITOR_A, status: 'refunded', platform_order_no: 'PO-ABC' })
+    try {
+      const rows = await findOrdersByAnyIds(makeCtx({ method: 'GET', path: '/api/invoices' }), ['local-abc', 'PO-ABC', 'local-abc', 'none'])
+      ok(rows.length === 1 && rows[0].orderId === 'local-abc' && rows[0].platformOrderNo === 'PO-ABC', 'findOrdersByAnyIds 按本地单号/平台单号去重命中')
+      ok(rows[0].status === 'refunded', 'findOrdersByAnyIds 返回订单状态')
+      ok((await findOrdersByAnyIds(makeCtx({ method: 'GET', path: '/api/invoices' }), [])).length === 0, 'findOrdersByAnyIds 空入参返回 []')
+    } finally {
+      db.localOrders.length = 0
+    }
+  }
+
   // 9) 提交申请：金额由服务端合计；非法入参拒绝
   {
     const title = (await call(makeCtx({ method: 'GET', path: '/api/invoices/titles' }))).body.titles[0]
@@ -390,6 +443,31 @@ async function main() {
     const dup = await call(makeCtx({ method: 'POST', path: '/api/invoices', body: { titleId: title.id, orderIds: ['ord-001'] } }))
     ok(dup.status === 409 && dup.body.error === 'INVOICE_ORDER_ALREADY_APPLIED', '重复开票 409 错误码透传（INVOICE_ORDER_ALREADY_APPLIED）')
     ok(dup.body.message === '订单已申请开票', '平台中文文案透传')
+  }
+
+  // 10b) P10-T1：提交前预检拦截已退款 / 不在可开票列表的订单，不 POST 申请
+  {
+    const title = (await call(makeCtx({ method: 'GET', path: '/api/invoices/titles' }))).body.titles[0]
+    const appsBefore = db.apps.size
+
+    db.localOrders.push({ id: 'local-refunded-9', visitor_id: VISITOR_A, status: 'refunded', platform_order_no: 'PO-RF-9' })
+    const direct = await call(makeCtx({ method: 'POST', path: '/api/invoices', body: { titleId: title.id, orderIds: ['local-refunded-9'] } }))
+    ok(direct.status === 409 && direct.body.error === 'INVOICE_ORDER_NOT_ELIGIBLE', '提交本地已退款单号 409 INVOICE_ORDER_NOT_ELIGIBLE')
+    ok(direct.body.message === '已退款订单不能申请开票', '直接命中本地退款的中文文案')
+    db.localOrders.length = 0
+
+    // 平台可开票列表仍滞后返回 ord-003，但本地 outTradeNo=local-1003 已退款 → 仍 409
+    db.localOrders.push({ id: 'local-1003', visitor_id: VISITOR_A, status: 'refunded', platform_order_no: 'PO-20261222-0003' })
+    const wireBefore = wire.requests.length
+    const lag = await call(makeCtx({ method: 'POST', path: '/api/invoices', body: { titleId: title.id, orderIds: ['ord-003'] } }))
+    const precheckCalls = wire.requests.slice(wireBefore)
+    ok(lag.status === 409 && lag.body.error === 'INVOICE_ORDER_NOT_ELIGIBLE', '平台滞后返回的可开票单经 outTradeNo 回查本地退款仍 409')
+    ok(precheckCalls.length > 0 && precheckCalls.every((r) => r.method === 'GET' && r.path.includes('/eligible-orders')), '预检拦截后只做了可开票列表 GET，没有 POST 提交申请')
+    ok(db.apps.size === appsBefore, '被拦截的已退款订单没有产生新申请')
+    db.localOrders.length = 0
+
+    const gone = await call(makeCtx({ method: 'POST', path: '/api/invoices', body: { titleId: title.id, orderIds: ['ord-not-in-list'] } }))
+    ok(gone.status === 409 && gone.body.error === 'INVOICE_ORDER_NOT_ELIGIBLE' && /不可开票/.test(gone.body.message), '不在平台可开票列表的订单 409 拒绝')
   }
 
   // 11) 申请列表 / 详情 / 跨访客隔离
@@ -452,6 +530,92 @@ async function main() {
     ok(INVOICE_STATUS_LABELS.pending === '待处理' && INVOICE_STATUS_LABELS.issuing === '处理中' && INVOICE_STATUS_LABELS.issued === '已开具' && INVOICE_STATUS_LABELS.rejected === '已驳回', '申请状态中文标签映射完整')
     ok(INVOICE_TITLE_TYPE_LABELS.personal === '个人' && INVOICE_TITLE_TYPE_LABELS.company === '企业', '抬头类别中文标签映射完整')
   }
+
+  // 15) P10-T1 退款侧互锁 helper（供未来管理端退款接入；当前站点无主动退款入口）
+  {
+    ok(INVOICE_ACTIVE_APPLICATION_STATUSES.length === 3 && INVOICE_APPLICATION_LOOKUP_MAX_PAGES === 20, '互锁常量：3 个有效状态 / 最多扫描 20 页')
+    ok(isActiveInvoiceApplicationStatus('pending') && isActiveInvoiceApplicationStatus('issuing') && isActiveInvoiceApplicationStatus('issued'), '有效申请状态：pending / issuing / issued')
+    ok(!isActiveInvoiceApplicationStatus('rejected'), 'rejected 视为释放订单（不阻止退款）')
+
+    const sampleApp = {
+      id: 'a1',
+      applyNo: 'PIV-1',
+      title: null,
+      amountMinor: 100,
+      currency: 'CNY',
+      status: 'pending',
+      invoiceNo: null,
+      rejectReason: null,
+      note: null,
+      hasFile: false,
+      fileName: null,
+      fileSize: null,
+      fileContentType: null,
+      orders: [{ orderId: 'p-1', orderNo: 'PO-1', outTradeNo: 'local-1', amountMinor: 100 }],
+      createdAt: '2026-12-22T09:00:00Z',
+      issuedAt: null,
+      rejectedAt: null,
+    }
+    ok(invoiceApplicationMatchesOrder(sampleApp, { orderId: 'local-1' }), '申请匹配 outTradeNo = 本地订单号')
+    ok(invoiceApplicationMatchesOrder(sampleApp, { orderId: '', platformOrderNo: 'PO-1' }), '申请匹配平台单号 orderNo')
+    ok(invoiceApplicationMatchesOrder(sampleApp, { orderId: 'p-1' }), '申请匹配平台订单 id')
+    ok(!invoiceApplicationMatchesOrder(sampleApp, { orderId: 'local-x', platformOrderNo: 'PO-X' }), '无关订单不误匹配')
+
+    const cfg = resolveInvoiceConfig(makeCtx({ method: 'GET', path: '/api/invoices' }))
+    const prevFetch = globalThis.fetch
+
+    // 第 1 页不命中（含 rejected 不阻止），第 2 页命中 issuing → 返回该申请，命中即停
+    let fetchCount = 0
+    const page2App = { ...sampleApp, id: 'a2', status: 'issuing', orders: [{ orderId: 'p-2', orderNo: 'PO-2', outTradeNo: 'local-2', amountMinor: 100 }] }
+    globalThis.fetch = async (url) => {
+      fetchCount += 1
+      const offset = Number(new URL(url).searchParams.get('offset') || 0)
+      if (offset === 0) {
+        const firstPage = Array.from({ length: 100 }, (_, i) => ({
+          ...sampleApp,
+          id: `a-other-${i}`,
+          status: i === 0 ? 'rejected' : 'issued',
+          orders: [{ orderId: `p-other-${i}`, orderNo: `PO-OTHER-${i}`, outTradeNo: 'local-other', amountMinor: 100 }],
+        }))
+        return mockResponse(200, { applications: firstPage, total: 150 })
+      }
+      return mockResponse(200, { applications: [page2App], total: 150 })
+    }
+    try {
+      const hit = await findActiveInvoiceApplicationForOrder(makeCtx({ method: 'GET', path: '/api/invoices' }), cfg, VISITOR_A, { orderId: 'local-2' })
+      ok(hit && hit.id === 'a2' && hit.status === 'issuing', '分页扫描命中第 2 页有效申请（rejected 不阻止）')
+      ok(fetchCount === 2, '命中后停止继续翻页')
+    } finally {
+      globalThis.fetch = prevFetch
+    }
+
+    // 超过 20 页（2000 条）仍未命中 → 抛 503 INVOICE_LOOKUP_INCOMPLETE（fail-closed）
+    let pages = 0
+    globalThis.fetch = async (url) => {
+      pages += 1
+      const offset = Number(new URL(url).searchParams.get('offset') || 0)
+      const items = Array.from({ length: 100 }, (_, i) => ({
+        ...sampleApp,
+        id: `a-${offset + i}`,
+        status: 'issued',
+        orders: [{ orderId: `p-${offset + i}`, orderNo: `PO-${offset + i}`, outTradeNo: 'local-unrelated', amountMinor: 100 }],
+      }))
+      return mockResponse(200, { applications: items, total: 2500 })
+    }
+    try {
+      let caught = null
+      try {
+        await findActiveInvoiceApplicationForOrder(makeCtx({ method: 'GET', path: '/api/invoices' }), cfg, VISITOR_A, { orderId: 'local-never' })
+      } catch (e) {
+        caught = e
+      }
+      ok(caught && caught.status === 503 && caught.code === 'INVOICE_LOOKUP_INCOMPLETE', '超过 2000 条仍未命中 → 503 INVOICE_LOOKUP_INCOMPLETE（fail-closed）')
+      ok(caught && /2000/.test(caught.message), '超限文案标明 2000 条与人工核实')
+      ok(pages === 20, '最多扫描 20 页（2000 条）')
+    } finally {
+      globalThis.fetch = prevFetch
+    }
+  }
 }
 
 main().catch((error) => {
@@ -463,4 +627,4 @@ if (fails) {
   console.error(`\n✗ verify:invoices 失败 ${fails} 项`)
   process.exit(1)
 }
-console.log('\n✓ verify:invoices 通过：抬头 CRUD / 可开票订单 / 申请提交记录 / 私有下载 / 访客隔离 / 错误透传')
+console.log('\n✓ verify:invoices 通过：抬头 CRUD / 可开票订单（已退款过滤）/ 申请提交记录（提交前预检）/ 私有下载 / 访客隔离 / 错误透传 / 开票退款互锁 helper')

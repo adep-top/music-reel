@@ -1,5 +1,5 @@
 <script setup>
-// PAY-13 积分中心独立页面（#/points）：支持 ?tab=recharge|orders|ledger|invoices|redeem&order=<订单id> 深链。
+// PAY-13 积分中心独立页面（#/points）：支持 ?tab=recharge|earn|orders|ledger|invoices|redeem&order=<订单id> 深链。
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PointsCenter from '../components/PointsCenter.vue'
@@ -28,6 +28,7 @@ const initialInvoice = computed(() => q('invoice'))
       </div>
       <nav class="points-quick-nav" aria-label="积分中心快捷入口">
         <RouterLink to="/points?tab=recharge" data-testid="points-nav-recharge">购买积分</RouterLink>
+        <RouterLink to="/points?tab=earn" data-testid="points-nav-earn">免费领积分</RouterLink>
         <RouterLink to="/points?tab=orders" data-testid="points-nav-orders">充值记录</RouterLink>
         <RouterLink to="/points?tab=ledger" data-testid="points-nav-ledger">积分明细</RouterLink>
         <RouterLink to="/points?tab=invoices" data-testid="points-nav-invoices">发票</RouterLink>

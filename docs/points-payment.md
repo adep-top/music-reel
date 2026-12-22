@@ -161,6 +161,17 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - 线上静态包包含「发票」页签；headless 打开积分中心 → 发票页签，面板渲染「发票抬头 / 可开票订单 / 合计 / 提交开票申请 / 申请记录」，**console / pageerror 0 条**。
 - **测试申请处置**：冒烟产生的测试申请保留在生产，后续由管理端（PAY-06）驳回释放对应订单，不手工删除生产数据；平台开具回填（发票号 / 电子发票文件）与真实下载链路未在生产跑通，由本地 verify 覆盖。
 
+### 开票 / 退款互锁与体验增强（对齐 image-text-edit P10-T1，2026-12-22）
+
+- **互锁口径**（参考 `image-text-edit` P10-T1「充值退款与发票互锁」）：
+  - `INVOICE_ACTIVE_APPLICATION_STATUSES = pending / issuing / issued`（占用订单；`rejected` 视为释放订单）。
+  - **`GET /api/invoices/eligible-orders`**：代理在返回前再过滤一层——平台 `status=refunded` 的订单剔除；平台订单的 `outTradeNo`（= 本地 `points_orders.id`）回查本地 `points_orders.status=refunded` 的也剔除；被过滤笔数同步从 `total` 扣减。
+  - **`POST /api/invoices` 提交前预检（`assertOrdersInvoiceable`）**：① 入参直接命中本地已退款订单（本地单号或 `platform_order_no`）→ `409 INVOICE_ORDER_NOT_ELIGIBLE`「已退款订单不能申请开票」；② 分页拉取平台可开票列表（100/页，最多 20 页 = 2000 条），任一 `orderId` 不在列表（已退款 / 已开票 / 状态不符）→ `409 INVOICE_ORDER_NOT_ELIGIBLE`「所选订单已退款、已申请开票或当前状态不可开票，请刷新可开票订单列表后重试」；③ 列表映射出的 `outTradeNo` 再回查本地仍为 `refunded` → 同上 409。预检不通过不会 POST 提交申请。
+  - **共享 helper**：`functions/_shared/points.ts` 新增 `findOrdersByAnyIds(ctx, ids)`（`id IN (...) OR platform_order_no IN (...)`，去重、最多 100 个）；`functions/_shared/invoices.ts` 新增 `isActiveInvoiceApplicationStatus` / `InvoiceOrderRef` / `invoiceApplicationMatchesOrder`（按 `outTradeNo`、平台 `orderNo`、平台订单 `orderId` 匹配）/ `findActiveInvoiceApplicationForOrder(ctx, cfg, owner, ref)`（按归属访客分页扫描申请列表，最多 20 页 × 100 = 2000 条；扫描完仍未命中且超限 → `503 INVOICE_LOOKUP_INCOMPLETE`「发票申请记录超过 2000 条，无法自动确认开票状态，请人工核实后再退款」，fail-closed 不静默视为未开票）。`functions/invoices.ts` 的 `safeError` 保留 `INVOICE_LOOKUP_INCOMPLETE` 的 503。
+- **退款发起侧互锁的现状**：参考项目在 `admin-orders` 退款前调用 `findActiveInvoiceApplicationForOrder`，命中有效申请返回 `409 PAYMENT_ORDER_INVOICED`，查询失败 / 超限按 fail-closed 返回 `503 PAYMENT_REFUND_INVOICE_CHECK_FAILED` / `INVOICE_LOOKUP_INCOMPLETE`。music-reel **没有管理员主动退款 / 原路退款入口**（`points.ts` 仅 `export-refund` 消费预扣退款；`points-ops.ts` 只有看板 / 审计 / 兑换码 / 人工发放；`revokePaidOrderRefund` 是平台已通知退款后的逆向撤销），因此该侧暂无可接入点。已移植并测试 `findActiveInvoiceApplicationForOrder`；**以后若新增管理端退款入口，必须在发起退款前调用它**：命中有效申请 → `409 PAYMENT_ORDER_INVOICED`，查询异常或 `INVOICE_LOOKUP_INCOMPLETE` → fail-closed 返回 503，不得先退后查。
+- **前端体验增强（`PointsCenter.vue`）**：开票申请新增备注输入（`note`，≤200 字，随申请提交）；可开票订单 100 条/页 + 「加载更多（还有 N 笔）」并展示过滤后总数，从充值记录带入的预选订单支持跨页查找；申请记录展示「共 N 条申请 · 有申请正在处理中，页面会自动刷新进度」；提交成功提示含申请号并高亮新申请行；`INVOICE_ORDER_NOT_ELIGIBLE` 显示明确文案并刷新可开票列表；文案明确「仅显示已支付且未申请开票的充值订单（已退款订单不可开票）」、从充值记录带入不可开票时提示包含「订单已退款」、已退款订单详情抽屉提示「该订单已退款……已退款订单不可申请开票」；修复 `submitInvoice` 误写 `eligibleError.value` 的响应式缺陷（改用 `submitError` / `submitOk`）。
+- **测试**：`bun run verify:invoices` 74 项（原 50 项 + 互锁 24 项：已退款过滤与 total 扣减、本地/平台滞后订单提交预检 409 且不 POST、`findOrdersByAnyIds`、`findActiveInvoiceApplicationForOrder` 分页匹配 + rejected 释放 + 2000 条 fail-closed 503）；`bun run verify:points-page` 新增 4d 8 项静态断言；`bunx --bun vite build` 通过。本次未改 schema / env，未执行生产发布（上线需部署 `invoices` 云函数与 SPA）。
+
 ## PAY-07 运营与风控增强（2026-12-22）
 
 > 目标：在 PAY-01/02/03/05 底座上补齐订单超时归位、下单限流、积分有效期与 FIFO 扣减、兑换码发放、退款逆向、异常告警六类风控能力；每项都有 env 开关与幂等边界，过期 / 退款绝不产生负余额或重复流水。
@@ -542,3 +553,45 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
   - `PointsCenter.vue` 增加 `syncQueued`：轮询与平台 `postMessage` 在途期间不丢触发，当前查单结束后立即补查一次；
   - `functions/points.ts` 增加 `export const timeoutMs = 30000`，覆盖平台 `refresh=1` 渠道刷新（外部查单本身 12s 超时）的耗时。
 - **回归与验收**：`verify:points`、`verify:reconcile`、`verify:points-page`（新增 3 项查单健壮性断言）、`verify:account`、`verify:points-risk` 全绿；`bun run build` 通过；`points v19` 与站点构建 `2026-12-22T03:46:03.811Z` 已上线；线上刷新积分页显示 `aaa`、余额 `10`，订单 `status=paid`，`/api/points/order-status` 返回 `paid:true`；`smoke:points` 37/37 通过。
+
+## 免费领积分：公众号关注奖励 / 每日签到（2026-12-22，WECHAT-APP-REWARD）
+
+对接 adep 平台通用「公众号关注奖励 / 每日签到」服务（`/api/v1/wechat/app-rewards/*`）：用户关注平台服务号一次性领积分，之后每天签到领积分；积分直接进入本应用积分账本，可消费 AI 音乐生成 / 高清导出，也可与充值积分合并使用。
+
+### 架构与分工
+- **平台侧**：管公众号带参二维码、扫码关注绑定（`subscribe` / `SCAN` 事件）、按 `(appKey, userId, reason, periodKey)` 幂等发放并记账；应用凭据 `X-Adep-App-Key` + `X-Adep-App-Secret`。
+- **本应用侧**：`functions/_shared/mpRewards.ts`（平台客户端 + 本地入账幂等）、`functions/points.ts` 新增 4 个 `mp-*` 路由、`database/schema.sql` 新增 `points_mp_claims`；前端积分中心新增「免费领积分」页签（`tab=earn`）。
+- **奖励口径**：关注一次性 +25 分、每日签到 +2 分（以平台下发 `followPoints` / `checkinPoints` 为准；平台字段缺失时兜底 25 / 2）。签到按北京时间自然日一次（平台返回 `periodKey=YYYY-MM-DD`）。
+- **仅登录账号可领**：owner 取服务端会话 `account_ref`（`adep_user_<平台 userId>`），**不接受 body 里的 userId / owner**；未登录返回 `401 LOGIN_REQUIRED`，不请求平台。奖励绑定账号跨设备同步，避免游客清本地存储反复领取；游客充值 / 订单 / 兑换码不受影响。
+
+### 接口（`functions/points.ts`，均 POST、均要求登录会话）
+| 路由 | 说明 |
+| --- | --- |
+| `POST /api/points/mp-status` | 读关注 / 签到状态、奖励分值、公众号信息（`account / bound / followed / followClaimed / checkedInToday / followPoints / checkinPoints / dateKey`） |
+| `POST /api/points/mp-qrcode` | 签发公众号关注带参二维码（`scene / qrImageUrl / expiresAt / account / followPoints / checkinPoints`） |
+| `POST /api/points/mp-claim-follow` | 领取一次性关注奖励：平台 `claim-follow` → 本地 `creditMpReward` → 返回 `outcome / points / credited / balance` 与最新状态 |
+| `POST /api/points/mp-checkin` | 每日签到：平台 `checkin` → 本地 `creditMpReward`（`claim_key=mp_checkin:<periodKey>`）→ 返回同上 |
+
+前端 `web/src/api.js` 对应 `api.points.mpStatus / mpQrcode / mpClaimFollow / mpCheckin`。
+
+### 本地数据模型与幂等
+- `points_mp_claims`：`owner_id / claim_key / platform_entry_id / points / created_at`，主键 `(owner_id, claim_key)`；`mp_follow` 终身一行，`mp_checkin:YYYY-MM-DD` 每天一行。
+- `creditMpReward`：先 `INSERT OR IGNORE INTO points_mp_claims` 占位，`changes=1` 才调 `grantPoints`（`reason=mp_follow|mp_checkin`、`biz_type='mp_reward'`、`biz_id=<owner>:<claimKey>`，同时生成积分批次与 `points_ledger` 流水，`balance_after` 照常写）；`changes=0` 视为本地已入账（重复点击 / 平台 `replayed`）→ 不再加分。入账异常时删除台账行并抛出，重试可成功且事务回滚不会重复加分。
+- 流水 `reason` 白名单新增 `mp_follow` / `mp_checkin`（计入流水汇总的「赠送发放」，前端标签分别为「关注公众号奖励」「每日签到奖励」）。
+- 平台错误码归一：`APP_REWARD_NOT_FOLLOWED → 409 MP_REWARD_NOT_FOLLOWED`；`QR_RATE_LIMITED → 429 MP_REWARD_RATE_LIMITED`；`APP_AUTH_* → 503 MP_REWARD_CONFIG_MISSING`；`WECHAT_MP_UNAVAILABLE / APP_REWARD_* → 503 MP_REWARD_UNAVAILABLE`；网络故障不透传内部细节；`timeoutMs=30000` 不变，平台单次请求超时 10s。
+
+### 前端（`PointsCenter.vue` / `PointsPage.vue`）
+- 积分中心新增「免费领积分」页签（`?tab=earn`，独立页快捷导航同步新增入口）：左卡片为关注公众号 / 每日签到任务（未登录→「登录账号后领取」；未关注→获取关注二维码并每 3s 轮询状态；扫码关注成功后自动领取 +25；已领关注奖励→展示每日签到按钮与「今日已签到 ✓」），右卡片为兑换码充值（与兑换码页签同源逻辑）。
+- 未配置 `ADEP_MP_REWARDS_APP_SECRET` 时卡片显示「公众号奖励服务未配置」+ 重试，不影响其它积分功能；关窗 / 卸载停止轮询；账号登录态切换时重置任务状态并重新拉取。
+
+### 配置与上线步骤
+1. 平台 `super_admin` 登记应用（secret 只在创建响应出现一次）：
+   `POST /api/v1/admin/wechat/app-rewards/apps`，body `{"appKey":"music-reel","name":"Music Reel","followPoints":25,"checkinPoints":2}`；丢了可 `PATCH .../apps/music-reel {"rotateSecret":true}` 轮换。
+2. 写密钥：`ADEP_MP_REWARDS_APP_SECRET=<secret> node scripts/set-mp-rewards-secret.mjs --all`（写本地 `.env` 与平台 `music-reel` 项目 `prod` env，`isSecret=true`，回读只能看到掩码；校验原有键无丢失）。
+3. 迁移数据库（新增 `points_mp_claims` 表，幂等）→ 发布云函数（`points` 含新路由）。
+4. 平台前提：已开启 `WECHAT_MP_ENABLED` 且公众号 AppID/Secret 已配置；云函数出网白名单含 `adep.top`（当前已含）。
+5. 环境变量（全部服务端）：`ADEP_MP_REWARDS_BASE_URL`（缺省 `https://adep.top`）、`ADEP_MP_REWARDS_APP_KEY`（缺省 `music-reel`）、`ADEP_MP_REWARDS_APP_SECRET`（必填，缺失时 `503 MP_REWARD_CONFIG_MISSING`）。
+
+### 测试
+- `bun run verify:points-mp`（新增，不联网）：53 项全绿——结构断言（schema / 路由 / 登录门槛 / 前端页签与轮询 / env 与配置脚本）、平台契约（凭据头、userId 只取会话归属、忽略 body.userId、缺分值兜底、qrcode body 仅 userId）、错误口径（未登录 401 / 未关注 409 / 缺密钥 503 / 网络故障 503 不泄露细节）、入账幂等（关注首次 +25、平台重放不重复加、账号隔离、签到首次 +2 / 同日重放不加 / 跨天 +2、入账异常回滚台账后可重试）。
+- 回归：`verify:points`、`verify:points-page`、`bunx --bun vite build` 全绿。

@@ -4,9 +4,17 @@
 import { externalFetch, withTimeout } from './util'
 import { resolvePaymentConfig, PaymentGatewayError } from './payments'
 import type { PaymentRuntimeConfig } from './payments'
+import { findOrdersByAnyIds } from './points'
 
 export const INVOICE_TITLE_TYPES = ['personal', 'company'] as const
 export const INVOICE_APPLICATION_STATUSES = ['pending', 'issuing', 'issued', 'rejected'] as const
+
+/** 有效发票申请状态（占用订单、阻止再开票 / 退款）；rejected 视为释放订单。 */
+export const INVOICE_ACTIVE_APPLICATION_STATUSES = ['pending', 'issuing', 'issued'] as const
+
+/** 按访客扫描平台申请列表的最大页数（每页 100 条，共 2000 条）；超出仍无法判定时 fail-closed 抛 503。 */
+export const INVOICE_APPLICATION_LOOKUP_MAX_PAGES = 20
+const INVOICE_LOOKUP_PAGE_SIZE = 100
 
 /** 抬头类别中文标签（company=企业 / personal=个人）。 */
 export const INVOICE_TITLE_TYPE_LABELS: Record<string, string> = {
@@ -536,6 +544,108 @@ export interface InvoiceFileDownload {
   fileName: string
   contentType: string | null
   fileSize: number
+}
+
+/* ---------- 开票 / 退款互锁（对齐 image-text-edit P10-T1） ---------- */
+
+export function isActiveInvoiceApplicationStatus(status: string): boolean {
+  return (INVOICE_ACTIVE_APPLICATION_STATUSES as readonly string[]).includes(status)
+}
+
+export interface InvoiceOrderRef {
+  /** 本地充值订单号（= 平台 outTradeNo）。 */
+  orderId: string
+  /** 平台支付单号（对应本地 points_orders.platform_order_no）。 */
+  platformOrderNo?: string | null
+}
+
+/** 申请单是否引用了指定订单：同时按 outTradeNo（本地订单号）与平台单号匹配快照字段。 */
+export function invoiceApplicationMatchesOrder(app: InvoiceApplicationView, ref: InvoiceOrderRef): boolean {
+  const platformOrderNo = ref.platformOrderNo ?? ''
+  return app.orders.some((order) => {
+    if (ref.orderId !== '' && (order.outTradeNo === ref.orderId || order.orderId === ref.orderId)) return true
+    return platformOrderNo !== '' && (order.orderNo === platformOrderNo || order.orderId === platformOrderNo)
+  })
+}
+
+/**
+ * 查某订单是否存在「有效发票申请」（pending / issuing / issued）。
+ *
+ * 平台暂缺按订单查询发票的能力，最小可行方案：按订单归属访客分页拉取平台申请列表
+ * （`GET /invoices?externalUserRef=…&limit=100&offset=…`）并在本地按 outTradeNo / 平台单号匹配。
+ * 边界：
+ *   - 最多扫描 `INVOICE_APPLICATION_LOOKUP_MAX_PAGES × 100 = 2000` 条；超出仍未命中则抛
+ *     INVOICE_LOOKUP_INCOMPLETE（503），要求人工核实，不静默视为未开票；
+ *   - 已驳回（rejected）的申请视为释放订单，不阻止退款（与平台释放逻辑一致）；
+ *   - 平台请求失败按 InvoiceGatewayError 抛出，由调用方决定 fail-closed。
+ */
+export async function findActiveInvoiceApplicationForOrder(
+  ctx: AdepContext,
+  cfg: PaymentRuntimeConfig,
+  owner: string,
+  ref: InvoiceOrderRef,
+): Promise<InvoiceApplicationView | null> {
+  for (let page = 0; page < INVOICE_APPLICATION_LOOKUP_MAX_PAGES; page += 1) {
+    const { applications, total } = await listApplications(
+      ctx,
+      cfg,
+      owner,
+      INVOICE_LOOKUP_PAGE_SIZE,
+      page * INVOICE_LOOKUP_PAGE_SIZE,
+    )
+    const hit = applications.find(
+      (app) => isActiveInvoiceApplicationStatus(app.status) && invoiceApplicationMatchesOrder(app, ref),
+    )
+    if (hit !== undefined) return hit
+    if (applications.length < INVOICE_LOOKUP_PAGE_SIZE) return null
+    if (total > 0 && (page + 1) * INVOICE_LOOKUP_PAGE_SIZE >= total) return null
+  }
+  throw new InvoiceGatewayError(
+    `发票申请记录超过 ${INVOICE_APPLICATION_LOOKUP_MAX_PAGES * INVOICE_LOOKUP_PAGE_SIZE} 条，无法自动确认开票状态，请人工核实后再退款`,
+    503,
+    'INVOICE_LOOKUP_INCOMPLETE',
+  )
+}
+
+/**
+ * 申请开票前的应用侧兜底（平台 apply 已拒绝非 paid/fulfilled 与被占用的订单，这里再挡已退款/不可开票单）：
+ *   1. 入参直接命中本地已退款订单（本地订单号或平台单号）→ 409 INVOICE_ORDER_NOT_ELIGIBLE；
+ *   2. 以平台可开票订单列表核对所选平台订单 id，不在列表中（已退款/已开票/状态不符）→ 409；
+ *   3. 可开票列表映射出的 outTradeNo 对应本地订单若已是 refunded → 409。
+ */
+export async function assertOrdersInvoiceable(
+  ctx: AdepContext,
+  cfg: PaymentRuntimeConfig,
+  owner: string,
+  orderIds: readonly string[],
+): Promise<void> {
+  const directLocal = await findOrdersByAnyIds(ctx, orderIds)
+  if (directLocal.some((order) => order.status === 'refunded')) {
+    throw new InvoiceGatewayError('已退款订单不能申请开票', 409, 'INVOICE_ORDER_NOT_ELIGIBLE')
+  }
+
+  const eligibleOutTradeNo = new Map<string, string>()
+  for (let page = 0; page < INVOICE_APPLICATION_LOOKUP_MAX_PAGES; page += 1) {
+    const res = await listEligibleOrders(ctx, cfg, owner, INVOICE_LOOKUP_PAGE_SIZE, page * INVOICE_LOOKUP_PAGE_SIZE)
+    for (const order of res.orders) eligibleOutTradeNo.set(order.id, order.outTradeNo)
+    if (orderIds.every((id) => eligibleOutTradeNo.has(id))) break
+    if (res.orders.length < INVOICE_LOOKUP_PAGE_SIZE) break
+    if (res.total > 0 && (page + 1) * INVOICE_LOOKUP_PAGE_SIZE >= res.total) break
+  }
+
+  if (orderIds.some((id) => !eligibleOutTradeNo.has(id))) {
+    throw new InvoiceGatewayError(
+      '所选订单已退款、已申请开票或当前状态不可开票，请刷新可开票订单列表后重试',
+      409,
+      'INVOICE_ORDER_NOT_ELIGIBLE',
+    )
+  }
+
+  const outTradeNos = orderIds.map((id) => eligibleOutTradeNo.get(id) ?? '').filter((s) => s !== '')
+  const local = await findOrdersByAnyIds(ctx, outTradeNos)
+  if (local.some((order) => order.status === 'refunded')) {
+    throw new InvoiceGatewayError('已退款订单不能申请开票', 409, 'INVOICE_ORDER_NOT_ELIGIBLE')
+  }
 }
 
 /** 私有读拉取发票文件：仅签发且归属本访客可下；不产生公开 URL；大小上限 10 MiB。 */
