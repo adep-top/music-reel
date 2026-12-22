@@ -1,0 +1,133 @@
+{
+  "corpus": {
+    "levels": 250,
+    "skipped": 0,
+    "skipReasons": {}
+  },
+  "groups": {
+    "pets": {
+      "files": 16,
+      "bytes": 439592
+    },
+    "beats": {
+      "files": 16,
+      "bytes": 555240
+    },
+    "sweets": {
+      "files": 16,
+      "bytes": 518964
+    },
+    "sky": {
+      "files": 16,
+      "bytes": 515478
+    }
+  },
+  "groupLevels": {
+    "pets": 8,
+    "beats": 8,
+    "sweets": 8,
+    "sky": 10
+  },
+  "groupSections": {
+    "pets": 8,
+    "beats": 8,
+    "sweets": 8,
+    "sky": 10
+  },
+  "builtinFreq": {
+    "piano": 131,
+    "note": 31,
+    "vinyl": 25,
+    "cassette": 25,
+    "umbrella": 37,
+    "leaf": 53,
+    "moon": 58,
+    "duck": 49,
+    "lotus": 56,
+    "cloud": 93,
+    "flower": 47,
+    "balloon": 75,
+    "bunny": 31,
+    "mushroom": 40,
+    "book": 50,
+    "bell": 116,
+    "snowflake": 17,
+    "macaron": 19,
+    "strawberry": 29,
+    "lollipop": 41,
+    "bear": 35,
+    "lantern": 33,
+    "donut": 20,
+    "bar": 60,
+    "keycap": 30,
+    "cymbal": 12,
+    "mic": 12,
+    "tamb": 92,
+    "tile": 78,
+    "planet": 40,
+    "star": 42,
+    "sun": 10,
+    "drum": 90,
+    "heart": 8,
+    "fish": 8,
+    "cat": 8
+  },
+  "coverage": [
+    {
+      "group": "sky",
+      "levels": 10,
+      "cumLevels": 10,
+      "cumRate": 0.04
+    },
+    {
+      "group": "pets",
+      "levels": 8,
+      "cumLevels": 18,
+      "cumRate": 0.072
+    },
+    {
+      "group": "beats",
+      "levels": 8,
+      "cumLevels": 26,
+      "cumRate": 0.104
+    },
+    {
+      "group": "sweets",
+      "levels": 8,
+      "cumLevels": 34,
+      "cumRate": 0.136
+    }
+  ],
+  "totals": {
+    "webpBytes": 2029274,
+    "avgCandidateBytes": 69061,
+    "levelsWithPic": 34,
+    "levelsWithPicRate": 0.136,
+    "avgGroupsPerLevel": 0.14
+  },
+  "byBeat": [
+    {
+      "beats": 52,
+      "levels": 90,
+      "avgCandidateBytes": 11455,
+      "levelsWithPic": 2
+    },
+    {
+      "beats": 120,
+      "levels": 80,
+      "avgCandidateBytes": 101464,
+      "levelsWithPic": 16
+    },
+    {
+      "beats": 312,
+      "levels": 80,
+      "avgCandidateBytes": 101464,
+      "levelsWithPic": 16
+    }
+  ],
+  "verdict": {
+    "concentrated": false,
+    "topN": null,
+    "reason": "图片立牌仅 4 主题（animals/toys/food/stage）的段落用到，13.6% 的关含图片组，组内 16 张由引擎均匀轮换、频次平直；无 Top N 组覆盖 ≥90% 的关，文件级不集中，记否决（不做整包/分档预取）。"
+  }
+}

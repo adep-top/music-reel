@@ -1,0 +1,208 @@
+{
+  "corpus": {
+    "levels": 250,
+    "skipped": 0,
+    "skipReasons": {},
+    "onlineSample": "无线上/真实作品样本：prod 作品库按访客隔离，匿名访问返回空；本地 sim 残留以夹具为主、无可用歌词+节拍样本。结论仅基于离线 250 关 POOL 样本。"
+  },
+  "strict": {
+    "hits": 250,
+    "rate": 1
+  },
+  "themeLevel": {
+    "precisionMacro": 1,
+    "recallMacro": 1,
+    "predictedTotal": 340,
+    "actualTotal": 340,
+    "intersectTotal": 340
+  },
+  "byteWeighted": {
+    "predictedBytes": 186813340,
+    "actualBytes": 186813340,
+    "intersectBytes": 186813340,
+    "precision": 1,
+    "recall": 1
+  },
+  "waste": {
+    "bytesTotal": 0,
+    "bytesPerLevel": 0,
+    "levelsWithWaste": 0
+  },
+  "byBeat": [
+    {
+      "beats": 52,
+      "levels": 90,
+      "strictRate": 1,
+      "precisionMacro": 1,
+      "recallMacro": 1,
+      "wasteBytesPerLevel": 0
+    },
+    {
+      "beats": 120,
+      "levels": 80,
+      "strictRate": 1,
+      "precisionMacro": 1,
+      "recallMacro": 1,
+      "wasteBytesPerLevel": 0
+    },
+    {
+      "beats": 312,
+      "levels": 80,
+      "strictRate": 1,
+      "precisionMacro": 1,
+      "recallMacro": 1,
+      "wasteBytesPerLevel": 0
+    }
+  ],
+  "themeFreq": {
+    "music": 101,
+    "stage": 12,
+    "love": 10,
+    "heartbreak": 13,
+    "rain": 12,
+    "sunny": 13,
+    "night": 10,
+    "sea": 13,
+    "winter": 13,
+    "autumn": 13,
+    "spring": 15,
+    "campus": 12,
+    "city": 10,
+    "travel": 12,
+    "home": 15,
+    "guofeng": 15,
+    "dream": 12,
+    "animals": 12,
+    "toys": 12,
+    "food": 15
+  },
+  "wasteThemeFreq": {
+    "music": 0,
+    "stage": 0,
+    "love": 0,
+    "heartbreak": 0,
+    "rain": 0,
+    "sunny": 0,
+    "night": 0,
+    "sea": 0,
+    "winter": 0,
+    "autumn": 0,
+    "spring": 0,
+    "campus": 0,
+    "city": 0,
+    "travel": 0,
+    "home": 0,
+    "guofeng": 0,
+    "dream": 0,
+    "animals": 0,
+    "toys": 0,
+    "food": 0
+  },
+  "packBytes": {
+    "music": {
+      "bin": 495920,
+      "json": 590,
+      "total": 496510
+    },
+    "stage": {
+      "bin": 551830,
+      "json": 613,
+      "total": 552443
+    },
+    "love": {
+      "bin": 464678,
+      "json": 598,
+      "total": 465276
+    },
+    "heartbreak": {
+      "bin": 460514,
+      "json": 714,
+      "total": 461228
+    },
+    "rain": {
+      "bin": 574436,
+      "json": 599,
+      "total": 575035
+    },
+    "sunny": {
+      "bin": 479020,
+      "json": 608,
+      "total": 479628
+    },
+    "night": {
+      "bin": 523166,
+      "json": 606,
+      "total": 523772
+    },
+    "sea": {
+      "bin": 516390,
+      "json": 574,
+      "total": 516964
+    },
+    "winter": {
+      "bin": 618398,
+      "json": 629,
+      "total": 619027
+    },
+    "autumn": {
+      "bin": 599034,
+      "json": 618,
+      "total": 599652
+    },
+    "spring": {
+      "bin": 605414,
+      "json": 622,
+      "total": 606036
+    },
+    "campus": {
+      "bin": 548322,
+      "json": 630,
+      "total": 548952
+    },
+    "city": {
+      "bin": 587188,
+      "json": 592,
+      "total": 587780
+    },
+    "travel": {
+      "bin": 570148,
+      "json": 623,
+      "total": 570771
+    },
+    "home": {
+      "bin": 684024,
+      "json": 596,
+      "total": 684620
+    },
+    "guofeng": {
+      "bin": 644580,
+      "json": 627,
+      "total": 645207
+    },
+    "dream": {
+      "bin": 619964,
+      "json": 612,
+      "total": 620576
+    },
+    "animals": {
+      "bin": 548174,
+      "json": 610,
+      "total": 548784
+    },
+    "toys": {
+      "bin": 620880,
+      "json": 593,
+      "total": 621473
+    },
+    "food": {
+      "bin": 573332,
+      "json": 582,
+      "total": 573914
+    }
+  },
+  "verdict": {
+    "gate": "full-prefetch",
+    "strictRate": 1,
+    "reason": "严格命中率 100.0% ≥80%：主题集合可由建台前数据预测，可全量预取预测主题 pack。"
+  }
+}

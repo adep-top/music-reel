@@ -365,6 +365,13 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   if (typeof window !== 'undefined') {
     window.__dropBuildSeq = (window.__dropBuildSeq || 0) + 1
     window.__dropData = import.meta.env.DEV ? bestData : undefined
+    // v3.53 贴纸预取对照：预测主题 vs 实际主题，浪费主题与字节进 __dropTiming.prefetch
+    const preRec = window.__prefetchStickers || null
+    const preActual = [...new Set(bestData.plan.sections.flatMap((s) => s.stickers || []))]
+    const prePredicted = preRec?.predicted || []
+    const preHit = prePredicted.filter((t) => preActual.includes(t))
+    const preWasted = prePredicted.filter((t) => !preActual.includes(t))
+    const preWastedBytes = preWasted.reduce((a, t) => a + (preRec?.bytes?.[t] || 0), 0)
     window.__dropTiming = {
       seed: bestData.plan.seed, beats: bestData.beats.beats.length, grid: bestData.beats.grid.length,
       bpm: Math.round(bestData.beats.bpm * 10) / 10, hits: best.hits, secs: best.secs,
@@ -393,6 +400,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       rhythmResolveMs: rhythmResolveMs.value,
       setupAt: Math.round(setupAt),
       rhythmResolvedAt: rhythmResolvedAt ? Math.round(rhythmResolvedAt) : 0,
+      // v3.53 贴纸整包预取诊断：predicted/actual/hit/wasted/wastedBytes/fetchedAt
+      prefetch: { predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0 },
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({

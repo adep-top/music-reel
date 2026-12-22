@@ -10,6 +10,8 @@
     "stickers:pack": "bun scripts/build/pack-stickers.mjs",
     "stickers:check": "bun scripts/build/pack-stickers.mjs --check",
     "stickers:stats": "bun scripts/build/sticker-hit-stats.mjs --write-md",
+    "theme-predict:stats": "bun scripts/build/theme-predict-stats.mjs --write-md",
+    "props:stats": "bun scripts/build/props-hit-stats.mjs --write-md",
     "preview": "vite preview",
     "serve": "bun --bun adep serve --static site --schema database/schema.sql --spa",
     "start": "bun --bun adep serve --host 0.0.0.0 --static site --schema database/schema.sql --spa",

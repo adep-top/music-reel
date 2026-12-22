@@ -40,3 +40,83 @@ export function prefetchDropEngine() {
     }
   })
 }
+
+// ---------- 贴纸主题包预取（v3.53 / P2-37） ----------
+//
+// 背景：贴纸整包 `icons/_pack/<theme>.bin`（+ 偏移表 json）按主题变，20 个主题各 460–684KB；
+// 离线 250 关度量（docs/research/theme-predict-stats.md）证明：主题集合是「歌词行 + 节拍 + 时长」的
+// 确定性纯函数，建台前就能预测。节拍解析完成、用户仍在音乐台/上传页时，空闲低优先级把预测主题的整包抓进缓存，
+// 进纸墙时引擎直接命中 HTTP 缓存，省掉整包首下。
+//
+// 硬约束：
+// - 预测器只复用 mdPlan.buildDropData 同一份实现（scoreThemes/pickTheme/分段规则），不复制关键词表/打分逻辑；
+// - 只抓 `_pack/<theme>.json` + `.bin`；低优先级、idle 分片、失败静默，不阻塞交互、不抢首屏请求；
+// - 已进 #/drop|#/editor 不重复预取；同主题内存去重 + 依托 HTTP 缓存；
+// - A/B 对照：地址栏 `?noPrefetchStickers=1` 关闭预取（默认开启，只作对照不改默认）。
+
+const PREPACK_FLAG = 'noPrefetchStickers'
+const prepackDone = new Set()   // 本会话已预取过的主题（内存去重；HTTP 缓存兜底）
+let prepackRecord = null        // 可观测记录：预测/已抓/字节
+
+function onDropRoute() {
+  return /^#\/(drop|editor)\//.test(window.location.hash)
+}
+
+/** A/B 对照开关：hash 里带 noPrefetchStickers=1 即关闭预取。 */
+function prepackFlagOff() {
+  return new RegExp(`[?&]${PREPACK_FLAG}=1(?:&|$)`).test(window.location.hash)
+}
+
+/**
+ * 预测本关会用到的贴纸主题集合。
+ * 输入只有建台前可得的歌词行 + 节拍 + 时长；复用 buildDropData 同一份实现。失败静默返回空数组。
+ */
+async function predictThemes({ lines, rhythm, durationMs }) {
+  if (!Array.isArray(lines) || !lines.length || !rhythm) return []
+  try {
+    const mdPlan = await import('./render/mdPlan.js')
+    const data = mdPlan.buildDropData({ title: 'prepack', lines, rhythm, durationMs, seed: 1 })
+    return [...new Set(data.plan.sections.flatMap((s) => s.stickers || []))]
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 节拍解析完成、用户仍在音乐台/上传页时，按预测主题预取整包 json+bin。
+ * 失败一律静默：抓不到只是回到原来的时间线，绝不抛错打断交互。
+ */
+export async function prefetchStickerPacks({ lines, rhythm, durationMs }) {
+  if (typeof window === 'undefined') return
+  if (warmupBlocked() || onDropRoute() || prepackFlagOff()) return
+  const predicted = await predictThemes({ lines, rhythm, durationMs })
+  if (!predicted.length) return
+  const fresh = predicted.filter((t) => !prepackDone.has(t))
+  if (!fresh.length) {
+    prepackRecord = { predicted, fetched: [], bytes: {}, at: Date.now() }
+    return
+  }
+  whenIdle(async () => {
+    const bytes = {}
+    const fetched = []
+    for (const t of fresh) {
+      if (onDropRoute()) break // 已进纸墙：引擎自己会抓，停止预取
+      try {
+        const json = await fetch(`/marble-drop/icons/_pack/${t}.json`, { credentials: 'same-origin', cache: 'default', priority: 'low' })
+        const bin = await fetch(`/marble-drop/icons/_pack/${t}.bin`, { credentials: 'same-origin', cache: 'default', priority: 'low' })
+        bytes[t] = (Number(json.headers.get('content-length')) || 0) + (Number(bin.headers.get('content-length')) || 0)
+        fetched.push(t)
+        prepackDone.add(t)
+      } catch {
+        /* 失败静默 */
+      }
+    }
+    prepackRecord = { predicted, fetched, bytes, at: Date.now() }
+    if (typeof window !== 'undefined') window.__prefetchStickers = prepackRecord
+  })
+}
+
+/** 读取预取记录（Drop 页做「预测主题 vs 实际主题」对照用）。 */
+export function readPrefetchRecord() {
+  return prepackRecord
+}

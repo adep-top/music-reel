@@ -2,6 +2,24 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 60 轮（v3.53 贴纸整包等待期预取，P2-37）
+
+**先度量后动手：主题由歌词+节拍确定性决定，音乐台等待期把预测主题的贴纸整包空闲预取进 HTTP 缓存；props 立牌经离线评估不集中，否决整包/分档。**
+
+### 度量
+- **主题可预测性闸门**：`scripts/build/theme-predict-stats.mjs` 离线 250 关（52/120/312 拍），预测器复用 `mdPlan.buildDropData` 同源实现（不复制关键词表），严格命中率 250/250 = 100.0%、主题级 precision/recall 100.0%、字节加权 100.0%、浪费字节 0。100% 是构造等价（同源纯函数），不刻画真实歌词漂移；无线上样本（prod 访客隔离匿名空、本地 sim 仅夹具），真实偏差由 `__dropTiming.prefetch` 线上持续对照。产物 `docs/research/theme-predict-stats.md` / `.json`。
+- **props 立牌否决**：`scripts/build/props-hit-stats.mjs` 250 关，props webp 2,029,274B（4 组 ×16 张），仅 34/250 关（13.6%）含图片立牌，组内 rnd 均匀轮换、频次平直，Top4 组累计覆盖 13.6%，不集中，不为 props 另起整包/分档预取。产物 `docs/research/props-hit-stats.md` / `.json`。
+
+### 变更
+- `web/src/enginePrefetch.js` 新增 `prefetchStickerPacks({lines, rhythm, durationMs})`：`whenIdle` 空闲 + `priority:'low'` 只抓 `_pack/<theme>.json`+`.bin`；失败静默、不阻塞交互；`warmupBlocked()`（saveData/2G）跳过照旧；已进 `#/drop|#/editor` 不重复预取；同主题内存去重 + HTTP 缓存兜底；`?noPrefetchStickers=1` 仅 A/B 对照（默认开启）。
+- `web/src/pages/Composer.vue` 在 `showSong(created)` 收敛点接入预取；`web/src/pages/Drop.vue` `__dropTiming` 追加 `prefetch={predicted, actual, hitThemes, wastedThemes, wastedBytes, fetchedAt}`。
+- 只改 `web/src/*`，未动 `public/marble-drop/*`，`CACHE_VERSION` 维持 **md-v8**。
+
+### 验收（本地，dev 5173，52 拍示例，冷 context、block SW，hit/miss 各 ×3）
+- hit 组：预取空闲段 `night.json` 606B @1.407–1.490s、`night.bin` 523,166B @1.408–1.492s；`buildMs 624/523/492`、`stageMs 362/305/287`、`firstFrameMs 69/64/56`；`predicted=["night"]`、`actual=["night"]`、`hitThemes=["night"]`、`wastedBytes=0`。
+- miss 组：引擎按需 `night.bin` @2.245–2.274s；`buildMs 501/506/497`、`stageMs 290/296/287`、`firstFrameMs 58/58/56`。本地 dev 网络快，两组差距小；线上冷启动对照待发布后 `patrol:prod:quick` 补测（基线 v3.52 `buildMs 1566/1755/1953`）。
+- `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`verify:drop:calib` 32/32、`stickers:check` 20 主题、`font:check` 三片全绿。
+
 ## [Unreleased] · 第 59 轮（v3.52 手写体第三片，频次三片切分）
 
 **把 v3.44 的两片（常用片 451,744B 永远下 + 扩展片 422,696B 按需）按真实中文频次切成热 / 中 / 扩三片，首帧阻塞下载的字体字节从 451.7KB 压到 129.2KB（−71.3%），一个字形不掉系统字体。**
