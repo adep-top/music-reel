@@ -43,6 +43,12 @@
 | `APP_PUBLIC_URL` | `https://music-reel.adep.top` |
 | `AI_MUSIC_POINTS_COST` | 站点统一 AI 音乐生成每首扣积分（PAY-02）；缺省 `10`，设 `0` 免费；非法值 / 负数 / 非整数回落默认 `10`。BYOK 与站点未配置音乐服务时不扣费 |
 | `FUNCTIONS_FETCH_ALLOWLIST` | 追加 `adep.top`（原 `100.64.0.2,fanyi.baidu.com,dict.youdao.com`） |
+| `POINTS_RECONCILE_SECRET` | 对账受保护端点密钥（PAY-11）；缺省回落 `POINTS_ADMIN_SECRET`；两者都未配置 → 端点 503 `RECONCILE_NOT_CONFIGURED`；常量时间比较，明文只在平台 secret 配置，不进前端 / 日志 / 仓库 |
+| `POINTS_RECONCILE_ENABLED` | 对账开关；缺省 `1`，`0` 时 `/run` 返回 200 `{ok:true,skipped:true,reason:'disabled'}`，不执行 / 不告警 / 不落 run |
+| `POINTS_RECONCILE_LOOKBACK_HOURS` | 无 from/to/date/orderId 时的扫描窗口（小时）；缺省 `48` |
+| `POINTS_RECONCILE_LOCK_TTL_SECONDS` | 对账 / 单笔修复并发锁过期时间（秒）；缺省 `600`，过期锁可被抢占，finally 只释放 owner 匹配行 |
+| `POINTS_RECONCILE_ALERT_DEDUPE_HOURS` | 同一差异指纹告警去重窗口（小时）；缺省 `24`，窗口内不重复告警，窗口外可再告警，`alert_count` 累计 |
+| `POINTS_RECONCILE_MAX_DIFFS` | 响应 / 落库差异样例上限；缺省 `200`，summary 仍计全量 |
 
 ## 数据库（生产已迁移，PAY-01 幂等结构）
 
@@ -54,6 +60,13 @@
   - 索引：`idx_points_ledger_visitor(visitor_id, created_at DESC)`、`idx_points_ledger_reason(visitor_id, reason)`；唯一索引 `idx_points_ledger_order_reason(order_id, reason)`（旧充值入账兜底）+ `idx_points_ledger_biz(biz_type, biz_id, reason)`（新消费/退款业务键兜底）。
 - `points_holds(id PK, visitor_id, biz_type, biz_id, amount, status, ledger_id, memo, created_at, settled_at, refunded_at)`
   - `status`：`held`（已预扣）/ `settled`（已结算）/ `refunded`（已退款）；唯一索引 `idx_points_holds_biz(biz_type, biz_id)` 保证同一业务键只预扣一次，`idx_points_holds_visitor` 按访客查询。
+- `points_reconcile_runs(id PK, trigger, scope_json, status, started_at, finished_at, platform_count, local_count, diff_count, new_diff_count, alerted_count, summary_json, error)`（PAY-11）
+  - `trigger`：`schedule` / `manual`；`status`：`ok` / `diff` / `error`；无差异也落一条 `ok` 摘要；平台拉取失败写 `error` + 摘要（不含 Key）。
+- `points_reconcile_diffs(id PK, run_id, type, order_id, platform_order_no, severity, fingerprint, message, detail_json, created_at)`（PAY-11）
+  - 索引 `run_id` / `order_id` / `fingerprint`；`severity`：`warn` / `error`；`detail_json` 含本地 / 平台关键字段，不落 Key。
+- `points_reconcile_locks(lock_key PK, owner, expires_at, created_at)`（PAY-11）：并发锁；过期可抢占，finally 只删 owner 匹配行。
+- `points_reconcile_alerts(fingerprint PK, last_alerted_at, last_run_id, alert_count)`（PAY-11）：告警去重记录，窗口外可再告警并累计计数。
+- `points_reconcile_repairs(id PK, order_id, mode, before_status, after_status, credited, result, detail_json, created_at)`（PAY-11）：受保护修复审计，`mode`：`recheck` / `credit`，`result`：`ok` / `conflict` / `error`，不落 Key。
 
 迁移语句全部幂等：新列由迁移按 `CREATE TABLE` 声明自动补齐缺列（缺列才补）；归一/补齐 `UPDATE` 带 `IS NULL` 守卫，可重复执行、不丢数据、不覆盖已有余额。
 
@@ -349,3 +362,98 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - **阻塞一：站点统一 AI 音乐生成密钥缺失**。生产项目 env 仅见 `ADEP_PAYMENT_*` 等，未配置 `MUSIC_PROVIDER` / `MUSIC_API_BASE` / `MUSIC_API_KEY`（可选 `MUSIC_MODEL` / `MUSIC_STYLE_DEFAULT`），`GET /api/points` 下发 `pricing.siteConfigured:false`；因此无法用测试访客在线上跑通真实「成功生成扣 10 积分 / 失败自动退款」，需用户在平台项目 env 配置真实供应商后重跑验收（禁止伪造密钥或用假生成绕过）。本地 `verify:points-music` 45 项已覆盖扣费/退款逻辑。
 - **阻塞二：平台管理员登录态缺失**。无法登录 `https://adep.top/admin/invoices` 审核 PAY-05 留下的测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`（访客 `smoke_e88afc0e276a4285`，状态 `pending`），因此「开始处理 → 上传电子发票 → 开具 → 音乐站私有下载」真实链路未在生产跑通；平台后端 705 例与音乐站 `verify:invoices` 50 项覆盖逻辑。应用户登录管理员后按管理端流程审核测试申请，再复测下载同一文件。
 - **未伪造**：未创建管理员会话、未写入假发票文件、未改生产订单状态。
+
+## PAY-11 每日资金对账与补单（2026-12-22，代码与本地验证完成，待平台接口部署后上线）
+
+### 架构
+
+- 共享纯逻辑：`functions/_shared/reconcile.ts`（配置 / 范围解析 / 数据拉取 / 匹配 / 差异识别 / 锁 / 告警去重 / 运行流程 / 只读报告），便于单测 mock；HTTP 薄封装：`functions/points-reconcile.ts`（受保护端点鉴权、错误映射、`no-store`）。
+- 配置复用 `resolvePaymentConfig(ctx)`（`ADEP_PAYMENT_*`）；平台订单列表契约：`GET /api/v1/projects/:projectId/payments/orders?from=&to=&status=&limit=&offset=`（闭区间按创建时间；`limit` 默认 200、最大 500；订单按 created 倒序）。单笔查单复用既有 `GET /projects/:projectId/payments/order-by-out-trade?outTradeNo=<本地订单id>&refresh=1`（`platformFindOrder`）。
+- 拉取：平台订单分页拉完（每页 500，安全上限 20 页防失控）；本地 `points_orders` 按 `created_at` 范围（单笔按 `id` / `platform_order_no`）。匹配键：优先本地 `platform_order_no === platform.orderNo`，否则 `local.id === platform.outTradeNo`（outTradeNo 即本地订单 id）。
+- 运行流程：取锁 → 拉取 → 计算 diffs → 写 run（无差异也写 `ok` 摘要）→ 写 diff 行（受 `POINTS_RECONCILE_MAX_DIFFS` 控制）→ 按指纹去重告警 → 释放锁。平台拉取失败：写 run `status=error` + 摘要（不含 Key），触发 `reconcile_platform_error` 告警（遵循去重），返回 502 `RECONCILE_PLATFORM_ERROR`。
+- 报告结构：run 元数据 + `summary`（`platformCount / localCount / diffCount / newDiffCount / alertedCount / diffTypes` 计数 + 范围）+ `diffs`（受上限）；只读端点不下发 Key。
+
+### 差异类型
+
+| 类型 | severity | 含义 | 自动处置边界 |
+| --- | --- | --- | --- |
+| `platform_paid_local_missing` | error | 平台 `paid/fulfilled`，本地无任何匹配订单 | **不自动补建**（缺本地套餐 / 归属），告警 + 报告，人工核查 |
+| `pending_platform_paid` | error | 本地 `pending`，平台 `paid/fulfilled` | 可由 `recheck` / `credit` 补入账（复用既有校验，不绕过） |
+| `amount_mismatch` | error | 双方都有但 `local.amount_fen !== platform.amountMinor` | **不自动修复**，人工核查 |
+| `local_paid_platform_unpaid` | error | 本地 `paid`，平台 `pending/closed` | 不自动修复 |
+| `stale_pending` | warn | 本地 `pending`，平台 `pending/closed`（或超时未付；平台 paid 归入 `pending_platform_paid`） | `recheck` 可按 TTL / 平台终态关单 |
+| `refund_not_reversed` | error | 平台 `refunded`，本地 `paid` | `recheck` 触发退款冲正（复用 PAY-07 退款逆向，幂等） |
+| `local_refunded_platform_not_refunded` | error | 本地 `refunded`，平台仍 `paid/fulfilled` | 不自动修复 |
+| `platform_order_missing` | error | 本地订单在平台列表无匹配（或本地 `platform_order_no` 指向不存在的平台单） | `recheck` 按 `outTradeNo` 单笔核验（可能落在窗口外 / 平台缺失），报告中说明 |
+| `status_mismatch` | error | 其他状态不一致（如本地 `closed`、平台 `paid/fulfilled`） | 人工核查 |
+
+> 边界 / 分页导致偶发未匹配时以单笔 `recheck` 为准；对账本身不自动入账。
+
+### 告警与去重
+
+- 每条差异计算指纹 `type:<orderId | platformOrderNo | outTradeNo>`；同指纹在 `POINTS_RECONCILE_ALERT_DEDUPE_HOURS`（缺省 24h）窗口内不重复告警，窗口外可再告警，`alert_count` 累计。
+- 告警经 `alertPointsAnomaly(ctx, 'reconcile_diff', {...})`（既有 `[points-alert]` 前缀）；平台错误指纹 `reconcile_platform_error`。告警体只含类型 / 指纹 / 订单标识 / 摘要，显式剔除密钥字段，不打印 Key。
+- 告警 webhook 失败不阻断 run 落库（既有 alert 容错：5s 超时、失败只记日志）；无差异静默成功，不调告警。
+
+### 并发锁
+
+- 对账锁键 `daily`；单笔修复锁键 `repair:<orderId>`。过期（`POINTS_RECONCILE_LOCK_TTL_SECONDS`，缺省 600s）可被条件抢占；`finally` 只释放 owner 匹配行。
+- 已锁且未过期：`/run` 返回 200 `{ok:true, skipped:true, locked:true}`，不产生 run / 告警；修复并发冲突返回 409 `RECONCILE_LOCKED`。
+
+### 受保护接口（`https://music-reel.adep.top`）
+
+所有路由只认请求头 `x-reconcile-secret`（env `POINTS_RECONCILE_SECRET`，fallback `POINTS_ADMIN_SECRET`），常量时间比较；**不接受** `x-visitor-id` / 会话替代。未配置 503 `RECONCILE_NOT_CONFIGURED`；缺失 / 错误 401 `RECONCILE_UNAUTHORIZED`。所有响应 `Cache-Control: no-store`；错误统一 `{ok:false,error,message}`。
+
+| 路由 | 方法 | 入参 | 返回 / 错误码 |
+| --- | --- | --- | --- |
+| `/api/points-reconcile/run` | POST | `{date?, from?, to?, orderId?, platformOrderNo?}` | 200 `{ok:true, run, summary, diffCount, newDiffCount, alertedCount, diffs}`；跳过 `{ok:true, skipped:true, locked|disabled, reason}`；400 `RECONCILE_BAD_RANGE / RECONCILE_BAD_DATE / RECONCILE_RANGE_TOO_WIDE`；503 `RECONCILE_PAYMENT_NOT_CONFIGURED`；502 `RECONCILE_PLATFORM_ERROR` |
+| `/api/points-reconcile/repair` | POST | `{orderId, mode:'recheck'\|'credit'}` | 200 `{ok:true, mode, orderId, beforeStatus, afterStatus, credited, balance?, result, already?}`；404 `RECONCILE_ORDER_NOT_FOUND`；409 `RECONCILE_NOT_PAID / RECONCILE_LOCKED`；金额 / 单号不一致 409 `PAYMENT_VERIFY_FAILED`（不补入账） |
+| `/api/points-reconcile/runs` | GET | `limit?`, `offset?` | 200 `{ok:true, items, total, limit, offset}` |
+| `/api/points-reconcile/latest` | GET | — | 200 `{ok:true, run}`（空态 `run:null`） |
+| `/api/points-reconcile/runs/:id` | GET | run id | 200 `{ok:true, run, diffs}`；404 `RECONCILE_RUN_NOT_FOUND` |
+
+`date` 为 `YYYY-MM-DD`，按北京时间（UTC+8）当日 `[00:00, 次日00:00)`；`from/to` 支持毫秒时间戳或 ISO 8601；窗口最大 31 天；`orderId` / `platformOrderNo` 单笔；缺省窗口 = 现在往前 `POINTS_RECONCILE_LOOKBACK_HOURS`（缺省 48h）。
+
+curl 示例（密钥从环境变量取，不写进命令历史 / 文件 / 日志；占位符 `<RECONCILE_SECRET>` 不代表真实值）：
+
+```bash
+# 手动重跑当日对账
+curl -sS -X POST "https://music-reel.adep.top/api/points-reconcile/run" \
+  -H "x-reconcile-secret: $POINTS_RECONCILE_SECRET" \
+  -H "Content-Type: application/json" \
+  --data '{"date":"2026-12-22"}'
+
+# 单笔重查（平台最新状态：已付幂等入账 / pending 按 TTL / refunded 冲正 / closed 关单）
+curl -sS -X POST "https://music-reel.adep.top/api/points-reconcile/repair" \
+  -H "x-reconcile-secret: $POINTS_RECONCILE_SECRET" \
+  -H "Content-Type: application/json" \
+  --data '{"orderId":"<本地订单 id>","mode":"recheck"}'
+
+# 只读：最近一次对账
+curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
+  -H "x-reconcile-secret: $POINTS_RECONCILE_SECRET"
+```
+
+### 定时任务与 secret 配置
+
+- `.github/workflows/points-reconcile.yml`：`on.schedule` cron `30 0 * * *`（每日 00:30 UTC = 08:30 北京时间）；`workflow_dispatch` 手动触发（inputs：`date` / `orderId`，可选）。
+- 用 `curl` POST `/api/points-reconcile/run`，Header `x-reconcile-secret: ${{ secrets.POINTS_RECONCILE_SECRET }}`；响应存 `reconcile-report.json`，Python 解析打印 `runId / status / diffCount / newDiffCount / alertedCount / diffTypes`（不打印 secret）；HTTP 非 2xx 或 `status=error` 退出 1；artifact `reconcile-report.json` 保留 30 天；`if: failure()` 可选飞书通知（复用 `FEISHU_WEBHOOK` secret，未配置跳过）。
+- **secret 未配置时显式失败**（不静默成功假绿）：工作流在调用前判断 `POINTS_RECONCILE_SECRET` 为空即 `::error::` 退出 1。
+- 平台侧需在 GitHub 仓库 Secrets 配置 `POINTS_RECONCILE_SECRET`（与音乐站 env 同一值）；`FEISHU_WEBHOOK` 可选。
+
+### 手动重跑与补单 Runbook
+
+1. **查最近对账**：`GET /api/points-reconcile/latest`（或 `/runs` 列表），看 `status`、`diffCount`、`diffTypes` 与逐条 `diffs`。
+2. **按日 / 单笔重跑**：`POST /run` 带 `date` 或 `orderId`；重复跑不重复入账、不重复告警（去重窗口内）。
+3. **单笔重查**：`POST /repair {orderId, mode:'recheck'}` —— 复用 `syncOrderWithPlatform`：平台已付幂等入账、`pending` 按 TTL 规则、`refunded` 触发退款冲正、`closed` 关单；金额 / 归属 / 单号校验不绕过。
+4. **幂等补入账**：`POST /repair {orderId, mode:'credit'}` —— 仅本地 `pending` 且平台 `paid/fulfilled`；先单笔查单 + `assertPlatformOrderMatches` 校验；本地已 `paid` 返回 `already:true` 不重复加积分；平台未付 409 `RECONCILE_NOT_PAID`；金额 / 单号不一致 409 拒绝补入账。
+5. **审计**：每次修复写 `points_reconcile_repairs`（前后状态 / 是否入账 / 结果 / 明细），不落 Key；`repair:<orderId>` 锁防并发。
+6. 修复后建议对该订单再 `POST /run {orderId}` 复核，或按上面只读接口查看最新报告。
+
+### 限制与未上线项
+
+- **平台已付本地无单只告警、不自动补建**：缺本地套餐与归属，人工核查后再补单。
+- **金额不一致不自动修复**：以平台金额为准的人工处理。
+- 对账 / 修复不绕过 PAY-07 的金额、归属、单号校验；任何入账都走既有幂等流水 / 批次链路。
+- 平台 PAY-11 订单列表接口已合入 main（adep `76ff06bf`），**由上级统一部署**；本仓库未部署、未触发线上迁移。平台接口若返回 404 / 未挂载，run 落 `status=error` 并 502 `RECONCILE_PLATFORM_ERROR`，告警记录原因；待接口上线后按本 Runbook 做线上只读验收（先 `latest` / `runs` 只读，再单笔 `recheck` 复核测试单）。
+
