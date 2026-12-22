@@ -44,6 +44,26 @@
 - 对照 v3.49 基线 `buildMs` 中位 2703、v3.50 首档 646 / 917；本档中位 718 / 614，同区间，修复为正确性（竞态）而非再压耗时。`hits 81`、`sections 3`、`violations 0` 不变；组间方差来自 headless SwiftShader 与网络抖动（第 2 组 run3 慢网 bin 422ms）。
 - 部署校验：线上 `sw.js` = `md-v7`；Drop chunk 含 `ensureStickers`；`scene.js` 含 TDZ 修复 / `opts.w` aspect 标记。走查访客数据已清理（6 访客 / 6 歌曲 / 6 作品，0 失败）。
 
+## [Unreleased] · 第 58 轮（v3.51 贴纸 8+8 分档评估否决，未发布）
+
+**先算再改，数据否决：不拆 `core.bin`/`rare.bin`，不改 `public/marble-drop/*`，`CACHE_VERSION` 维持 `md-v7`，不重新发布。**
+
+### 离线评估（`scripts/build/sticker-hit-stats.mjs`，产物 `docs/research/sticker-hit-stats.md` / `.json`）
+- 样本 250 关（拍数 52 / 120 / 312 三档，0 跳过）、15,337 张贴纸、20 主题；只读 `level.js` / `mdPlan.js` / `index.json` + 磁盘 webp 字节，不联网。
+- **判据一（首帧 100% 落 core，漏一张都不行）：不满足**。首帧 1,580 张（均值 6.32/关），落 core-8 828、漏 752；core 覆盖率 **52.4%**，单张漏 core 概率 47.6%，248/250 关（99.2%）首帧出现 core 外贴纸。
+- **判据二（整包字节收益 ≥20%，core/pack ≤ 0.80）：满足**。整包 11,285,412B、core-8 5,668,870B（占 50.2%，收益 49.8%），单张均值 35,266.9B；首帧可见字节 core 占 52.7%（仅诊断）。
+- 每关 distinct 文件数：min 16 / 中位 16 / 均值 21.1 / 最大 32。
+
+### 否决理由
+- `level.js` 取样「set 内随机不重复、用满 16 张才 `slice(-2)` 重开」，单主题关 16 张基本都用到；首帧 5–7 张从 16 张均匀随机抽，固定 core-8 期望覆盖约一半（实测 52.4%）。
+- 主题内频次近乎平直（music 419 vs 399、night 27 vs 23、love 30 vs 23），无稳定高频子集；关卡只 fetch 用到的 1–3 主题，跨主题偏斜对运行期字节无帮助。
+- 三条退路均不成立：只下 core → 首帧约 48% 缺贴；首帧等 rare → 退回 v3.50 要消灭的全量阻塞；rare 按图懒取 → 回到 v3.49 逐张小请求。
+
+### 复跑验收（证明 v3.50 未被破坏，本地 dev 5173）
+- `verify:stickers` 9/9（一级 6 / 二级 14 / 总数 25，`firstFrameMs 29 < allMs 120`，A/B t=8/16s 差异 0%，`ensureStickers` 后 `hidden=0`）、`verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:align` 75/75、`verify:no-tts` 14/14、`stickers:check` 20 主题全绿。
+- **阻塞**：`verify:drop:calib` 30/32，2 项均为 lrclib 外网不可达——`curl --max-time 8 https://lrclib.net/api/search?q=test` 返回 `http=000` / 8.0s / exit 28（`CURLE_OPERATION_TIMEDOUT`）；浏览器侧 `ERR_CONNECTION_TIMED_OUT` ×2、`QUIC_PROTOCOL_ERROR.QUIC_NETWORK_IDLE_TIMEOUT` ×1。该 2 项不计通过，待 lrclib 恢复后复跑。
+- 下一步：贴纸总量不再拆档，转 ③ 字体第三片（452KB 手写体仍是第二大项，需中文频次表）。
+
 ## [v3.49] · 第 56 轮（贴纸整包直取，16 个请求并成 1 个）
 
 **贴纸不再一张张下**：同一主题的 16 张 webp 由构建脚本按字节原样拼成一个 `.bin` + 偏移表，引擎 1 个请求拿整包、按切片就地解码。零重编码（像素与逐张完全一致），同帧 A/B 对比平均通道差 0.77/765、差异像素 0.6%；同一份作品的引擎请求 25 → 9，本地建台 496 → 250ms。

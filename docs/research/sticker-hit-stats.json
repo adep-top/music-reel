@@ -1,0 +1,1499 @@
+{
+  "levels": 250,
+  "skipped": 0,
+  "skipReasons": {},
+  "totalStickers": 15337,
+  "distinct": {
+    "min": 16,
+    "p50": 16,
+    "mean": 21.1,
+    "max": 32
+  },
+  "firstFrame": {
+    "visibleTotal": 1580,
+    "visibleCore": 828,
+    "visibleMiss": 752,
+    "coreCoverage": 0.5241,
+    "missProbability": 0.4759,
+    "levelsWithMiss": 248,
+    "levelsWithMissPct": 0.992,
+    "meanVisiblePerLevel": 6.32
+  },
+  "bytes": {
+    "packBytesAll": 11285412,
+    "coreBytesAll": 5668870,
+    "coreShare": 0.5023,
+    "bytesVisibleAll": 55801344,
+    "bytesVisibleCore": 29402610,
+    "visibleCoreByteShare": 0.5269,
+    "bytesPerFile": 35266.9
+  },
+  "themes": {
+    "music": {
+      "top8": [
+        {
+          "file": "music/walkman.webp",
+          "hits": 419
+        },
+        {
+          "file": "music/cassette.webp",
+          "hits": 414
+        },
+        {
+          "file": "music/piano.webp",
+          "hits": 413
+        },
+        {
+          "file": "music/violin.webp",
+          "hits": 413
+        },
+        {
+          "file": "music/mic.webp",
+          "hits": 412
+        },
+        {
+          "file": "music/snare.webp",
+          "hits": 412
+        },
+        {
+          "file": "music/speaker.webp",
+          "hits": 411
+        },
+        {
+          "file": "music/sax.webp",
+          "hits": 409
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "music/trumpet.webp",
+          "hits": 408
+        },
+        {
+          "file": "music/headphones.webp",
+          "hits": 406
+        },
+        {
+          "file": "music/radio.webp",
+          "hits": 405
+        },
+        {
+          "file": "music/score.webp",
+          "hits": 405
+        },
+        {
+          "file": "music/vinyl.webp",
+          "hits": 404
+        },
+        {
+          "file": "music/guitar.webp",
+          "hits": 401
+        },
+        {
+          "file": "music/ukulele.webp",
+          "hits": 400
+        },
+        {
+          "file": "music/note.webp",
+          "hits": 399
+        }
+      ],
+      "pack": 495920,
+      "core": 243936,
+      "rare": 251984
+    },
+    "stage": {
+      "top8": [
+        {
+          "file": "stage/spotlight.webp",
+          "hits": 34
+        },
+        {
+          "file": "stage/starglasses.webp",
+          "hits": 33
+        },
+        {
+          "file": "stage/amp.webp",
+          "hits": 32
+        },
+        {
+          "file": "stage/crown.webp",
+          "hits": 32
+        },
+        {
+          "file": "stage/lightstick.webp",
+          "hits": 31
+        },
+        {
+          "file": "stage/ticket.webp",
+          "hits": 30
+        },
+        {
+          "file": "stage/confetti.webp",
+          "hits": 29
+        },
+        {
+          "file": "stage/turntable.webp",
+          "hits": 29
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "stage/synth.webp",
+          "hits": 28
+        },
+        {
+          "file": "stage/bass.webp",
+          "hits": 27
+        },
+        {
+          "file": "stage/drumkit.webp",
+          "hits": 27
+        },
+        {
+          "file": "stage/standmic.webp",
+          "hits": 27
+        },
+        {
+          "file": "stage/eguitar.webp",
+          "hits": 26
+        },
+        {
+          "file": "stage/megaphone.webp",
+          "hits": 26
+        },
+        {
+          "file": "stage/trophy.webp",
+          "hits": 26
+        },
+        {
+          "file": "stage/discoball.webp",
+          "hits": 25
+        }
+      ],
+      "pack": 551830,
+      "core": 269044,
+      "rare": 282786
+    },
+    "love": {
+      "top8": [
+        {
+          "file": "love/fingerheart.webp",
+          "hits": 30
+        },
+        {
+          "file": "love/gift.webp",
+          "hits": 29
+        },
+        {
+          "file": "love/heartballoon.webp",
+          "hits": 29
+        },
+        {
+          "file": "love/twohearts.webp",
+          "hits": 29
+        },
+        {
+          "file": "love/bouquet.webp",
+          "hits": 27
+        },
+        {
+          "file": "love/chocolate.webp",
+          "hits": 27
+        },
+        {
+          "file": "love/loveletter.webp",
+          "hits": 27
+        },
+        {
+          "file": "love/swans.webp",
+          "hits": 26
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "love/arrowheart.webp",
+          "hits": 25
+        },
+        {
+          "file": "love/couplecups.webp",
+          "hits": 25
+        },
+        {
+          "file": "love/ring.webp",
+          "hits": 25
+        },
+        {
+          "file": "love/teddy.webp",
+          "hits": 25
+        },
+        {
+          "file": "love/heart.webp",
+          "hits": 24
+        },
+        {
+          "file": "love/heartlock.webp",
+          "hits": 24
+        },
+        {
+          "file": "love/kiss.webp",
+          "hits": 23
+        },
+        {
+          "file": "love/rose.webp",
+          "hits": 23
+        }
+      ],
+      "pack": 464678,
+      "core": 233732,
+      "rare": 230946
+    },
+    "heartbreak": {
+      "top8": [
+        {
+          "file": "heartbreak/paperball.webp",
+          "hits": 35
+        },
+        {
+          "file": "heartbreak/brokenheart.webp",
+          "hits": 32
+        },
+        {
+          "file": "heartbreak/candle.webp",
+          "hits": 32
+        },
+        {
+          "file": "heartbreak/cutkite.webp",
+          "hits": 32
+        },
+        {
+          "file": "heartbreak/emptybottle.webp",
+          "hits": 32
+        },
+        {
+          "file": "heartbreak/bench.webp",
+          "hits": 31
+        },
+        {
+          "file": "heartbreak/bandageheart.webp",
+          "hits": 30
+        },
+        {
+          "file": "heartbreak/sadcloud.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "heartbreak/tear.webp",
+          "hits": 30
+        },
+        {
+          "file": "heartbreak/wiltedrose.webp",
+          "hits": 30
+        },
+        {
+          "file": "heartbreak/tissue.webp",
+          "hits": 29
+        },
+        {
+          "file": "heartbreak/silentphone.webp",
+          "hits": 28
+        },
+        {
+          "file": "heartbreak/wineglass.webp",
+          "hits": 28
+        },
+        {
+          "file": "heartbreak/cryface.webp",
+          "hits": 27
+        },
+        {
+          "file": "heartbreak/tornphoto.webp",
+          "hits": 27
+        },
+        {
+          "file": "heartbreak/wavebye.webp",
+          "hits": 26
+        }
+      ],
+      "pack": 460514,
+      "core": 230136,
+      "rare": 230378
+    },
+    "rain": {
+      "top8": [
+        {
+          "file": "rain/wind.webp",
+          "hits": 32
+        },
+        {
+          "file": "rain/holdhands.webp",
+          "hits": 30
+        },
+        {
+          "file": "rain/rainwindow.webp",
+          "hits": 30
+        },
+        {
+          "file": "rain/paperboat.webp",
+          "hits": 29
+        },
+        {
+          "file": "rain/rainboots.webp",
+          "hits": 29
+        },
+        {
+          "file": "rain/snail.webp",
+          "hits": 29
+        },
+        {
+          "file": "rain/frog.webp",
+          "hits": 28
+        },
+        {
+          "file": "rain/raincloud.webp",
+          "hits": 28
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "rain/raindrops.webp",
+          "hits": 28
+        },
+        {
+          "file": "rain/teru.webp",
+          "hits": 28
+        },
+        {
+          "file": "rain/umbrella.webp",
+          "hits": 28
+        },
+        {
+          "file": "rain/hydrangea.webp",
+          "hits": 27
+        },
+        {
+          "file": "rain/puddle.webp",
+          "hits": 27
+        },
+        {
+          "file": "rain/raincoat.webp",
+          "hits": 27
+        },
+        {
+          "file": "rain/lightning.webp",
+          "hits": 25
+        },
+        {
+          "file": "rain/wetleaf.webp",
+          "hits": 25
+        }
+      ],
+      "pack": 574436,
+      "core": 295624,
+      "rare": 278812
+    },
+    "sunny": {
+      "top8": [
+        {
+          "file": "sunny/bird.webp",
+          "hits": 33
+        },
+        {
+          "file": "sunny/dandelion.webp",
+          "hits": 32
+        },
+        {
+          "file": "sunny/balloon.webp",
+          "hits": 31
+        },
+        {
+          "file": "sunny/sunglasses.webp",
+          "hits": 31
+        },
+        {
+          "file": "sunny/yellowflower.webp",
+          "hits": 31
+        },
+        {
+          "file": "sunny/house.webp",
+          "hits": 30
+        },
+        {
+          "file": "sunny/strawhat.webp",
+          "hits": 30
+        },
+        {
+          "file": "sunny/sunflower.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "sunny/butterfly.webp",
+          "hits": 29
+        },
+        {
+          "file": "sunny/cloud.webp",
+          "hits": 29
+        },
+        {
+          "file": "sunny/sun.webp",
+          "hits": 29
+        },
+        {
+          "file": "sunny/bicycle.webp",
+          "hits": 28
+        },
+        {
+          "file": "sunny/kite.webp",
+          "hits": 26
+        },
+        {
+          "file": "sunny/picnic.webp",
+          "hits": 26
+        },
+        {
+          "file": "sunny/rainbow.webp",
+          "hits": 26
+        },
+        {
+          "file": "sunny/clover.webp",
+          "hits": 23
+        }
+      ],
+      "pack": 479020,
+      "core": 229078,
+      "rare": 249942
+    },
+    "night": {
+      "top8": [
+        {
+          "file": "night/meteor.webp",
+          "hits": 27
+        },
+        {
+          "file": "night/nightwindow.webp",
+          "hits": 27
+        },
+        {
+          "file": "night/fullmoon.webp",
+          "hits": 26
+        },
+        {
+          "file": "night/pillow.webp",
+          "hits": 26
+        },
+        {
+          "file": "night/skyline.webp",
+          "hits": 26
+        },
+        {
+          "file": "night/streetlamp.webp",
+          "hits": 26
+        },
+        {
+          "file": "night/campfire.webp",
+          "hits": 25
+        },
+        {
+          "file": "night/sheep.webp",
+          "hits": 25
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "night/sleepmoon.webp",
+          "hits": 25
+        },
+        {
+          "file": "night/fireflyjar.webp",
+          "hits": 24
+        },
+        {
+          "file": "night/lamp.webp",
+          "hits": 24
+        },
+        {
+          "file": "night/moon.webp",
+          "hits": 23
+        },
+        {
+          "file": "night/owl.webp",
+          "hits": 23
+        },
+        {
+          "file": "night/star.webp",
+          "hits": 23
+        },
+        {
+          "file": "night/stars.webp",
+          "hits": 23
+        },
+        {
+          "file": "night/telescope.webp",
+          "hits": 23
+        }
+      ],
+      "pack": 523166,
+      "core": 262398,
+      "rare": 260768
+    },
+    "sea": {
+      "top8": [
+        {
+          "file": "sea/sailboat.webp",
+          "hits": 34
+        },
+        {
+          "file": "sea/seagull.webp",
+          "hits": 34
+        },
+        {
+          "file": "sea/swimring.webp",
+          "hits": 33
+        },
+        {
+          "file": "sea/bottle.webp",
+          "hits": 31
+        },
+        {
+          "file": "sea/parasol.webp",
+          "hits": 31
+        },
+        {
+          "file": "sea/watermelon.webp",
+          "hits": 31
+        },
+        {
+          "file": "sea/lighthouse.webp",
+          "hits": 30
+        },
+        {
+          "file": "sea/starfish.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "sea/whale.webp",
+          "hits": 30
+        },
+        {
+          "file": "sea/flipflops.webp",
+          "hits": 29
+        },
+        {
+          "file": "sea/palm.webp",
+          "hits": 29
+        },
+        {
+          "file": "sea/sandcastle.webp",
+          "hits": 29
+        },
+        {
+          "file": "sea/shell.webp",
+          "hits": 29
+        },
+        {
+          "file": "sea/wave.webp",
+          "hits": 29
+        },
+        {
+          "file": "sea/crab.webp",
+          "hits": 28
+        },
+        {
+          "file": "sea/icepop.webp",
+          "hits": 27
+        }
+      ],
+      "pack": 516390,
+      "core": 253494,
+      "rare": 262896
+    },
+    "winter": {
+      "top8": [
+        {
+          "file": "winter/cocoa.webp",
+          "hits": 32
+        },
+        {
+          "file": "winter/gingerbread.webp",
+          "hits": 32
+        },
+        {
+          "file": "winter/igloo.webp",
+          "hits": 32
+        },
+        {
+          "file": "winter/penguin.webp",
+          "hits": 32
+        },
+        {
+          "file": "winter/snowflake.webp",
+          "hits": 32
+        },
+        {
+          "file": "winter/fireplace.webp",
+          "hits": 31
+        },
+        {
+          "file": "winter/reindeer.webp",
+          "hits": 31
+        },
+        {
+          "file": "winter/beanie.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "winter/sled.webp",
+          "hits": 30
+        },
+        {
+          "file": "winter/mittens.webp",
+          "hits": 29
+        },
+        {
+          "file": "winter/skates.webp",
+          "hits": 29
+        },
+        {
+          "file": "winter/snowglobe.webp",
+          "hits": 29
+        },
+        {
+          "file": "winter/snowman.webp",
+          "hits": 28
+        },
+        {
+          "file": "winter/xmastree.webp",
+          "hits": 28
+        },
+        {
+          "file": "winter/pinecone.webp",
+          "hits": 27
+        },
+        {
+          "file": "winter/scarf.webp",
+          "hits": 27
+        }
+      ],
+      "pack": 618398,
+      "core": 305644,
+      "rare": 312754
+    },
+    "autumn": {
+      "top8": [
+        {
+          "file": "autumn/chestnut.webp",
+          "hits": 35
+        },
+        {
+          "file": "autumn/pumpkin.webp",
+          "hits": 33
+        },
+        {
+          "file": "autumn/squirrel.webp",
+          "hits": 33
+        },
+        {
+          "file": "autumn/ginkgo.webp",
+          "hits": 32
+        },
+        {
+          "file": "autumn/maple.webp",
+          "hits": 32
+        },
+        {
+          "file": "autumn/reed.webp",
+          "hits": 32
+        },
+        {
+          "file": "autumn/sweater.webp",
+          "hits": 31
+        },
+        {
+          "file": "autumn/corn.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "autumn/goose.webp",
+          "hits": 29
+        },
+        {
+          "file": "autumn/hottea.webp",
+          "hits": 29
+        },
+        {
+          "file": "autumn/leafpile.webp",
+          "hits": 29
+        },
+        {
+          "file": "autumn/persimmon.webp",
+          "hits": 29
+        },
+        {
+          "file": "autumn/mushroom.webp",
+          "hits": 28
+        },
+        {
+          "file": "autumn/wheat.webp",
+          "hits": 28
+        },
+        {
+          "file": "autumn/acorn.webp",
+          "hits": 27
+        },
+        {
+          "file": "autumn/scarecrow.webp",
+          "hits": 26
+        }
+      ],
+      "pack": 599034,
+      "core": 302198,
+      "rare": 296836
+    },
+    "spring": {
+      "top8": [
+        {
+          "file": "spring/wateringcan.webp",
+          "hits": 36
+        },
+        {
+          "file": "spring/bee.webp",
+          "hits": 34
+        },
+        {
+          "file": "spring/hill.webp",
+          "hits": 34
+        },
+        {
+          "file": "spring/flowerpot.webp",
+          "hits": 33
+        },
+        {
+          "file": "spring/daisy.webp",
+          "hits": 32
+        },
+        {
+          "file": "spring/peachbranch.webp",
+          "hits": 32
+        },
+        {
+          "file": "spring/sakura.webp",
+          "hits": 32
+        },
+        {
+          "file": "spring/sprout.webp",
+          "hits": 32
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "spring/caterpillar.webp",
+          "hits": 31
+        },
+        {
+          "file": "spring/ladybug.webp",
+          "hits": 31
+        },
+        {
+          "file": "spring/petals.webp",
+          "hits": 31
+        },
+        {
+          "file": "spring/nest.webp",
+          "hits": 30
+        },
+        {
+          "file": "spring/tulip.webp",
+          "hits": 30
+        },
+        {
+          "file": "spring/willow.webp",
+          "hits": 29
+        },
+        {
+          "file": "spring/swallow.webp",
+          "hits": 27
+        },
+        {
+          "file": "spring/wreath.webp",
+          "hits": 27
+        }
+      ],
+      "pack": 605414,
+      "core": 295006,
+      "rare": 310408
+    },
+    "campus": {
+      "top8": [
+        {
+          "file": "campus/notebook.webp",
+          "hits": 32
+        },
+        {
+          "file": "campus/papercrane.webp",
+          "hits": 31
+        },
+        {
+          "file": "campus/uniform.webp",
+          "hits": 29
+        },
+        {
+          "file": "campus/alarm.webp",
+          "hits": 28
+        },
+        {
+          "file": "campus/backpack.webp",
+          "hits": 28
+        },
+        {
+          "file": "campus/bus.webp",
+          "hits": 28
+        },
+        {
+          "file": "campus/sneakers.webp",
+          "hits": 28
+        },
+        {
+          "file": "campus/basketball.webp",
+          "hits": 27
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "campus/globe.webp",
+          "hits": 27
+        },
+        {
+          "file": "campus/schoolbell.webp",
+          "hits": 27
+        },
+        {
+          "file": "campus/pencil.webp",
+          "hits": 26
+        },
+        {
+          "file": "campus/blackboard.webp",
+          "hits": 25
+        },
+        {
+          "file": "campus/desk.webp",
+          "hits": 25
+        },
+        {
+          "file": "campus/gradcap.webp",
+          "hits": 25
+        },
+        {
+          "file": "campus/paperplane.webp",
+          "hits": 25
+        },
+        {
+          "file": "campus/book.webp",
+          "hits": 23
+        }
+      ],
+      "pack": 548322,
+      "core": 285072,
+      "rare": 263250
+    },
+    "city": {
+      "top8": [
+        {
+          "file": "city/crosswalk.webp",
+          "hits": 28
+        },
+        {
+          "file": "city/busstop.webp",
+          "hits": 27
+        },
+        {
+          "file": "city/phone.webp",
+          "hits": 27
+        },
+        {
+          "file": "city/scooter.webp",
+          "hits": 27
+        },
+        {
+          "file": "city/subway.webp",
+          "hits": 27
+        },
+        {
+          "file": "city/briefcase.webp",
+          "hits": 26
+        },
+        {
+          "file": "city/takeaway.webp",
+          "hits": 26
+        },
+        {
+          "file": "city/bridge.webp",
+          "hits": 25
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "city/store.webp",
+          "hits": 25
+        },
+        {
+          "file": "city/taxi.webp",
+          "hits": 25
+        },
+        {
+          "file": "city/laptop.webp",
+          "hits": 23
+        },
+        {
+          "file": "city/tower.webp",
+          "hits": 23
+        },
+        {
+          "file": "city/trafficlight.webp",
+          "hits": 23
+        },
+        {
+          "file": "city/ferriswheel.webp",
+          "hits": 22
+        },
+        {
+          "file": "city/neon.webp",
+          "hits": 22
+        },
+        {
+          "file": "city/vending.webp",
+          "hits": 22
+        }
+      ],
+      "pack": 587188,
+      "core": 287832,
+      "rare": 299356
+    },
+    "travel": {
+      "top8": [
+        {
+          "file": "travel/car.webp",
+          "hits": 33
+        },
+        {
+          "file": "travel/binoculars.webp",
+          "hits": 32
+        },
+        {
+          "file": "travel/map.webp",
+          "hits": 32
+        },
+        {
+          "file": "travel/mountain.webp",
+          "hits": 31
+        },
+        {
+          "file": "travel/passport.webp",
+          "hits": 31
+        },
+        {
+          "file": "travel/windmill.webp",
+          "hits": 30
+        },
+        {
+          "file": "travel/airplane.webp",
+          "hits": 29
+        },
+        {
+          "file": "travel/camera.webp",
+          "hits": 29
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "travel/signpost.webp",
+          "hits": 29
+        },
+        {
+          "file": "travel/hikerpack.webp",
+          "hits": 28
+        },
+        {
+          "file": "travel/postcard.webp",
+          "hits": 28
+        },
+        {
+          "file": "travel/suitcase.webp",
+          "hits": 28
+        },
+        {
+          "file": "travel/train.webp",
+          "hits": 28
+        },
+        {
+          "file": "travel/tent.webp",
+          "hits": 27
+        },
+        {
+          "file": "travel/compass.webp",
+          "hits": 26
+        },
+        {
+          "file": "travel/boots.webp",
+          "hits": 24
+        }
+      ],
+      "pack": 570148,
+      "core": 283916,
+      "rare": 286232
+    },
+    "home": {
+      "top8": [
+        {
+          "file": "home/well.webp",
+          "hits": 34
+        },
+        {
+          "file": "home/clock.webp",
+          "hits": 33
+        },
+        {
+          "file": "home/ricebowl.webp",
+          "hits": 33
+        },
+        {
+          "file": "home/oldtree.webp",
+          "hits": 32
+        },
+        {
+          "file": "home/photoframe.webp",
+          "hits": 32
+        },
+        {
+          "file": "home/telephone.webp",
+          "hits": 32
+        },
+        {
+          "file": "home/redlantern.webp",
+          "hits": 31
+        },
+        {
+          "file": "home/rockingchair.webp",
+          "hits": 31
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "home/roofcat.webp",
+          "hits": 31
+        },
+        {
+          "file": "home/dumplings.webp",
+          "hits": 30
+        },
+        {
+          "file": "home/fan.webp",
+          "hits": 30
+        },
+        {
+          "file": "home/kettle.webp",
+          "hits": 30
+        },
+        {
+          "file": "home/yarn.webp",
+          "hits": 30
+        },
+        {
+          "file": "home/oldhouse.webp",
+          "hits": 29
+        },
+        {
+          "file": "home/letter.webp",
+          "hits": 28
+        },
+        {
+          "file": "home/oldbike.webp",
+          "hits": 27
+        }
+      ],
+      "pack": 684024,
+      "core": 345794,
+      "rare": 338230
+    },
+    "guofeng": {
+      "top8": [
+        {
+          "file": "guofeng/pipa.webp",
+          "hits": 38
+        },
+        {
+          "file": "guofeng/pavilion.webp",
+          "hits": 36
+        },
+        {
+          "file": "guofeng/crane.webp",
+          "hits": 35
+        },
+        {
+          "file": "guofeng/foldfan.webp",
+          "hits": 35
+        },
+        {
+          "file": "guofeng/koi.webp",
+          "hits": 35
+        },
+        {
+          "file": "guofeng/lotus.webp",
+          "hits": 35
+        },
+        {
+          "file": "guofeng/plum.webp",
+          "hits": 34
+        },
+        {
+          "file": "guofeng/flute.webp",
+          "hits": 33
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "guofeng/jade.webp",
+          "hits": 33
+        },
+        {
+          "file": "guofeng/lantern.webp",
+          "hits": 33
+        },
+        {
+          "file": "guofeng/paperumbrella.webp",
+          "hits": 33
+        },
+        {
+          "file": "guofeng/bamboo.webp",
+          "hits": 32
+        },
+        {
+          "file": "guofeng/brush.webp",
+          "hits": 32
+        },
+        {
+          "file": "guofeng/guzheng.webp",
+          "hits": 32
+        },
+        {
+          "file": "guofeng/winejar.webp",
+          "hits": 31
+        },
+        {
+          "file": "guofeng/sword.webp",
+          "hits": 28
+        }
+      ],
+      "pack": 644580,
+      "core": 344132,
+      "rare": 300448
+    },
+    "dream": {
+      "top8": [
+        {
+          "file": "dream/goldkey.webp",
+          "hits": 30
+        },
+        {
+          "file": "dream/cloudcastle.webp",
+          "hits": 29
+        },
+        {
+          "file": "dream/crystalball.webp",
+          "hits": 29
+        },
+        {
+          "file": "dream/rocket.webp",
+          "hits": 29
+        },
+        {
+          "file": "dream/astronaut.webp",
+          "hits": 28
+        },
+        {
+          "file": "dream/earth.webp",
+          "hits": 28
+        },
+        {
+          "file": "dream/ufo.webp",
+          "hits": 28
+        },
+        {
+          "file": "dream/unicorn.webp",
+          "hits": 28
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "dream/wand.webp",
+          "hits": 28
+        },
+        {
+          "file": "dream/wings.webp",
+          "hits": 28
+        },
+        {
+          "file": "dream/dreamcatcher.webp",
+          "hits": 27
+        },
+        {
+          "file": "dream/bulb.webp",
+          "hits": 26
+        },
+        {
+          "file": "dream/comet.webp",
+          "hits": 26
+        },
+        {
+          "file": "dream/satellite.webp",
+          "hits": 26
+        },
+        {
+          "file": "dream/wishbottle.webp",
+          "hits": 25
+        },
+        {
+          "file": "dream/saturn.webp",
+          "hits": 24
+        }
+      ],
+      "pack": 619964,
+      "core": 330610,
+      "rare": 289354
+    },
+    "animals": {
+      "top8": [
+        {
+          "file": "animals/chick.webp",
+          "hits": 34
+        },
+        {
+          "file": "animals/turtle.webp",
+          "hits": 32
+        },
+        {
+          "file": "animals/dog.webp",
+          "hits": 31
+        },
+        {
+          "file": "animals/bear.webp",
+          "hits": 30
+        },
+        {
+          "file": "animals/cat.webp",
+          "hits": 30
+        },
+        {
+          "file": "animals/deer.webp",
+          "hits": 30
+        },
+        {
+          "file": "animals/duck.webp",
+          "hits": 30
+        },
+        {
+          "file": "animals/goldfish.webp",
+          "hits": 30
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "animals/hedgehog.webp",
+          "hits": 29
+        },
+        {
+          "file": "animals/rabbit.webp",
+          "hits": 29
+        },
+        {
+          "file": "animals/fox.webp",
+          "hits": 27
+        },
+        {
+          "file": "animals/hamster.webp",
+          "hits": 27
+        },
+        {
+          "file": "animals/koala.webp",
+          "hits": 27
+        },
+        {
+          "file": "animals/lamb.webp",
+          "hits": 27
+        },
+        {
+          "file": "animals/pig.webp",
+          "hits": 27
+        },
+        {
+          "file": "animals/panda.webp",
+          "hits": 23
+        }
+      ],
+      "pack": 548174,
+      "core": 271504,
+      "rare": 276670
+    },
+    "toys": {
+      "top8": [
+        {
+          "file": "toys/top.webp",
+          "hits": 31
+        },
+        {
+          "file": "toys/rockinghorse.webp",
+          "hits": 30
+        },
+        {
+          "file": "toys/musicbox.webp",
+          "hits": 29
+        },
+        {
+          "file": "toys/pinwheel.webp",
+          "hits": 29
+        },
+        {
+          "file": "toys/blocks.webp",
+          "hits": 28
+        },
+        {
+          "file": "toys/marbles.webp",
+          "hits": 28
+        },
+        {
+          "file": "toys/bubbles.webp",
+          "hits": 27
+        },
+        {
+          "file": "toys/jumprope.webp",
+          "hits": 27
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "toys/robot.webp",
+          "hits": 27
+        },
+        {
+          "file": "toys/shuttlecock.webp",
+          "hits": 27
+        },
+        {
+          "file": "toys/rubberduck.webp",
+          "hits": 26
+        },
+        {
+          "file": "toys/rubik.webp",
+          "hits": 26
+        },
+        {
+          "file": "toys/slide.webp",
+          "hits": 26
+        },
+        {
+          "file": "toys/toytrain.webp",
+          "hits": 26
+        },
+        {
+          "file": "toys/yoyo.webp",
+          "hits": 26
+        },
+        {
+          "file": "toys/swing.webp",
+          "hits": 25
+        }
+      ],
+      "pack": 620880,
+      "core": 322036,
+      "rare": 298844
+    },
+    "food": {
+      "top8": [
+        {
+          "file": "food/bao.webp",
+          "hits": 36
+        },
+        {
+          "file": "food/fries.webp",
+          "hits": 36
+        },
+        {
+          "file": "food/milktea.webp",
+          "hits": 36
+        },
+        {
+          "file": "food/burger.webp",
+          "hits": 35
+        },
+        {
+          "file": "food/icecream.webp",
+          "hits": 34
+        },
+        {
+          "file": "food/sushi.webp",
+          "hits": 34
+        },
+        {
+          "file": "food/cookie.webp",
+          "hits": 33
+        },
+        {
+          "file": "food/macaron.webp",
+          "hits": 33
+        }
+      ],
+      "bottom8": [
+        {
+          "file": "food/strawberry.webp",
+          "hits": 33
+        },
+        {
+          "file": "food/hotpot.webp",
+          "hits": 32
+        },
+        {
+          "file": "food/tanghulu.webp",
+          "hits": 32
+        },
+        {
+          "file": "food/coffee.webp",
+          "hits": 31
+        },
+        {
+          "file": "food/lollipop.webp",
+          "hits": 31
+        },
+        {
+          "file": "food/cake.webp",
+          "hits": 30
+        },
+        {
+          "file": "food/donut.webp",
+          "hits": 30
+        },
+        {
+          "file": "food/noodles.webp",
+          "hits": 29
+        }
+      ],
+      "pack": 573332,
+      "core": 277684,
+      "rare": 295648
+    }
+  },
+  "verdict": {
+    "ship": false,
+    "criterion1_100pctFirstFrameInCore": false,
+    "criterion2_packByteSavingGe20": true,
+    "reason": "首帧随机取样下固定 core-8 无法 100% 覆盖首帧（或整包字节收益不足 20%），评估否决，不改 public/、不升 CACHE_VERSION。"
+  }
+}
