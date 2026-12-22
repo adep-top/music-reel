@@ -567,11 +567,24 @@ export async function downloadInvoiceFile(
   if (buf.byteLength > INVOICE_MAX_FILE_BYTES) {
     throw new InvoiceGatewayError('发票文件过大，暂时无法下载', 413, 'INVOICE_FILE_TOO_LARGE')
   }
-  const headers: { get(name: string): string | null } | undefined = resp.headers
-  const contentType = headers?.get('content-type') ?? null
-  const rawDisposition = headers?.get('content-disposition') ?? null
+  const contentType = responseHeader(resp.headers, 'content-type')
+  const rawDisposition = responseHeader(resp.headers, 'content-disposition')
   const fileName = safeFileName(dispositionFileName(rawDisposition), applicationId, contentType)
   return { data: buf, fileName, contentType, fileSize: buf.byteLength }
+}
+
+/** 平台 cloud.fetch / 原生 fetch 的 headers 可能是 Headers 或普通对象，统一按大小写无关读取。 */
+function responseHeader(headers: unknown, name: string): string | null {
+  if (!headers) return null
+  const get = (headers as { get?: (key: string) => string | null }).get
+  if (typeof get === 'function') return get.call(headers, name) ?? null
+  if (typeof headers === 'object') {
+    const target = name.toLowerCase()
+    for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+      if (k.toLowerCase() === target && typeof v === 'string') return v
+    }
+  }
+  return null
 }
 
 function dispositionFileName(raw: string | null): string {
