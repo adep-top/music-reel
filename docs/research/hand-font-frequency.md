@@ -117,7 +117,14 @@ python3 -m venv /tmp/wfenv && /tmp/wfenv/bin/pip install wordfreq jieba
 
 `--check` 四断言（不写文件，失败非零退出）：①三片并集 == TTF 展示字形；②range 两两互斥；③每个 range 与对应 woff2 实际字形集合一致；④逐字宽度与全量 TTF 一致（每片抽样 ≥20 字 + 生僻字串，fontTools 读 hmtx 比 advanceWidth）。
 
-## 6. 风险与限制
+## 6. 线上实测（发布后，`serviceWorkers:'block'` + 新 context 绕 SW 真冷启动 ×3）
+
+- curl 部署校验：`sw.js` = `md-v8`；热片 132,268B @0.154s、中片 326,236B @0.275s、扩片 422,516B @0.685s 均 200。
+- 冷启动 ×3：`buildMs 1566/1755/1953`、`stageMs 1346/1553/1743`、`pickMs 200/191/197`；热片 @522–675ms 首下，中片 @3.90–4.16s 按需，扩片未请求；`hits 81`、`sections 3`、`camShift 3.16` 不变。
+- `patrol:prod:quick` 全绿：functional 35 PASS / 0 FAIL、errors 0；capture 21 图、errors 0、overflow 0；走查数据已清理（0 失败）。
+- 对照基线：首帧永远下载的字体单片 451,744B → 热片 132,268B（−319,476B，−70.7%）；中/扩片仍 range 按需，未进首帧关键路径。
+
+## 7. 风险与限制
 
 - 中片/扩片仍是首帧后按需的 ~319KB / ~413KB；生僻字歌曲会多一次懒加载（与 v3.44 同语义，未恶化）。
 - 频次表基于 wordfreq 通用语料；歌词口语化/方言/造词不在 top 5000 的字会落中/扩片，不会掉字（并集 = TTF），只是多一次按需请求。

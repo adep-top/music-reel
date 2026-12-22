@@ -21,6 +21,13 @@
 - 生僻字串 `魑魍魉饕餮缱绻龌龊旖旎瞭啰擩` 全落扩片，BallHand 宽 147.2px = TTF 920/1000×160（宽度差 0），截图 `output/bench/rare-char.png`。
 - `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`stickers:check` 20 主题全绿、`verify:long` 180s 引擎级通过；`verify:drop:calib` 30/32（lrclib `http=000` / 8.0s / exit 28 阻塞 2 项，待网络恢复复跑）。
 
+### 线上实测（发布后，`serviceWorkers:'block'` + 新 context 绕 SW 真冷启动 ×3）
+
+- 部署校验：curl `sw.js` = `md-v8`；热片 132,268B @0.154s、中片 326,236B @0.275s、扩片 422,516B @0.685s 均 200；`host.html` 含 `HANDFONT-MID-RANGE` 标记。
+- 冷启动 ×3：`buildMs 1566/1755/1953`、`stageMs 1346/1553/1743`、`pickMs 200/191/197`；热片 @522–675ms 首下，中片 @3.90–4.16s 按需加载，扩片未请求；`hits 81`、`sections 3`、`camShift 3.16` 与基线一致；贴纸一级 6 / 二级 14，`firstFrameMs 601/759/1515`、`allMs 701/862/1713`。
+- 巡检：`patrol:prod:quick` 全绿——functional 35 PASS / 0 FAIL、errors 0；capture 21 图、errors 0、overflow 0；走查访客 8+2、歌曲 7+2、成片 7+2 已清理，0 失败。
+- 对照 v3.44/v3.50.1 线上基线：首帧永远下载的字体单片 451,744B → 热片 132,268B（−319,476B，−70.7%）；中片/扩片仍按 range 按需，未拖入首帧关键路径。
+
 ## [Unreleased] · 第 57 轮（v3.50 贴纸按需解码，解码移出建台关键路径）
 
 **整包仍是 1 个请求，但解码分两级**：一级只解首帧 T0 画面内可见的贴纸（判据与镜头 cull 同一套 +2px 余量），二级按 `lv.stickers` 行进顺序在首帧之后分 `requestAnimationFrame` 批后台解（每批 2 张、批间让出）。建台只等一级解完；导出 / 预检 / 自动导出抽帧前 `await ensureStickers()` 等全解完。未解码贴纸组照建、先隐藏，纹理到位再显，不会后补弹入。
