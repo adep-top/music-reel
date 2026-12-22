@@ -1808,6 +1808,8 @@ onBeforeUnmount(() => {
 .redeem-help { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
 .invoice-app-row.is-focused { border-color: rgba(255, 215, 138, 0.65); box-shadow: 0 0 0 2px rgba(255, 215, 138, 0.18); }
 @media (max-width: 640px) {
+  .points-tab { min-height: 40px; padding: 9px 14px; }
+
   .points-overlay { padding: 10px; }
   .points-page-wrap .points-panel.embedded { padding: 14px 12px 16px; border-radius: 16px; }
   .usage-grid { grid-template-columns: 1fr; }

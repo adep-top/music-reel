@@ -180,6 +180,7 @@ onBeforeUnmount(() => {
   display: inline-flex; align-items: center; padding: 7px 12px; border-radius: 999px;
   background: rgba(139, 232, 192, 0.1); border: 1px solid rgba(139, 232, 192, 0.34);
   color: var(--mint); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  white-space: nowrap; flex: none; justify-content: center;
   transition: background 0.18s, border-color 0.18s;
 }
 .account-login-btn:hover,

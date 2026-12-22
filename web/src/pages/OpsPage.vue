@@ -427,6 +427,8 @@ onMounted(async () => {
 .ops-lock { max-width: 460px; margin: 40px auto; padding: 24px; border-radius: 20px; background: linear-gradient(180deg, rgba(30,33,58,0.98), rgba(18,20,36,0.98)); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 24px 70px rgba(0,0,0,0.4); }
 .ops-lock-hint { margin: 10px 0 16px; font-size: 13px; line-height: 1.6; color: var(--text-2, #c3c8e6); }
 .ops-lock-form { display: grid; gap: 12px; }
+.ops-lock-form .btn-buy, .ops-grid-form .btn-buy { min-height: 42px; padding: 10px 14px; border: none; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 13.5px; color: #1b1830; background: linear-gradient(135deg, #ffc7e4, #b8a4ff 55%, #8fd2ff); }
+.ops-lock-form .btn-buy:disabled, .ops-grid-form .btn-buy:disabled { opacity: 0.6; cursor: default; }
 .ops-lock-form label, .ops-grid-form label { display: grid; gap: 5px; font-size: 12px; color: var(--text-2, #c3c8e6); }
 .ops-lock-form input, .ops-grid-form input, .ops-inline-form input, .ops-head select { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: var(--text, #fff); font-size: 13px; }
 .ops-lock-note { margin: 14px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3, #99a0c0); }
@@ -483,6 +485,7 @@ onMounted(async () => {
   .ops-two-col { grid-template-columns: 1fr; }
 }
 @media (max-width: 440px) {
+  .ops-lock { margin: 12px auto; padding: 18px 16px; }
   .ops-cards { grid-template-columns: 1fr 1fr; }
   .ops-grid-form { grid-template-columns: 1fr; }
   .ops-grid-form .wide, .ops-grid-form .btn-buy { grid-column: span 1; }

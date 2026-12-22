@@ -54,7 +54,8 @@ const initialInvoice = computed(() => q('invoice'))
 @media (max-width: 640px) {
   .points-page { padding: 12px 10px 36px; }
   .points-page-identity { margin-left: 0; width: 100%; }
-  .points-quick-nav { gap: 6px; }
-  .points-quick-nav a { padding: 5px 10px; font-size: 11.5px; }
+  .points-quick-nav { display: none; }
+  .points-page-head { gap: 8px; margin-bottom: 8px; }
+  .points-page-crumb { font-size: 13px; }
 }
 </style>
