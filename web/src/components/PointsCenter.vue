@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { closePointsCenter, pointsState, pointsUi, refreshPoints } from '../points.js'
+import { accountState, loginWithAdep, logoutAndReset } from '../account.js'
 import {
   POINT_REASON_LABELS,
   ORDER_STATUS_LABELS,
@@ -856,6 +857,18 @@ onBeforeUnmount(() => {
         <button type="button" class="points-close" aria-label="关闭积分中心" data-testid="points-close" @click="closeModal">✕</button>
       </header>
 
+      <div v-if="accountState.loginEnabled" class="account-bar" data-testid="points-account-bar">
+        <template v-if="accountState.loggedIn">
+          <span class="account-bar-name">{{ accountState.account?.displayName || '已登录' }}</span>
+          <span class="account-bar-tag">账号已绑定</span>
+          <button type="button" class="account-bar-btn" @click="logoutAndReset">退出登录</button>
+        </template>
+        <template v-else>
+          <p class="account-bar-hint">登录后积分 / 订单 / 发票跨设备同步；游客先充值 / 开票再登录会自动归并到账号。</p>
+          <button type="button" class="account-bar-btn" @click="loginWithAdep">登录账号</button>
+        </template>
+      </div>
+
       <p v-if="notice" class="points-notice" data-testid="points-notice">{{ notice }}</p>
       <p v-if="errorText" class="points-error" data-testid="points-error">{{ errorText }}</p>
 
@@ -1356,6 +1369,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.account-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 12px; border-radius: 14px;
+  background: rgba(139, 232, 192, 0.06); border: 1px solid rgba(139, 232, 192, 0.18);
+}
+.account-bar-hint { flex: 1; min-width: 200px; margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.6; }
+.account-bar-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.account-bar-tag {
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--mint);
+  background: rgba(139, 232, 192, 0.12);
+}
+.account-bar-btn {
+  margin-left: auto; padding: 6px 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line-2);
+  color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.account-bar-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+
 .points-overlay {
   position: fixed; inset: 0; z-index: 4000;
   display: flex; align-items: center; justify-content: center;

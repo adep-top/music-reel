@@ -32,6 +32,43 @@ export function getVisitorId() {
 // 模块加载即生成并落盘，保证页面脚本 / 同源请求在首次 API 调用前就能读到同一个访客 id
 export const visitorId = getVisitorId()
 
+/** 退出登录后轮换本地访客 id：旧访客绑定已归并到账号，新访客不再复用旧标识，避免残留他人数据 / 误触发旧绑定。 */
+export function rotateVisitorId() {
+  const id = newVisitorId()
+  try { localStorage.setItem(VISITOR_ID_KEY, id) } catch { /* 忽略隐私模式 */ }
+  memoryVisitorId = id
+  return id
+}
+
+// ---------- PAY-09 账号会话（localStorage 保存 token；服务端只存 sha256 摘要） ----------
+export const ACCOUNT_TOKEN_KEY = 'music-reel-account-token'
+let memoryAccountToken = ''
+
+export function getAccountToken() {
+  try { return localStorage.getItem(ACCOUNT_TOKEN_KEY) || memoryAccountToken } catch { return memoryAccountToken }
+}
+
+export function setAccountToken(token) {
+  memoryAccountToken = token || ''
+  try { localStorage.setItem(ACCOUNT_TOKEN_KEY, memoryAccountToken) } catch { /* 忽略隐私模式 */ }
+}
+
+export function clearAccountToken() {
+  memoryAccountToken = ''
+  try { localStorage.removeItem(ACCOUNT_TOKEN_KEY) } catch { /* 忽略 */ }
+}
+
+// 会话失效订阅：401 SESSION_INVALID 时清 token 并通知账号状态层复位（不回落游客态信任旧访客）。
+const sessionInvalidListeners = new Set()
+export function onSessionInvalid(cb) {
+  sessionInvalidListeners.add(cb)
+  return () => sessionInvalidListeners.delete(cb)
+}
+function notifySessionInvalid() {
+  clearAccountToken()
+  sessionInvalidListeners.forEach((cb) => { try { cb() } catch { /* 忽略回调异常 */ } })
+}
+
 // R7-05：幂等请求（GET / PUT / DELETE）遇网络层失败或网关瞬时 5xx（502/503/504）自动重试 1 次（延迟 600ms）；
 // POST 不自动重试（避免重复创建；直传登记走 R7-01 的专门重试 + 幂等恢复）。
 const REQUEST_RETRY_DELAY_MS = 600
@@ -57,6 +94,8 @@ async function requestOnce(fn, opts = {}) {
     url += (url.includes('?') ? '&' : '?') + new URLSearchParams(query).toString()
   }
   const init = { method, headers: { 'x-visitor-id': getVisitorId() } }
+  const sessionToken = getAccountToken()
+  if (sessionToken) init.headers['x-adep-session'] = sessionToken
   if (form) init.body = form
   else if (json) {
     init.body = JSON.stringify(json)
@@ -90,6 +129,7 @@ async function requestOnce(fn, opts = {}) {
   let data = {}
   let parsed = false
   try { data = await resp.json(); parsed = true } catch { /* 非 JSON 响应 / 响应体中途断开 */ }
+  if (resp.status === 401 && data?.error === 'SESSION_INVALID') notifySessionInvalid()
   if (!resp.ok || data?.ok === false) {
     const err = new Error(data?.message || data?.error || `HTTP ${resp.status}`)
     err.code = data?.code || data?.error || `HTTP_${resp.status}`
@@ -711,6 +751,17 @@ export const api = {
     ledgerSummary: (params) => request('points/ledger-summary', { query: params }),
     /** 兑换码兑换：{ code }；同访客同码幂等，重复返回 already:true。 */
     redeem: (code) => request('points/redeem', { method: 'POST', json: { code } }),
+  },
+  // PAY-09 账号登录：会话查询 / 授权发起 / 换票归并 / 退出；项目 Key 只在服务端，前端只持有会话 token。
+  auth: {
+    /** 当前会话身份（未登录 / 已登录；失效 401 SESSION_INVALID）。 */
+    me: () => request('auth/me'),
+    /** 生成平台授权跳转 URL：{ redirectUri, state } → { url, state }；Key 不进入 URL。 */
+    start: (params) => request('auth/adep/start', { query: params }),
+    /** 一次性 code 换票并归并游客资产：{ code } → { token, account, merged }。 */
+    callback: (code) => request('auth/adep/callback', { method: 'POST', json: { code } }),
+    /** 撤销当前会话（幂等）。 */
+    logout: () => request('auth/logout', { method: 'POST' }),
   },
   // PAY-05 发票：服务端代理平台发票 API，项目 Key 不下发前端；访客隔离由服务端 x-visitor-id 强制。
   invoices: {

@@ -9,6 +9,7 @@ const Composer = () => import('./pages/Composer.vue')
 const Editor = () => import('./pages/Editor.vue')
 const Gallery = () => import('./pages/Gallery.vue')
 const Drop = () => import('./pages/Drop.vue')
+const AuthCallback = () => import('./pages/AuthCallback.vue')
 import Home from './pages/Home.vue'
 import { clearToasts } from './ui.js'
 
@@ -25,6 +26,8 @@ const router = createRouter({
     { path: '/gallery', component: Gallery },
     // 3D 纸墙编排台（默认）：新作品的生成、试听、对位校准、导出都在这里
     { path: '/drop/:id', component: Drop, props: true },
+    // 账号登录回调（平台回跳携带 code/state；页面内完成换票与归并）
+    { path: '/auth/callback', component: AuthCallback },
     // 积分中心（模态浮层由 App 挂载；独立路径用于回跳 / 直达时自动打开浮层）
     { path: '/points', component: Home },
     { path: '/:pathMatch(.*)*', redirect: '/' },
