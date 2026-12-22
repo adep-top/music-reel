@@ -2,7 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 快歌长句拦截可读提示 + 一键拆句（v3.60 / P2-41）
+## [Unreleased] · 巡检带宽受限判定改造（v3.61）
+
+**修「平台限速时 `networkidle` 超时被记成代码红」的假红：导航门槛改关键选择器就绪，跑前先探速，环境受限 0 退出并逐 step 标注；真失败仍非零退出。只改巡检脚本与文档，不动前端产物。**
+
+### 变更
+- `scripts/review/nav.mjs`（新增）：`gotoReady` / `reloadReady`（domcontentloaded + 显式关键选择器就绪，networkidle 降为可选 5s 短等待、失败忽略）、`applyThrottle`（CDP `Network.emulateNetworkConditions`）、`probeResources`（页面上下文 fetch，three 691,648B + 首屏 `index-*.js`，`bytesPerSec = bytes/durationSec`，单资源 >8s 受限；dev 回退 `/web/src/main.js` 且非决定性）。
+- `scripts/review/functional.mjs`：21 处 `networkidle` 导航换成 `gotoReady` + 路由选择器；原有断言/等待保留，不删不吞。
+- `scripts/review/capture.mjs`：9 处 `networkidle` 导航（含 1 处 reload）换成 `gotoReady` / `reloadReady`。
+- `scripts/review/prod-e2e.mjs`：巡检第三步，3 处 `networkidle` 导航（首页 / 作品库 / 音乐台）换成 `gotoReady`。
+- `scripts/review/patrol.mjs`：functional 前加速率前置探测；受限分支 `envLimited:true`、逐资源 bytes/s，functional/capture `skipped-by-env`、e2e `degraded-by-env`、0 退出不记 PASS；健康分支真失败非零退出。
+- **未改**：≤40ms 时序、240Hz 子步、≤2px 穿透、`violations`、容量守卫门限；250 关快照 sha256 `211b99a2…` 逐字段一致；只改 `scripts/review/*`，未动 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。
+- 报告 `docs/research/patrol-env-limits.md`。
+
+### 验收
+- 限速档（本地 dev + CDP 15KB/s）：`envLimited=true`、exit 0；three 691,648B / 148.882s / 4.5KB/s，三 step 标 `skipped-by-env` / `skipped-by-env` / `degraded-by-env`，未记 PASS。
+- 真红反证：正常带宽注入非空 errors → **exit 1**（errors 非空）；撤回后无脏断言，`verify:fast-song-guard` 复跑通过。
+- 线上 `patrol:prod:quick`（`output/patrol/20261222-184550/`，297.7s）全绿：functional 35/35 errors 0、capture 21 图 errors/overflow 0、prod-e2e export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.5s，render 8.7s / upload 24.8s / direct-single）；stage 判定正常（52 拍 `levelBuild` 11/11/10ms、中位 11ms / 基线 20ms，navId 互不相同）；前置探测 three ≈3142KB/s、index ≈12641KB/s，`envLimited=false`。
+
+---
+
+## v3.60 · 快歌长句拦截可读提示 + 一键拆句（P2-41）
 
 **超域从「按钮灰 / 裸技术码 / 无提示」改为可读归因 + 真实阈值建议 + 动作入口；一键拆句守字序、不丢字、不改文字，拆后重跑校验直接可用。不放宽任何判据。**
 

@@ -165,7 +165,7 @@ docker compose up --build     # http://localhost:8108
 
 ```bash
 bun run patrol:prod       # 线上巡检（全量）：线上 prod 依次跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据（约 4–5 分钟）
-bun run patrol:prod:quick # 线上快速巡检：functional + capture + prod-e2e 建台观测判定（本地约 3 分钟；GitHub Actions patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败时若有 FEISHU_WEBHOOK secret 推飞书）
+bun run patrol:prod:quick # 线上快速巡检：functional + capture + prod-e2e 建台观测判定（本地约 3 分钟；GitHub Actions patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败时若有 FEISHU_WEBHOOK secret 推飞书）。v3.61 起跑 functional 前先探关键资源速率：单资源 >8s 判环境受限（envLimited:true，逐 step 标 skipped-by-env/degraded-by-env，0 退出不记 PASS）；带宽正常但真失败仍非零退出。本地复现弱网：`bun scripts/review/patrol.mjs --base=http://127.0.0.1:5173 --throttle=80`
 bun run ab:stage -- --url=https://music-reel.adep.top/#/drop/:id --runs=3 --fixture=312  # 同会话交错 A/B 对照：对指定 URL/夹具各跑 N 次，输出六段 stage 子段与 levelBuild 中位对比表；--variantA/--variantB 传变体 query（默认 A 空、B stickerAll=1），--out 落 json 报告。可比口径只有 levelBuild.ms 与同会话交错 A/B；跨时段 buildMs/stageMs 绝对值不可比
 bun scripts/review/fast-song-measure.mjs --out=output/bench/fast-song-timing.json  # 快歌时序离线度量（无浏览器，复用 verify:marble 的 runCase + 240Hz 子步）：扫 375/250/220ms 连续多句与对照档，输出命中率、P50/P90/P95/max、超 40ms 字数与占比、净空/穿透与校验结论；静默破片（未丢字且校验放行却 >40ms/穿透超差/净空<10px）才非零退出
 bun run verify:all       # 一键：verify:ai + isolation + points + ux + no-tts + auto + marble + rhythm + build；dev server 在线时追加 verify:render / verify:export / verify:export2（-- --no-browser 跳过浏览器段，供 CI）

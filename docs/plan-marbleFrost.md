@@ -82,6 +82,22 @@
 - **已发布上线**：前端重新 publish 到 `https://music-reel.adep.top/`，首页 bundle `assets/index-450yURFK.js`（271.84KB / gzip 101.89KB，three 未回首屏包）；H19 文案在懒加载 chunk（`marbleLimits-6st-jH-m.js` 「这首排不下」、`Composer-C2AjD5DV.js` / `Drop-DGOmPXm_.js` 「自动拆成短句」「切纯音乐模式」），线上 grep 可验；`sw.js` 仍 `md-v11`。发布后复跑 `patrol:prod:quick`（`output/patrol/20261222-174437/`）全绿：functional 35/35、capture 21 图、export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.53s，export 35.5s / render 10.7s / upload 24.8s），stage 判定正常（52 拍 `levelBuild` 中位 **12ms** / 基线 20ms，采样 12/12/10，navId 互不相同）。
 - 报告 `docs/research/fast-song-guard-ux.md` + `.json`。
 
+## P2-42（v3.61 / 第 67 轮）巡检带宽受限判定改造 ✅（2026-12-23）
+
+**目标**：修平台限速（8–88KB/s）时 `networkidle` 30s 超时被记成代码红的假红——环境噪声不得判为代码失败；同时保证带宽正常时真失败仍非零退出（H20）。只改巡检脚本与文档，不动前端产物。
+
+**实现**：
+- 公共层 `scripts/review/nav.mjs`：`gotoReady`/`reloadReady`（domcontentloaded + 显式关键选择器就绪，60s 兜底；networkidle 降为可选 5s 短等待、失败忽略）；`applyThrottle`（CDP `Network.emulateNetworkConditions` 本地复现弱网）；`probeResources`（页面上下文 fetch，three 691,648B + 首屏 `index-*.js`，`bytesPerSec=bytes/durationSec`，单资源 >8s 受限；dev 回退 `/web/src/main.js` 且非决定性）。
+- `functional.mjs` 21 处、`capture.mjs` 9 处、`prod-e2e.mjs` 3 处 `networkidle` 导航换成 `gotoReady`/`reloadReady`；原有断言与等待保留，不删、不放宽、不 catch 吞掉。
+- `patrol.mjs`：functional 前先探速；受限 → `envLimited:true`、逐资源 bytes/s、functional/capture `skipped-by-env`、e2e `degraded-by-env`、0 退出不记 PASS；健康分支维持原 `step.ok` 判定，真失败非零退出。
+
+**验收结果**：
+- 限速档（本地 dev + CDP 15KB/s，`output/patrol/env-limit/`）：`envLimited=true`、exit 0；three 691,648B / 148.882s / 4.5KB/s，三 step 标注齐全，未记 PASS。
+- 真红反证：正常带宽注入非空 errors → **exit 1**（errors 非空）；撤回后无脏断言，`verify:fast-song-guard` 复跑通过。
+- 线上 `patrol:prod:quick`（`output/patrol/20261222-184550/`，297.7s）全绿：functional 35/35 errors 0、capture 21 图 errors/overflow 0、prod-e2e export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.5s，render 8.7s / upload 24.8s / direct-single）；stage 判定正常（52 拍 `levelBuild` 11/11/10ms、中位 11ms / 基线 20ms，navId 互不相同）；前置探测 three ≈3142KB/s、index ≈12641KB/s，`envLimited=false`。
+- 未动 ≤40ms / 240Hz 子步 / ≤2px / `violations` / 守卫门限；快照 sha256 `211b99a2…` 逐字段一致；只改 `scripts/review/*`，`CACHE_VERSION` 维持 md-v11。
+- 报告 `docs/research/patrol-env-limits.md`。
+
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 
 **① 修过度抓取（真问题，已改）**：v3.53 预测端按 `plan.sections[].stickers` 全集预测，落在采样窗口外的尾奏段 / 被落位判据刷掉的主题会被白抓。

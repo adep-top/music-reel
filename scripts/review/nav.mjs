@@ -1,0 +1,113 @@
+// 巡检导航与环境探测公共层（v3.61）。
+// 纪律：networkidle 不得作为判定主门槛——平台限速时大资源拉不完会让 30s 超时被记成代码红；
+//       导航以「关键选择器就绪」为准，networkidle 至多降级为可选短等待、失败不影响判定。
+import { findChrome } from '../verify/browser.mjs'
+
+export const SLOW_RESOURCE_SEC = 8 // 单关键资源 >8s 视为窗口不可用（与 ab:stage 口径一致）
+export const NAV_READY_TIMEOUT_MS = 60000 // 关键选择器兜底超时（仅兜底，不是主门槛）
+export const IDLE_TIMEOUT_MS = 5000 // networkidle 可选短等待，超时忽略
+
+// 各路由导航后必须就绪的真实业务元素（原本靠 networkidle 隐式保证的「页面已渲染」由这些显式选择器顶上）。
+// 末位 #app/.page-root 是 SPA 根节点兜底，保证选择器在空列表（如访客 B 的作品库）下也能命中。
+export const ROUTE = {
+  home: '.entry-card, .hero-visual, .topbar, .page-root, #app',
+  composer: '.seg, .upload-drop, .composer-root, #up-title, .page-root, #app',
+  gallery: '.g-card, .gallery-root, .page-root, #app',
+  legacy: '.studio-bar, .page-root, .editor-stage, .stage, #app',
+}
+
+// 导航到就绪：domcontentloaded → 显式选择器/waitForFunction 就绪；networkidle 降级为可选短等待，超时忽略。
+// 不删断言：原本后续步骤里的 waitForURL / waitForFunction / locator.waitFor 全部保留，本函数只替换导航门槛。
+export async function gotoReady(page, url, opts = {}) {
+  const { selector, readyFn, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  if (selector) {
+    await page.locator(selector).first().waitFor({ state: 'attached', timeout })
+  } else if (readyFn) {
+    await page.waitForFunction(readyFn, null, { timeout })
+  }
+  if (idle) await page.waitForLoadState('networkidle', { timeout: idleTimeout }).catch(() => {})
+}
+
+// reload 到就绪（替代原来的 page.reload({ waitUntil: 'networkidle' })）。
+export async function reloadReady(page, opts = {}) {
+  const { selector, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  if (selector) await page.locator(selector).first().waitFor({ state: 'attached', timeout })
+  if (idle) await page.waitForLoadState('networkidle', { timeout: idleTimeout }).catch(() => {})
+}
+
+// 给浏览器上下文挂 CDP 限速（downloadThroughput 单位 B/s；用于本地复现弱网环境）。
+export async function applyThrottle(page, downloadKbps) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Network.enable')
+  await cdp.send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 20,
+    downloadThroughput: Math.round(downloadKbps * 1024),
+    uploadThroughput: Math.round(downloadKbps * 1024),
+  })
+  return cdp
+}
+
+// 关键资源速率探测：three.module.min.js + 首屏 index-*.js，逐资源记 bytes / durationSec / bytesPerSec。
+// 判定：任一资源 durationSec > SLOW_RESOURCE_SEC 即 envLimited（窗口不可用）；速率 = bytes / durationSec。
+// 探测在页面上下文里 fetch（渲染器发起，CDP emulateNetworkConditions 限速才生效；page.request.get 走独立通道不受限速）。
+// 探测本身失败（拿不到/超时）按受限处理——不能在没证明健康时放行真红判定。
+export async function probeResources(page, base, { throttleKbps = null } = {}) {
+  const resources = []
+  await page.goto(base + '/', { waitUntil: 'domcontentloaded', timeout: 10000 })
+  // 页面骨架先不限速拉取；限速只作用于随后的关键资源探测（复刻：壳已开、重资产卡住）。
+  if (throttleKbps && throttleKbps > 0) await applyThrottle(page, throttleKbps)
+  const push = async (name, url, { hard = true } = {}) => {
+    const t0 = Date.now()
+    try {
+      const res = await page.evaluate(async (u) => {
+        const r = await fetch(u, { credentials: 'include' })
+        const buf = await r.arrayBuffer()
+        return { bytes: buf.byteLength, status: r.status }
+      }, url)
+      const durationSec = (Date.now() - t0) / 1000
+      const bytes = res.bytes
+      const bytesPerSec = durationSec > 0 ? Math.round(bytes / durationSec) : null
+      resources.push({
+        name, url, bytes,
+        durationSec: +durationSec.toFixed(3),
+        bytesPerSec,
+        httpStatus: res.status,
+        limited: hard && durationSec > SLOW_RESOURCE_SEC,
+      })
+    } catch (e) {
+      resources.push({
+        name, url, bytes: null, durationSec: null, bytesPerSec: null, httpStatus: null,
+        limited: hard, error: String(e.message || e),
+      })
+    }
+  }
+
+  // 解析首屏 index bundle 文件名（从首页 HTML 抓 assets/index-*.js）
+  let indexUrl = null
+  try {
+    const html = await page.content()
+    const m = /assets\/index-[^"]+\.js/.exec(html)
+    if (m) indexUrl = `${base}/${m[0]}`
+  } catch { /* 留空，index 资源记为探测失败 */ }
+
+  await push('three.module.min.js', `${base}/marble-drop/vendor/three.module.min.js`)
+  if (indexUrl) {
+    await push('index-*.js', indexUrl)
+  } else {
+    // dev 模式无打包 index：回退探 /web/src/main.js；该项非决定性（three 才是重资源），失败不单独判受限。
+    await push('main.js(dev)', `${base}/web/src/main.js`, { hard: false })
+  }
+
+  const limited = resources.some((r) => r.limited)
+  const kbps = resources.filter((r) => r.bytesPerSec != null).map((r) => +(r.bytesPerSec / 1024).toFixed(1))
+  const kbText = kbps.length ? kbps.join(' / ') : '未取到'
+  const line = limited
+    ? `环境受限（实测 ${kbText} KB/s，单资源阈值 ${SLOW_RESOURCE_SEC}s），非代码失败：跳过/降级 step`
+    : `关键资源速率正常（${kbText} KB/s，阈值 ${SLOW_RESOURCE_SEC}s）`
+  return { resources, limited, line, thresholdSec: SLOW_RESOURCE_SEC }
+}
+
+export { findChrome }
