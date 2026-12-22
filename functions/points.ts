@@ -385,6 +385,18 @@ export default async function points(ctx: AdepContext) {
     if (existing?.status === 'refunded') {
       return json(409, { ok: false, error: 'EXPORT_HOLD_REFUNDED', message: '该导出任务已退款，请重新发起导出' })
     }
+    // 幂等优先于余额校验：同一 attemptId 已经预扣/结算过，即使当前余额已不足（恰好用完），重复提交仍应返回已受理而不是 402。
+    if (existing) {
+      return json(200, {
+        ok: true,
+        free: false,
+        attemptId: parsed.attemptId,
+        amount: cost,
+        balance,
+        already: true,
+        holdStatus: existing.status || 'held',
+      })
+    }
     if (balance < cost) {
       return json(402, {
         ok: false,

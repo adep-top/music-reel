@@ -146,6 +146,17 @@ console.log('\n== 3. 余额不足 402 拦截且不扣费 ==')
   ok([...db._tables.get('points_accounts').values()].find((r) => r.visitor_id === V_A).balance === 5, '余额不变、不为负')
 }
 
+console.log('\n== 3b. 余额恰好用完时同 attemptId 重复预扣仍幂等 ==')
+{
+  const db = seed(makeDb(), 6); const ctx = { cloud: { db } }
+  const attempt = 'ex_00000000a1'
+  const h1 = await callPoints(ctx, { body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(h1) === 200 && bodyOf(h1).balance === 0 && bodyOf(h1).already === false, '余额 6 恰好全部预扣成功（余额 0）')
+  const h2 = await callPoints(ctx, { body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(h2) === 200 && bodyOf(h2).already === true && bodyOf(h2).balance === 0, '余额 0 时重复预扣仍返回 200 already:true（不误报 402）')
+  ok(countRows(db, 'points_holds') === 1 && countRows(db, 'points_ledger') === 1, '仅一条预扣单/流水，不重复扣费')
+}
+
 console.log('\n== 4. 预扣 → 结算幂等；重复提交不重复扣费 ==')
 {
   const db = seed(); const ctx = { cloud: { db } }
