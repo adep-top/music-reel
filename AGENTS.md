@@ -66,6 +66,7 @@ bun run verify:drop:calib                   # 3D 纸墙校准台端到端（32 �
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/旁字/多频段节拍 硬门槛
 bun run verify:auto                        # 无歌词自动氛围歌词（38 项：校验通过 + buildRunNodes 完整排片 + 确定性）
 bun run verify:fast-song-guard             # 快歌长句拦截可读提示 + 一键拆句（不联网：可读提示含数字与入口 / 技术码不进主文案 / 拆句守恒与口径一致 / 拆后一字一片必撞 ≤40ms）
+bun scripts/research/fast-song-gate.mjs     # 快段长句门限（MARBLE_LIMITS.fastMinGapMs=800）下探评估（离线）：10/11/12 字 × 700–800ms 每格 5 组扫参 + 只读 .adep/data/project.sqlite 病例统计；当前结论维持 ≥0.8s（报告 docs/research/fast-song-domain.md P2-44 节）
 bun run verify:auto:e2e                    # 一键生成 MV 端到端 21 项（需 dev server：loading 遮罩 → 纯音乐默认保留球/拨片 → 自动导出；再开自动歌词拨片就位）
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
