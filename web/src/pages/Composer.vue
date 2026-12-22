@@ -404,9 +404,11 @@ function showSong(created) {
   setStatus(`已就绪：${created.title}`, 'success')
   songPlaySrc.value = ''
   // v3.53：节拍/歌词就位、用户仍在音乐台时，按预测主题空闲预取贴纸整包（失败静默、不阻塞）
+  // 时长口径对齐 Drop.vue：只信入库的 song.durationMs，缺省落 30000；不用本地 fileDurMs 估算顶替
+  // （Drop 侧没有这个本地估算，两边取值优先级不一致会让段边界/主题集合错位）。
   const lines = created?.lyrics?.lines || []
   const rhythm = created?.rhythm || null
-  prefetchStickerPacks({ lines, rhythm, durationMs: created?.durationMs || fileDurMs.value || 30000 })
+  prefetchStickerPacks({ lines, rhythm, durationMs: created?.durationMs || 30000, songId: created?.id || null })
   if (created?.audioUrl) {
     playableUrl(created.audioUrl, created.audioParts)
       .then((url) => { if (song.value?.id === created.id) songPlaySrc.value = url })

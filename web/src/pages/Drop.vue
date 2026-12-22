@@ -368,10 +368,17 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     // v3.53 贴纸预取对照：预测主题 vs 实际主题，浪费主题与字节进 __dropTiming.prefetch
     const preRec = window.__prefetchStickers || null
     const preActual = [...new Set(bestData.plan.sections.flatMap((s) => s.stickers || []))]
-    const prePredicted = preRec?.predicted || []
+    // 身份 key 对齐 enginePrefetch.recordKey：先 song id，缺 id 退歌词句数 + 总长 + 时长指纹；
+    // key 不匹配说明是上一首的残留记录，不得采纳（predicted/bytes 归错，wastedBytes 统计就脏了）
+    const preLines = bestData.lyrics?.lines || []
+    const preFp = `fp:${preLines.length}:${preLines.map((l) => l?.text || '').join('').length}:${durationMs}`
+    const preKey = song.value?.id ? `song:${song.value.id}` : preFp
+    const preMatched = !!(preRec && preRec.key === preKey)
+    const prePredicted = preMatched ? (preRec?.predicted || []) : []
     const preHit = prePredicted.filter((t) => preActual.includes(t))
     const preWasted = prePredicted.filter((t) => !preActual.includes(t))
     const preWastedBytes = preWasted.reduce((a, t) => a + (preRec?.bytes?.[t] || 0), 0)
+    const preRecordStatus = !preRec ? 'none' : preMatched ? 'matched' : 'stale'
     window.__dropTiming = {
       seed: bestData.plan.seed, beats: bestData.beats.beats.length, grid: bestData.beats.grid.length,
       bpm: Math.round(bestData.beats.bpm * 10) / 10, hits: best.hits, secs: best.secs,
@@ -400,8 +407,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       rhythmResolveMs: rhythmResolveMs.value,
       setupAt: Math.round(setupAt),
       rhythmResolvedAt: rhythmResolvedAt ? Math.round(rhythmResolvedAt) : 0,
-      // v3.53 贴纸整包预取诊断：predicted/actual/hit/wasted/wastedBytes/fetchedAt
-      prefetch: { predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0 },
+      // v3.53 贴纸整包预取诊断：predicted/actual/hit/wasted/wastedBytes/fetchedAt/record/predictedDurationMs
+      prefetch: { record: preRecordStatus, predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0, predictedDurationMs: preRec?.predictedDurationMs || 0 },
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({

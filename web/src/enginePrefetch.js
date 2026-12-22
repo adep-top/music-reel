@@ -56,7 +56,7 @@ export function prefetchDropEngine() {
 
 const PREPACK_FLAG = 'noPrefetchStickers'
 const prepackDone = new Set()   // 本会话已预取过的主题（内存去重；HTTP 缓存兜底）
-let prepackRecord = null        // 可观测记录：预测/已抓/字节
+let prepackRecord = null        // 可观测记录：身份 key / 预测 / 已抓 / 字节 / 预测所用时长
 
 function onDropRoute() {
   return /^#\/(drop|editor)\//.test(window.location.hash)
@@ -65,6 +65,16 @@ function onDropRoute() {
 /** A/B 对照开关：hash 里带 noPrefetchStickers=1 即关闭预取。 */
 function prepackFlagOff() {
   return new RegExp(`[?&]${PREPACK_FLAG}=1(?:&|$)`).test(window.location.hash)
+}
+
+/**
+ * 记录身份 key：跨作品不能复用旧记录（先预取 A → 回音乐台进 B，B 读到 A 的旧记录会把字节归错）。
+ * 优先用歌曲 id；缺 id 时退到「歌词句数 + 歌词总长 + 时长」指纹。
+ */
+function recordKey({ songId, lines, durationMs }) {
+  if (songId) return `song:${songId}`
+  const text = (lines || []).map((l) => l?.text || '').join('')
+  return `fp:${(lines || []).length}:${text.length}:${Number(durationMs) || 0}`
 }
 
 /**
@@ -86,14 +96,23 @@ async function predictThemes({ lines, rhythm, durationMs }) {
  * 节拍解析完成、用户仍在音乐台/上传页时，按预测主题预取整包 json+bin。
  * 失败一律静默：抓不到只是回到原来的时间线，绝不抛错打断交互。
  */
-export async function prefetchStickerPacks({ lines, rhythm, durationMs }) {
+export async function prefetchStickerPacks({ lines, rhythm, durationMs, songId }) {
   if (typeof window === 'undefined') return
   if (warmupBlocked() || onDropRoute() || prepackFlagOff()) return
+  const key = recordKey({ songId, lines, durationMs })
   const predicted = await predictThemes({ lines, rhythm, durationMs })
-  if (!predicted.length) return
+  const base = { key, predicted, fetched: [], bytes: {}, predictedDurationMs: Number(durationMs) || 0, at: Date.now() }
+  if (!predicted.length) {
+    // 纯音乐 / 无歌词：预测为空，不预取；仍落一条空记录供 Drop 对照（避免读到上一首的残留）
+    prepackRecord = base
+    window.__prefetchStickers = prepackRecord
+    return
+  }
   const fresh = predicted.filter((t) => !prepackDone.has(t))
   if (!fresh.length) {
-    prepackRecord = { predicted, fetched: [], bytes: {}, at: Date.now() }
+    // 主题都在缓存里：不重复抓，但记录必须覆盖旧身份，否则 Drop 会把上一首的预测/字节归到本关
+    prepackRecord = base
+    window.__prefetchStickers = prepackRecord
     return
   }
   whenIdle(async () => {
@@ -111,8 +130,8 @@ export async function prefetchStickerPacks({ lines, rhythm, durationMs }) {
         /* 失败静默 */
       }
     }
-    prepackRecord = { predicted, fetched, bytes, at: Date.now() }
-    if (typeof window !== 'undefined') window.__prefetchStickers = prepackRecord
+    prepackRecord = { ...base, fetched, bytes }
+    window.__prefetchStickers = prepackRecord
   })
 }
 

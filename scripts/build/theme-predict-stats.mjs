@@ -82,6 +82,7 @@ function synthRhythm(beats, durMs) {
 
 // ---------- 跑样本 ----------
 const perLevel = []
+const levelInputs = []   // 留存原始输入供 durationMs 敏感性扫描复用
 let skipped = 0
 const skipReasons = {}
 const themeFreq = {}        // theme → 被实际用到的关数
@@ -116,6 +117,7 @@ for (const cfg of BEAT_CONFIG) {
     }
     const P = new Set(data.plan.sections.flatMap((s) => s.stickers || []))
     const A = new Set(lv.secs.flatMap((s) => s.stickers || []))
+    levelInputs.push({ lines, rhythm, durationMs: cfg.durMs, beats: cfg.beats, baseline: [...P] })
     const I = [...P].filter((x) => A.has(x))
     const waste = [...P].filter((x) => !A.has(x))
     const missing = [...A].filter((x) => !P.has(x))
@@ -188,6 +190,60 @@ const summary = {
   packBytes,
 }
 
+// ---------- durationMs 敏感性扫描（P2-37 收口） ----------
+// 同一份歌词+节拍，预测侧 durationMs 相对实际值 ×{0.9,0.95,1.0,1.05,1.1}，以及缺值落 30000 的极端；
+// 统计主题集合是否变化 / 变了几个主题 / 变化后浪费字节（预测了基线实际没用的）与漏预测字节（基线实际没预测到的）。
+const DURATION_FACTORS = [0.9, 0.95, 1.0, 1.05, 1.1]
+const MISSING_DURATION = 30000
+function themeSetOf(lines, rhythm, durationMs) {
+  const d = buildDropData({ title: '敏感性', lines, rhythm, durationMs, seed: 1 })
+  return new Set(d.plan.sections.flatMap((s) => s.stickers || []))
+}
+function diffOne(lines, rhythm, durationMs, baseline) {
+  const V = themeSetOf(lines, rhythm, durationMs)
+  const B = new Set(baseline)
+  const added = [...V].filter((t) => !B.has(t))
+  const removed = [...B].filter((t) => !V.has(t))
+  return { added, removed }
+}
+const sensitivity = DURATION_FACTORS.map((f) => {
+  let changed = 0, added = 0, removed = 0, wasteBytes = 0, missingBytes = 0
+  const changedRows = []
+  for (const inp of levelInputs) {
+    const { added: a, removed: r } = diffOne(inp.lines, inp.rhythm, Math.round(inp.durationMs * f), inp.baseline)
+    if (a.length || r.length) {
+      changed++
+      added += a.length; removed += r.length
+      wasteBytes += a.reduce((x, t) => x + (packBytes[t]?.total || 0), 0)
+      missingBytes += r.reduce((x, t) => x + (packBytes[t]?.total || 0), 0)
+      changedRows.push({ beats: inp.beats, added: a, removed: r })
+    }
+  }
+  return {
+    factor: f, levels: levelInputs.length, changed,
+    changedRate: +(changed / Math.max(1, levelInputs.length)).toFixed(4),
+    addedTotal: added, removedTotal: removed,
+    avgAddedPerChanged: changed ? +(added / changed).toFixed(2) : 0,
+    avgRemovedPerChanged: changed ? +(removed / changed).toFixed(2) : 0,
+    wasteBytes, missingBytes,
+    changedRows: changedRows.slice(0, 20),
+  }
+})
+const missingRow = {
+  scenario: 'missing-durationMs-30000', levels: levelInputs.length,
+  changed: 0, addedTotal: 0, removedTotal: 0, wasteBytes: 0, missingBytes: 0,
+}
+for (const inp of levelInputs) {
+  const { added: a, removed: r } = diffOne(inp.lines, inp.rhythm, MISSING_DURATION, inp.baseline)
+  if (a.length || r.length) {
+    missingRow.changed++; missingRow.addedTotal += a.length; missingRow.removedTotal += r.length
+    missingRow.wasteBytes += a.reduce((x, t) => x + (packBytes[t]?.total || 0), 0)
+    missingRow.missingBytes += r.reduce((x, t) => x + (packBytes[t]?.total || 0), 0)
+  }
+}
+missingRow.changedRate = +(missingRow.changed / Math.max(1, levelInputs.length)).toFixed(4)
+summary.durationSensitivity = { factors: sensitivity, missing: missingRow }
+
 // 闸门判定
 const rate = summary.strict.rate
 summary.verdict = {
@@ -245,6 +301,18 @@ ${Object.entries(s.themeFreq).map(([t, n]) => `- **${t}**：实际 ${n} 关 / �
 - 离线 POOL 短语按关键词构造，关键词密度高于真实口语化歌词；真实歌词关键词稀疏时会落到兜底主题（ranked / CYCLE），预测器同样计算该兜底，但离线样本无法覆盖「歌词在预测后被改写 / 手动分段覆盖」的分歧。
 - 主题归属与 seed 无关（seed 只影响道具轮换游标与球色），离线实测主题集合不随 seed 变。
 - 真实世界的预测偏差由线上 __dropTiming.prefetch（predicted / actual / hitThemes / wastedThemes / wastedBytes）持续对照度量；若线上 wastedBytes 持续偏高，应回退为不预取。
+
+## 7. durationMs 敏感性扫描（P2-37 收口）
+
+> 同一份歌词 + 节拍，预测侧 durationMs 相对实际值取不同系数（以及缺值落 30000 的极端）；段边界随时长挪动，段数/主题集合可能随之变化。下表统计主题集合相对基线（×1.0）变了几关、各增/减几个主题、浪费字节（预测了基线实际没用的）与漏预测字节（基线实际没预测到的）。
+
+| 时长系数 | 关数 | 主题集合变化关数 | 变化率 | 新增主题合计 | 移除主题合计 | 浪费字节 | 漏预测字节 |
+|---|---|---|---|---|---|---|---|
+${s.durationSensitivity.factors.map((f) => `| ×${f.factor} | ${f.levels} | ${f.changed} | ${(f.changedRate * 100).toFixed(1)}% | ${f.addedTotal} | ${f.removedTotal} | ${f.wasteBytes}B | ${f.missingBytes}B |`).join('\n')}
+| 缺值落 30000 | ${s.durationSensitivity.missing.levels} | ${s.durationSensitivity.missing.changed} | ${(s.durationSensitivity.missing.changedRate * 100).toFixed(1)}% | ${s.durationSensitivity.missing.addedTotal} | ${s.durationSensitivity.missing.removedTotal} | ${s.durationSensitivity.missing.wasteBytes}B | ${s.durationSensitivity.missing.missingBytes}B |
+
+- 取值口径对齐：Composer 预取只信入库 song.durationMs（缺省 30000），与 Drop 侧 song.durationMs || video.durationMs || 30000 同一优先级；不再用本地 fileDurMs 估算顶替 Drop 看不到的时长。
+- 预测记录带 predictedDurationMs 便于线上对照；进纸墙后改歌词 / 拖句 / 重新切段导致主题漂移，预取那包计入 wastedBytes 观测，不做二次预取。
 `
   await writeFile(join(ROOT, 'docs/research/theme-predict-stats.md'), md)
   console.log('\n已写 docs/research/theme-predict-stats.md / .json')
