@@ -763,7 +763,8 @@ async function restoreLotUsages(
         status: 'active',
       })
     }
-    await db.table('points_lot_usages').where('id', String(u.id)).delete()
+    // 事务内删除统一走 writeQuery，确保跟随事务句柄与回滚语义。
+    await db.writeQuery('DELETE FROM points_lot_usages WHERE id = ?', [String(u.id)])
   }
 }
 

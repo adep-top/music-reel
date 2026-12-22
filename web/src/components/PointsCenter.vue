@@ -939,14 +939,25 @@ function fmtPrice(fen) {
   return '¥' + (Number(fen) / 100).toFixed(2).replace(/\.00$/, '')
 }
 
+function parseTimeMs(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string') {
+    const n = Number(v)
+    if (Number.isFinite(n) && n > 0) return n
+    const t = Date.parse(v)
+    if (Number.isFinite(t)) return t
+  }
+  return 0
+}
+
 function fmtTime(ms) {
-  const d = new Date(Number(ms) || 0)
+  const d = new Date(parseTimeMs(ms))
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 function fmtDateTime(ms) {
-  const d = new Date(Number(ms) || 0)
+  const d = new Date(parseTimeMs(ms))
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
@@ -1422,7 +1433,7 @@ onBeforeUnmount(() => {
                 <div class="invoice-app-meta">
                   <span class="invoice-app-amount">{{ fmtPrice(app.amountMinor) }}</span>
                   <span class="order-status" :class="app.status">{{ invoiceStatusLabel(app.status) }}</span>
-                  <span class="invoice-app-time">{{ fmtDateTime(app.createdAt) }}</span>
+                  <span class="invoice-app-time">{{ fmtDateTime(app.issuedAt || app.createdAt) }}</span>
                   <span v-if="app.invoiceNo" class="order-id">发票号：{{ app.invoiceNo }}</span>
                   <button
                     v-if="app.status === 'issued' && app.hasFile"

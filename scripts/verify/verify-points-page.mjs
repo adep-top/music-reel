@@ -48,6 +48,8 @@ ok(center.includes('function startInvoicePoll()') && center.includes('setInterva
 ok(center.includes("a.status === 'pending' || a.status === 'issuing'"), '仅 pending/issuing 申请触发轮询')
 ok(center.includes('发票状态更新：') && center.includes('toast(`发票状态更新'), '状态变化有站内提示（notice + toast）')
 ok(center.includes('app.status === \'issued\' && app.hasFile') && center.includes('downloadInvoice(app)'), '已开具可下载电子发票')
+ok(center.includes('function parseTimeMs(v)') && center.includes('const t = Date.parse(v)'), '发票时间兼容平台 ISO 字符串，避免显示 1970')
+ok(center.includes('fmtDateTime(app.issuedAt || app.createdAt)'), '已开具申请优先展示开具时间，未开具回退申请时间')
 ok(center.includes('invoiceFocusId') && center.includes('is-focused'), '?invoice= 深链定位并高亮对应申请')
 ok(center.includes('stopInvoicePoll()'), '组件卸载清理轮询定时器')
 
@@ -55,6 +57,13 @@ console.log('\n== 4b. 支付查单健壮性 ==')
 ok(apiJs.includes("syncOrder: (orderId) => request('points/order-status'") && apiJs.includes('timeoutMs: 20000'), '前端查单请求带 20s 超时，避免永久停在查询中')
 ok(center.includes('let syncQueued = false') && center.includes('if (syncing.value) {') && center.includes('syncQueued = true'), '查单在途时保留 postMessage/轮询触发，结束后补查')
 ok(pointsFn.includes('export const timeoutMs = 30000'), 'points 云函数超时 30s，覆盖平台刷新查单耗时')
+
+console.log('\n== 4c. 站点统一 AI 音乐状态提示 ==')
+ok(composer.includes('siteAiReady') && composer.includes('站点统一 AI 音乐服务已启用'), '站点已配置 AI 时状态条不再误报「尚未配置」')
+ok(composer.includes('无需填写 Key') && composer.includes('每次生成消耗'), '站点 AI 启用时明确告知无需 Key 与积分消耗')
+ok(composer.includes('使用自带 Key') && composer.includes('v-else>尚未配置 AI 音乐服务'), '未配置时保留配置引导，已配置站点时仍可切自带 Key')
+ok(!composer.includes('setInterval(async') && composer.includes('串行轮询') && composer.includes('setTimeout(run, delay)'), 'AI 生成轮询改为串行 setTimeout，避免请求重叠堆积')
+ok(composer.includes('AI 正在谱曲'), '轮询期间展示谱曲进度提示而非停留提交中')
 
 console.log('\n== 5. 移动端布局与构建 ==')
 ok(center.includes('.points-page-wrap .points-panel.embedded') && center.includes('@media (max-width: 640px)'), '独立页嵌入样式 + 移动端媒体查询')

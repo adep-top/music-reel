@@ -82,6 +82,13 @@ function makeDb() {
         return { changes: 1 }
       }
       // 入账 upsert：账户缺失则建账
+      if (/^DELETE FROM points_lot_usages WHERE id = \?/.test(sql)) {
+        const [id] = params
+        const rows = rowsOf('points_lot_usages')
+        if (!rows.has(id)) return { changes: 0 }
+        rows.delete(id)
+        return { changes: 1 }
+      }
       if (/^INSERT INTO points_accounts/.test(sql)) {
         const [visitor, amount, ts] = params
         const rows = rowsOf('points_accounts')
@@ -251,7 +258,7 @@ console.log('\n== 4. 站点统一生成：失败 → 自动退款，重复轮询
   ok(bal === 20, '退款后余额回到 20')
 
   // 重复轮询续查：退款幂等，不再加余额、不写第二条 refund 流水。
-  const pollCtx = { ...ctx, body: { id: r.song.id, aiConfig: undefined } }
+  const pollCtx = { ...ctx, path: '/api/songs/status', body: { id: r.song.id, aiConfig: undefined } }
   await songs(pollCtx)
   refunds = await ledgerRows(db, V_A, 'refund')
   ok(refunds.length === 1, '重复轮询退款幂等：仍只有 1 条 refund 流水')
@@ -259,6 +266,23 @@ console.log('\n== 4. 站点统一生成：失败 → 自动退款，重复轮询
   ok(hold && hold.status === 'refunded', '重复轮询后预扣单保持 refunded')
   bal = await getBalance(ctx, V_A)
   ok(bal === 20, '重复轮询后余额仍为 20（未重复加余额）')
+
+  // 断点自愈：模拟「落 failed 后、退款事务完成前函数被中断」的存量数据
+  // （预扣单仍 held、余额已扣、无 refund 流水），下一次详情查询应自动补退。
+  await db.table('points_holds').where('id', hold.id).update({ status: 'held', refunded_at: null })
+  await db.table('points_ledger').where('id', refunds[0].id).delete()
+  db._tables.get('points_accounts').get(V_A).balance = 10
+  const healed = await songs(pollCtx)
+  ok(healed.ok === true && healed.song.status === 'failed', '失败任务再次查询仍返回 failed')
+  refunds = await ledgerRows(db, V_A, 'refund')
+  ok(refunds.length === 1 && refunds[0].delta === 10, '断点自愈：补写 refund +10 流水')
+  hold = await holdRow(db, V_A, r.song.id)
+  ok(hold && hold.status === 'refunded', '断点自愈：预扣单置为 refunded')
+  bal = await getBalance(ctx, V_A)
+  ok(bal === 20, '断点自愈：余额退回 20')
+  await songs(pollCtx)
+  refunds = await ledgerRows(db, V_A, 'refund')
+  ok(refunds.length === 1, '断点自愈后重复查询不重复退款')
   globalThis.fetch = realFetch
 }
 

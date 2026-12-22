@@ -77,6 +77,8 @@ const uploadLabel = computed(() => {
 })
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
+const siteAiReady = computed(() => !!pointsState.pricing?.siteConfigured)
+const aiStatusOn = computed(() => aiConfigured.value || siteAiReady.value)
 const aiBaseHint = computed(() => shortBase(aiConfigState.config))
 
 // PAY-02：本次生成的幂等键（同一次提交重试复用，直到任务终态；服务端保证不再次扣费）。
@@ -163,6 +165,7 @@ function setDuration(sec) {
 }
 
 let pollTimer = null
+let pollToken = 0
 // 生成时快照一份用户 AI 配置给轮询续查用（避免轮询途中用户改配置导致前后不一致）
 let pendingAiConfig = null
 
@@ -281,27 +284,44 @@ async function loadDemo() {
 }
 
 function poll(id) {
-  clearInterval(pollTimer)
-  pollTimer = setInterval(async () => {
+  stopPoll()
+  const token = ++pollToken
+  let rounds = 0
+  setStatus('AI 正在谱曲，通常需要 1–3 分钟，请稍候…')
+  // 串行轮询：上一次请求返回（含超时）后再排下一次，绝不重叠发射。
+  // 生成/回存音频的单个请求可能持续数十秒，并发轮询会堆积请求拖垮函数容器。
+  const run = async () => {
+    pollTimer = null
+    if (token !== pollToken) return
+    rounds++
     try {
       const { song: current } = await api.songs.poll(id, pendingAiConfig || undefined)
+      if (token !== pollToken) return
       if (current.status === 'succeeded') {
         stopPoll()
-        refreshPoints()
+        await refreshPoints()
         showSong(current)
-      } else if (current.status === 'failed') {
+        return
+      }
+      if (current.status === 'failed') {
         stopPoll()
-        // 失败已由服务端幂等退款；刷新余额展示退回的积分。
-        refreshPoints()
+        // 失败由服务端幂等退款（含失败终态自愈）；刷新余额展示退回的积分。
+        await refreshPoints()
         setStatus(current.error || '生成失败，请稍后重试', 'error')
         aiBusy.value = false
+        return
       }
-    } catch { /* 轮询容错 */ }
-  }, 2000)
+    } catch { /* 轮询容错：下一轮重试 */ }
+    if (token !== pollToken) return
+    const delay = rounds < 10 ? 3000 : rounds < 30 ? 5000 : 8000
+    pollTimer = setTimeout(run, delay)
+  }
+  pollTimer = setTimeout(run, 1500)
 }
 
 function stopPoll() {
-  if (pollTimer) clearInterval(pollTimer)
+  pollToken++
+  if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
 }
 
@@ -430,15 +450,18 @@ onBeforeUnmount(stopPoll)
       <!-- AI 生成 -->
       <template v-if="mode === 'ai'">
         <!-- AI 服务状态条：未配置时直接引导打开配置弹窗；已配置时展示当前指向并允许修改 -->
-        <div class="ai-status-bar" :class="{ on: aiConfigured }">
-          <span class="ai-status-ico"><Icon :name="aiConfigured ? 'check' : 'key'" :size="15" /></span>
+        <div class="ai-status-bar" :class="{ on: aiStatusOn }">
+          <span class="ai-status-ico"><Icon :name="aiStatusOn ? 'check' : 'key'" :size="15" /></span>
           <div class="ai-status-text">
-            <b>{{ aiConfigured ? `AI 服务已配置 · ${aiConfigState.config.model || '默认模型'}` : '尚未配置 AI 音乐服务' }}</b>
+            <b v-if="aiConfigured">AI 服务已配置 · {{ aiConfigState.config.model || '默认模型' }}</b>
+            <b v-else-if="siteAiReady">站点统一 AI 音乐服务已启用</b>
+            <b v-else>尚未配置 AI 音乐服务</b>
             <span v-if="aiConfigured">{{ aiBaseHint }} · 配置仅保存在本机浏览器</span>
+            <span v-else-if="siteAiReady">无需填写 Key · 每次生成消耗 {{ aiMusicCost }} 积分；也可使用自己的 Key 免费生成</span>
             <span v-else>点右侧填入你自己的 AI API 地址与密钥，或直接载入示例作品体验完整流程</span>
           </div>
           <button type="button" class="btn sm ai-status-btn" @click="openAiConfig">
-            <Icon name="gear" :size="13" />{{ aiConfigured ? '修改配置' : '配置 AI 服务' }}
+            <Icon name="gear" :size="13" />{{ aiConfigured ? '修改配置' : siteAiReady ? '使用自带 Key' : '配置 AI 服务' }}
           </button>
         </div>
 

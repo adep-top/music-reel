@@ -102,9 +102,11 @@ function authHeader(key: string): Record<string, string> {
 }
 
 /** 把“连不上 / 超时”这类网络异常翻译成可读中文（不透出密钥、不糊一长串堆栈）。 */
-function friendlyNetworkError(e: unknown, base: string): string {
+function friendlyNetworkError(e: unknown, base: string, timeoutSec?: number): string {
   const msg = e instanceof Error ? e.message : String(e)
-  if (msg === 'TIMEOUT') return `连接 AI 音乐服务超时：${base} 在 9 秒内没有响应`
+  if (msg === 'TIMEOUT') {
+    return `连接 AI 音乐服务超时：${base}${timeoutSec ? ` 在 ${timeoutSec} 秒内没有响应` : ' 没有响应'}`
+  }
   if (/abort|timeout/i.test(msg)) return `连接 AI 音乐服务超时：${base} 没有响应`
   return `无法连接 AI 音乐服务（${base}）：请检查 API 地址是否正确、服务是否在线、网络是否可达`
 }
@@ -129,7 +131,7 @@ async function createMusicTask(
       }),
     }), 15000)
   } catch (e) {
-    throw new Error(friendlyNetworkError(e, `${cfg.base}/generate`))
+    throw new Error(friendlyNetworkError(e, `${cfg.base}/generate`, 15))
   }
   if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '创建任务'))
   const data = (await resp.json()) as Record<string, unknown>
@@ -154,7 +156,7 @@ async function fetchMusicTask(ctx: AdepContext, cfg: MusicRuntimeConfig, externa
       headers: authHeader(cfg.key),
     }), 12000)
   } catch (e) {
-    throw new Error(friendlyNetworkError(e, `${cfg.base}/feed/${externalId}`))
+    throw new Error(friendlyNetworkError(e, `${cfg.base}/feed/${externalId}`, 12))
   }
   if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '查询任务状态'))
   const feed = (await resp.json()) as Record<string, unknown>
@@ -197,7 +199,7 @@ async function downloadAudioToStorage(
   try {
     resp = await withTimeout(externalFetch(ctx, audioUrl), 90000)
   } catch (e) {
-    throw new Error(friendlyNetworkError(e, audioUrl))
+    throw new Error(friendlyNetworkError(e, audioUrl, 90))
   }
   if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '下载音频'))
   const buf = await resp.arrayBuffer()
@@ -272,6 +274,17 @@ async function getSongDetail(
       row = await db.where('id', id).first()
     }
   }
+  // 失败终态自愈：若预扣单仍为 held（例如上次退款途中函数被 OOM / 重启打断），
+  // 后续任意一次详情查询都幂等补退，避免用户被静静吞掉积分。
+  if (row.status === 'failed') {
+    try {
+      await refundHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+    } catch (e) {
+      // 本次补退失败不阻塞查询，下次轮询继续；记录原因便于排查。
+      console.error('[songs] refund self-heal failed', id, e instanceof Error ? e.message : String(e))
+    }
+    row = await db.where('id', id).first()
+  }
   return row
 }
 
@@ -334,7 +347,7 @@ export default async function songs(ctx: AdepContext) {
         : '地址可达'
       return { ok: true, reachable: true, status: resp.status, message: `${authHint} · HTTP ${resp.status}` }
     } catch (e) {
-      return { ok: false, code: 'UNREACHABLE', message: friendlyNetworkError(e, cfg.base) }
+      return { ok: false, code: 'UNREACHABLE', message: friendlyNetworkError(e, cfg.base, 9) }
     }
   }
 
