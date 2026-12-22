@@ -363,7 +363,7 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - **阻塞二：平台管理员登录态缺失**。无法登录 `https://adep.top/admin/invoices` 审核 PAY-05 留下的测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`（访客 `smoke_e88afc0e276a4285`，状态 `pending`），因此「开始处理 → 上传电子发票 → 开具 → 音乐站私有下载」真实链路未在生产跑通；平台后端 705 例与音乐站 `verify:invoices` 50 项覆盖逻辑。应用户登录管理员后按管理端流程审核测试申请，再复测下载同一文件。
 - **未伪造**：未创建管理员会话、未写入假发票文件、未改生产订单状态。
 
-## PAY-11 每日资金对账与补单（2026-12-22，代码与本地验证完成，待平台接口部署后上线）
+## PAY-11 每日资金对账与补单（2026-12-22，已上线并线上验收）
 
 ### 架构
 
@@ -450,10 +450,17 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 5. **审计**：每次修复写 `points_reconcile_repairs`（前后状态 / 是否入账 / 结果 / 明细），不落 Key；`repair:<orderId>` 锁防并发。
 6. 修复后建议对该订单再 `POST /run {orderId}` 复核，或按上面只读接口查看最新报告。
 
-### 限制与未上线项
+### 限制与线上观测
 
 - **平台已付本地无单只告警、不自动补建**：缺本地套餐与归属，人工核查后再补单。
 - **金额不一致不自动修复**：以平台金额为准的人工处理。
 - 对账 / 修复不绕过 PAY-07 的金额、归属、单号校验；任何入账都走既有幂等流水 / 批次链路。
-- 平台 PAY-11 订单列表接口已合入 main（adep `76ff06bf`），**由上级统一部署**；本仓库未部署、未触发线上迁移。平台接口若返回 404 / 未挂载，run 落 `status=error` 并 502 `RECONCILE_PLATFORM_ERROR`，告警记录原因；待接口上线后按本 Runbook 做线上只读验收（先 `latest` / `runs` 只读，再单笔 `recheck` 复核测试单）。
+- 线上剩余 1 笔 `stale_pending` 为 2026-12-21 测试访客的未支付测试单（平台仍 pending），历史 10 笔测试 pending 已经 `repair {mode:'recheck'}` 清理 9 笔、1 笔平台仍 pending 保留观察；不影响真实用户订单。
+
+### 上线记录（2026-12-22）
+
+- **平台**：adep main `76ff06bf` 提供只读订单分页端点 `GET /api/v1/projects/:projectId/payments/orders`；生产镜像 `adep:incr-20261222-100029` 切换为 `:latest` / `:20261222-pay11-reconcile`，回滚锚点 `:rollback-20261222-1001`；无 Key 访问返回 401。
+- **音乐站**：生产迁移新建 5 表（`points_reconcile_runs / diffs / locks / alerts / repairs`，新增列 0、跳过 14）；`bun run deploy` 发布 `points-reconcile v2` 等 11 个函数；`POINTS_RECONCILE_SECRET` 已写入平台加密 env 与 GitHub repo secret（值不回显，仅存在于这两处）。
+- **线上验收**：无 secret 调 `/latest` → 401；GitHub Actions `.github/workflows/points-reconcile.yml` run `50953205419` 首次运行成功但暴露「本地 closed + 平台 closed 误报 `status_mismatch`」；修复 `96fc217` 后 `verify:reconcile` 84 项全绿，重新发布并复跑 run `50953867624` success（`platformCount=17, localCount=17, diffCount=10, newDiffCount=0, alertedCount=0, diffTypes={stale_pending:10}`，验证告警去重生效）；对历史 10 笔测试 pending 执行受保护 `repair/recheck` 10 笔（9 笔归位、1 笔平台仍 pending）；再次对账 run `50954150955` success：`diffCount=1, diffTypes={stale_pending:1}`。
+- **故障容错**：平台接口不可用时 run 落 `status=error` 并返回 502 `RECONCILE_PLATFORM_ERROR`，告警记录原因且不打印 Key（本地 mock 覆盖）；工作流非 2xx / `status=error` 退出 1。
 
