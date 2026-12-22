@@ -334,6 +334,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   const s = await DropStage.create({
     plan: data.plan, beats: data.beats, lyrics: data.lyrics, manifest, pics: data.pics,
     w: size.w, h: size.h, shadowSize: size.shadow,
+    // A/B 诊断：#/drop/:id?stickerAll=1 强制旧行为（贴纸全解后才首帧），用于同帧像素对比
+    stickerAll: /[?&]stickerAll=1(?:&|$)/.test(window.location.hash),
   })
   const stageMs = Math.round(performance.now() - stageClock)
   if (disposed) { s.dispose(); return }
@@ -382,6 +384,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       pickMs, stageMs,
       // 关卡内部：版本预算 / 实际跑了几版 / 单版耗时 / 违规数（长曲排得下排不下看 violations）
       levelBuild: best.levelBuild || null, violations: best.violations ?? null,
+      // 贴纸两级解码诊断（v3.50）：awaitedDecodes/deferred/firstFrameMs/allMs
+      stickers: best.stickersTiming || null,
       seedFromCache: !!cached,
       pick: picked?.all || null,
       // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台
@@ -863,6 +867,8 @@ async function runPrecheck({ quiet = false } = {}) {
   precheck.running = true
   precheck.items = []
   precheck.loopDiff = null
+  // v3.50：贴纸二级后台解码，抽帧前先等全解完，否则预检帧会缺贴纸
+  await stage.ensureStickers()
   const tmp = document.createElement('canvas')
   tmp.width = 320
   tmp.height = 568
@@ -1105,6 +1111,8 @@ async function onExport() {
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
     await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
+    // v3.50：等贴纸全解完再抽帧，否则前几帧会缺贴纸（自动导出也走这里）
+    await stage.ensureStickers()
     const totalMs = Math.max(1000, Math.round(totalSec.value * 1000))
     const startSec = stageT0.value - offSec()
     const adapter = asExportEngine(stage, ctx, EXPORT.w, EXPORT.h, startSec, {

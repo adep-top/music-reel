@@ -36,11 +36,11 @@
     ready: false,
     error: '',
     info: null,
-    async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048 }) {
+    async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false }) {
       try {
         level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director))
         stage = new Stage(canvas, { capture: true, shadowSize })
-        await stage.setLevel(level, '')
+        await stage.setLevel(level, '', { stickerAll })
         this.resize(w, h)
         stage.render(level.T0)
         this.ready = true
@@ -52,6 +52,9 @@
           levelBuild: level.build || null, violations: level.violations,
           // 片头取景：预卷时刻与正片开始的镜头横向差（越大，墙上的标题越容易被推出画面）
           camShift: Math.abs(c1[0] - c0[0]),
+          // 贴纸两级解码诊断（v3.50）：awaitedDecodes=建台路径内解的张数、deferred=二级后台解的张数、
+          // firstFrameMs=一级解完相对建台开始的 ms、allMs=全解完 ms
+          stickers: stage.stickerTiming || null,
         }
         return this.info
       } catch (e) {
@@ -65,6 +68,8 @@
       canvas.style.width = w + 'px'
       canvas.style.height = h + 'px'
     },
+    // 导出 / 预检 / 自动导出抽帧之前必须 await 它：等贴纸全解完，否则前几帧会缺贴纸
+    ensureStickers() { return stage ? stage.stickersReady : Promise.resolve() },
     draw(t) { stage.render(t) },
     png(t) { stage.render(t); return canvas.toDataURL('image/png') },
     dispose() {

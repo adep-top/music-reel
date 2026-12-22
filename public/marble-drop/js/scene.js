@@ -250,12 +250,15 @@ function railMesh(rail, trash) {
   return g;
 }
 
-// ---------------------------------------------------------------- 贴纸：整包直取（v3.49）
+// ---------------------------------------------------------------- 贴纸：整包按需解码（v3.50）
 
 // 贴纸为什么整包：一个主题 16 张 webp 是引擎冷启动里最大的单项（528KB / 16 个请求，线上最后一张要 1.7–2.2s 才收）。
 // `scripts/build/pack-stickers.mjs` 把同主题的 16 个 webp 原样首尾拼成 `icons/_pack/<theme>.bin` + 偏移表 json，
-// 这里 1 个请求拿整包，再按切片 `Blob.slice + createImageBitmap` 就地解码——像素与逐张下载完全一致（零重编码），
-// 纹理数量/显存也和原来相同。打包产物缺失或字节对不上时静默回退到逐张加载，功能不受影响。
+// 整包照旧 1 个请求拿下来；v3.50 再把「解码」挪出建台关键路径——
+//   一级（建台路径内 await）：只解首帧 T0 会出现在画面里的贴纸（判据与 render 的 cull 同一套）；
+//   二级（首帧之后后台解）：其余按 `lv.stickers` 顺序（= 沿镜头路线的行进顺序）分 rAF 批，每批 2 张、批间让出。
+// 未解码的贴纸组照建（位置/旋转/缩放/cull 结构不变），`group.visible=false`，纹理到位再赋 map 显示。
+// 打包产物缺失或字节对不上、`createImageBitmap` 不可用、单张解码失败时，静默回退逐张 TextureLoader（回退也走两级）。
 const STICKER_PACK = 'icons/_pack/';
 const stickerPacks = {};        // theme -> Promise<{ ok, meta, buf }>（同一主题只拉一次）
 
@@ -289,9 +292,24 @@ function stickerTexture(image, fromBitmap = false) {
   return t;
 }
 
-/** 并发装好所有贴纸纹理：能整包就整包，剩下的（无包/无 createImageBitmap/解码失败）逐张补。 */
-async function loadStickers(files, out) {
-  const loader = new THREE.TextureLoader();
+// 整包解码一批文件：成功写入 out[f]，返回解不出来的文件清单（交逐张回退）。
+async function decodePackFiles(theme, files, out) {
+  const pack = await loadStickerPack(theme);
+  if (!pack.ok || typeof createImageBitmap !== 'function') return files.slice();
+  const missing = [];
+  for (const f of files) {
+    const r = pack.meta.files[f] || pack.meta.files[f.replace(/^icons\//, '')];   // 包内键是 index.json 的原路径（无 icons/ 前缀）
+    if (!r) { missing.push(f); continue; }
+    try {
+      const blob = new Blob([pack.buf.slice(r[0], r[0] + r[1])], { type: 'image/webp' });
+      out[f] = stickerTexture(await createImageBitmap(blob), true);
+    } catch { missing.push(f); }
+  }
+  return missing;
+}
+
+// 按主题分组整包解码；返回仍解不出来的文件清单（走逐张回退）。
+async function decodeFiles(files, out) {
   const groups = new Map();
   for (const f of files) {
     const theme = (f.match(/^icons\/([^/]+)\//) || [])[1];
@@ -299,21 +317,16 @@ async function loadStickers(files, out) {
     if (!groups.has(theme)) groups.set(theme, []);
     groups.get(theme).push(f);
   }
+  const missing = [];
   await Promise.all([...groups].map(async ([theme, list]) => {
-    const pack = await loadStickerPack(theme);
-    if (!pack.ok || typeof createImageBitmap !== 'function') return;
-    await Promise.all(list.map(async (f) => {
-      const r = pack.meta.files[f] || pack.meta.files[f.replace(/^icons\//, '')];   // 包内键是 index.json 的原路径（无 icons/ 前缀）
-      if (!r) return;
-      try {
-        const blob = new Blob([pack.buf.slice(r[0], r[0] + r[1])], { type: 'image/webp' });
-        out[f] = stickerTexture(await createImageBitmap(blob), true);
-      } catch { /* 单张坏了就走后面的逐张回退 */ }
-    }));
+    missing.push(...await decodePackFiles(theme, list, out));
   }));
-  // 回退：没有打包的、或整包解不出来的，逐张 TextureLoader（行为与 v3.48 一致）
-  const rest = files.filter((f) => !out[f]);
-  await Promise.all(rest.map((f) => loader.loadAsync(f).then((t) => {
+  return missing;
+}
+
+// 逐张 TextureLoader 回退（无包 / 无 createImageBitmap / 单张解码失败），行为与 v3.48 一致。
+async function decodeFallback(files, out, loader) {
+  await Promise.all(files.map((f) => loader.loadAsync(f).then((t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; out[f] = t;
   }).catch(() => console.warn('贴纸加载失败', f))));
 }
@@ -446,7 +459,7 @@ export class Stage {
     this.tmpColor = new THREE.Color();
   }
 
-  async setLevel(level, base = '') {
+  async setLevel(level, base = '', opts = {}) {
     const lv = this.level = level, meta = lv.meta, scene = this.scene;
     const root = this.root = new THREE.Group();
     scene.add(root);
@@ -457,16 +470,53 @@ export class Stage {
     ls.forEach((ln, i) => { ln.hide = i + 1 < ls.length ? Math.min(ln.t1 + 1.0, ls[i + 1].show) : ln.t1 + 1.2; });
 
     // v3.45：字体与贴纸**都不阻塞几何构建**——两者都在这里并行发起，等真正要用（贴字 / 贴贴纸）时再 await。
-    // 冷启动实测：贴纸原本要等字体加载完 + 几何建完才发第一张（第 726ms 才起，最后一张 1934ms 收），
-    // 白白串行 1.2s；改成先发起后，它们和球体/轨道/墙面的构建完全重叠。
+    // v3.50：贴纸解码再拆两级——一级只解首帧 T0 可见集合（建台路径内 await），二级按镜头行进顺序
+    // 在首帧之后分 rAF 批后台解（每批 2 张、批间让出）；`stickersFrameReady` 一级完，`stickersReady` 全解完。
     const fontReady = Promise.all([
       document.fonts.load(`160px ${font}`, lv.decals.map(d => d.text).join('') || '字'),
       document.fonts.load(`700 160px ${font}`, meta.title || '字'),
     ]).catch(() => {});
-    const stickerFiles = [...new Set(lv.stickers.map(s => s.file))];
+
+    const buildStart = performance.now();
     const stickerTex = {};
-    const stickersReady = loadStickers(stickerFiles, stickerTex);
-    this.stickersReady = stickersReady;      // 导出/预检要等它（宿主的 build 里已包含）
+    const stickerTiming = { awaitedDecodes: 0, deferred: 0, firstFrameMs: null, allMs: null };
+    // 首帧可见集合：与 render 的 cull 同一套判据（留 2px 余量，宁可多解 2 张也不能漏——漏了首帧就缺贴纸）
+    const [cx0, cy0] = lv.camAt(lv.T0);
+    const elW = this.renderer.domElement.width, elH = this.renderer.domElement.height;
+    const aspect = elW && elH ? elW / elH : 1;       // 拿不到画布比例就按竖屏 1080×1920（aspect=1 → spanX=13）
+    const spanX = 9 * Math.max(1, aspect) + 4;
+    const visibleAt = (s) => Math.abs(s.x - cx0) < spanX + s.r + 2 && Math.abs(s.y - (cy0 - 0.9)) < 12 + s.r + 2;
+    const wantAll = !!opts.stickerAll;                // A/B：强制旧行为（全解后才首帧），用于同帧像素对比
+    const framePlacements = lv.stickers.filter(s => wantAll || visibleAt(s));
+    const deferredPlacements = lv.stickers.filter(s => wantAll || !visibleAt(s));
+    const frameFiles = [...new Set(framePlacements.map(s => s.file))];
+    const stickerLoader = new THREE.TextureLoader();
+
+    // 一级：建台路径内 await 的部分（首帧可见集合）
+    const stickersFrameReady = (async () => {
+      const missing = await decodeFiles(frameFiles, stickerTex);
+      await decodeFallback(missing, stickerTex, stickerLoader);
+      stickerTiming.firstFrameMs = Math.round(performance.now() - buildStart);
+      stickerTiming.awaitedDecodes = framePlacements.length;
+    })();
+    // 二级：首帧之后后台解，按 `lv.stickers` 顺序每批 2 张、批间让出到 rAF
+    const stickersReady = (async () => {
+      await stickersFrameReady;
+      const pending = deferredPlacements.filter(s => !stickerTex[s.file]);
+      const BATCH = 2;
+      for (let i = 0; i < pending.length; i += BATCH) {
+        const todo = [...new Set(pending.slice(i, i + BATCH).map(s => s.file).filter(f => !stickerTex[f]))];
+        const missing = await decodeFiles(todo, stickerTex);
+        await decodeFallback(missing, stickerTex, stickerLoader);
+        flushStickers();
+        if (i + BATCH < pending.length) await new Promise(r => requestAnimationFrame(r));
+      }
+      stickerTiming.deferred = pending.length;
+      stickerTiming.allMs = Math.round(performance.now() - buildStart);
+    })();
+    this.stickersFrameReady = stickersFrameReady;
+    this.stickersReady = stickersReady;      // 导出/预检要等它（全解完）
+    this.stickerTiming = stickerTiming;
 
     // 球
     const ballColor = meta.ball?.color || '#2f7df6';
@@ -553,16 +603,31 @@ export class Stage {
     this.decals = lv.decals.map(addDecal);
     if (lp) lv.decals.filter(d => d.t === undefined && d.y > GY).forEach(d => this.decals.push(addDecal({ ...d, x: d.x + gx, y: d.y + gy })));
 
-    // 贴纸（带一层淡淡的投影，像真的贴在墙上）；贴图在 setLevel 开头就并行拉了，这里只等它
-    await stickersReady;
+    // 贴纸（带一层淡淡的投影，像真的贴在墙上）；一级（首帧可见集合）已解完才建组，二级后台补纹理
+    await stickersFrameReady;
     const texMap = stickerTex;
     const mats = {};
     this.stickers = [];
+    // 待补文件 → 组回调：二级解码到位后把 map 赋上、组显出来
+    const pendingCbs = new Map();
+    const applyFile = (f) => {
+      const mm = mats[f];
+      if (!mm || !texMap[f]) return;
+      mm[0].map = texMap[f]; mm[1].map = texMap[f];
+      mm[0].needsUpdate = true; mm[1].needsUpdate = true;
+    };
+    const flushStickers = () => {
+      for (const [f, cbs] of pendingCbs) {
+        if (!texMap[f]) continue;
+        applyFile(f);
+        cbs.forEach(cb => cb());
+        pendingCbs.delete(f);
+      }
+    };
     const addSticker = (s, i) => {
-      if (!texMap[s.file]) return;
       const mm = mats[s.file] || (mats[s.file] = [
-        new THREE.MeshStandardMaterial({ map: texMap[s.file], transparent: true, alphaTest: 0.02, depthWrite: false, roughness: 0.55, metalness: 0 }),
-        new THREE.MeshBasicMaterial({ map: texMap[s.file], color: 0x2a1c10, transparent: true, opacity: 0.16, depthWrite: false }),
+        new THREE.MeshStandardMaterial({ map: texMap[s.file] || null, transparent: true, alphaTest: 0.02, depthWrite: false, roughness: 0.55, metalness: 0 }),
+        new THREE.MeshBasicMaterial({ map: texMap[s.file] || null, color: 0x2a1c10, transparent: true, opacity: 0.16, depthWrite: false }),
       ]);
       const g = new THREE.Group();
       const w = s.ar >= 1 ? s.r * 2 : s.r * 2 * s.ar, h = s.ar >= 1 ? s.r * 2 / s.ar : s.r * 2;
@@ -573,11 +638,18 @@ export class Stage {
       g.add(sh, m);
       g.position.set(s.x, s.y, 0.012 + (i % 7) * 0.0006);
       g.rotation.z = s.rot;
+      g.visible = !!texMap[s.file];                       // 未解码先隐藏，纹理到位再显（不许后补弹跳）
       this.cull.push({ obj: g, x: s.x, y: s.y, r: s.r + 0.5, on: false });
       this.stickers.push({ s, g });
+      if (!texMap[s.file]) {
+        const cbs = pendingCbs.get(s.file) || [];
+        cbs.push(() => { applyFile(s.file); g.visible = true; });
+        pendingCbs.set(s.file, cbs);
+      }
     };
     lv.stickers.forEach(addSticker);
     if (lp) lv.stickers.forEach((s, i) => { if (s.y > GY) addSticker({ ...s, x: s.x + gx, y: s.y + gy, hit: -1 }, i); });
+    flushStickers();                                     // 一级已解、组才刚建：把现成纹理补上
 
     // 氛围粒子：plan 里用到哪种就建哪种。一段的 fx 可以写一种、"rain+wind"，或数组 ["leaf", "wind"]
     this.ambient = {};

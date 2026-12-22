@@ -2,7 +2,26 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 第 56 轮（v3.49 贴纸整包直取，16 个请求并成 1 个）
+## [Unreleased] · 第 57 轮（v3.50 贴纸按需解码，解码移出建台关键路径）
+
+**整包仍是 1 个请求，但解码分两级**：一级只解首帧 T0 画面内可见的贴纸（判据与镜头 cull 同一套 +2px 余量），二级按 `lv.stickers` 行进顺序在首帧之后分 `requestAnimationFrame` 批后台解（每批 2 张、批间让出）。建台只等一级解完；导出 / 预检 / 自动导出抽帧前 `await ensureStickers()` 等全解完。未解码贴纸组照建、先隐藏，纹理到位再显，不会后补弹入。
+
+### 变更
+- **引擎（`public/marble-drop/js/scene.js`）**：解码拆两级——`stickersFrameReady`（一级，`setLevel` 只 await 它）/ `stickersReady`（全解，导出预检等它）；`stickerTiming={awaitedDecodes, deferred, firstFrameMs, allMs}` 相对 build 开始计时；未解码组 `visible=false`，`flushStickers()` 每批补纹理 + 显形；逐张 `TextureLoader` 回退链保留且同样分两级；`stickerTexture(img,true)` flipY 补正与材质参数不动，`level.js` 排布零改动。
+- **导出安全**：`host.html` 暴露 `ensureStickers()`（返回 `stage.stickersReady`）；`marbleDrop.js` 加同名方法；`Drop.vue` 在预检 `runPrecheck` 与导出重建后、抽帧之前 `await stage.ensureStickers()`（自动导出走 `onExport` 同样覆盖）。
+- **诊断**：`host.info.stickers` 透出 `stickerTiming`，`Drop.vue` 镜像进 `window.__dropTiming.stickers`（不破坏既有 `pickMs/stageMs/levelBuild/hits/sections/camShift`）。
+- **A/B 开关**：`host.build({stickerAll:true})` / `#/drop/:id?stickerAll=1` 强制旧行为（全解后才首帧），用于同帧像素对比。
+- **缓存版本**：`public/sw.js` `CACHE_VERSION` `md-v5` → `md-v6`。
+
+### 验收（本地，dev 5173，52 拍示例冷 context ×3）
+- 改前 `buildMs 555/477/480`（中位 480）；改后 `488/459/464`（中位 464），`stageMs 288/260/268`、`pickMs 190/189/186`；贴纸一级 **6** / 二级 **14**，`firstFrameMs 69/52/53`、`allMs 428/289/289`。
+- 同帧 A/B（按需解 vs `stickerAll:true`，t=8s / 16s）：差异像素 **0 / 0**（0.00%）、平均通道差 **0 / 0**。
+- `verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:marble` 通过、`verify:auto` 38/38、`verify:auto:e2e` 21/21、`verify:align` 75/75、`verify:no-tts` 14/14、`stickers:check` 20 主题全过；`hits 81`、`sections 3` 与改前一致。
+
+### 线上实测（发布后，绕过 SW 真冷启动 3 次）
+- （待发布后补）
+
+## [v3.49] · 第 56 轮（贴纸整包直取，16 个请求并成 1 个）
 
 **贴纸不再一张张下**：同一主题的 16 张 webp 由构建脚本按字节原样拼成一个 `.bin` + 偏移表，引擎 1 个请求拿整包、按切片就地解码。零重编码（像素与逐张完全一致），同帧 A/B 对比平均通道差 0.77/765、差异像素 0.6%；同一份作品的引擎请求 25 → 9，本地建台 496 → 250ms。
 

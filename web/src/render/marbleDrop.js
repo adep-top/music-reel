@@ -35,10 +35,11 @@ export class DropStage {
     this.camShift = host.info.camShift || 0
     this.levelBuild = host.info.levelBuild || null
     this.violations = host.info.violations ?? null
+    this.stickersTiming = host.info.stickers || null
   }
 
-  /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData */
-  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize }) {
+  /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧） */
+  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false }) {
     const iframe = document.createElement('iframe')
     iframe.src = HOST_SRC
     iframe.setAttribute('aria-hidden', 'true')
@@ -53,7 +54,7 @@ export class DropStage {
     try {
       const host = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__host)
       const win = iframe.contentWindow
-      await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize })
+      await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll })
       if (!host.ready) throw new Error(host.error || '小球坠落引擎初始化失败')
       return new DropStage(iframe, win, host, { w, h, shadowSize })
     } catch (err) {
@@ -66,6 +67,9 @@ export class DropStage {
 
   /** 逐帧渲染（t 为关卡时间，秒；片头导入段可能为负） */
   render(t) { this.host.draw(t) }
+
+  /** 等贴纸全解完（v3.50 两级解码：一级首帧可见集合已随建台解完，二级后台补）；导出/预检/自动导出抽帧前必调 */
+  async ensureStickers() { await this.host.ensureStickers() }
 
   /** 把某一帧画到目标 2D 画布（同一任务内完成取像素，WebGL 缓冲不会被清空） */
   drawTo(ctx, t, w = this.size.w, h = this.size.h) {
