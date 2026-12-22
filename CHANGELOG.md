@@ -17,7 +17,13 @@
 
 ### 验收（本地，dev 5173，52 拍示例，冷 context、block SW，hit/miss 各 ×3）
 - hit 组：预取空闲段 `night.json` 606B @1.407–1.490s、`night.bin` 523,166B @1.408–1.492s；`buildMs 624/523/492`、`stageMs 362/305/287`、`firstFrameMs 69/64/56`；`predicted=["night"]`、`actual=["night"]`、`hitThemes=["night"]`、`wastedBytes=0`。
-- miss 组：引擎按需 `night.bin` @2.245–2.274s；`buildMs 501/506/497`、`stageMs 290/296/287`、`firstFrameMs 58/58/56`。本地 dev 网络快，两组差距小；线上冷启动对照待发布后 `patrol:prod:quick` 补测（基线 v3.52 `buildMs 1566/1755/1953`）。
+- miss 组：引擎按需 `night.bin` @2.245–2.274s；`buildMs 501/506/497`、`stageMs 290/296/287`、`firstFrameMs 58/58/56`。本地 dev 网络快，两组差距小。
+
+### 验收（线上 prod，禁 SW 冷 context ×3，52 拍示例，访客数据已清理 8/8/8）
+- **命中组**（音乐台上传+歌词触发真实预取）：`buildMs 1197/1058/952`（均值 1069）、`stageMs 969/730/749`（均值 816）、`pickMs 201/273/194`、`firstFrameMs 26/28/23`、`allMs 125/126/115`；预取空闲段 `night.json` 606B @3.27–4.29s、`night.bin` 523,166B @3.30–4.94s，纸墙段缓存再校验 @5.66–9.12s（body 走缓存）；`predicted=["night"]`、`actual=["night"]`、`hitThemes=["night"]`、`wastedBytes=0`。
+- **未命中组**（冷启动直接进纸墙）：`buildMs 1674/1634/1434`（均值 1581）、`stageMs 1476/1436/1195`（均值 1369）、`pickMs 188/190/227`、`firstFrameMs 808/1212/377`、`allMs 900/null/477`；`night.bin` 523,166B @3.00–3.17s 冷下。
+- 对照 v3.52 基线 `buildMs 1566/1755/1953`（均值 1758）：命中组均值 ≈ **−39.2%**，未命中组 −10.1% 同档；首帧贴纸命中 23–28ms vs 未命中 377–1212ms。miss 组 run2 `allMs=null`（二级解码时序字段缺一次，best-effort 口径内）。
+- 312 拍浏览器 A/B 未跑：预测成本与 pack 字节与拍数无关，离线 312 档 80 关已覆盖；长曲建台基线沿用 `verify:long` 与线上巡检口径。
 - `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`verify:drop:calib` 32/32、`stickers:check` 20 主题、`font:check` 三片全绿。
 
 ## [Unreleased] · 第 59 轮（v3.52 手写体第三片，频次三片切分）

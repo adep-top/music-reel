@@ -57,3 +57,18 @@
 - 离线 POOL 短语按关键词构造，关键词密度高于真实口语化歌词；真实歌词关键词稀疏时会落到兜底主题（ranked / CYCLE），预测器同样计算该兜底，但离线样本无法覆盖「歌词在预测后被改写 / 手动分段覆盖」的分歧。
 - 主题归属与 seed 无关（seed 只影响道具轮换游标与球色），离线实测主题集合不随 seed 变。
 - 真实世界的预测偏差由线上 __dropTiming.prefetch（predicted / actual / hitThemes / wastedThemes / wastedBytes）持续对照度量；若线上 wastedBytes 持续偏高，应回退为不预取。
+
+## 7. 线上实测对照（prod，禁 SW 冷 context ×3，52 拍示例，访客数据已清理 8/8/8）
+
+> 线上样本仅内置示例曲 1 首 ×3，**不是**真实歌词分布抽样；这里只验证「真实上传链路下预测/实际一致、浪费为 0」，分布漂移仍需后续线上 `prefetch` 记录累积。
+
+| 组别 | buildMs | stageMs | firstFrameMs | allMs | predicted | actual | wastedBytes |
+|---|---|---|---|---|---|---|---|
+| 命中 ×3 | 1197 / 1058 / 952（均值 1069） | 969 / 730 / 749（均值 816） | 26 / 28 / 23 | 125 / 126 / 115 | `night` | `night` | 0 |
+| 未命中 ×3 | 1674 / 1634 / 1434（均值 1581） | 1476 / 1436 / 1195（均值 1369） | 808 / 1212 / 377 | 900 / null / 477 | —（未走预取） | `night` | 0 |
+
+- 命中组预取空闲段 `night.json` 606B @3.27–4.29s、`night.bin` 523,166B @3.30–4.94s；纸墙段缓存再校验 @5.66–9.12s（body 走缓存）。未命中组 `night.bin` 523,166B @3.00–3.17s 冷下。
+- 对照 v3.52 基线 `buildMs 1566/1755/1953`（均值 1758）：命中组均值 ≈ **−39.2%**，未命中组 −10.1% 同档；首帧贴纸 23–28ms vs 377–1212ms。
+- 未命中组 run2 `allMs=null`（二级解码时序字段缺一次，best-effort 口径内）。
+- 312 拍浏览器 A/B 未跑：预测成本与 pack 字节与拍数无关，离线 312 档 80 关已覆盖；长曲基线沿用 `verify:long` 与线上巡检口径。
+- 原始记录：`/tmp/prefetch-bench-online.json`（临时目录，不入库）；基准脚本 `output/bench/prefetch-bench-online.mjs`（gitignored）。
