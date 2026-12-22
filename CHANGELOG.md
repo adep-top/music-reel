@@ -2,7 +2,28 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 长曲建台热点剖析 + three 包体度量（v3.57 / P2-39）
+## [Unreleased] · 建台观测口径固化（v3.58 / P2-40）
+
+**默认六段轻量埋点；巡检判定从「单跑 buildMs 绝对值」改为「≥3 次中位 stage 子段 + 相对基线」；单跑 12s 阈值降级为 90s 卡死守卫；新增同会话交错 A/B 脚本。**
+
+### 变更
+- `public/marble-drop/host.html` / `js/scene.js`：默认记时（不再 gated），`host.info` 增 `levelBuildMs/stageCtorMs/setLevelMs/setLevelDetail/boot`；`stageTiming` 默认就记。`?profile=1` 逐版明细语义保留，默认 `profile:null`。
+- `web/src/render/marbleDrop.js` / `web/src/pages/Drop.vue`：`buildStageSegment()` 把 stageMs 拆成 `iframeBoot/libParse/glInit/levelBuild/setLevel/other` 六段，落 `__dropTiming.stage`；六段之和对回 stageMs（|差| < 5%，残差落 `other`），取不到写 `null`，埋点 try/catch 静默、不加阻塞请求。
+- `scripts/review/drop-build-observe.mjs`（新增）：`median/pickClass/classifyStage/formatVerdict`，三分类 `ok/regression/environment/unknown`；基线 `drop-build-baseline.json`（short ≤120 拍 levelBuild 中位 20ms / long >120 拍 2558ms，回归比 1.9，环境带 iframeBoot 2000 / glInit 2500ms）。
+- `scripts/review/prod-e2e.mjs`：同会话 reload 2 次凑 3 样本，`navId`（`performance.timeOrigin`）互不相同硬断言；判定行进 report 与 `patrol-summary.json`（`stageVerdict/stageSegments/stageSamples`）。单跑 `buildMs ≤12000` 硬阈值降级为 **90s 卡死守卫**（>90000ms 才 fail）。
+- `scripts/review/drop-build-ab.mjs`（新增）+ `package.json` `ab:stage`：同机同会话交错 A/B，`--url/--runs/--fixture 52|120|312/--variantA/--variantB/--out`，输出中位对比表。
+- `scripts/review/patrol.mjs`：quick 档也跑 prod-e2e 建台观测判定，stageVerdict/segments/samples 透传 summary 与控制台行。
+- 修两处 bug：①iframe 时钟口径（父页时钟减 iframe navigation 条目致 libParse 虚高，改 iframe 时钟内相减）；②reload 假样本（同 hash URL goto 只触发 hashchange，改显式 `page.reload()`）。
+
+### 验收
+- 250 关快照 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922` 与基线逐字段一致；`violations` 口径不变。
+- 回归：`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:marble`、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`stickers:check` 20、`font:check` 全绿；`prod-e2e` 三样本 navId 互不相同。
+- 线上 prod 禁 SW 冷 context：52 拍 ×3 `levelBuild 19/13/12`（中位 13）；312 拍 ×3 `levelBuild 2560/2605/2668`（中位 2605，×1.02 无回归）；探针访客测后已清理。
+- `public/marble-drop/*` 改动 → `sw.js` `CACHE_VERSION md-v10 → md-v11`（防老访客读旧引擎）。报告 `docs/research/drop-build-observation.md` + `.json`。
+
+---
+
+## v3.57 · 长曲建台热点剖析 + three 包体度量（P2-39）
 
 **先度量后动手：本轮不落地建台优化；`?profile=1` gated 诊断埋点 + 剖析报告；three 包体只度量不改。**
 

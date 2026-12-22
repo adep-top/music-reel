@@ -1,9 +1,11 @@
 // 线上巡检入口（把人工评审判定变成常驻回归）：
 //   bun run patrol:prod                 # 全量：functional + capture + prod-e2e --case=export
-//   bun run patrol:prod -- --quick      # 快速：只跑 functional + capture
+//   bun run patrol:prod -- --quick      # 快速：functional + capture + prod-e2e 建台观测判定（stage 子段）
 // 用法：bun scripts/review/patrol.mjs [--quick] [--base=https://music-reel.adep.top] [--out=output/patrol/<时间戳>] [--tag=patrol]
 // 规则：三步脚本都带 --cleanup（走查结束按访客 id 经 API 删除其作品/歌曲，R6-02 同步清存储对象与 uploads 行）；
 //       任一子步骤非零退出、或报告 errors 非空 / overflow 非空 / functional 有 FAIL / prod-e2e ok!==true → 本脚本非零退出。
+// v3.58 起 prod-e2e 也在 quick 档跑：editor-ready 阶段采集 ≥3 次 stage 子段样本，中位对基线出
+//       「stage 子段：正常 / 退化（哪一段）/ 环境」判定，写进 patrol-summary 的 stageVerdict/stageSegments/stageSamples。
 // 报告输出到 output/patrol/<时间戳>/（不入库）：各步 *.log + 原始报告 json + patrol-summary.json。
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
@@ -83,8 +85,8 @@ function readJson(file) {
   await sleep(1500)
 }
 
-// 3) prod-e2e --case=export（prod，非 --quick）
-if (!QUICK) {
+// 3) prod-e2e --case=export（prod；quick 与 full 都跑，stage 子段判定进 summary）
+{
   const step = runStep('prod-e2e-export', 'scripts/review/prod-e2e.mjs', [`--base=${BASE}`, '--case=export', `--out=${OUT}`, `--tag=${TAG}`, '--cleanup'], 20 * 60 * 1000)
   const rep = readJson(`${TAG}-e2e-export-report.json`)
   const m = rep?.measurements || {}

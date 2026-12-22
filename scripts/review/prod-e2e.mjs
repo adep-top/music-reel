@@ -155,6 +155,8 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
       seedFromCache: !!t.seedFromCache, hits: t.hits ?? null, sections: t.sections ?? null,
       // v3.58 stage 子段：iframeBoot/libParse/glInit/levelBuild/setLevel/other（残差落 other）
       stage: t.stage || null,
+      // 文档导航标识：每次真实 reload 都会换新的 timeOrigin；用于断言三次采样来自独立建台
+      navId: typeof performance !== 'undefined' ? performance.timeOrigin : null,
     }
   })
 
@@ -169,7 +171,10 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     await page.waitForSelector('.stage-mask', { state: 'detached', timeout: 60000 }).catch(() => fail('舞台加载遮罩 60s 内未撤下'))
     return page.evaluate(() => {
       const t = window.__dropTiming || {}
-      return { beats: Number(t.beats) || 0, buildMs: t.buildMs ?? null, stage: t.stage || null }
+      return {
+        beats: Number(t.beats) || 0, buildMs: t.buildMs ?? null, stage: t.stage || null,
+        navId: typeof performance !== 'undefined' ? performance.timeOrigin : null,
+      }
     })
   }
   const stageSamples = [timing]
@@ -179,6 +184,12 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
     await page.goto(`${BASE}/#/drop/${videoId}`, { waitUntil: 'domcontentloaded' })
     await page.reload({ waitUntil: 'domcontentloaded' })
     stageSamples.push(await readStageSample())
+  }
+  // 硬断言：三次采样必须来自不同文档导航（timeOrigin 互不相同）。任一重复即说明 reload 没生效、
+  // 中位判定是拿同一份 timing 重复计数，直接失败而不是当作 3 个独立样本上报。
+  const navIds = stageSamples.map((s) => s.navId)
+  if (navIds.some((v) => v == null) || new Set(navIds).size !== navIds.length) {
+    fail(`三次建台未独立（navId/timeOrigin 重复）：${JSON.stringify(navIds)}；reload 未生效`)
   }
   const stageVerdict = classifyStage(stageSamples.map((s) => ({ beats: s.beats || rhythmInfo.beats || 0, stage: s.stage })))
   report.measurements.editorReady = { beatReadySec, ...rhythmInfo, audioByteFetches, timing, audioFetchList: songByteFetchLog.slice(bytesMark).slice(0, 6), stageVerdict, stageSamples }

@@ -1,0 +1,90 @@
+{
+  "generatedAt": "2026-12-22T15:30:00.000Z",
+  "version": "v3.58",
+  "round": 64,
+  "task": "P2-40 建台观测口径固化",
+  "snapshot": {
+    "baselineSha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
+    "rerunSha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
+    "identicalFields": ["hits", "secs", "stickers", "decals"],
+    "diffLevels": 0
+  },
+  "cacheVersion": { "before": "md-v10", "after": "md-v11", "verifiedOnline": true },
+  "segments": ["iframeBoot", "libParse", "glInit", "levelBuild", "setLevel", "other"],
+  "segmentDefs": {
+    "iframeBoot": "iframe 文档装载 → 宿主就绪",
+    "libParse": "three + 引擎脚本下载/解析/编译",
+    "glInit": "GL 上下文 + 着色器编译（Stage 构造）",
+    "levelBuild": "buildLevel tries 循环",
+    "setLevel": "几何/字体等待/贴纸等待（setLevelDetail 细分 geo/fontWait/stickerWait）",
+    "other": "对账残差（跨时钟缝隙等，|六段和 − stageMs| < 5% 落这里）"
+  },
+  "baseline": {
+    "short": { "match": "beats <= 120", "levelBuildMedianMs": 20, "regressionRatio": 1.9, "envBandMs": { "iframeBoot": 2000, "glInit": 2500 } },
+    "long": { "match": "beats > 120", "levelBuildMedianMs": 2558, "regressionRatio": 1.9, "envBandMs": { "iframeBoot": 2000, "glInit": 2500 } },
+    "deadlockGuardMs": 90000
+  },
+  "verdictRules": {
+    "regression": "levelBuild 中位 > 基线中位 × 1.9",
+    "environment": "iframeBoot 或 glInit 中位超环境带（levelBuild 未退化）",
+    "ok": "levelBuild 在基线 ×1.9 内且无环境带越界",
+    "unknown": "levelBuild 或 stage 字段缺失，本轮不报警",
+    "sampleCount": "同会话 ≥3 次取中位；单次跑偏不报警；navId(performance.timeOrigin) 三次互不相同，重复即判 reload 未生效直接失败"
+  },
+  "onlineProd": {
+    "context": "prod https://music-reel.adep.top，serviceWorkers:block 冷 context，2026-12-22，探针访客测后已清理（songs/videos 计数 0）",
+    "beats52": {
+      "beats": 52, "hits": 81, "sections": 3, "used": 1, "violations": 0,
+      "levelBuildMs": [19, 13, 12], "levelBuildMedianMs": 13, "baselineMedianMs": 20, "ratio": 0.65,
+      "runs": [
+        { "run": 1, "buildMs": 49132, "stageMs": 48923, "iframeBoot": 12188, "libParse": 29, "glInit": 43, "levelBuild": 19, "setLevel": 36517, "other": 126, "fontWaitMs": 36483, "stickerWaitMs": 0 },
+        { "run": 2, "buildMs": 24809, "stageMs": 24590, "iframeBoot": 5356, "libParse": 26, "glInit": 44, "levelBuild": 13, "setLevel": 19017, "other": 133, "fontWaitMs": 18980, "stickerWaitMs": 0 },
+        { "run": 3, "buildMs": 2062, "stageMs": 1863, "iframeBoot": 86, "libParse": 41, "glInit": 36, "levelBuild": 12, "setLevel": 1554, "other": 133, "fontWaitMs": 1525, "stickerWaitMs": 0 }
+      ],
+      "summaryVerdict": "environment"
+    },
+    "beats312": {
+      "beats": 312, "hits": 485, "sections": 9, "used": 5, "violations": 3,
+      "levelBuildMs": [2560, 2605, 2668], "levelBuildMedianMs": 2605, "baselineMedianMs": 2558, "ratio": 1.02,
+      "runs": [
+        { "run": 1, "buildMs": 21691, "stageMs": 18620, "iframeBoot": 4516, "libParse": 64, "glInit": 45, "levelBuild": 2560, "setLevel": 11185, "other": 248, "fontWaitMs": 11143, "stickerWaitMs": 0 },
+        { "run": 2, "buildMs": 10601, "stageMs": 7859, "iframeBoot": 1077, "libParse": 33, "glInit": 35, "levelBuild": 2605, "setLevel": 3866, "other": 242, "fontWaitMs": 3840, "stickerWaitMs": 0 },
+        { "run": 3, "buildMs": 41794, "stageMs": 38784, "iframeBoot": 8336, "libParse": 27, "glInit": 33, "levelBuild": 2668, "setLevel": 27489, "other": 232, "fontWaitMs": 27449, "stickerWaitMs": 0 }
+      ],
+      "summaryVerdict": "environment"
+    },
+    "observation": "headless 下 setLevel.fontWaitMs 是 setLevel 主要成分；iframeBoot/fontWait 随冷 GL/资源竞争大幅波动，levelBuild 稳定。可比口径只有 levelBuild.ms。"
+  },
+  "localFixtureAB": {
+    "note": "dev 5173 warm，同会话交错 A/B；B 默认 stickerAll=1。本地合成夹具 levelBuild 随种子起伏，属夹具伪迹，夹具 verdict 仅作对照，不作巡检回归信号。",
+    "fixtures": [
+      { "beats": 52, "variant": "A", "buildMs": 198, "stageMs": 233, "levelBuild": 11, "iframeBoot": 2.4, "libParse": 31.8, "glInit": 23.6, "setLevel": 9.1, "other": 95.1, "levelBuildRuns": [11, 10, 169] },
+      { "beats": 52, "variant": "B", "buildMs": 183, "stageMs": 216, "levelBuild": 75, "iframeBoot": 2.6, "libParse": 30.2, "glInit": 21.2, "setLevel": 8.5, "other": 73.0, "levelBuildRuns": [67, 75, 154] },
+      { "beats": 120, "variant": "A", "buildMs": 197, "stageMs": 230, "levelBuild": 58, "iframeBoot": 3.4, "libParse": 30.6, "glInit": 21.0, "setLevel": 9.1, "other": 109.9, "levelBuildRuns": [102, 25, 58] },
+      { "beats": 120, "variant": "B", "buildMs": 198, "stageMs": 234, "levelBuild": 61, "iframeBoot": 1.9, "libParse": 30.2, "glInit": 21.1, "setLevel": 8.0, "other": 105.7, "levelBuildRuns": [null, null, 61] },
+      { "beats": 312, "variant": "A", "buildMs": 1964, "stageMs": 1997, "levelBuild": 1751, "iframeBoot": 2.3, "libParse": 30.5, "glInit": 21.6, "setLevel": 16.3, "other": 188.1, "levelBuildRuns": [2826, 1751, 1392] },
+      { "beats": 312, "variant": "B", "buildMs": 2182, "stageMs": 2218, "levelBuild": 1953, "iframeBoot": 2.0, "libParse": 33.1, "glInit": 20.7, "setLevel": 11.3, "other": 190.8, "levelBuildRuns": [1953, null, null] }
+    ],
+    "fixtureArtifactWarning": "120 夹具 levelBuild 58/61 超 short 基线 20×1.9=38ms，是合成夹具伪迹（随机种子偏重），不是回归；巡检基线判定不得被本地夹具触发。"
+  },
+  "bugFixes": [
+    {
+      "id": "clock-basis",
+      "symptom": "初版误用父页时钟减 iframe navigation/resource 条目，libParse 虚高（>stageMs）。",
+      "fix": "iframe 内部条目只在 iframe 时钟内相减（readyAtIframe = win.performance.now()）；跨时钟缝隙落 other。"
+    },
+    {
+      "id": "reload-fake-sample",
+      "symptom": "同 hash URL 的 page.goto 只触发 hashchange、不重载文档，3 个样本是同一份 __dropTiming，中位判据失去吸收噪声的意义。",
+      "fix": "显式 page.reload()；加 navId(performance.timeOrigin) 互不相同硬断言，任一重复即判 reload 未生效、直接失败。"
+    }
+  ],
+  "verification": {
+    "offline": ["verify:align 75/75", "verify:no-tts 14/14", "verify:marble", "verify:ai", "verify:auto 38/38", "verify:stickers", "font:check 三片全绿", "stickers:check 20 主题"],
+    "browser": ["verify:drop 22/22", "verify:auto:e2e 21/21", "verify:drop:calib 32/32"],
+    "prodE2e": { "ok": true, "sampleCount": 3, "navIdDistinct": true, "verdictLine": "stage 子段：正常（levelBuild 中位 11ms / 基线 20ms）", "note": "巡检窗口 prod-e2e 建台观测步骤通过；functional/capture 受平台静态带宽抖动影响（vendor three 691KB 传输 35–47s）待平台恢复复跑。" }
+  },
+  "deferred": [
+    "patrol:prod:quick functional/capture 全绿：观测窗口平台静态带宽抖动（vendor three.js 691KB curl 35–47s ≈15KB/s，networkidle 30s 超时），非本轮代码回归；待带宽恢复复跑确认。"
+  ]
+}
