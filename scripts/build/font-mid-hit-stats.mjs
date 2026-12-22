@@ -21,7 +21,7 @@
  * 用法：bun scripts/build/font-mid-hit-stats.mjs [--write-md] [--online]
  */
 import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises'
-import { join, dirname, resolve, relative } from 'node:path'
+import { join, dirname, resolve, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
@@ -62,6 +62,13 @@ print(json.dumps({ 'hot': sorted(hot), 'mid': sorted(mid), 'ext': sorted(ext) })
 
 const sets = loadGlyphSets()
 
+// 频次 rank（1–5000）；中片字若不在 top-5000，rank 记 null（按长尾处理）
+const freqData = JSON.parse(await readFile(join(ROOT, 'scripts/build/data/zhfreq-wordfreq.json'), 'utf8'))
+const rankOf = new Map(freqData.chars.map((e) => [e.ch, e.rank]))
+
+// 中片内部切点（rank 上界）：mid-top = rank 1201..s，mid-rest = rank > s 及未入榜字
+const MID_CUTS = [1400, 1600, 1800, 2000, 2200]
+
 const CJK_RE = /[㐀-䶿一-鿿　-〿＀-￯]/
 const LATIN_RE = /[A-Za-z0-9]/
 
@@ -76,10 +83,20 @@ function classify(text) {
   const lang = !hasCjk && hasLatin ? '纯英文' : hasCjk && !hasLatin ? '纯中文' : hasCjk && hasLatin ? '中英混' : '其他'
   const level = inExt.length ? 'needs-ext' : inMid.length ? 'needs-mid' : 'hot-only'
   const extraBytes = (inMid.length ? MID_BYTES : 0) + (inExt.length ? EXT_BYTES : 0)
+  // 中片深度：每个中片字的频次 rank；任一中片字未入 top-5000 即视为长尾（maxRank=null）
+  const midRankList = inMid.map((c) => (rankOf.has(c) ? rankOf.get(c) : null))
+  const knownRanks = midRankList.filter((r) => r != null)
+  const hasUnranked = midRankList.some((r) => r == null)
+  const maxRank = knownRanks.length && !hasUnranked ? Math.max(...knownRanks) : null
+  const midRankMin = knownRanks.length ? Math.min(...knownRanks) : null
+  const midRankMedian = knownRanks.length ? knownRanks.slice().sort((a, b) => a - b)[Math.floor((knownRanks.length - 1) / 2)] : null
+  // 在切点 s 处：只用得到 mid-top（rank ≤ s）、不碰 mid-rest 的作品
+  const topOnlyAt = MID_CUTS.filter((s) => inMid.length > 0 && !hasUnranked && knownRanks.every((r) => r <= s))
   return {
     nChars: chars.length, level, lang, extraBytes,
     nMid: inMid.length, nExt: inExt.length, nHot: inHot.length, nUnknown: unknown.length,
     unknownChars: [...new Set(unknown)].slice(0, 10),
+    midRankMin, midRankMedian, maxRank, hasUnranked, topOnlyAt,
   }
 }
 
@@ -114,6 +131,8 @@ async function readRepoCorpus() {
   }
   await walk(docsDir)
   for (const f of mdFiles) {
+    // 排除 docs/research/ 下本脚本生成的度量报告（机器产物、自引用会让语料逐次膨胀）
+    if (f.includes(`${sep}research${sep}`)) continue
     const src = await readFile(f, 'utf8')
     // 抓引号内 ≥2 字的中文串：「」『』“”‘’"" 与行内反引号
     for (const m of src.matchAll(/[「『“"`]([^「』”"`]{2,40})[」』”"`]/g)) {
@@ -206,6 +225,22 @@ function summarize(items) {
   }
   const pct = (x) => +(x / Math.max(1, n)).toFixed(4)
   const p = (arr, q) => arr.length ? arr.slice().sort((a, b) => a - b)[Math.floor((arr.length - 1) * q)] : 0
+  // 中片深度：max rank 分布 + 各切点 top-only 占比（mid-rest 实测字节由 measureMidSplit 回填）
+  const midNeeds = rows.filter((r) => r.level !== 'hot-only')
+  const maxRanks = midNeeds.map((r) => r.maxRank).filter(Number.isFinite)
+  const minRanks = midNeeds.map((r) => r.midRankMin).filter(Number.isFinite)
+  const medRanks = midNeeds.map((r) => r.midRankMedian).filter(Number.isFinite)
+  const avgMidChars = midNeeds.length ? +(midNeeds.reduce((a, r) => a + r.nMid, 0) / midNeeds.length).toFixed(1) : 0
+  const unranked = midNeeds.filter((r) => r.hasUnranked).length
+  const cutRows = MID_CUTS.map((s) => {
+    const topOnly = rows.filter((r) => r.topOnlyAt.includes(s))
+    return {
+      cut: s,
+      topOnly: topOnly.length,
+      topOnlyPct: pct(topOnly.length),
+      topOnlyAmongNeeds: midNeeds.length ? +(topOnly.length / midNeeds.length).toFixed(4) : 0,
+    }
+  })
   return {
     n,
     byLevel: { ...byLevel, hotOnlyPct: pct(byLevel['hot-only']), needsMidPct: pct(byLevel['needs-mid']), needsExtPct: pct(byLevel['needs-ext']) },
@@ -214,6 +249,12 @@ function summarize(items) {
       levels: extra.length, levelsPct: pct(extra.length),
       bytesSum: extraBytesSum, perLevelMean: +(extraBytesSum / Math.max(1, extra.length)).toFixed(1),
       p50: p(extra, 0.5), p90: p(extra, 0.9),
+    },
+    midDepth: {
+      needsMid: midNeeds.length, unranked, avgMidChars,
+      minRankP50: p(minRanks, 0.5), medRankP50: p(medRanks, 0.5),
+      maxRankP50: p(maxRanks, 0.5), maxRankP90: p(maxRanks, 0.9), maxRankMax: maxRanks.length ? Math.max(...maxRanks) : null,
+      cuts: cutRows,
     },
     unknownTop: [...unknownChars.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15),
     rows,
@@ -238,6 +279,36 @@ function measureBands() {
 
 const bands = measureBands()
 
+// 中片内部拆档实测：mid-top = rank 1201..s，mid-rest = rank > s 及未入榜字；临时子集不写产物。
+function measureMidSplit() {
+  const py = `
+import json, importlib.util, tempfile, os
+spec = importlib.util.spec_from_file_location('shf', ${JSON.stringify(join(ROOT, 'scripts/build/subset-hand-font.py'))})
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hot, mid, ext = m.split_sets(1200)
+d = json.load(open(${JSON.stringify(join(ROOT, 'scripts/build/data/zhfreq-wordfreq.json'))}, encoding='utf-8'))
+rank = { e['ch']: e['rank'] for e in d['chars'] }
+tmp = tempfile.mkdtemp()
+out = {}
+for s in ${JSON.stringify(MID_CUTS)}:
+    top = { c for c in mid if rank.get(c) is not None and rank[c] <= s }
+    rest = mid - top
+    tp, rp = os.path.join(tmp, 't.woff2'), os.path.join(tmp, 'r.woff2')
+    m.subset(top, tp); m.subset(rest, rp)
+    out[str(s)] = { 'topChars': len(top), 'restChars': len(rest), 'topBytes': os.path.getsize(tp), 'restBytes': os.path.getsize(rp) }
+print(json.dumps(out))
+`
+  for (const bin of ['/tmp/fontenv/bin/python', 'python3', 'python']) {
+    const r = spawnSync(bin, ['-c', py], { encoding: 'utf8' })
+    if (r.status === 0 && r.stdout.trim()) {
+      try { return JSON.parse(r.stdout.trim()) } catch { /* fall through */ }
+    }
+  }
+  return {}
+}
+
+const midSplit = measureMidSplit()
+
 const repo = await readRepoCorpus()
 const offline = await readOfflineCorpus()
 const online = await readOnlineCorpus()
@@ -247,9 +318,15 @@ const repoLyrics = repo.filter((x) => x.source !== '自动歌词池' && !x.sourc
 const repoPool = repo.filter((x) => x.source === '自动歌词池')
 const repoDocs = repo.filter((x) => x.source.startsWith('docs 引文'))
 
+function enrichMid(agg) {
+  agg.midDepth.cuts = agg.midDepth.cuts.map((c) => ({ ...c, ...(midSplit[c.cut] || {}) }))
+  return agg
+}
+
 const summary = {
   baseline: { hotBytes: 132268, midBytes: MID_BYTES, extBytes: EXT_BYTES, hotChars: sets.hot.size, midChars: sets.mid.size, extChars: sets.ext.size },
   bands,
+  midSplit,
   corpus: {
     repoLyrics: { n: repoLyrics.length, note: 'demo 示例歌词（产品内置样例）。' },
     repoPool: { n: repoPool.length, note: 'autoLyrics.js 自动歌词池（纯音乐兜底短句候选，刻意落在常用字域内）。' },
@@ -257,11 +334,11 @@ const summary = {
     offline: { n: offline.length, note: '250 关程序按拍数生成的 POOL 短语，关键词密度高于真实口语化歌词，不代表真实分布。' },
     online: { n: online.items.length, note: online.note },
   },
-  repoLyrics: summarize(repoLyrics),
-  repoPool: summarize(repoPool),
-  repoDocs: summarize(repoDocs),
-  offline: summarize(offline),
-  online: summarize(online.items),
+  repoLyrics: enrichMid(summarize(repoLyrics)),
+  repoPool: enrichMid(summarize(repoPool)),
+  repoDocs: enrichMid(summarize(repoDocs)),
+  offline: enrichMid(summarize(offline)),
+  online: enrichMid(summarize(online.items)),
 }
 
 function countBy(arr, key) {
@@ -302,6 +379,25 @@ if (WRITE_MD) {
 | 20–60 | ${t.bySize['20–60']} |
 | 60–150 | ${t.bySize['60–150']} |
 | >150 | ${t.bySize['>150']} |`
+  // 中片深度切点曲线：mid-top = rank 1201..s，mid-rest = rank > s 及未入榜字；top-only = 只用得到 top、不碰 rest
+  const depthTable = (t) => {
+    const md = t.midDepth
+    const rows = md.cuts.map((c) => `| ${c.cut} | ${c.topChars ?? '—'} | ${((c.topBytes ?? 0) / 1024).toFixed(1)} | ${c.restChars ?? '—'} | ${((c.restBytes ?? 0) / 1024).toFixed(1)} | ${c.topOnly}/${t.n}（${(c.topOnlyPct * 100).toFixed(1)}%） | ${(c.topOnlyAmongNeeds * 100).toFixed(1)}% |`)
+    return `触发作品平均 ${md.avgMidChars} 个中片字/条；rank（触发作品）最小 P50 ${md.minRankP50 || '—'} / 中位 P50 ${md.medRankP50 || '—'} / 最大 P50 ${md.maxRankP50 || '—'}·P90 ${md.maxRankP90 || '—'}·最大 ${md.maxRankMax ?? '—'}；未入 top-5000 的长尾作品 ${md.unranked} 条。
+
+| 切点 s（rank 上界） | mid-top 字 | mid-top KB | mid-rest 字 | mid-rest KB | 只需 top 的作品 | 占触发作品 |
+|---|---|---|---|---|---|---|
+${rows.join('\n')}`
+  }
+  // §8 结论所需曲线聚合（数据驱动，避免硬编码占比随语料漂移）
+  const poolMax = Math.max(...s.repoPool.midDepth.cuts.map((c) => c.topOnlyPct))
+  const docsMax = Math.max(...s.repoDocs.midDepth.cuts.map((c) => c.topOnlyPct))
+  const offMax = Math.max(...s.offline.midDepth.cuts.map((c) => c.topOnlyPct))
+  const p50s = ['repoPool', 'repoDocs', 'offline'].map((k) => s[k].midDepth.maxRankP50).filter(Number.isFinite)
+  const p90s = ['repoPool', 'repoDocs', 'offline'].map((k) => s[k].midDepth.maxRankP90).filter(Number.isFinite)
+  const p50Range = `${Math.min(...p50s)}–${Math.max(...p50s)}`
+  const p90Range = `${Math.min(...p90s)}–${Math.max(...p90s)}`
+  const rest2200 = s.repoPool.midDepth.cuts.find((c) => c.cut === 2200)
   const md = `# 手写体中片 / 扩片命中率度量（P2-38 ② · v3.56）
 
 > 离线脚本：\`scripts/build/font-mid-hit-stats.mjs\`（只读仓库源文件 + TTF 频次表，不切字体、不动产物/引擎、不升 CACHE_VERSION）。
@@ -360,7 +456,7 @@ ${[...s.repoLyrics.unknownTop, ...s.repoPool.unknownTop, ...s.offline.unknownTop
 ${bands.map((b) => `| ${b.n} | ${b.hotKB} | ${b.midKB} | ${b.extKB} | ${b.totalKB} |`).join('\n')}
 
 - 抬 N 把中片高频字挪进热片：热片是**每个访客永远下载**的字节（含纯音乐、永不下中片的作品），中片节省只落在触发作品上。N 1200→1600：热片 +46.8KB/访客、中片 −45.8KB/触发作品；纯音乐访客为零收益多付 46.8KB。
-- 中片内部再拆档：会让「两片都要」的作品多一个 HTTP 请求；离线样本里 demo 触发的中片字集中在 窗/吹/滴/敲/柔 5 字，缺真实用户语料支撑拆分粒度。
+- 中片内部再拆档：会让「两片都要」的作品多一个 HTTP 请求；离线样本里 demo 触发的中片字集中在 窗/吹/滴/敲/柔 5 字，缺真实用户语料支撑拆分粒度。切点曲线见 §9。
 
 ## 8. 结论（A 值得再切 / B 不再动）
 
@@ -369,7 +465,35 @@ ${bands.map((b) => `| ${b.n} | ${b.hotKB} | ${b.midKB} | ${b.extKB} | ${b.totalK
 - 真实用户歌词语料缺失：线上 51 条非空歌词全部是 demo 内置样例 + 巡检夹具，无法测得真实中片/扩片触发率；离线 250 关 POOL 是程序按关键词构造的文学化短语，关键词密度高于真实口语歌词，触发率（100% ≥中片）偏倚，不能作为再切的依据。
 - 抬热片 N 的净账不成立：热片字节由全部访客均摊，中片节省只覆盖触发作品；在触发率未测得前，把 ~47KB 抬进永远下载项，等于给纯音乐访客白加体积。
 - 扩片维持按需：自动歌词池 0%、docs 引文 3.7%、线上夹具 0% 触发扩片；离线 27.6% 系合成偏倚。
+- **中片内部再切未达阈值（§9 曲线自证）**：判定线为「某切点 ≥60% 的 lyrics 作品少下 ≥150KB」。真实语料侧最宽的自动歌词池在 s=2200 也只有 ${(poolMax * 100).toFixed(1)}% 作品只需 top（docs ${(docsMax * 100).toFixed(1)}%、离线 POOL ${(offMax * 100).toFixed(1)}%）；maxRank P50 在 ${p50Range} 之间、P90 到 ${p90Range}，长尾分散，中片内部切不出高频上层。且拆两片会让 rest 作品多一个 HTTP 请求，rest 片在 s=2200 仍有 ${rest2200.restBytes}B / ${rest2200.restChars} 字。**维持 B**。
 - 后续若积累到 ≥100 条真实用户歌词，应重跑本脚本：若中片触发率 >60% 且触发字集中在频次前 ~1600，再评估抬 N；若中片字长尾分散，再评估中片拆档。
+
+## 9. 中片深度与切点曲线（中片内部再切是否减字节）
+
+> 中片按 range 整文件下载：只要有 1 个中片字就下整片 326,236B。唯一能省字节的拆法是把中片按频次切成 \`mid-top(1201..s)\` + \`mid-rest(>s)\`，让「只用得到靠前部分中片字」的作品少下 rest 片。下表 rest/top 字节均为临时子集化实测（不写产物、不升 CACHE_VERSION）。
+> 「只需 top」= 该作品全部中片字 rank ≤ s 且无未入 top-5000 的长尾字；这类作品拆档后只下 mid-top，省下 mid-rest 整片字节；其余作品要下 top + rest，多一个 HTTP 请求。
+
+**demo 示例歌词（①a，n=${s.repoLyrics.n}，样本极小，不代表分布）**
+
+${depthTable(s.repoLyrics)}
+
+**自动歌词池（①b，n=${s.repoPool.n}）**
+
+${depthTable(s.repoPool)}
+
+**docs 引文（①c，旁证，n=${s.repoDocs.n}）**
+
+${depthTable(s.repoDocs)}
+
+**250 关离线 POOL（②，程序生成偏倚，n=${s.offline.n}）**
+
+${depthTable(s.offline)}
+
+**线上夹具（③，n=${s.online.n}；现存全为 demo 内置样例 + 巡检夹具，无真实第三方歌词）**
+
+${s.online.n === 0 ? '本档 0 样本。' : depthTable(s.online)}
+
+- 曲线读数：自动歌词池 maxRank P50 ${s.repoPool.midDepth.maxRankP50} / P90 ${s.repoPool.midDepth.maxRankP90}，任一切点 top-only 占比 ≤${(Math.max(...s.repoPool.midDepth.cuts.map((c) => c.topOnlyPct)) * 100).toFixed(1)}%；docs 引文 P50 ${s.repoDocs.midDepth.maxRankP50} / P90 ${s.repoDocs.midDepth.maxRankP90}，top-only ≤${(Math.max(...s.repoDocs.midDepth.cuts.map((c) => c.topOnlyPct)) * 100).toFixed(1)}%；离线 POOL P50 ${s.offline.midDepth.maxRankP50} / P90 ${s.offline.midDepth.maxRankP90}，top-only 0%。中片字长尾分散，内部切不出可切的「高频上层」。
 `
   await writeFile(join(ROOT, 'docs/research/font-mid-hit-stats.md'), md)
   console.log('\n已写 docs/research/font-mid-hit-stats.md / .json')

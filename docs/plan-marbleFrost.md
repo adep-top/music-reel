@@ -9,13 +9,13 @@
 - `enginePrefetch.predictThemes`：`buildDropData` 只拿 plan/beats/duration；窗口用 beats.last 近似最后碰撞时刻；清单过滤走 `loadStickerManifest()`。
 - 实际集合观测：`host.info` 增 `stickerFiles`（`level.stickers.map(s=>s.file)`）→ `marbleDrop.js` 透传 → `Drop.vue` 按 `icons/<theme>/` 路径 regex 归主题（与 scene.js 整包分组同口径）；旧段全集口径 `preActual` 废弃。
 - 验收：250 关离线快照全等（hits/secs/stickers/decals 逐字段，改动前后 0 差异）；离线 `wastedBytes=0`、`missedThemes=0`；tStick 近似偏差均值 +0.579s / P50 +0.577s / 最大 +0.584s（< 一个采样步长 1.5s）。
-- 残余边界（如实写明）：落位判据 `best.cl ≥ 0.42` 依赖几何障碍/贴纸/歌词位置，离线预测端拿不到，候选集合 ⊇ 实际放置集合；线上 `wastedThemes`/`missedThemes` 持续观测兜底。本合成骨架复现不了尾奏过度抓取（POOL 短语覆盖不到），真实长尾由线上观测。
+- 残余边界（如实写明，①-a）：落位判据 `best.cl ≥ 0.42` 依赖几何障碍/贴纸/歌词位置，离线预测端拿不到，`candidateThemesInWindow` 只过「采样窗口 + 清单」两道闸、**不含落位判据**，候选集合 ⊇ 实际放置集合。「引擎没请求的主题不会被预取」只在当前 250 关样本上成立；几何落位失败（`cl<0.42`）理论上仍可能让某主题被判要抓而实际一张没落地。一旦线上 `wastedThemes` 非空，**优先怀疑这条边界，不要去改引擎**；残余由线上 `wastedThemes`/`missedThemes` 持续观测兜底。本合成骨架复现不了尾奏过度抓取（POOL 短语覆盖不到），真实长尾由线上观测。
 - 改了 `public/marble-drop/js/level.js` + `public/marble-drop/host.html` → `sw.js` `CACHE_VERSION md-v8 → md-v9`（防老访客读旧引擎）。
 
 **② 字体中片命中率度量（只出报告，不切字体、不动产物/引擎、不升字体片）**：`scripts/build/font-mid-hit-stats.mjs`。
-- 语料三档：①a demo 示例歌词 5 条；①b 自动歌词池 68 条；①c docs 引文 2758 条（文档正文，仅作三片覆盖面旁证，不代表歌词分布）；②250 关离线 POOL 250 条（程序按关键词构造，不代表真实分布）；③线上 prod 非空歌词 51 条（现存全为 demo 内置样例 + 巡检夹具，无真实第三方用户歌词）。
+- 语料三档：①a demo 示例歌词 5 条；①b 自动歌词池 68 条；①c docs 引文 2714 条（文档正文，仅作三片覆盖面旁证，不代表歌词分布）；②250 关离线 POOL 250 条（程序按关键词构造，不代表真实分布）；③线上 prod 非空歌词 51 条（现存全为 demo 内置样例 + 巡检夹具，无真实第三方用户歌词）。
 - 指标：hot-only / needs-mid / needs-ext；触发多付字节（中片 326,236B / 扩片 422,516B）、P50/P90、字数档、语言档。
-- **结论 B 不再动**：真实用户语料缺失，离线 100% ≥中片系合成偏倚不可作再切依据；抬热片 N 把中片高频字挪进永远下载项，热片字节由全部访客（含纯音乐、永不下中片者）均摊，中片节省只覆盖触发作品，净账不成立（bands 实测 N 1200→1600：热片 +46.8KB/访客、中片 −45.8KB/触发作品）；扩片维持按需。报告 `docs/research/font-mid-hit-stats.md` + `.json`（线上条目只落汇总比例，歌词文本不入库）。积累 ≥100 条真实用户歌词后重跑本脚本再评估。
+- **结论 B 不再动**：真实用户语料缺失，离线 100% ≥中片系合成偏倚不可作再切依据；抬热片 N 把中片高频字挪进永远下载项，热片字节由全部访客（含纯音乐、永不下中片者）均摊，中片节省只覆盖触发作品，净账不成立（bands 实测 N 1200→1600：热片 +46.8KB/访客、中片 −45.8KB/触发作品）；扩片维持按需。**中片内部再切（§9 切点曲线自证）**：候选切点 s ∈ {1400,1600,1800,2000,2200}，中片字 max rank P50 1611–2614 / P90 2322–3838；任一切点「只需 mid-top」的作品占比——自动池 26.5%（s=2200）、docs 引文 27.3%、离线 POOL 0%，未达「≥60% 作品少下 ≥150KB」阈值；拆两片还会让 rest 作品多一个 HTTP 请求，rest 片在 s=2200 仍 207,856B / 1563 字。中片字长尾分散、内部切不出高频上层，**维持 B**。报告 `docs/research/font-mid-hit-stats.md` + `.json`（线上条目只落汇总比例，歌词文本不入库）。诚实口径：线上 51 条非空歌词全为 demo 内置样例 + 巡检夹具，真实触发率未知；积累 ≥100 条真实用户歌词后重跑本脚本再评估。
 
 **验收**：`verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:stickers` 全绿、`verify:marble` 通过、`verify:auto` 38/38、`verify:align` 75/75、`verify:no-tts` 14/14、`verify:drop:calib` 32/32、`stickers:check` 20 主题、`font:check` 三片全绿；线上 A/B 与 `patrol:prod:quick` 见本轮实测段。
 

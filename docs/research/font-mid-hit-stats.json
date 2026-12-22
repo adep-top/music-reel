@@ -51,6 +51,38 @@
       "totalKB": 860.4
     }
   ],
+  "midSplit": {
+    "1400": {
+      "topChars": 200,
+      "restChars": 2355,
+      "topBytes": 26100,
+      "restBytes": 302804
+    },
+    "1600": {
+      "topChars": 398,
+      "restChars": 2157,
+      "topBytes": 50732,
+      "restBytes": 279356
+    },
+    "1800": {
+      "topChars": 598,
+      "restChars": 1957,
+      "topBytes": 74924,
+      "restBytes": 255748
+    },
+    "2000": {
+      "topChars": 796,
+      "restChars": 1759,
+      "topBytes": 99616,
+      "restBytes": 231416
+    },
+    "2200": {
+      "topChars": 992,
+      "restChars": 1563,
+      "topBytes": 123548,
+      "restBytes": 207856
+    }
+  },
   "corpus": {
     "repoLyrics": {
       "n": 5,
@@ -61,11 +93,11 @@
       "note": "autoLyrics.js 自动歌词池（纯音乐兜底短句候选，刻意落在常用字域内）。"
     },
     "repoDocs": {
-      "n": 2758,
+      "n": 2714,
       "bySource": {
-        "docs 引文（docs/requirements-marbleFrost.md）": 1298,
+        "docs 引文（docs/requirements-marbleFrost.md）": 1307,
         "docs 引文（docs/points-payment.md）": 476,
-        "docs 引文（docs/plan-marbleFrost.md）": 212,
+        "docs 引文（docs/plan-marbleFrost.md）": 218,
         "docs 引文（docs/reviews/round-7-result.md）": 106,
         "docs 引文（docs/reviews/round-4-result.md）": 89,
         "docs 引文（docs/TODO.md）": 75,
@@ -74,18 +106,12 @@
         "docs 引文（docs/reviews/round-2.md）": 48,
         "docs 引文（docs/reviews/round-3-result.md）": 43,
         "docs 引文（docs/reviews/round-3.md）": 42,
-        "docs 引文（docs/research/oss-benchmark.md）": 37,
         "docs 引文（docs/reviews/round-1.md）": 36,
         "docs 引文（docs/reviews/round-6-result.md）": 34,
         "docs 引文（docs/reviews/round-7.md）": 33,
         "docs 引文（docs/reviews/round-4.md）": 31,
         "docs 引文（docs/releases/v0.2.0.md）": 30,
-        "docs 引文（docs/reviews/round-6.md）": 26,
-        "docs 引文（docs/research/hand-font-frequency.md）": 17,
-        "docs 引文（docs/research/theme-predict-stats.md）": 2,
-        "docs 引文（docs/research/props-hit-stats.md）": 1,
-        "docs 引文（docs/research/sticker-hit-stats.md）": 1,
-        "docs 引文（docs/research/font-mid-hit-stats.md）": 1
+        "docs 引文（docs/reviews/round-6.md）": 26
       },
       "note": "docs 目录引文：文档正文，不代表真实歌词分布，仅作三片覆盖面的旁证。"
     },
@@ -128,6 +154,68 @@
       "p50": 326236,
       "p90": 326236
     },
+    "midDepth": {
+      "needsMid": 4,
+      "unranked": 0,
+      "avgMidChars": 1.3,
+      "minRankP50": 1528,
+      "medRankP50": 1528,
+      "maxRankP50": 1528,
+      "maxRankP90": 1770,
+      "maxRankMax": 2075,
+      "cuts": [
+        {
+          "cut": 1400,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 200,
+          "restChars": 2355,
+          "topBytes": 26100,
+          "restBytes": 302804
+        },
+        {
+          "cut": 1600,
+          "topOnly": 2,
+          "topOnlyPct": 0.4,
+          "topOnlyAmongNeeds": 0.5,
+          "topChars": 398,
+          "restChars": 2157,
+          "topBytes": 50732,
+          "restBytes": 279356
+        },
+        {
+          "cut": 1800,
+          "topOnly": 3,
+          "topOnlyPct": 0.6,
+          "topOnlyAmongNeeds": 0.75,
+          "topChars": 598,
+          "restChars": 1957,
+          "topBytes": 74924,
+          "restBytes": 255748
+        },
+        {
+          "cut": 2000,
+          "topOnly": 3,
+          "topOnlyPct": 0.6,
+          "topOnlyAmongNeeds": 0.75,
+          "topChars": 796,
+          "restChars": 1759,
+          "topBytes": 99616,
+          "restBytes": 231416
+        },
+        {
+          "cut": 2200,
+          "topOnly": 4,
+          "topOnlyPct": 0.8,
+          "topOnlyAmongNeeds": 1,
+          "topChars": 992,
+          "restChars": 1563,
+          "topBytes": 123548,
+          "restBytes": 207856
+        }
+      ]
+    },
     "unknownTop": []
   },
   "repoPool": {
@@ -160,37 +248,161 @@
       "p50": 326236,
       "p90": 326236
     },
+    "midDepth": {
+      "needsMid": 22,
+      "unranked": 0,
+      "avgMidChars": 1.1,
+      "minRankP50": 1770,
+      "medRankP50": 1770,
+      "maxRankP50": 1770,
+      "maxRankP90": 2322,
+      "maxRankMax": 2495,
+      "cuts": [
+        {
+          "cut": 1400,
+          "topOnly": 3,
+          "topOnlyPct": 0.0441,
+          "topOnlyAmongNeeds": 0.1364,
+          "topChars": 200,
+          "restChars": 2355,
+          "topBytes": 26100,
+          "restBytes": 302804
+        },
+        {
+          "cut": 1600,
+          "topOnly": 10,
+          "topOnlyPct": 0.1471,
+          "topOnlyAmongNeeds": 0.4545,
+          "topChars": 398,
+          "restChars": 2157,
+          "topBytes": 50732,
+          "restBytes": 279356
+        },
+        {
+          "cut": 1800,
+          "topOnly": 12,
+          "topOnlyPct": 0.1765,
+          "topOnlyAmongNeeds": 0.5455,
+          "topChars": 598,
+          "restChars": 1957,
+          "topBytes": 74924,
+          "restBytes": 255748
+        },
+        {
+          "cut": 2000,
+          "topOnly": 17,
+          "topOnlyPct": 0.25,
+          "topOnlyAmongNeeds": 0.7727,
+          "topChars": 796,
+          "restChars": 1759,
+          "topBytes": 99616,
+          "restBytes": 231416
+        },
+        {
+          "cut": 2200,
+          "topOnly": 18,
+          "topOnlyPct": 0.2647,
+          "topOnlyAmongNeeds": 0.8182,
+          "topChars": 992,
+          "restChars": 1563,
+          "topBytes": 123548,
+          "restBytes": 207856
+        }
+      ]
+    },
     "unknownTop": []
   },
   "repoDocs": {
-    "n": 2758,
+    "n": 2714,
     "byLevel": {
-      "hot-only": 1738,
-      "needs-mid": 917,
-      "needs-ext": 103,
-      "hotOnlyPct": 0.6302,
-      "needsMidPct": 0.3325,
-      "needsExtPct": 0.0373
+      "hot-only": 1712,
+      "needs-mid": 910,
+      "needs-ext": 92,
+      "hotOnlyPct": 0.6308,
+      "needsMidPct": 0.3353,
+      "needsExtPct": 0.0339
     },
     "byLang": {
       "纯英文": 0,
-      "中英混": 1180,
-      "纯中文": 1578,
+      "中英混": 1176,
+      "纯中文": 1538,
       "其他": 0
     },
     "bySize": {
-      "<20": 2215,
-      "20–60": 543,
+      "<20": 2167,
+      "20–60": 547,
       "60–150": 0,
       ">150": 0
     },
     "extra": {
-      "levels": 1020,
-      "levelsPct": 0.3698,
-      "bytesSum": 359968068,
-      "perLevelMean": 352909.9,
+      "levels": 1002,
+      "levelsPct": 0.3692,
+      "bytesSum": 351405560,
+      "perLevelMean": 350704.2,
       "p50": 326236,
-      "p90": 422516
+      "p90": 326236
+    },
+    "midDepth": {
+      "needsMid": 1002,
+      "unranked": 0,
+      "avgMidChars": 1.5,
+      "minRankP50": 1404,
+      "medRankP50": 1404,
+      "maxRankP50": 1611,
+      "maxRankP90": 3022,
+      "maxRankMax": 3357,
+      "cuts": [
+        {
+          "cut": 1400,
+          "topOnly": 306,
+          "topOnlyPct": 0.1127,
+          "topOnlyAmongNeeds": 0.3054,
+          "topChars": 200,
+          "restChars": 2355,
+          "topBytes": 26100,
+          "restBytes": 302804
+        },
+        {
+          "cut": 1600,
+          "topOnly": 477,
+          "topOnlyPct": 0.1758,
+          "topOnlyAmongNeeds": 0.476,
+          "topChars": 398,
+          "restChars": 2157,
+          "topBytes": 50732,
+          "restBytes": 279356
+        },
+        {
+          "cut": 1800,
+          "topOnly": 590,
+          "topOnlyPct": 0.2174,
+          "topOnlyAmongNeeds": 0.5888,
+          "topChars": 598,
+          "restChars": 1957,
+          "topBytes": 74924,
+          "restBytes": 255748
+        },
+        {
+          "cut": 2000,
+          "topOnly": 699,
+          "topOnlyPct": 0.2576,
+          "topOnlyAmongNeeds": 0.6976,
+          "topChars": 796,
+          "restChars": 1759,
+          "topBytes": 99616,
+          "restBytes": 231416
+        },
+        {
+          "cut": 2200,
+          "topOnly": 740,
+          "topOnlyPct": 0.2727,
+          "topOnlyAmongNeeds": 0.7385,
+          "topChars": 992,
+          "restChars": 1563,
+          "topBytes": 123548,
+          "restBytes": 207856
+        }
+      ]
     },
     "unknownTop": [
       [
@@ -199,15 +411,15 @@
       ],
       [
         "≤",
-        22
+        21
+      ],
+      [
+        "≥",
+        13
       ],
       [
         "✅",
         13
-      ],
-      [
-        "≥",
-        12
       ],
       [
         "③",
@@ -285,6 +497,68 @@
       "p50": 326236,
       "p90": 748752
     },
+    "midDepth": {
+      "needsMid": 250,
+      "unranked": 0,
+      "avgMidChars": 11.2,
+      "minRankP50": 1228,
+      "medRankP50": 1669,
+      "maxRankP50": 2614,
+      "maxRankP90": 3838,
+      "maxRankMax": 3838,
+      "cuts": [
+        {
+          "cut": 1400,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 200,
+          "restChars": 2355,
+          "topBytes": 26100,
+          "restBytes": 302804
+        },
+        {
+          "cut": 1600,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 398,
+          "restChars": 2157,
+          "topBytes": 50732,
+          "restBytes": 279356
+        },
+        {
+          "cut": 1800,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 598,
+          "restChars": 1957,
+          "topBytes": 74924,
+          "restBytes": 255748
+        },
+        {
+          "cut": 2000,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 796,
+          "restChars": 1759,
+          "topBytes": 99616,
+          "restBytes": 231416
+        },
+        {
+          "cut": 2200,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 992,
+          "restChars": 1563,
+          "topBytes": 123548,
+          "restBytes": 207856
+        }
+      ]
+    },
     "unknownTop": []
   },
   "online": {
@@ -316,6 +590,68 @@
       "perLevelMean": 326236,
       "p50": 326236,
       "p90": 326236
+    },
+    "midDepth": {
+      "needsMid": 51,
+      "unranked": 0,
+      "avgMidChars": 5.1,
+      "minRankP50": 1512,
+      "medRankP50": 1770,
+      "maxRankP50": 2075,
+      "maxRankP90": 2075,
+      "maxRankMax": 2075,
+      "cuts": [
+        {
+          "cut": 1400,
+          "topOnly": 0,
+          "topOnlyPct": 0,
+          "topOnlyAmongNeeds": 0,
+          "topChars": 200,
+          "restChars": 2355,
+          "topBytes": 26100,
+          "restBytes": 302804
+        },
+        {
+          "cut": 1600,
+          "topOnly": 2,
+          "topOnlyPct": 0.0392,
+          "topOnlyAmongNeeds": 0.0392,
+          "topChars": 398,
+          "restChars": 2157,
+          "topBytes": 50732,
+          "restBytes": 279356
+        },
+        {
+          "cut": 1800,
+          "topOnly": 2,
+          "topOnlyPct": 0.0392,
+          "topOnlyAmongNeeds": 0.0392,
+          "topChars": 598,
+          "restChars": 1957,
+          "topBytes": 74924,
+          "restBytes": 255748
+        },
+        {
+          "cut": 2000,
+          "topOnly": 2,
+          "topOnlyPct": 0.0392,
+          "topOnlyAmongNeeds": 0.0392,
+          "topChars": 796,
+          "restChars": 1759,
+          "topBytes": 99616,
+          "restBytes": 231416
+        },
+        {
+          "cut": 2200,
+          "topOnly": 51,
+          "topOnlyPct": 1,
+          "topOnlyAmongNeeds": 1,
+          "topChars": 992,
+          "restChars": 1563,
+          "topBytes": 123548,
+          "restBytes": 207856
+        }
+      ]
     },
     "unknownTop": []
   }

@@ -11,7 +11,7 @@
 - `web/src/enginePrefetch.js`：新增 `loadLevelShared()`（fetch+Blob 引入 level.js，模块级缓存，只取纯函数、不跑 buildLevel）；`predictThemes` 改用共享纯函数按采样窗口 + 清单过滤算候选主题，不再按段主题全集预测；`beats.last` 近似最后碰撞时刻。
 - `public/marble-drop/host.html` / `web/src/render/marbleDrop.js` / `web/src/pages/Drop.vue`：`host.info` 增 `stickerFiles`，桥接透传；`actual` 改为引擎落位贴纸文件归属主题（`icons/<theme>/` 路径归组，与 scene.js 同口径），废弃旧段全集口径。
 - `scripts/build/theme-predict-stats.mjs`：新同源口径度量（A=落位贴纸主题、P=窗口候选、新旧浪费对照、tStick 近似偏差）；`docs/research/theme-predict-stats.md/.json` 重生成。
-- `scripts/build/font-mid-hit-stats.mjs`（新增）+ `docs/research/font-mid-hit-stats.md/.json`：三语料命中率度量（demo 5 / 自动池 68 / docs 引文 2758 旁证 / 离线 250 / 线上 51 全为 demo+夹具），结论 **B 不再动**——真实用户语料缺失，抬热片 N 净账不成立，扩片维持按需。
+- `scripts/build/font-mid-hit-stats.mjs`（新增）+ `docs/research/font-mid-hit-stats.md/.json`：三语料命中率度量（demo 5 / 自动池 68 / docs 引文 2714 旁证 / 离线 250 / 线上 51 全为 demo+夹具），结论 **B 不再动**——真实用户语料缺失，抬热片 N 净账不成立，扩片维持按需。§9 中片深度切点曲线（s ∈ 1400/1600/1800/2000/2200）：max rank P50 1611–2614 / P90 2322–3838，只需 mid-top 作品占比 自动池 ≤26.5% / docs ≤27.3% / 离线 0%，未达 ≥60% 阈值；rest 片 s=2200 仍 207,856B/1563 字，长尾分散无可切高频上层。线上 51 条非空歌词全为 demo+夹具，真实触发率未知，≥100 条真实用户歌词后重跑脚本。
 
 ### 验收
 - 250 关离线快照改动前后全等（hits/secs/stickers/decals 0 差异）；离线 `wastedBytes=0`、`missedThemes=0`；tStick 近似偏差均值 +0.579s（< 一个采样步长 1.5s）。
