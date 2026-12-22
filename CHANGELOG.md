@@ -2,7 +2,25 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 巡检带宽受限判定改造（v3.61）
+## [Unreleased] · 375ms 连续长句承诺域离线可行性研究（v3.62 / T11 / P2-43）
+
+**离线原型三路线量化 375ms（≈160BPM）4×11 连续长句；结论数据否决、不落地、门限不动。只加 `scripts/research/*` 与文档，不动前端产物。**
+
+### 变更
+- `scripts/research/fast-song-domain.mjs`（新增）：复用 `verify/lib.mjs` 同一份 240Hz 子步 / 命中时序 / 净空 / 穿透口径；夹具与 T10 同源 `fastFixture`。
+- R1 落点密度自适应（ballSize 160/120/96 × gravity 680/480/340 九组）：最佳 14/44（31.8%，19.2ms、0 穿透、净空 14.62px），其余全弃。
+- R2 分级轨道（奇偶两排）：11/44（25%，31.7ms 贴上限），子行 0.16s 触发 `E_FAST_SHORT_DENSE`。
+- R3 拍子两两合并（750ms）：44/44 干净（8.3/12.5ms、净空 76.29px、0 穿透），但 11 字仍被 0.8s 长句门限拦；过守卫的短句本就在现有短句域。
+- 物理边界：375<560ms 无固定轨道；自由落体 38.3px > maxDy 30.6px。
+- **未改**：`MARBLE_LIMITS`、≤40ms / 240Hz / ≤2px / `violations` / 守卫门限；快照 sha256 `211b99a2…` 逐字段一致；未动 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。
+- 报告 `docs/research/fast-song-domain.md` + `.json`；复算 `bun scripts/research/fast-song-domain.mjs`。
+
+### 顺带口径修正（巡检标签）
+- `patrol.mjs` / `nav.mjs`：envLimited 分支当次完全未跑的 prod-e2e 标签由 `degraded-by-env` 更正为 `skipped-by-env`（`degraded-by-env` 保留给「跑了但弱网缩窄范围/放宽断言」的降级执行，当前无 step 使用）；`docs/research/patrol-env-limits.md` 补两种标签语义。正常带宽分支判定不受影响。
+
+---
+
+## v3.61 · 巡检带宽受限判定改造（P2-42）
 
 **修「平台限速时 `networkidle` 超时被记成代码红」的假红：导航门槛改关键选择器就绪，跑前先探速，环境受限 0 退出并逐 step 标注；真失败仍非零退出。只改巡检脚本与文档，不动前端产物。**
 
@@ -11,12 +29,12 @@
 - `scripts/review/functional.mjs`：21 处 `networkidle` 导航换成 `gotoReady` + 路由选择器；原有断言/等待保留，不删不吞。
 - `scripts/review/capture.mjs`：9 处 `networkidle` 导航（含 1 处 reload）换成 `gotoReady` / `reloadReady`。
 - `scripts/review/prod-e2e.mjs`：巡检第三步，3 处 `networkidle` 导航（首页 / 作品库 / 音乐台）换成 `gotoReady`。
-- `scripts/review/patrol.mjs`：functional 前加速率前置探测；受限分支 `envLimited:true`、逐资源 bytes/s，functional/capture `skipped-by-env`、e2e `degraded-by-env`、0 退出不记 PASS；健康分支真失败非零退出。
+- `scripts/review/patrol.mjs`：functional 前加速率前置探测；受限分支 `envLimited:true`、逐资源 bytes/s，三 step 均标 `skipped-by-env`（当次完全未跑，`sec:0, skipped:true`）、0 退出不记 PASS；健康分支真失败非零退出。
 - **未改**：≤40ms 时序、240Hz 子步、≤2px 穿透、`violations`、容量守卫门限；250 关快照 sha256 `211b99a2…` 逐字段一致；只改 `scripts/review/*`，未动 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。
 - 报告 `docs/research/patrol-env-limits.md`。
 
 ### 验收
-- 限速档（本地 dev + CDP 15KB/s）：`envLimited=true`、exit 0；three 691,648B / 148.882s / 4.5KB/s，三 step 标 `skipped-by-env` / `skipped-by-env` / `degraded-by-env`，未记 PASS。
+- 限速档（本地 dev + CDP 15KB/s）：`envLimited=true`、exit 0；three 691,648B / 148.882s / 4.5KB/s，三 step 均标 `skipped-by-env`，未记 PASS。
 - 真红反证：正常带宽注入非空 errors → **exit 1**（errors 非空）；撤回后无脏断言，`verify:fast-song-guard` 复跑通过。
 - 线上 `patrol:prod:quick`（`output/patrol/20261222-184550/`，297.7s）全绿：functional 35/35 errors 0、capture 21 图 errors/overflow 0、prod-e2e export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.5s，render 8.7s / upload 24.8s / direct-single）；stage 判定正常（52 拍 `levelBuild` 11/11/10ms、中位 11ms / 基线 20ms，navId 互不相同）；前置探测 three ≈3142KB/s、index ≈12641KB/s，`envLimited=false`。
 

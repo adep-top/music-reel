@@ -1,0 +1,638 @@
+{
+  "generatedAt": "2026-12-22T18:58:07.340Z",
+  "boundary": {
+    "beatPeriodMs": 375,
+    "bpm": 160,
+    "gravityPxS2": 680,
+    "gEffPxS2": 544,
+    "freeFallPxIn375ms": 47.8,
+    "freeFallEffPxIn375ms": 38.3,
+    "maxDyCapPx": 30.6,
+    "railMinGapMs": 560,
+    "railUsable": false,
+    "card": {
+      "cw": 66,
+      "ch": 28,
+      "R": 49.6
+    },
+    "note": "375ms < 轨道最小间隔 560ms → 无固定轨道可用，只能片间直弹；纵向落差上限 maxDy≈30.6px（gEff 口径），自由落体 375ms 约 38.2px（gEff）/47.8px（g），落点比起点低不得超过 maxDy+3。"
+  },
+  "results": [
+    {
+      "route": "R0 现状基线",
+      "chars": 44,
+      "nodes": 0,
+      "dropped": 44,
+      "hits": 0,
+      "hitRate": 0,
+      "timing": {
+        "p95": null,
+        "max": null,
+        "mean": null
+      },
+      "minGapPx": 0,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 34,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=160 gravity=680",
+      "chars": 44,
+      "nodes": 0,
+      "dropped": 44,
+      "hits": 0,
+      "hitRate": 0,
+      "timing": {
+        "p95": null,
+        "max": null,
+        "mean": null
+      },
+      "minGapPx": 0,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 0,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=160 gravity=480",
+      "chars": 44,
+      "nodes": 0,
+      "dropped": 44,
+      "hits": 0,
+      "hitRate": 0,
+      "timing": {
+        "p95": null,
+        "max": null,
+        "mean": null
+      },
+      "minGapPx": 0,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 15,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=160 gravity=340",
+      "chars": 44,
+      "nodes": 0,
+      "dropped": 44,
+      "hits": 0,
+      "hitRate": 0,
+      "timing": {
+        "p95": null,
+        "max": null,
+        "mean": null
+      },
+      "minGapPx": 0,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 9,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=120 gravity=680",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 12.5,
+        "max": 12.5,
+        "mean": 6
+      },
+      "minGapPx": 20.03,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 58,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=120 gravity=480",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 14.2,
+        "max": 14.2,
+        "mean": 6.4
+      },
+      "minGapPx": 23.67,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 11,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=120 gravity=340",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 22.5,
+        "max": 22.5,
+        "mean": 8.7
+      },
+      "minGapPx": 12.73,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 8,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=96 gravity=680",
+      "chars": 44,
+      "nodes": 14,
+      "dropped": 30,
+      "hits": 14,
+      "hitRate": 0.3182,
+      "timing": {
+        "p95": 19.2,
+        "max": 19.2,
+        "mean": 7.9
+      },
+      "minGapPx": 14.62,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 54,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=96 gravity=480",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 12.5,
+        "max": 12.5,
+        "mean": 6
+      },
+      "minGapPx": 11.75,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 49,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R1 密度自适应 ballSize=96 gravity=340",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 16.7,
+        "max": 16.7,
+        "mean": 6.8
+      },
+      "minGapPx": 14.72,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 44,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.49s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R2 分级轨道（奇偶两排）",
+      "chars": 44,
+      "nodes": 11,
+      "dropped": 33,
+      "hits": 11,
+      "hitRate": 0.25,
+      "timing": {
+        "p95": 31.7,
+        "max": 31.7,
+        "mean": 10.3
+      },
+      "minGapPx": 71.54,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 66,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT",
+          "E_FAST_SHORT_DENSE",
+          "E_FAST_SHORT_DENSE",
+          "E_FAST_SHORT_DENSE",
+          "E_FAST_SHORT_DENSE"
+        ],
+        "messages": [
+          "曲长 17.7s 超出当前支持范围 30–180s",
+          "第 1 句「弹落霜风月落」(6 字) 快段字间隔 0.16s < 0.45s，当前不支持",
+          "第 3 句「玻铃光旧台色」(6 字) 快段字间隔 0.16s < 0.45s，当前不支持",
+          "第 5 句「珠片玻铃光」(6 字) 快段字间隔 0.16s < 0.45s，当前不支持",
+          "第 7 句「风月落窗夜」(6 字) 快段字间隔 0.16s < 0.45s，当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "R3 拍子合并 750ms 4×11",
+      "chars": 44,
+      "nodes": 44,
+      "dropped": 0,
+      "hits": 44,
+      "hitRate": 1,
+      "timing": {
+        "p95": 8.3,
+        "max": 12.5,
+        "mean": 5.6
+      },
+      "minGapPx": 76.29,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 40,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE",
+          "E_FAST_LONG_DENSE"
+        ],
+        "messages": [
+          "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.75s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 2 句「旧窗台夜色白弹珠…」(11 字) 快段字间隔 0.75s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 3 句「玻风铃月光落旧窗…」(11 字) 快段字间隔 0.75s < 0.8s，快段长句（≥10 字）当前不支持",
+          "第 4 句「白弹珠落片霜玻风…」(11 字) 快段字间隔 0.75s < 0.8s，快段长句（≥10 字）当前不支持"
+        ]
+      }
+    },
+    {
+      "route": "对照 750ms 短句 6 字",
+      "chars": 24,
+      "nodes": 24,
+      "dropped": 0,
+      "hits": 24,
+      "hitRate": 1,
+      "timing": {
+        "p95": 12.5,
+        "max": 16.7,
+        "mean": 8.3
+      },
+      "minGapPx": 42.66,
+      "penetration": {
+        "max": 0,
+        "overTolFrames": 0
+      },
+      "placeMs": 24,
+      "validator": {
+        "ok": false,
+        "codes": [
+          "E_DURATION_OUT"
+        ],
+        "messages": [
+          "曲长 19.2s 超出当前支持范围 30–180s"
+        ]
+      }
+    }
+  ],
+  "table": [
+    {
+      "路线": "R0 现状基线",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "0/44",
+      "命中率": 0,
+      "P95ms": null,
+      "maxMs": null,
+      "净空px": 0,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 34
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=160 gravity=680",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "0/44",
+      "命中率": 0,
+      "P95ms": null,
+      "maxMs": null,
+      "净空px": 0,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 0
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=160 gravity=480",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "0/44",
+      "命中率": 0,
+      "P95ms": null,
+      "maxMs": null,
+      "净空px": 0,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 15
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=160 gravity=340",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "0/44",
+      "命中率": 0,
+      "P95ms": null,
+      "maxMs": null,
+      "净空px": 0,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 9
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=120 gravity=680",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 12.5,
+      "maxMs": 12.5,
+      "净空px": 20.03,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 58
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=120 gravity=480",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 14.2,
+      "maxMs": 14.2,
+      "净空px": 23.67,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 11
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=120 gravity=340",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 22.5,
+      "maxMs": 22.5,
+      "净空px": 12.73,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 8
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=96 gravity=680",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "14/44",
+      "命中率": 0.3182,
+      "P95ms": 19.2,
+      "maxMs": 19.2,
+      "净空px": 14.62,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 54
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=96 gravity=480",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 12.5,
+      "maxMs": 12.5,
+      "净空px": 11.75,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 49
+    },
+    {
+      "路线": "R1 密度自适应 ballSize=96 gravity=340",
+      "守卫": "E_DURATION_OUT,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 16.7,
+      "maxMs": 16.7,
+      "净空px": 14.72,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 44
+    },
+    {
+      "路线": "R2 分级轨道（奇偶两排）",
+      "守卫": "E_DURATION_OUT,E_FAST_SHORT_DENSE,E_FAST_SHORT_DENSE,E_FAST_SHORT_DENSE,E_FAST_SHORT_DENSE",
+      "排片": "11/44",
+      "命中率": 0.25,
+      "P95ms": 31.7,
+      "maxMs": 31.7,
+      "净空px": 71.54,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 66
+    },
+    {
+      "路线": "R3 拍子合并 750ms 4×11",
+      "守卫": "E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE,E_FAST_LONG_DENSE",
+      "排片": "44/44",
+      "命中率": 1,
+      "P95ms": 8.3,
+      "maxMs": 12.5,
+      "净空px": 76.29,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 40
+    },
+    {
+      "路线": "对照 750ms 短句 6 字",
+      "守卫": "E_DURATION_OUT",
+      "排片": "24/24",
+      "命中率": 1,
+      "P95ms": 12.5,
+      "maxMs": 16.7,
+      "净空px": 42.66,
+      "穿透max": 0,
+      "超容差帧": 0,
+      "排片ms": 24
+    }
+  ]
+}

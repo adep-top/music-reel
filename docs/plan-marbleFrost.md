@@ -89,7 +89,7 @@
 **实现**：
 - 公共层 `scripts/review/nav.mjs`：`gotoReady`/`reloadReady`（domcontentloaded + 显式关键选择器就绪，60s 兜底；networkidle 降为可选 5s 短等待、失败忽略）；`applyThrottle`（CDP `Network.emulateNetworkConditions` 本地复现弱网）；`probeResources`（页面上下文 fetch，three 691,648B + 首屏 `index-*.js`，`bytesPerSec=bytes/durationSec`，单资源 >8s 受限；dev 回退 `/web/src/main.js` 且非决定性）。
 - `functional.mjs` 21 处、`capture.mjs` 9 处、`prod-e2e.mjs` 3 处 `networkidle` 导航换成 `gotoReady`/`reloadReady`；原有断言与等待保留，不删、不放宽、不 catch 吞掉。
-- `patrol.mjs`：functional 前先探速；受限 → `envLimited:true`、逐资源 bytes/s、functional/capture `skipped-by-env`、e2e `degraded-by-env`、0 退出不记 PASS；健康分支维持原 `step.ok` 判定，真失败非零退出。
+- `patrol.mjs`：functional 前先探速；受限 → `envLimited:true`、逐资源 bytes/s、三 step 均标 `skipped-by-env`（当次完全未跑，`sec:0, skipped:true`）、0 退出不记 PASS；健康分支维持原 `step.ok` 判定，真失败非零退出。
 
 **验收结果**：
 - 限速档（本地 dev + CDP 15KB/s，`output/patrol/env-limit/`）：`envLimited=true`、exit 0；three 691,648B / 148.882s / 4.5KB/s，三 step 标注齐全，未记 PASS。
@@ -97,6 +97,24 @@
 - 线上 `patrol:prod:quick`（`output/patrol/20261222-184550/`，297.7s）全绿：functional 35/35 errors 0、capture 21 图 errors/overflow 0、prod-e2e export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.5s，render 8.7s / upload 24.8s / direct-single）；stage 判定正常（52 拍 `levelBuild` 11/11/10ms、中位 11ms / 基线 20ms，navId 互不相同）；前置探测 three ≈3142KB/s、index ≈12641KB/s，`envLimited=false`。
 - 未动 ≤40ms / 240Hz 子步 / ≤2px / `violations` / 守卫门限；快照 sha256 `211b99a2…` 逐字段一致；只改 `scripts/review/*`，`CACHE_VERSION` 维持 md-v11。
 - 报告 `docs/research/patrol-env-limits.md`。
+
+## P2-43（v3.62 / T11 / 第 68 轮）375ms 连续长句承诺域离线可行性研究 ❌ 数据否决（2026-12-23）
+
+**目标**：回答 T10 已量全弃的 375ms（≈160BPM）4×11 连续长句，在物理 / 排布层是否根本不可行；试三条路线各自量化，只度量、不落地，不放宽任何判据。
+
+**实现（离线原型，不进产品）**：
+- `scripts/research/fast-song-domain.mjs`（新增）：复用 `scripts/verify/lib.mjs` 同一份 240Hz 子步 / 命中时序 / 净空 / 穿透口径，不另写物理；夹具与 T10 同源 `fastFixture(gapMs, lines, charsPerLine)`。
+- **R1 落点密度自适应**：ballSize 160/120/96 × gravity 680/480/340 共 9 组扫参。
+- **R2 分级轨道（奇偶两排）**：同句奇偶字拆 A/B 子行。
+- **R3 拍子两两合并**：375ms 两拍合一 ≈750ms 重采样。
+
+**度量结果（375ms 档 4×11）**：
+- R1：最佳仅 14/44（31.8%，ballSize=96/g=680，P95/max 19.2ms、0 穿透、净空 14.62px），其余被容量守卫丢弃；做不到一字一片。
+- R2：11/44（25%），P95/max 31.7ms 贴 40ms 上限；子行间隔压到 0.16s 触发 `E_FAST_SHORT_DENSE`。
+- R3：44/44 全排下（命中 100%，P95 8.3 / max 12.5ms，净空 76.29px，0 穿透），但 11 字句 0.75s 仍被 `E_FAST_LONG_DENSE` 拦（长句 ≥0.8s）；750ms 能过守卫的只有 6–9 字短句，本就在现有短句域内，不扩承诺面。
+- 物理边界：375ms < 轨道最小间隔 560ms → 无固定轨道，只能片间直弹；自由落体 375ms（gEff=544）38.3px 已超纵向落差上限 maxDy≈30.6px，避障余量窄。
+
+**结论：❌ 不值得落地（数据否决，门限不动）**。否决依据：①物理层无轨道余量；②排布层 R1/R2 覆盖率均不足 1/3；③R3 合并不扩承诺面。未改 `MARBLE_LIMITS`、≤40ms / 240Hz / ≤2px / `violations` / 守卫门限；慢歌 250 关快照 sha256 `211b99a2…` 逐字段一致；未改 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。报告 `docs/research/fast-song-domain.md` + `.json`；复算 `bun scripts/research/fast-song-domain.mjs`。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

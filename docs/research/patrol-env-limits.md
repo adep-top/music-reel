@@ -1,7 +1,8 @@
 # 巡检「带宽受限不得判为代码失败」改造（v3.61 / 第 67 轮）
 
 > 配套：本轮只改 `scripts/review/*` 与文档，未动 `web/src/*`、`public/marble-drop/*`；`CACHE_VERSION` 维持 `md-v11`。
-> 验收三类证据：①限速 → `envLimited:true`、0 退出、逐 step 标 `skipped-by-env` / `degraded-by-env`；②真红反证 → 正常带宽下注入失败必须非零退出；③正常带宽线上 `patrol:prod:quick` 全绿。
+> 验收三类证据：①限速 → `envLimited:true`、0 退出、逐 step 标 `skipped-by-env`；②真红反证 → 正常带宽下注入失败必须非零退出；③正常带宽线上 `patrol:prod:quick` 全绿。
+> 状态标签语义（v3.62 口径）：`skipped-by-env` = 该 step **完全没跑**（`sec:0, skipped:true`）；`degraded-by-env` = 该 step **跑了**但在弱网下缩窄范围 / 放宽断言（当前无 step 使用，预留后续弱网「只断言挂载与节拍就绪」降级执行）。
 > 原始记录（gitignored，不入库）：`output/patrol/env-limit/`、`output/patrol/20261222-184550/`、`output/patrol/negative-stdout.log`。
 
 ## 1. 背景与问题
@@ -20,7 +21,7 @@
 | networkidle 角色 | 判定主门槛，超时=失败 | 降级为可选短等待（5s），`catch` 忽略，失败不影响判定 |
 | 「页面已渲染/数据已到」保证 | 隐式靠 networkidle | 显式 `locator.waitFor` / `waitForFunction` / `waitForURL` 顶上，**断言不删、不放宽、不 catch 吞掉** |
 | 慢网闸门 | 无；直接跑子步骤，超时记 fail | 跑 functional 前先探关键资源速率：`three.module.min.js` + 首屏 `index-*.js`（dev 回退 `/web/src/main.js`）；单资源 >8s 判环境受限 |
-| 受限结论 | 记 PASS/FAIL 混在步骤里 | `envLimited:true`，逐资源 `bytes / durationSec / bytesPerSec` 落 summary；functional/capture 标 `skipped-by-env`、prod-e2e 标 `degraded-by-env`；**0 退出，绝不记 PASS** |
+| 受限结论 | 记 PASS/FAIL 混在步骤里 | `envLimited:true`，逐资源 `bytes / durationSec / bytesPerSec` 落 summary；functional/capture/prod-e2e 均标 `skipped-by-env`（当次完全未跑，`sec:0, skipped:true`）；**0 退出，绝不记 PASS** |
 | 真失败 | 非零退出 | 带宽正常但真失败仍**非零退出**（反证见 §5），不把 fail 全吞 |
 
 ## 3. 改动文件
@@ -49,18 +50,18 @@ bun scripts/review/patrol.mjs --base=http://127.0.0.1:5173 --throttle=15 \
 stdout 原文（关键行）：
 
 ```
-[patrol] 环境探测：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过/降级 step
+[patrol] 环境探测：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过 step
   · three.module.min.js: 691648B · 148.882s · 5 KB/s
   · main.js(dev): 7380B · 2.93s · 2 KB/s
-[patrol] functional → skipped-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过/降级 step
-[patrol] capture → skipped-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过/降级 step
-[patrol] prod-e2e-export → degraded-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过/降级 step
+[patrol] functional → skipped-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过 step
+[patrol] capture → skipped-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过 step
+[patrol] prod-e2e-export → skipped-by-env：环境受限（实测 4.5 / 2.5 KB/s，单资源阈值 8s），非代码失败：跳过 step
 
-[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env / degraded-by-env，不计 PASS）· 总耗时 152.5s · 报告 .../output/patrol/env-limit/patrol-summary.json
+[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env，不计 PASS）· 总耗时 152.5s · 报告 .../output/patrol/env-limit/patrol-summary.json
 EXIT=0
 ```
 
-summary 关键字段：`envLimited: true`；three `bytes=691648`、`durationSec=148.882`、`bytesPerSec=4646`（≈4.5KB/s）、`limited=true`；三个 step 的 `status` 分别为 `skipped-by-env` / `skipped-by-env` / `degraded-by-env`，`ok=false`、`skipped=true`，未记 PASS。
+summary 关键字段：`envLimited: true`；three `bytes=691648`、`durationSec=148.882`、`bytesPerSec=4646`（≈4.5KB/s）、`limited=true`；三个 step 的 `status` 均为 `skipped-by-env`（v3.62 起；历史受限样本曾把 e2e 记为 `degraded-by-env`，当次同样 `sec:0, skipped:true` 未跑，属标签名不副实，已更正），`ok=false`、`skipped=true`，未记 PASS。
 
 > 注：CDP `emulateNetworkConditions` 在 localhost 上吞吐 cap 偏松（80KB/s 档实测落到 148KB/s、未破 8s 阈值；15KB/s 档 three 落 4.5KB/s / 148.9s，确定性受限）。记录以实测 `bytesPerSec` 为准；探测 fetch 等整包取完才计时长，受限样本总耗时偏长属预期。
 

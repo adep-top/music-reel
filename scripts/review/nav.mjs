@@ -105,7 +105,7 @@ export async function probeResources(page, base, { throttleKbps = null } = {}) {
   const kbps = resources.filter((r) => r.bytesPerSec != null).map((r) => +(r.bytesPerSec / 1024).toFixed(1))
   const kbText = kbps.length ? kbps.join(' / ') : '未取到'
   const line = limited
-    ? `环境受限（实测 ${kbText} KB/s，单资源阈值 ${SLOW_RESOURCE_SEC}s），非代码失败：跳过/降级 step`
+    ? `环境受限（实测 ${kbText} KB/s，单资源阈值 ${SLOW_RESOURCE_SEC}s），非代码失败：跳过 step`
     : `关键资源速率正常（${kbText} KB/s，阈值 ${SLOW_RESOURCE_SEC}s）`
   return { resources, limited, line, thresholdSec: SLOW_RESOURCE_SEC }
 }

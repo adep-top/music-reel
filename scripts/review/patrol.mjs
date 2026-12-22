@@ -7,7 +7,7 @@
 // v3.58 起 prod-e2e 也在 quick 档跑：editor-ready 阶段采集 ≥3 次 stage 子段样本，中位对基线出
 //       「stage 子段：正常 / 退化（哪一段）/ 环境」判定，写进 patrol-summary 的 stageVerdict/stageSegments/stageSamples。
 // v3.61 起：跑 functional 之前先做关键资源速率探测（three.module.min.js + 首屏 index-*.js）；
-//       单资源 >8s 视为环境受限（envLimited:true，逐资源 bytes/s 写进 summary），step 标 skipped-by-env / degraded-by-env，
+//       单资源 >8s 视为环境受限（envLimited:true，逐资源 bytes/s 写进 summary），step 标 skipped-by-env（完全没跑）；
 //       以 0 退出且不记 PASS；带宽正常但真失败仍非零退出。--throttle=<kbps> 供本地复现弱网（CDP emulateNetworkConditions）。
 // 报告输出到 output/patrol/<时间戳>/（不入库）：各步 *.log + 原始报告 json + patrol-summary.json。
 import { spawnSync } from 'node:child_process'
@@ -87,11 +87,11 @@ function readJson(file) {
 if (summary.envLimited) {
   skipStep('functional', 'skipped-by-env', summary.envProbe.line)
   skipStep('capture', 'skipped-by-env', summary.envProbe.line)
-  skipStep('prod-e2e-export', 'degraded-by-env', summary.envProbe.line)
+  skipStep('prod-e2e-export', 'skipped-by-env', summary.envProbe.line)
   summary.finishedAt = new Date().toISOString()
   summary.totalSec = +((new Date(summary.finishedAt) - new Date(summary.startedAt)) / 1000).toFixed(1)
   writeFileSync(join(OUT, 'patrol-summary.json'), JSON.stringify(summary, null, 2))
-  console.log(`\n[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env / degraded-by-env，不计 PASS）· 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
+  console.log(`\n[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env，不计 PASS）· 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
   process.exit(0)
 }
 
