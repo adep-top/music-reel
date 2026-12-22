@@ -1,6 +1,8 @@
 # 依赖与构建产物
 node_modules/
 data/
+!scripts/build/data/
+!scripts/build/data/**
 .adep/
 site/
 dist/

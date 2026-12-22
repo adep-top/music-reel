@@ -50,7 +50,7 @@
     "verify:align": "node scripts/verify/align.mjs",
     "verify:drop:calib": "node scripts/verify/drop-calib.mjs",
     "verify:stickers": "node scripts/verify/verify-sticker-lazy.mjs",
-    "font:check": "python3 scripts/build/subset-hand-font.py --check",
+    "font:check": "python3 -c \"import fontTools\" 2>/dev/null && python3 scripts/build/subset-hand-font.py --check || /tmp/fontenv/bin/python scripts/build/subset-hand-font.py --check",
     "verify:export-pay": "bun scripts/verify/verify-export-pay.mjs",
     "verify:points-page": "bun scripts/verify/verify-points-page.mjs",
     "verify:points-ops": "bun scripts/verify/verify-points-ops.mjs"

@@ -2,6 +2,25 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 59 轮（v3.52 手写体第三片，频次三片切分）
+
+**把 v3.44 的两片（常用片 451,744B 永远下 + 扩展片 422,696B 按需）按真实中文频次切成热 / 中 / 扩三片，首帧永远下载的字体字节从 451.7KB 压到 129.2KB（−71.3%），一个字形不掉系统字体。**
+
+### 变更
+- **频次依据**：`scripts/build/gen-hand-freq.py` 用 wordfreq 3.1.1（代码 Apache-2.0、语料 CC-BY-SA 4.0）生成 `scripts/build/data/zhfreq-wordfreq.json`（top 5000 字 rank/freq/cumPct + SHA-256 + jieba 0.42.1 交叉校验：重叠 0.9115 / Spearman 0.9134；仓库语料旁证 0.6725 / 0.4801）。Jun Da 字表复测不可达（`http=000` / exit 60），未采用，未用 GB2312 顺序/笔画数冒充频次。
+- **三片产物**（`scripts/build/subset-hand-font.py --hot 1200`）：
+  - 热片 `ZCOOLKuaiLe-Regular.woff2`：132,268B / 1340 字，无 `unicode-range`，永远下载，唯一 preload/空闲预热目标；
+  - 次高频片 `ZCOOLKuaiLe-Mid.woff2`：326,236B / 2555 字，`HANDFONT-MID-RANGE` 按需；
+  - 扩展片 `ZCOOLKuaiLe-Ext.woff2`：422,516B / 3156 字，`HANDFONT-EXT-RANGE` 按需。
+  - 三片 range 两两互斥、并集 = TTF 全部展示字形；`--check` 四断言（并集一致 / range 互斥 / range 与片内字形一致 / 逐字宽度等于全量 TTF）。
+- **N 拐点**：800/1000/1200/1400/1600/2000 六档实测表见 `docs/research/hand-font-frequency.md`；选 N=1200（自动歌词池覆盖 89.2%，热片边际收益拐点）。任务示例阈值「热片 ≤90KB 且覆盖 ≥98%」任何档位都达不到，已在报告如实说明。
+- **缓存版本**：`public/sw.js` `CACHE_VERSION` `md-v7` → `md-v8`。
+
+### 验收（本地，dev 5173，52 拍示例冷 context ×3）
+- 字体请求链：热片 132,268B @136–195ms、中片 326,236B @2.27–2.38s、扩片未请求；示例歌词无扩片字。
+- 生僻字串 `魑魍魉饕餮缱绻龌龊旖旎瞭啰擩` 全落扩片，BallHand 宽 147.2px = TTF 920/1000×160（宽度差 0），截图 `output/bench/rare-char.png`。
+- `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`stickers:check` 20 主题全绿、`verify:long` 180s 引擎级通过；`verify:drop:calib` 30/32（lrclib `http=000` / 8.0s / exit 28 阻塞 2 项，待网络恢复复跑）。
+
 ## [Unreleased] · 第 57 轮（v3.50 贴纸按需解码，解码移出建台关键路径）
 
 **整包仍是 1 个请求，但解码分两级**：一级只解首帧 T0 画面内可见的贴纸（判据与镜头 cull 同一套 +2px 余量），二级按 `lv.stickers` 行进顺序在首帧之后分 `requestAnimationFrame` 批后台解（每批 2 张、批间让出）。建台只等一级解完；导出 / 预检 / 自动导出抽帧前 `await ensureStickers()` 等全解完。未解码贴纸组照建、先隐藏，纹理到位再显，不会后补弹入。
