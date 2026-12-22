@@ -367,7 +367,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     window.__dropData = import.meta.env.DEV ? bestData : undefined
     // v3.53 贴纸预取对照：预测主题 vs 实际主题，浪费主题与字节进 __dropTiming.prefetch
     const preRec = window.__prefetchStickers || null
-    const preActual = [...new Set(bestData.plan.sections.flatMap((s) => s.stickers || []))]
+    // 实际集合 A = 引擎真正落位贴纸归属的主题（与 scene.js 整包分组同口径：file 路径 icons/<theme>/…）
+    const preActual = [...new Set(best.stickerFiles.map((f) => (f.match(/^icons\/([^/]+)\//) || [])[1]).filter(Boolean))]
     // 身份 key 对齐 enginePrefetch.recordKey：先 song id，缺 id 退歌词句数 + 总长 + 时长指纹；
     // key 不匹配说明是上一首的残留记录，不得采纳（predicted/bytes 归错，wastedBytes 统计就脏了）
     const preLines = bestData.lyrics?.lines || []

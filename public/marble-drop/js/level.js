@@ -237,6 +237,48 @@ export function selectHits(plan, beats, lyrics) {
   return ev;
 }
 
+// ---------- 贴纸采样窗口 / 主题候选纯函数（v3.56 / P2-38，引擎与建台前预取预测共用同一份） ----------
+// 禁止预测端另写「哪些段算尾奏 / 哪些段出贴纸」的启发式：两侧必须走这一份代码。
+// 窗口口径与下面 decorate 的贴纸采样循环一致：tm 从 T0+0.2 起、步长 every，到 tStick 为止；
+// 循环片 tStick = 最后一次碰撞时刻，非循环片 tStick = T1 - 0.5。
+
+/**
+ * 算采样窗口。引擎侧传 T0/T1/loop/lastHitT（建成关卡的真实值）；预测侧只拿到 plan/beats，
+ * 用 beats.last 近似最后碰撞时刻，T1 取 beats.duration。
+ */
+export function stickerSamplingWindow({ plan, beats, lastHitT, T0, T1, loop }) {
+  const t0 = T0 ?? -(plan?.lead ?? 2.2)
+  const lp = loop ?? plan?.loop !== false
+  const every = plan?.stickerEvery ?? 1.5
+  const t1 = T1 ?? beats?.duration ?? beats?.last ?? 0
+  const tStick = lp ? (Number.isFinite(lastHitT) ? lastHitT : t1) : t1 - 0.5
+  return { T0: t0, T1: t1, loop: lp, every, tStick }
+}
+
+/** 段索引：与 attach 里 lv.secAt 同口径（段 t0 起点比较）；plan.sections 用 t 字段时先归一化成 t0。 */
+export function secIndexAt(secs, t) {
+  let k = 0
+  while (k + 1 < secs.length && secs[k + 1].t0 <= t) k++
+  return k
+}
+
+/**
+ * 窗口内候选主题：某段被采样点命中、且段内主题在清单里有图。
+ * 注意：这只覆盖「采样窗口 + 清单过滤」两道闸；落位判据（best.cl ≥ 0.42）依赖几何位置，
+ * 离线预测端拿不到，引擎仍可能在落位失败时跳过该主题——候选集合 ⊇ 实际放置集合。
+ */
+export function candidateThemesInWindow({ T0, tStick, every, secs, manifest }) {
+  const out = new Set()
+  for (let tm = T0 + 0.2; tm < tStick; tm += every) {
+    const sec = secs[secIndexAt(secs, tm)]
+    if (!sec) continue
+    for (const name of [].concat(sec.stickers || [])) {
+      if (manifest?.[name]?.length) out.add(name)
+    }
+  }
+  return [...out]
+}
+
 // ---------------------------------------------------------------- 轨道
 
 function makeRail({ E, ve, sp, d, L, shape, r, t0, idx, dropK = 1, vmin2 = 6 }) {
@@ -914,7 +956,6 @@ function decorate(lv, plan, manifest) {
 
   // 贴纸：沿着镜头路线，左右交替，挑离道具远的位置
   if (manifest) {
-    const every = plan.stickerEvery ?? 1.5;
     const used = {};
     let side = rnd() < 0.5 ? 1 : -1;
     const clearAt = (x, y) => {
@@ -928,8 +969,9 @@ function decorate(lv, plan, manifest) {
       return c;
     };
     // 循环片：最后一次碰撞之后是一段空墙（落回开头），那里不贴贴纸，开头那一屏的副本由 scene.js 照搬
-    const tStick = lv.loop ? lv.loop.tLeave : lv.T1 - 0.5, yStick = lv.loop ? hits[hits.length - 1].y - 1.2 : -1e9;
-    for (let tm = lv.T0 + 0.2; tm < tStick; tm += every) {
+    const win = stickerSamplingWindow({ plan, T0: lv.T0, T1: lv.T1, loop: !!lv.loop, lastHitT: lv.loop?.tLeave })
+    const tStick = win.tStick, yStick = lv.loop ? hits[hits.length - 1].y - 1.2 : -1e9;
+    for (let tm = win.T0 + 0.2; tm < win.tStick; tm += win.every) {
       const sec = lv.secs[lv.secAt(tm)];
       const names = [].concat(sec.stickers || []).filter(s => manifest[s]?.length);
       if (!names.length) continue;

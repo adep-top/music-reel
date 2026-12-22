@@ -36,6 +36,7 @@ export class DropStage {
     this.levelBuild = host.info.levelBuild || null
     this.violations = host.info.violations ?? null
     this.stickersTiming = host.info.stickers || null
+    this.stickerFiles = host.info.stickerFiles || []
   }
 
   /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧） */

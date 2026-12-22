@@ -55,6 +55,8 @@
           // 贴纸两级解码诊断（v3.50）：awaitedDecodes=建台路径内解的张数、deferred=二级后台解的张数、
           // firstFrameMs=一级解完相对建台开始的 ms、allMs=全解完 ms
           stickers: stage.stickerTiming || null,
+          // 实际落位贴纸文件清单（v3.56）：预取对照按引擎真正取包主题算，不按段主题全集
+          stickerFiles: level.stickers.map((s) => s.file),
         }
         return this.info
       } catch (e) {

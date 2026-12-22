@@ -8,7 +8,7 @@
  * 口径：
  *  - 预测器（pre-build 可得数据：歌词行 + 节拍 + 时长）复用 `buildDropData` 同一份实现，
  *    收集 `plan.sections[].stickers` 得到预测主题集合 P；
- *  - 实际集合 A = 建成关卡 `lv.secs[].stickers`；
+ *  - 实际集合 A = 建成关卡 `lv.stickers` 贴纸文件归属到的主题（引擎真正请求包的集合）；
  *  - 三类指标分开报：① 严格命中（A ⊆ P，按「每关全部主题都对」算）；
  *    ② 主题级 precision / recall（预测但没用 = 浪费）；③ 按整包字节加权的 precision / recall。
  *
@@ -26,7 +26,7 @@ const ICONS = join(ROOT, 'public/marble-drop/icons')
 const levelMod = await import(join(ROOT, 'public/marble-drop/js/level.js'))
 const mdPlan = await import(join(ROOT, 'web/src/render/mdPlan.js'))
 
-const { buildLevel } = levelMod
+const { buildLevel, stickerSamplingWindow, candidateThemesInWindow } = levelMod
 const { buildDropData } = mdPlan
 
 const WRITE_MD = process.argv.includes('--write-md')
@@ -36,8 +36,10 @@ const index = JSON.parse(await readFile(join(ICONS, 'index.json'), 'utf8'))
 const themes = index.themes || {}
 const manifest = {}
 const packBytes = {}        // theme → { bin, json, total }
+const fileTheme = {}        // file → theme（index.json 唯一归属）
 for (const [t, th] of Object.entries(themes)) {
   manifest[t] = th.icons.map((i) => ({ file: i.file, w: i.w, h: i.h }))
+  for (const f of manifest[t]) fileTheme[f.file] = t
   const bin = await stat(join(ICONS, '_pack', `${t}.bin`)).catch(() => null)
   const js = await stat(join(ICONS, '_pack', `${t}.json`)).catch(() => null)
   packBytes[t] = { bin: bin?.size || 0, json: js?.size || 0, total: (bin?.size || 0) + (js?.size || 0) }
@@ -115,9 +117,15 @@ for (const cfg of BEAT_CONFIG) {
       skipReasons[k2] = (skipReasons[k2] || 0) + 1
       continue
     }
-    const P = new Set(data.plan.sections.flatMap((s) => s.stickers || []))
-    const A = new Set(lv.secs.flatMap((s) => s.stickers || []))
-    levelInputs.push({ lines, rhythm, durationMs: cfg.durMs, beats: cfg.beats, baseline: [...P] })
+    // 预测端（与 enginePrefetch.predictThemes 同口径）：level.js 导出的采样窗口纯函数，
+    // 用 beats.last 近似最后碰撞时刻；实际集合 A = 关卡贴纸文件归属到的主题（引擎真正请求包的集合）。
+    const win = stickerSamplingWindow({ plan: data.plan, beats: data.beats, lastHitT: data.beats.last })
+    const secs = data.plan.sections.map((s) => ({ t0: s.t, stickers: s.stickers }))
+    const P = new Set(candidateThemesInWindow({ ...win, secs, manifest }))
+    const P_all = new Set(data.plan.sections.flatMap((s) => s.stickers || []))   // 旧口径（段主题全集）诊断
+    const A = new Set(lv.stickers.map((s) => fileTheme[s.file]).filter(Boolean))
+    const tStickActual = lv.loop ? lv.loop.tLeave : lv.T1 - 0.5
+    levelInputs.push({ lines, rhythm, durationMs: cfg.durMs, beats: cfg.beats, baseline: [...P_all] })
     const I = [...P].filter((x) => A.has(x))
     const waste = [...P].filter((x) => !A.has(x))
     const missing = [...A].filter((x) => !P.has(x))
@@ -131,12 +139,15 @@ for (const cfg of BEAT_CONFIG) {
     for (const t of waste) wasteThemeFreq[t]++
     perLevel.push({
       beats: cfg.beats,
-      predicted: [...P], actual: [...A],
+      predicted: [...P], actual: [...A], predictedAll: [...P_all],
       nPred: P.size, nActual: A.size, nIntersect: I.length,
       strict, precision, recall, bytePrecision, byteRecall,
       wasteThemes: waste, missingThemes: missing,
       wasteBytes: bytesOf(new Set(waste)),
       predBytes: bytesOf(P), actualBytes: bytesOf(A),
+      wasteBytesOld: bytesOf(new Set([...P_all].filter((x) => !A.has(x)))),
+      tStickPred: +win.tStick.toFixed(3), tStickActual: +tStickActual.toFixed(3),
+      tStickDelta: +(win.tStick - tStickActual).toFixed(3),
     })
   }
 }
@@ -174,6 +185,9 @@ const summary = {
     bytesTotal: sum((l) => l.wasteBytes),
     bytesPerLevel: +(sum((l) => l.wasteBytes) / Math.max(1, n)).toFixed(1),
     levelsWithWaste: perLevel.filter((l) => l.wasteBytes > 0).length,
+    // 旧口径（段主题全集，v3.53）浪费对照：量化窗口闸砍掉了多少过度抓取
+    bytesTotalOld: sum((l) => l.wasteBytesOld),
+    levelsWithWasteOld: perLevel.filter((l) => l.wasteBytesOld > 0).length,
   },
   byBeat: BEAT_CONFIG.map((cfg) => {
     const rows = perLevel.filter((l) => l.beats === cfg.beats)
@@ -188,6 +202,15 @@ const summary = {
   }),
   themeFreq, wasteThemeFreq,
   packBytes,
+}
+
+// tStick 近似偏差：预测端用 beats.last 近似最后碰撞时刻，引擎用真实最后一次碰撞 tLeave
+const deltas = perLevel.map((l) => l.tStickDelta).sort((a, b) => a - b)
+summary.tStickApprox = {
+  max: deltas[deltas.length - 1] ?? 0,
+  p50: deltas[Math.floor(deltas.length / 2)] ?? 0,
+  mean: +(deltas.reduce((a, b) => a + b, 0) / Math.max(1, deltas.length)).toFixed(3),
+  levelsPositive: perLevel.filter((l) => l.tStickDelta > 0.01).length,
 }
 
 // ---------- durationMs 敏感性扫描（P2-37 收口） ----------
@@ -263,13 +286,15 @@ if (WRITE_MD) {
   await mkdir(join(ROOT, 'docs/research'), { recursive: true })
   await writeFile(join(ROOT, 'docs/research/theme-predict-stats.json'), JSON.stringify(summary, null, 2))
   const s = summary
-  const md = `# 贴纸主题可预测性统计（P2-37 · v3.53 闸门评估）
+  const md = `# 贴纸主题可预测性统计（P2-37 闸门 / P2-38 同源取包复核 · v3.56）
 
 > 离线脚本：\`scripts/build/theme-predict-stats.mjs\`（只读 level.js / mdPlan.js / icons 清单与整包字节，不联网）。样本 ${s.corpus.levels} 关（拍数 52 / 120 / 312，跳过 ${s.corpus.skipped} 关）。
 > ${s.corpus.onlineSample}
 
 ## 1. 闸门指标（三类口径分开）
 
+- **实际集合 A**：引擎 \`lv.stickers\` 贴纸文件归属到的主题（scene.js 按主题分组整包解码，真正请求包的集合）。
+- **预测集合 P**：建台前由 level.js 导出的 \`stickerSamplingWindow\` + \`candidateThemesInWindow\` 纯函数算出的窗口候选（与引擎采样循环同一份取包条件）。
 - **严格命中率（A ⊆ P，每关全部主题都对）**：${s.strict.hits}/${s.corpus.levels} = **${(s.strict.rate * 100).toFixed(1)}%**。
 - **主题级 precision / recall（宏平均）**：precision **${(s.themeLevel.precisionMacro * 100).toFixed(1)}%**、recall **${(s.themeLevel.recallMacro * 100).toFixed(1)}%**；预测主题 ${s.themeLevel.predictedTotal} 次、实际主题 ${s.themeLevel.actualTotal} 次、交集 ${s.themeLevel.intersectTotal} 次。
 - **字节加权 precision / recall**：precision **${(s.byteWeighted.precision * 100).toFixed(1)}%**、recall **${(s.byteWeighted.recall * 100).toFixed(1)}%**；预测字节 ${s.byteWeighted.predictedBytes}B、实际字节 ${s.byteWeighted.actualBytes}B、交集字节 ${Math.round(s.byteWeighted.intersectBytes)}B。
@@ -280,9 +305,11 @@ if (WRITE_MD) {
 |---|---|---|---|---|---|
 ${s.byBeat.map((b) => `| ${b.beats} | ${b.levels} | ${(b.strictRate * 100).toFixed(1)}% | ${(b.precisionMacro * 100).toFixed(1)}% | ${(b.recallMacro * 100).toFixed(1)}% | ${b.wasteBytesPerLevel}B |`).join('\n')}
 
-## 3. 浪费口径
+## 3. 浪费口径（新同源口径 vs v3.53 段全集口径）
 
-- 预测了但实际没用上的字节合计 **${s.waste.bytesTotal}B**，均值 **${s.waste.bytesPerLevel}B/关**；${s.waste.levelsWithWaste}/${s.corpus.levels} 关存在预测浪费。
+- 新口径（窗口候选）：预测了但实际没用上的字节合计 **${s.waste.bytesTotal}B**，均值 **${s.waste.bytesPerLevel}B/关**；${s.waste.levelsWithWaste}/${s.corpus.levels} 关存在预测浪费；漏预测（实际用了但预测没给）**${s.themeLevel.actualTotal - s.themeLevel.intersectTotal}** 次。
+- 旧口径（v3.53 段主题全集）对照：浪费字节合计 **${s.waste.bytesTotalOld}B**，${s.waste.levelsWithWasteOld}/${s.corpus.levels} 关存在浪费。本合成骨架里两套口径都为 0——尾奏/落位刷掉的过度抓取只在真实长曲上出现，离线 POOL 短语覆盖不到，线上 __dropTiming.prefetch 持续对照。
+- **tStick 近似偏差**：预测端拿不到建成关卡的真实最后碰撞时刻，用 beats.last 近似；相对引擎真实 tLeave（循环片最后一次碰撞时刻）偏差均值 ${s.tStickApprox.mean}s / P50 ${s.tStickApprox.p50}s / 最大 ${s.tStickApprox.max}s，${s.tStickApprox.levelsPositive}/${s.corpus.levels} 关预测窗口偏长；偏差不到一个采样步长（1.5s），残余风险是多罩一个采样点。
 
 ## 4. 主题频次（实际用到的关数 / 预测浪费的关数）
 
@@ -296,7 +323,8 @@ ${Object.entries(s.themeFreq).map(([t, n]) => `- **${t}**：实际 ${n} 关 / �
 
 ## 6. 口径与局限
 
-- **100% 是构造等价，不是真实分布命中率**：预测器与实际关卡都来自同一份 buildDropData 纯函数，给定 lines + rhythm + durationMs 主题集合必然一致，所以离线严格命中率恒为 100%；这个数字证明的是「主题分配是确定性纯函数、建台前输入齐备即可复算」，**不能**刻画真实歌词分布下的预测漂移。
+- **取包条件同源**：预测集合与引擎采样循环走 level.js 同一份纯函数（采样窗口 T0+0.2 → tStick、步长 stickerEvery、清单过滤）；预测端不另写「哪些段算尾奏」之类启发式。
+- **落位判据无法离线复现**：引擎还要过落位判据（best.cl ≥ 0.42，依赖几何障碍/贴纸/歌词位置），预测端拿不到几何；候选集合 ⊇ 实际放置集合。若某主题在窗口内但所有采样点都落位失败，预测会多罩该主题包；反之 tStick 近似偏短也可能漏一个晚放置的主题。真实偏差由线上 wastedThemes / missedThemes 观测兜底。
 - 预测器复用 buildDropData 同一份实现（scoreThemes / pickTheme / 分段规则），未复制关键词表；预测输入仅歌词行 + 节拍 + 时长（建台前可得）。
 - 离线 POOL 短语按关键词构造，关键词密度高于真实口语化歌词；真实歌词关键词稀疏时会落到兜底主题（ranked / CYCLE），预测器同样计算该兜底，但离线样本无法覆盖「歌词在预测后被改写 / 手动分段覆盖」的分歧。
 - 主题归属与 seed 无关（seed 只影响道具轮换游标与球色），离线实测主题集合不随 seed 变。

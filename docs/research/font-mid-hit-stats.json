@@ -1,0 +1,322 @@
+{
+  "baseline": {
+    "hotBytes": 132268,
+    "midBytes": 326236,
+    "extBytes": 422516,
+    "hotChars": 1340,
+    "midChars": 2555,
+    "extChars": 3156
+  },
+  "bands": [
+    {
+      "n": 1200,
+      "hotKB": 129.2,
+      "midKB": 318.6,
+      "extKB": 412.6,
+      "totalKB": 860.4
+    },
+    {
+      "n": 1400,
+      "hotKB": 152.6,
+      "midKB": 295.7,
+      "extKB": 412.6,
+      "totalKB": 860.9
+    },
+    {
+      "n": 1600,
+      "hotKB": 176,
+      "midKB": 272.8,
+      "extKB": 412.6,
+      "totalKB": 861.4
+    },
+    {
+      "n": 1800,
+      "hotKB": 199.1,
+      "midKB": 249.8,
+      "extKB": 412.6,
+      "totalKB": 861.5
+    },
+    {
+      "n": 2000,
+      "hotKB": 222.8,
+      "midKB": 226,
+      "extKB": 411.9,
+      "totalKB": 860.7
+    },
+    {
+      "n": 2400,
+      "hotKB": 271.1,
+      "midKB": 179,
+      "extKB": 410.2,
+      "totalKB": 860.4
+    }
+  ],
+  "corpus": {
+    "repoLyrics": {
+      "n": 5,
+      "note": "demo 示例歌词（产品内置样例）。"
+    },
+    "repoPool": {
+      "n": 68,
+      "note": "autoLyrics.js 自动歌词池（纯音乐兜底短句候选，刻意落在常用字域内）。"
+    },
+    "repoDocs": {
+      "n": 2758,
+      "bySource": {
+        "docs 引文（docs/requirements-marbleFrost.md）": 1298,
+        "docs 引文（docs/points-payment.md）": 476,
+        "docs 引文（docs/plan-marbleFrost.md）": 212,
+        "docs 引文（docs/reviews/round-7-result.md）": 106,
+        "docs 引文（docs/reviews/round-4-result.md）": 89,
+        "docs 引文（docs/TODO.md）": 75,
+        "docs 引文（docs/reviews/round-8-result.md）": 71,
+        "docs 引文（docs/reviews/round-5-result.md）": 49,
+        "docs 引文（docs/reviews/round-2.md）": 48,
+        "docs 引文（docs/reviews/round-3-result.md）": 43,
+        "docs 引文（docs/reviews/round-3.md）": 42,
+        "docs 引文（docs/research/oss-benchmark.md）": 37,
+        "docs 引文（docs/reviews/round-1.md）": 36,
+        "docs 引文（docs/reviews/round-6-result.md）": 34,
+        "docs 引文（docs/reviews/round-7.md）": 33,
+        "docs 引文（docs/reviews/round-4.md）": 31,
+        "docs 引文（docs/releases/v0.2.0.md）": 30,
+        "docs 引文（docs/reviews/round-6.md）": 26,
+        "docs 引文（docs/research/hand-font-frequency.md）": 17,
+        "docs 引文（docs/research/theme-predict-stats.md）": 2,
+        "docs 引文（docs/research/props-hit-stats.md）": 1,
+        "docs 引文（docs/research/sticker-hit-stats.md）": 1,
+        "docs 引文（docs/research/font-mid-hit-stats.md）": 1
+      },
+      "note": "docs 目录引文：文档正文，不代表真实歌词分布，仅作三片覆盖面的旁证。"
+    },
+    "offline": {
+      "n": 250,
+      "note": "250 关程序按拍数生成的 POOL 短语，关键词密度高于真实口语化歌词，不代表真实分布。"
+    },
+    "online": {
+      "n": 51,
+      "note": "prod 歌词记录 60 条，非空歌词 51 条（纯音乐空句已剔除）；线上现存非空歌词均为 demo 内置样例与巡检夹具，无真实第三方用户歌词，触发率不代表真实分布。"
+    }
+  },
+  "repoLyrics": {
+    "n": 5,
+    "byLevel": {
+      "hot-only": 1,
+      "needs-mid": 4,
+      "needs-ext": 0,
+      "hotOnlyPct": 0.2,
+      "needsMidPct": 0.8,
+      "needsExtPct": 0
+    },
+    "byLang": {
+      "纯英文": 0,
+      "中英混": 0,
+      "纯中文": 5,
+      "其他": 0
+    },
+    "bySize": {
+      "<20": 5,
+      "20–60": 0,
+      "60–150": 0,
+      ">150": 0
+    },
+    "extra": {
+      "levels": 4,
+      "levelsPct": 0.8,
+      "bytesSum": 1304944,
+      "perLevelMean": 326236,
+      "p50": 326236,
+      "p90": 326236
+    },
+    "unknownTop": []
+  },
+  "repoPool": {
+    "n": 68,
+    "byLevel": {
+      "hot-only": 46,
+      "needs-mid": 22,
+      "needs-ext": 0,
+      "hotOnlyPct": 0.6765,
+      "needsMidPct": 0.3235,
+      "needsExtPct": 0
+    },
+    "byLang": {
+      "纯英文": 3,
+      "中英混": 0,
+      "纯中文": 65,
+      "其他": 0
+    },
+    "bySize": {
+      "<20": 66,
+      "20–60": 2,
+      "60–150": 0,
+      ">150": 0
+    },
+    "extra": {
+      "levels": 22,
+      "levelsPct": 0.3235,
+      "bytesSum": 7177192,
+      "perLevelMean": 326236,
+      "p50": 326236,
+      "p90": 326236
+    },
+    "unknownTop": []
+  },
+  "repoDocs": {
+    "n": 2758,
+    "byLevel": {
+      "hot-only": 1738,
+      "needs-mid": 917,
+      "needs-ext": 103,
+      "hotOnlyPct": 0.6302,
+      "needsMidPct": 0.3325,
+      "needsExtPct": 0.0373
+    },
+    "byLang": {
+      "纯英文": 0,
+      "中英混": 1180,
+      "纯中文": 1578,
+      "其他": 0
+    },
+    "bySize": {
+      "<20": 2215,
+      "20–60": 543,
+      "60–150": 0,
+      ">150": 0
+    },
+    "extra": {
+      "levels": 1020,
+      "levelsPct": 0.3698,
+      "bytesSum": 359968068,
+      "perLevelMean": 352909.9,
+      "p50": 326236,
+      "p90": 422516
+    },
+    "unknownTop": [
+      [
+        "→",
+        114
+      ],
+      [
+        "≤",
+        22
+      ],
+      [
+        "✅",
+        13
+      ],
+      [
+        "≥",
+        12
+      ],
+      [
+        "③",
+        8
+      ],
+      [
+        "②",
+        8
+      ],
+      [
+        "§",
+        7
+      ],
+      [
+        "①",
+        6
+      ],
+      [
+        "④",
+        5
+      ],
+      [
+        "✓",
+        4
+      ],
+      [
+        "≈",
+        3
+      ],
+      [
+        "⑤",
+        2
+      ],
+      [
+        "↔",
+        2
+      ],
+      [
+        "⑥",
+        1
+      ],
+      [
+        "⑦",
+        1
+      ]
+    ]
+  },
+  "offline": {
+    "n": 250,
+    "byLevel": {
+      "hot-only": 0,
+      "needs-mid": 181,
+      "needs-ext": 69,
+      "hotOnlyPct": 0,
+      "needsMidPct": 0.724,
+      "needsExtPct": 0.276
+    },
+    "byLang": {
+      "纯英文": 0,
+      "中英混": 0,
+      "纯中文": 250,
+      "其他": 0
+    },
+    "bySize": {
+      "<20": 0,
+      "20–60": 250,
+      "60–150": 0,
+      ">150": 0
+    },
+    "extra": {
+      "levels": 250,
+      "levelsPct": 1,
+      "bytesSum": 110712604,
+      "perLevelMean": 442850.4,
+      "p50": 326236,
+      "p90": 748752
+    },
+    "unknownTop": []
+  },
+  "online": {
+    "n": 51,
+    "byLevel": {
+      "hot-only": 0,
+      "needs-mid": 51,
+      "needs-ext": 0,
+      "hotOnlyPct": 0,
+      "needsMidPct": 1,
+      "needsExtPct": 0
+    },
+    "byLang": {
+      "纯英文": 0,
+      "中英混": 0,
+      "纯中文": 51,
+      "其他": 0
+    },
+    "bySize": {
+      "<20": 0,
+      "20–60": 50,
+      "60–150": 1,
+      ">150": 0
+    },
+    "extra": {
+      "levels": 51,
+      "levelsPct": 1,
+      "bytesSum": 16638036,
+      "perLevelMean": 326236,
+      "p50": 326236,
+      "p90": 326236
+    },
+    "unknownTop": []
+  }
+}

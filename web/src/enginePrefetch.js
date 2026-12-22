@@ -57,6 +57,24 @@ export function prefetchDropEngine() {
 const PREPACK_FLAG = 'noPrefetchStickers'
 const prepackDone = new Set()   // 本会话已预取过的主题（内存去重；HTTP 缓存兜底）
 let prepackRecord = null        // 可观测记录：身份 key / 预测 / 已抓 / 字节 / 预测所用时长
+let levelSharedP = null          // level.js 纯函数模块（fetch+Blob，与 dropPick 同一文件）
+
+/**
+ * 懒加载关卡模块：和 iframe 引擎、dropPick 是同一份 `public/marble-drop/js/level.js`，
+ * 走 fetch + Blob URL（模块自身零相对 import，当 blob 模块安全）。
+ * 这里只取采样窗口 / 候选主题纯函数，**不跑 buildLevel**（长曲一版 5.7s，会把预取收益吃回去）。
+ */
+function loadLevelShared() {
+  if (!levelSharedP) {
+    levelSharedP = fetch('/marble-drop/js/level.js')
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`level.js ${r.status}`))))
+      .then((code) => {
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+        return import(/* @vite-ignore */ url)
+      })
+  }
+  return levelSharedP
+}
 
 function onDropRoute() {
   return /^#\/(drop|editor)\//.test(window.location.hash)
@@ -79,14 +97,24 @@ function recordKey({ songId, lines, durationMs }) {
 
 /**
  * 预测本关会用到的贴纸主题集合。
- * 输入只有建台前可得的歌词行 + 节拍 + 时长；复用 buildDropData 同一份实现。失败静默返回空数组。
+ * 输入只有建台前可得的歌词行 + 节拍 + 时长；复用 buildDropData 同一份实现拿 plan/beats，
+ * 再走 level.js 导出的 `stickerSamplingWindow` + `candidateThemesInWindow` 纯函数——
+ * 与引擎采样循环同一份取包条件（采样窗口 + 清单过滤），不另写「尾奏段不算」之类启发式。
+ * 失败静默返回空数组。
  */
 async function predictThemes({ lines, rhythm, durationMs }) {
   if (!Array.isArray(lines) || !lines.length || !rhythm) return []
   try {
-    const mdPlan = await import('./render/mdPlan.js')
+    const [mdPlan, levelMod] = await Promise.all([import('./render/mdPlan.js'), loadLevelShared()])
     const data = mdPlan.buildDropData({ title: 'prepack', lines, rhythm, durationMs, seed: 1 })
-    return [...new Set(data.plan.sections.flatMap((s) => s.stickers || []))]
+    const manifest = await mdPlan.loadStickerManifest()
+    // 预测端拿不到建成关卡的真实 T1 / 最后碰撞时刻：用 beats.last（同一张 beat 表）近似 tStick；
+    // plan.sections 用 t 字段，归一化成纯函数要的 t0 口径。
+    const win = levelMod.stickerSamplingWindow({
+      plan: data.plan, beats: data.beats, lastHitT: data.beats.last,
+    })
+    const secs = data.plan.sections.map((s) => ({ t0: s.t, stickers: s.stickers }))
+    return levelMod.candidateThemesInWindow({ ...win, secs, manifest })
   } catch {
     return []
   }
