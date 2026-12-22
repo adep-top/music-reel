@@ -34,6 +34,7 @@ steps.push(['PAY-03 账单与消费记录：订单分页/关单/汇总/CSV', 'bu
 steps.push(['PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离', 'bun', ['scripts/verify/verify-invoices.mjs']])
 steps.push(['PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警', 'bun', ['scripts/verify/verify-points-risk.mjs']])
 steps.push(['PAY-09 账号登录绑定与资产归并：会话/迁移/冲突/越权/幂等', 'bun', ['scripts/verify/verify-account.mjs']])
+steps.push(['PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警去重/修复幂等/范围', 'bun', ['scripts/verify/verify-reconcile.mjs']])
 steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['scripts/verify/verify-ux.mjs']])
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
