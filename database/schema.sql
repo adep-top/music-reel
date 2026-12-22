@@ -228,6 +228,75 @@ CREATE TABLE IF NOT EXISTS account_audit (
 CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit (account_ref, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_account_audit_visitor ON account_audit (visitor_id, created_at DESC);
 
+-- ---------- PAY-11 每日资金对账与补单 ----------
+-- 对账运行记录：每轮定时/手动对账落一条摘要（即使无差异也写 ok）；error 记录平台拉取失败摘要（不含 Key）。
+CREATE TABLE IF NOT EXISTS points_reconcile_runs (
+  id              TEXT PRIMARY KEY,
+  trigger         TEXT NOT NULL,                        -- schedule | manual
+  scope_json      TEXT,                                  -- { from, to, orderId, platformOrderNo, date }
+  status          TEXT NOT NULL DEFAULT 'ok',           -- ok | diff | error
+  started_at      INTEGER NOT NULL,
+  finished_at     INTEGER,
+  platform_count  INTEGER NOT NULL DEFAULT 0,
+  local_count     INTEGER NOT NULL DEFAULT 0,
+  diff_count      INTEGER NOT NULL DEFAULT 0,
+  new_diff_count  INTEGER NOT NULL DEFAULT 0,
+  alerted_count   INTEGER NOT NULL DEFAULT 0,
+  summary_json    TEXT,
+  error           TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconcile_runs_started ON points_reconcile_runs (started_at DESC);
+
+-- 差异明细：一轮对账识别出的不一致；fingerprint 用于告警去重（同类型 + 本地订单/平台单号）。
+CREATE TABLE IF NOT EXISTS points_reconcile_diffs (
+  id                 TEXT PRIMARY KEY,
+  run_id             TEXT NOT NULL,
+  type               TEXT NOT NULL,
+  order_id           TEXT,
+  platform_order_no  TEXT,
+  severity           TEXT NOT NULL DEFAULT 'error',     -- warn | error
+  fingerprint        TEXT NOT NULL,
+  message            TEXT,
+  detail_json        TEXT,
+  created_at         INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconcile_diffs_run ON points_reconcile_diffs (run_id);
+CREATE INDEX IF NOT EXISTS idx_reconcile_diffs_order ON points_reconcile_diffs (order_id);
+CREATE INDEX IF NOT EXISTS idx_reconcile_diffs_fp ON points_reconcile_diffs (fingerprint);
+
+-- 并发锁：对账 / 单笔修复互斥；过期锁可被抢占（条件 update），finally 只释放 owner 匹配行。
+CREATE TABLE IF NOT EXISTS points_reconcile_locks (
+  lock_key    TEXT PRIMARY KEY,
+  owner       TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+
+-- 告警去重记录：同一 fingerprint 在 dedupe 窗口内不重复告警；窗口外可再告警，alert_count 累计。
+CREATE TABLE IF NOT EXISTS points_reconcile_alerts (
+  fingerprint      TEXT PRIMARY KEY,
+  last_alerted_at INTEGER NOT NULL,
+  last_run_id      TEXT,
+  alert_count      INTEGER NOT NULL DEFAULT 1
+);
+
+-- 受保护修复审计：单笔 recheck / credit 每次落一条；不落 Key / 敏感字段。
+CREATE TABLE IF NOT EXISTS points_reconcile_repairs (
+  id             TEXT PRIMARY KEY,
+  order_id       TEXT NOT NULL,
+  mode           TEXT NOT NULL,                         -- recheck | credit
+  before_status  TEXT,
+  after_status   TEXT,
+  credited       INTEGER NOT NULL DEFAULT 0,
+  result         TEXT NOT NULL,                         -- ok | conflict | error
+  detail_json    TEXT,
+  created_at     INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconcile_repairs_order ON points_reconcile_repairs (order_id);
+
 -- ---------- PAY-01 存量库幂等迁移 ----------
 -- 新列（biz_type/biz_id/memo/balance_after）由迁移按 CREATE TABLE 声明自动补齐缺列；
 -- 下面 UPDATE 均带 NULL 守卫，重复执行不丢数据、不覆盖已有余额。

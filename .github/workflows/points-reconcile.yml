@@ -1,0 +1,126 @@
+name: points-reconcile
+
+# 每日资金对账（PAY-11）：每日 00:30 UTC = 08:30 北京时间；支持手动触发按日期 / 单笔订单重跑。
+#   - 受保护端点：Header `x-reconcile-secret`（secret 存 GitHub Secrets `POINTS_RECONCILE_SECRET`，不进日志/响应）；
+#   - 对账报告落 `reconcile-report.json` 并作为 artifact 上传（保留 30 天）；
+#   - HTTP 非 2xx 或 run status=error 即退出 1；secret 未配置显式失败，不静默成功；
+#   - 失败时若配置了 FEISHU_WEBHOOK secret 则推送飞书（未配置跳过，不报错）。
+on:
+  schedule:
+    - cron: '30 0 * * *' # 每日 00:30 UTC = 08:30 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '对账日期 YYYY-MM-DD（北京日界，可选；与 orderId 二选一）'
+        required: false
+        default: ''
+      orderId:
+        description: '单笔本地订单 id（可选；与 date 二选一）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: points-reconcile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build request body
+        id: body
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_ORDERID: ${{ inputs.orderId }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          body = {}
+          d = os.environ.get('INPUT_DATE', '').strip()
+          o = os.environ.get('INPUT_ORDERID', '').strip()
+          if d:
+              body['date'] = d
+          if o:
+              body['orderId'] = o
+          with open('reconcile-body.json', 'w', encoding='utf-8') as f:
+              json.dump(body, f, ensure_ascii=False)
+          print('body=' + json.dumps(body, ensure_ascii=False))
+          PY
+
+      - name: Run daily reconciliation
+        env:
+          POINTS_RECONCILE_SECRET: ${{ secrets.POINTS_RECONCILE_SECRET }}
+          RECONCILE_BASE_URL: https://music-reel.adep.top
+        run: |
+          set -euo pipefail
+          if [ -z "${POINTS_RECONCILE_SECRET:-}" ]; then
+            echo "::error::POINTS_RECONCILE_SECRET secret 未配置，无法调用对账端点（不要静默成功）"
+            exit 1
+          fi
+          HTTP_CODE=$(curl -sS -X POST "$RECONCILE_BASE_URL/api/points-reconcile/run" \
+            -H "x-reconcile-secret: $POINTS_RECONCILE_SECRET" \
+            -H "Content-Type: application/json" \
+            --data @reconcile-body.json \
+            -o reconcile-report.json -w "%{http_code}")
+          echo "HTTP $HTTP_CODE"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::对账端点返回 HTTP $HTTP_CODE"
+            cat reconcile-report.json || true
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, sys
+          try:
+              rep = json.load(open('reconcile-report.json', encoding='utf-8'))
+          except Exception as e:
+              print(f'::error::对账报告解析失败: {e}')
+              sys.exit(1)
+          if not rep.get('ok'):
+              print(f"::error::对账返回失败: {rep.get('error')} {rep.get('message')}")
+              sys.exit(1)
+          run = rep.get('run') or {}
+          status = run.get('status')
+          summary = rep.get('summary') or {}
+          print(f"runId={run.get('id')} status={status} diffCount={summary.get('diffCount')} "
+                f"newDiffCount={summary.get('newDiffCount')} alertedCount={summary.get('alertedCount')}")
+          print(f"diffTypes={json.dumps(summary.get('diffTypes') or {}, ensure_ascii=False)}")
+          if status == 'error':
+              print('::error::对账运行状态为 error')
+              sys.exit(1)
+          PY
+
+      - name: Upload reconciliation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconcile-report
+          path: reconcile-report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Notify Feishu on failure
+        if: failure()
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+        run: |
+          if [ -z "${FEISHU_WEBHOOK:-}" ]; then
+            echo "FEISHU_WEBHOOK 未配置，跳过飞书通知"
+            exit 0
+          fi
+          python3 - <<'PY' > /tmp/feishu-payload.json
+          import json, os
+          text = (
+              "🚨 Music Reel 每日对账失败\n"
+              f"仓库: {os.environ.get('GITHUB_REPOSITORY')} · 分支: {os.environ.get('GITHUB_REF_NAME')}\n"
+              f"运行: {os.environ.get('GITHUB_SERVER_URL')}/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}"
+          )
+          print(json.dumps({"msg_type": "text", "content": {"text": text}}, ensure_ascii=False))
+          PY
+          curl -sS -X POST -H 'Content-Type: application/json' --data @/tmp/feishu-payload.json "$FEISHU_WEBHOOK"
+          echo

@@ -30,6 +30,7 @@
     "verify:points-risk": "bun scripts/verify/verify-points-risk.mjs",
     "verify:account": "bun scripts/verify/verify-account.mjs",
     "verify:reconcile": "bun scripts/verify/verify-reconcile.mjs",
+    "reconcile:run": "bun scripts/verify/reconcile-run.mjs",
     "smoke:points": "bun scripts/verify/smoke-points-prod.mjs",
     "verify:ux": "bun scripts/verify/verify-ux.mjs",
     "verify:ai": "bun scripts/verify/verify-ai-config.mjs",
