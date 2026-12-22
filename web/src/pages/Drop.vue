@@ -1310,7 +1310,7 @@ onBeforeUnmount(() => {
           <span class="vsep" />
           <label class="fmt-field quality-field">
             <span class="lab">画质</span>
-            <select v-model="exportQuality" class="fmt quality" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
+            <select v-model="exportQuality" class="quality" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
               <option value="standard">标准（免费）</option>
               <option value="hd">{{ hdLabel }}</option>
             </select>
@@ -1610,7 +1610,7 @@ onBeforeUnmount(() => {
 .export-bar .amb.on .dot { background: #b9a6ff; box-shadow: 0 0 6px rgba(185,166,255,.85); }
 .export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
 .export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; }
-.export-bar .fmt {
+.export-bar .fmt, .export-bar .quality {
   width: auto; min-width: 86px; height: 34px; padding: 0 30px 0 10px;
   border-radius: 10px; font-size: 12px; font-weight: 600;
   background-color: rgba(255,255,255,.05); border-color: rgba(255,255,255,.14);

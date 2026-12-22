@@ -2,6 +2,23 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 55 轮（v3.48 字体与贴纸并行，建台不再串着等资源）
+
+**进编排台建台快了一倍多**：贴纸不再等字体和几何都建完才开始下——16 张贴纸纹理与手写体一进 `setLevel` 就并发发起，几何照常并行构建，只在真正贴字/贴图前才 await。本地 52 拍示例建台 2368ms → 496ms，贴纸首个请求从 726ms 提前到 180ms。
+
+### 变更
+- **引擎（`public/marble-drop/js/scene.js`，`setLevel`）**：`document.fonts.load` 两档字重包成 `fontReady`（不 await、失败静默）；同时用 `THREE.TextureLoader` 对去重后的 `stickerFiles` 并发预取，包成 `stickersReady` 并挂到 `this.stickersReady`；几何构建顺序不变；只在 `this.decals = lv.decals.map(addDecal)` 前 `await fontReady`、贴材质前 `await stickersReady`。原写法是「await 字体 → 建几何 → 串行拉 16 张贴纸」，贴纸请求要等到 726ms 才发出。
+- **引擎缓存版本**：`public/sw.js` 的 `CACHE_VERSION` 由 `md-v3` 升到 `md-v4`（`/marble-drop/*` 变了必须递增）。
+- **导出条选择器（`web/src/pages/Drop.vue`）**：画质下拉的 `class="fmt quality"` 改成 `class="quality"`，CSS 选择器扩成 `.export-bar .fmt, .export-bar .quality`——原来与导出条的 `.fmt` 撞车，`verify:drop` 的 `select.fmt` 会一次命中两个元素。
+
+### 验收
+- 本地干净 worktree（HEAD + 本改动，dev 5195，`ADEP_SERVE_DB=sqlite`）：`verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:marble` 通过、`verify:auto` 38/38、`verify:auto:e2e` 21/21。
+- 建台口径（52 拍示例，冷 context + 绕过 SW）：第 1 次 `wall 771ms / buildMs 496ms`（`pickMs 183 + stageMs 304`）、`iconStart 180 / iconEnd 185`；第 2 次 `wall 639ms / buildMs 411ms`；截图确认贴纸与手写标题齐全。
+
+### 注意
+- 本轮只消除「串行等待」，贴纸字节未降（icons 16 张仍 528KB，已是引擎最大单项）；贴纸源图 ~396px 对最大渲染 ~322px 已接近临界，不要粗暴降分辨率。
+- `verify:auto:e2e` 在多台 dev server + 多个 Chrome 并行争 CPU 时会因 120s 等不到「下载成片」假红 3 项；复核前先关掉多余服务单跑。
+
 ## [Unreleased] · 第 54 轮（v3.44 手写体切两片）
 
 **纸上手写字不再一次性拖 851KB 下来**：手写体从「全量 851KB 永远下」改成「常用片 441KB 永远下 + 生僻字扩展片 413KB 按需下」，常规歌词作品的字体请求降到 452KB（−48%），生僻字歌词才会额外懒加载扩展片，零覆盖率损失。

@@ -387,7 +387,21 @@ export class Stage {
     const ls = this.lines = (lv.lyrics || []).map(l => ({ ...l }));
     ls.forEach((ln, i) => { ln.show = ln.t0 - clamp(i ? (ln.t0 - ls[i - 1].t1) * 0.5 : 0.4, 0.08, 0.4); });
     ls.forEach((ln, i) => { ln.hide = i + 1 < ls.length ? Math.min(ln.t1 + 1.0, ls[i + 1].show) : ln.t1 + 1.2; });
-    await Promise.all([document.fonts.load(`160px ${font}`, lv.decals.map(d => d.text).join('') || '字'), document.fonts.load(`700 160px ${font}`, meta.title || '字')]).catch(() => {});
+
+    // v3.45：字体与贴纸**都不阻塞几何构建**——两者都在这里并行发起，等真正要用（贴字 / 贴贴纸）时再 await。
+    // 冷启动实测：贴纸原本要等字体加载完 + 几何建完才发第一张（第 726ms 才起，最后一张 1934ms 收），
+    // 白白串行 1.2s；改成先发起后，它们和球体/轨道/墙面的构建完全重叠。
+    const fontReady = Promise.all([
+      document.fonts.load(`160px ${font}`, lv.decals.map(d => d.text).join('') || '字'),
+      document.fonts.load(`700 160px ${font}`, meta.title || '字'),
+    ]).catch(() => {});
+    const stickerLoader = new THREE.TextureLoader();
+    const stickerFiles = [...new Set(lv.stickers.map(s => s.file))];
+    const stickerTex = {};
+    const stickersReady = Promise.all(stickerFiles.map(f => stickerLoader.loadAsync(f).then((t) => {
+      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; stickerTex[f] = t;
+    }).catch(() => console.warn('贴纸加载失败', f))));
+    this.stickersReady = stickersReady;      // 导出/预检要等它（宿主的 build 里已包含）
 
     // 球
     const ballColor = meta.ball?.color || '#2f7df6';
@@ -470,16 +484,13 @@ export class Stage {
       this.cull.push({ obj: m, x: d.x, y: d.y, r: d.hw + 1, on: false });
       return { d, m };
     };
+    await fontReady;                     // 贴字要用字体，几何已经建完，这里才等
     this.decals = lv.decals.map(addDecal);
     if (lp) lv.decals.filter(d => d.t === undefined && d.y > GY).forEach(d => this.decals.push(addDecal({ ...d, x: d.x + gx, y: d.y + gy })));
 
-    // 贴纸（带一层淡淡的投影，像真的贴在墙上）
-    const loader = new THREE.TextureLoader();
-    const files = [...new Set(lv.stickers.map(s => s.file))];
-    const texMap = {};
-    await Promise.all(files.map(f => loader.loadAsync(f).then((t) => {
-      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; texMap[f] = t;
-    }).catch(() => console.warn('贴纸加载失败', f))));
+    // 贴纸（带一层淡淡的投影，像真的贴在墙上）；贴图在 setLevel 开头就并行拉了，这里只等它
+    await stickersReady;
+    const texMap = stickerTex;
     const mats = {};
     this.stickers = [];
     const addSticker = (s, i) => {
