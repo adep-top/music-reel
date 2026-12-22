@@ -22,8 +22,47 @@ function waitFor(check, { timeout = 60000, interval = 60 } = {}) {
   })
 }
 
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/**
+ * v3.58 默认轻量埋点：把 stageMs 拆成 iframeBoot / libParse / glInit / levelBuild / setLevel / other。
+ * 注意：每个 iframe 有自己的 performance.timeOrigin，iframe 内部时间戳（navigation/resource/readyAt）
+ * 只能在 iframe 时钟内相减；父页只量「append→宿主就绪」与「build 调用」两段，跨时钟缝隙落 other。
+ * 取不到的字段写 null（禁止 0/NaN）；子段之和与 stageMs 对账，残差落在 other。
+ * profile 逐版明细另走 host.info.profile，不并入这里。
+ */
+function buildStageSegment({ info, t0, readyAtParent, readyAtIframe, bs, be, nav }) {
+  try {
+    const docEnd = nav && typeof nav.responseEnd === 'number' ? nav.responseEnd : null
+    const bootSpan = Math.max(0, readyAtParent - t0)
+    const buildSpan = Math.max(0, be - bs)
+    // iframeBoot / libParse 都在 iframe 时钟内相减（文档装载 → 模块求值就绪）
+    const iframeBoot = docEnd != null ? Math.max(0, docEnd) : null
+    const libParse = docEnd != null && typeof readyAtIframe === 'number' ? Math.max(0, readyAtIframe - docEnd) : null
+    const glInit = num(info?.stageCtorMs)
+    const levelBuild = num(info?.levelBuildMs) ?? num(info?.levelBuild?.ms)
+    const setLevel = num(info?.setLevelMs)
+    const accounted = [glInit, levelBuild, setLevel].reduce((a, b) => a + (b || 0), 0)
+    const bootAccounted = (iframeBoot || 0) + (libParse || 0)
+    const other = Math.max(0, bootSpan - bootAccounted + buildSpan - accounted)
+    const segments = { iframeBoot, libParse, glInit, levelBuild, setLevel, other }
+    const sum = Object.values(segments).reduce((a, b) => a + (b || 0), 0)
+    return {
+      ...segments,
+      buildMs: Math.round(buildSpan),
+      bootMs: Math.round(bootSpan),
+      totalMs: Math.round(be - t0),
+      accountedMs: Math.round(sum),
+      setLevelDetail: info?.setLevelDetail || null,
+      bootRes: info?.boot?.resources || null,
+    }
+  } catch {
+    return null
+  }
+}
+
 export class DropStage {
-  constructor(iframe, win, host, size) {
+  constructor(iframe, win, host, size, stage) {
     this.iframe = iframe
     this.win = win
     this.host = host
@@ -38,6 +77,7 @@ export class DropStage {
     this.stickersTiming = host.info.stickers || null
     this.stickerFiles = host.info.stickerFiles || []
     this.profile = host.info.profile || null
+    this.stage = stage || null
   }
 
   /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧） */
@@ -54,11 +94,20 @@ export class DropStage {
     })
     document.body.appendChild(iframe)
     try {
+      const t0 = performance.now()
       const host = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__host)
+      const readyAtParent = performance.now()
       const win = iframe.contentWindow
+      let readyAtIframe = null
+      try { readyAtIframe = win.performance.now() } catch { readyAtIframe = null }
+      let nav = null
+      try { nav = win.performance.getEntriesByType('navigation')[0] || null } catch { nav = null }
+      const bs = performance.now()
       await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile })
+      const be = performance.now()
       if (!host.ready) throw new Error(host.error || '小球坠落引擎初始化失败')
-      return new DropStage(iframe, win, host, { w, h, shadowSize })
+      const stage = buildStageSegment({ info: host.info, t0, readyAtParent, readyAtIframe, bs, be, nav })
+      return new DropStage(iframe, win, host, { w, h, shadowSize }, stage)
     } catch (err) {
       iframe.remove()
       throw err

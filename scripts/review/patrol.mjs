@@ -100,9 +100,14 @@ if (!QUICK) {
     downloadSec: m.galleryDownload?.sec ?? null,
     sizeMB: m.exportFile?.sizeMB ?? null,
     audioReqsOnOpen: m.galleryLazy?.audioReqsOnOpen ?? null,
+    // v3.58 建台观测判定：levelBuild 变慢＝真回归；iframeBoot/glInit 抬升＝环境不报警
+    stageVerdict: m.editorReady?.stageVerdict || null,
+    stageSegments: m.editorReady?.timing?.stage || null,
+    stageSamples: m.editorReady?.stageSamples || null,
   }
   summary.reports.prodE2eExport = { ...step.metrics, errors: step.errors, cleanup: step.cleanup }
-  console.log(`[patrol] prod-e2e export: ok=${rep?.ok} export ${step.metrics.exportSec}s（upload ${step.metrics.uploadSec}s / ${step.metrics.uploadMode}）· hover ${step.metrics.hoverReadySec}s · download ${step.metrics.downloadSec}s · errors ${step.errors.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
+  const stageLine = step.metrics.stageVerdict?.line || ''
+  console.log(`[patrol] prod-e2e export: ok=${rep?.ok} export ${step.metrics.exportSec}s（upload ${step.metrics.uploadSec}s / ${step.metrics.uploadMode}）· hover ${step.metrics.hoverReadySec}s · download ${step.metrics.downloadSec}s · ${stageLine} · errors ${step.errors.length} · cleanup ${JSON.stringify(step.cleanup)} → ${step.ok ? 'OK' : 'FAIL'}`)
 }
 
 summary.finishedAt = new Date().toISOString()

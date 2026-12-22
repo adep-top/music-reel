@@ -403,6 +403,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       levelBuild: best.levelBuild || null, violations: best.violations ?? null,
       // P2-39 分段剖析（?profile=1）：buildLevel / Stage 构造 / setLevel 几何·字体·贴纸等待
       profile: best.profile || null,
+      // v3.58 默认轻量埋点：stageMs 拆 iframeBoot/libParse/glInit/levelBuild/setLevel/other（残差落 other）
+      stage: best.stage || null,
       // 贴纸两级解码诊断（v3.50）：awaitedDecodes/deferred/firstFrameMs/allMs
       stickers: best.stickersTiming || null,
       seedFromCache: !!cached,

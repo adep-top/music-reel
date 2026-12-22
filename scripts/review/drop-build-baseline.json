@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-22",
+  "note": "基线来自 v3.57 线上命中组实测（禁 SW 冷 context）。跨时段 buildMs/stageMs 绝对值不可比（headless SwiftShader 冷编译 + 资源竞争噪声极大），levelBuild.ms 是唯一跨会话可比口径；stage 子段只用于分辨「levelBuild 变慢＝真回归」与「iframeBoot/glInit 变慢＝环境/冷缓存」。",
+  "segments": ["iframeBoot", "libParse", "glInit", "levelBuild", "setLevel", "other"],
+  "classes": {
+    "short": {
+      "match": "beats <= 120",
+      "levelBuildMedianMs": 20,
+      "levelBuildMaxMs": 60,
+      "regressionRatio": 1.9,
+      "envBandMs": { "iframeBoot": 2000, "glInit": 2500 },
+      "source": "52 拍线上 ×3 levelBuild 30/17/13（均值 20）"
+    },
+    "long": {
+      "match": "beats > 120",
+      "levelBuildMedianMs": 2558,
+      "levelBuildMaxMs": 3200,
+      "regressionRatio": 1.9,
+      "envBandMs": { "iframeBoot": 2000, "glInit": 2500 },
+      "source": "312 拍线上 ×3 levelBuild 2558/2543/2687（中位 2558、均值 2596）"
+    }
+  }
+}

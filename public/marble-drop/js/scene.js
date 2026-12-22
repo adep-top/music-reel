@@ -637,6 +637,8 @@ export class Stage {
       this.cull.push({ obj: m, x: d.x, y: d.y, r: d.hw + 1, on: false });
       return { d, m };
     };
+    // v3.58：setLevel 细分（geo / 字体等待 / 贴纸等待）默认就记，不依赖 ?profile=1；
+    // profile 逐版明细仍只在开关下写（level.js enableProfile）。
     this.stageTiming = null;
     const tFontW = performance.now();
     await fontReady;                     // 贴字要用字体，几何已经建完，这里才等
@@ -648,7 +650,7 @@ export class Stage {
     const tStkW = performance.now();
     await stickersFrameReady;
     const stickerWaitMs = performance.now() - tStkW;
-    if (opts.profile) this.stageTiming = {
+    this.stageTiming = {
       geoMs: +(tFontW - tGeo0).toFixed(2),
       fontWaitMs: +fontWaitMs.toFixed(2),
       stickerWaitMs: +stickerWaitMs.toFixed(2),

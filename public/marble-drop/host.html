@@ -40,25 +40,39 @@
     async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false, profile = false }) {
       try {
         if (profile) enableProfile();
-        let b0 = 0, b1 = 0, s0 = 0, s1 = 0, l0 = 0, l1 = 0;
-        if (profile) b0 = performance.now();
+        // v3.58：ctor / setLevel 计时默认就记（performance.now() 差值，无高频采样、无阻塞请求）；
+        // 逐版明细仍只在 ?profile=1 下进 info.profile。
+        const b0 = performance.now();
         level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director));
-        if (profile) b1 = performance.now();
-        if (profile) s0 = performance.now();
+        const b1 = performance.now();
+        const s0 = performance.now();
         stage = new Stage(canvas, { capture: true, shadowSize });
-        if (profile) s1 = performance.now();
-        if (profile) l0 = performance.now();
+        const s1 = performance.now();
+        const l0 = performance.now();
         await stage.setLevel(level, '', { stickerAll, w, h, profile });
-        if (profile) l1 = performance.now();
+        const l1 = performance.now();
         this.resize(w, h)
         stage.render(level.T0)
         this.ready = true
         window.__debugLevel = level
         const c0 = level.camAt(level.T0), c1 = level.camAt(0)
+        let bootRes = []
+        try {
+          bootRes = performance.getEntriesByType('resource')
+            .filter((e) => /three\.module|level\.js|scene\.js|addons\//.test(e.name))
+            .map((e) => ({ name: e.name.split('/').pop(), start: +e.startTime.toFixed(2), end: +e.responseEnd.toFixed(2), dur: +e.duration.toFixed(2) }))
+        } catch { bootRes = [] }
         this.info = {
           T0: level.T0, T1: level.T1, hits: level.hits.length, secs: level.secs.length,
           // 关卡版数预算与实际跑了多少版、单版耗时（v3.39）：长曲建台慢时先看这个
           levelBuild: level.build || null, violations: level.violations,
+          // v3.58 默认轻量埋点：buildLevel / Stage 构造（glInit 桶）/ setLevel（几何·字体·贴纸等待）
+          levelBuildMs: level.build?.ms ?? null,
+          stageCtorMs: +(s1 - s0).toFixed(2),
+          setLevelMs: +(l1 - l0).toFixed(2),
+          setLevelDetail: stage.stageTiming || null,
+          // 模块装载边界：module eval 起点 / build 调用时刻 / 引擎资源条目（同源 iframe，performance.timeOrigin 与父页一致）
+          boot: { modEvalAt: +modT0.toFixed(2), readyAt: +(performance.now()).toFixed(2), resources: bootRes },
           // 片头取景：预卷时刻与正片开始的镜头横向差（越大，墙上的标题越容易被推出画面）
           camShift: Math.abs(c1[0] - c0[0]),
           // 贴纸两级解码诊断（v3.50）：awaitedDecodes=建台路径内解的张数、deferred=二级后台解的张数、
