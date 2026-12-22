@@ -9,6 +9,9 @@
 //   POST /api/songs/rhythm     回写节拍预分析缓存（R8：body { id, rhythm }；只允许归属访客改自己的歌）
 //   POST /api/songs/onsets     回写人声起音缓存（v3.25：body { id, onsets }；同上）
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
+/** 真实音乐桥接下载音频可能较慢：给单次状态/生成调用预留更长墙钟，避免平台默认 10s 超时。 */
+export const timeoutMs = 120000
+
 import {
   genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
   visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
@@ -192,7 +195,7 @@ async function downloadAudioToStorage(
 ): Promise<string> {
   let resp
   try {
-    resp = await withTimeout(externalFetch(ctx, audioUrl), 30000)
+    resp = await withTimeout(externalFetch(ctx, audioUrl), 90000)
   } catch (e) {
     throw new Error(friendlyNetworkError(e, audioUrl))
   }
