@@ -2,6 +2,26 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 54 轮（v3.44 手写体切两片）
+
+**纸上手写字不再一次性拖 851KB 下来**：手写体从「全量 851KB 永远下」改成「常用片 441KB 永远下 + 生僻字扩展片 413KB 按需下」，常规歌词作品的字体请求降到 452KB（−48%），生僻字歌词才会额外懒加载扩展片，零覆盖率损失。
+
+### 变更
+- **字体生成器（`scripts/build/subset-hand-font.py`，新增）**：从 `ZCOOLKuaiLe-Regular.ttf` 生成同族两片——常用片（GB2312 一级 3755 + ASCII + 常用标点，441KB，无 `unicode-range`）+ 扩展片（其余 3158 字，413KB，`unicode-range` 2360 段）；`unicode-range` 幂等回写到 `host.html` 的 `HANDFONT-EXT-RANGE` 标记区；`--check` 校验两片字形集合与 range 是否仍然一致。
+- **宿主页（`public/marble-drop/host.html`）**：两条 `@font-face` 同族名 `BallHand`（扩展片声明在后并带 `unicode-range`，常用片兜其余所有字）；去掉 1.5MB TTF 兜底（TTF 只留作生成源）。
+- **引擎缓存版本**：`public/sw.js` 的 `CACHE_VERSION` 由 `md-v2` 升到 `md-v3`（`/marble-drop/*` 变了必须递增）。
+- **预取注释（`web/src/enginePrefetch.js`）**：说明空闲预热只抓 441KB 常用片，扩展片按需。
+
+### 验证
+- 隔离探针（160px canvas）：常用串只拉 451,528B、扩展片保持 `unloaded`；出现二级字才拉 423,416B；两种情况逐字宽度与全量字体完全一致。
+- 真实纸墙页（干净 worktree + 5192 dev）：52 拍示例 `buildMs 1395ms`（`pickMs 188 + stageMs 1198`），`performance` 里只有常用片一个字体请求（452,044B）。
+- 回归：`verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:auto:e2e` 21/21、`verify:marble` 通过、`verify:auto` 38/38。
+
+### 关键坑
+- **静态子集化不能砍字**：歌词是任意用户文本，切到 3755 字会把二级字（魑魅魍魉、饕餮、缱绻…）掉到系统字体，视觉不一致；用 `unicode-range` 分片才能既省字节又不丢字。
+- **改 `/marble-drop/*` 忘递增 `CACHE_VERSION`**：老访客的 Service Worker 会一直喂旧字体，改了等于没改。
+- **扩展片的字形集合与 `host.html` 的 range 必须同源**：两者不一致时，被 range 认领但字体里没有的字会渲染成系统字体（脚本 `--check` 就是防这个）。
+
 ## [Unreleased] · 第 53 轮（v3.42 长曲纸墙建台提速）
 
 **三分钟的歌不再卡在「正在搭建 3D 舞台」上两分钟**：312 拍的长曲建台从 **128.7s → 12.6–19.3s**（线上两次实测），本地干净环境 8.9s；短曲（52 拍）路径完全不变。同时把「节拍就绪」的巡检口径拆成「节拍解析」与「建台」两条，避免用一个旧编排台时代的 3s 门槛去卡 3D 舞台。

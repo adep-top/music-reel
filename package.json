@@ -45,7 +45,8 @@
     "verify:drop": "node scripts/verify/drop.mjs",
     "verify:export:precise": "bun scripts/verify/export-precise.mjs",
     "verify:align": "node scripts/verify/align.mjs",
-    "verify:drop:calib": "node scripts/verify/drop-calib.mjs"
+    "verify:drop:calib": "node scripts/verify/drop-calib.mjs",
+    "font:check": "python3 scripts/build/subset-hand-font.py --check"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
