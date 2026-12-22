@@ -2,6 +2,20 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 56 轮（v3.49 贴纸整包直取，16 个请求并成 1 个）
+
+**贴纸不再一张张下**：同一主题的 16 张 webp 由构建脚本按字节原样拼成一个 `.bin` + 偏移表，引擎 1 个请求拿整包、按切片就地解码。零重编码（像素与逐张完全一致），同帧 A/B 对比平均通道差 0.77/765、差异像素 0.6%；同一份作品的引擎请求 25 → 9，本地建台 496 → 250ms。
+
+### 变更
+- **打包器（`scripts/build/pack-stickers.mjs`，新增）**：读 `icons/index.json`，按主题把各 webp 原样拼接成 `icons/_pack/<theme>.bin`，并写 `{ theme, size, files: { "<file>": [offset,len] } }`；`--check` 逐块比对字节与 size（改图忘重打包会红）。`package.json` 新增 `stickers:pack` / `stickers:check`，`build` 串上打包。
+- **引擎（`public/marble-drop/js/scene.js`）**：`setLevel` 的贴纸加载抽成 `loadStickers()`——按主题取整包（`loadStickerPack` 每主题只拉一次），`Blob.slice` + `createImageBitmap` 解码；**ImageBitmap 不吃 `UNPACK_FLIP_Y_WEBGL`**，用 `stickerTexture(img, true)`（`flipY=false` + `repeat.y=-1` + `offset.y=1`）补正，否则贴纸全部上下颠倒（同帧 A/B 实测）。包缺失、`createImageBitmap` 不可用或单张解码失败都静默回退逐张 `TextureLoader`。
+- **缓存版本**：`public/sw.js` `CACHE_VERSION` `md-v4` → `md-v5`。
+
+### 验收
+- 本地（dev 5196，52 拍示例，冷 context）：引擎资源 25 → **9 个请求**（贴纸只剩 `_pack/night.json` + `_pack/night.bin`，逐张 0 个），`buildMs 496 → 250ms`（`stageMs 304 → 242`）。
+- 同帧 A/B（`__host.png(t)`，t=8s / 16s，整包 vs 阻断 `_pack` 走回退）：平均通道差 0.77 / 0.61（满分 765）、差异像素 0.60% / 0.37%（修复上下颠倒前是 16.46 与 6.6%，肉眼可见吉他、小喇叭倒着）。
+- `verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:marble` 通过、`verify:auto` 38/38、`verify:auto:e2e` 21/21；`stickers:check` 20 主题全过。
+
 ## [Unreleased] · 第 55 轮（v3.48 字体与贴纸并行，建台不再串着等资源）
 
 **进编排台建台快了一倍多**：贴纸不再等字体和几何都建完才开始下——16 张贴纸纹理与手写体一进 `setLevel` 就并发发起，几何照常并行构建，只在真正贴字/贴图前才 await。本地 52 拍示例建台 2368ms → 496ms，贴纸首个请求从 726ms 提前到 180ms。

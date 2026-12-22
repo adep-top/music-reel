@@ -250,6 +250,74 @@ function railMesh(rail, trash) {
   return g;
 }
 
+// ---------------------------------------------------------------- 贴纸：整包直取（v3.49）
+
+// 贴纸为什么整包：一个主题 16 张 webp 是引擎冷启动里最大的单项（528KB / 16 个请求，线上最后一张要 1.7–2.2s 才收）。
+// `scripts/build/pack-stickers.mjs` 把同主题的 16 个 webp 原样首尾拼成 `icons/_pack/<theme>.bin` + 偏移表 json，
+// 这里 1 个请求拿整包，再按切片 `Blob.slice + createImageBitmap` 就地解码——像素与逐张下载完全一致（零重编码），
+// 纹理数量/显存也和原来相同。打包产物缺失或字节对不上时静默回退到逐张加载，功能不受影响。
+const STICKER_PACK = 'icons/_pack/';
+const stickerPacks = {};        // theme -> Promise<{ ok, meta, buf }>（同一主题只拉一次）
+
+function loadStickerPack(theme) {
+  return (stickerPacks[theme] ||= (async () => {
+    const [jr, br] = await Promise.all([
+      fetch(`${STICKER_PACK}${theme}.json`),
+      fetch(`${STICKER_PACK}${theme}.bin`),
+    ]);
+    if (!jr.ok || !br.ok) return { ok: false };
+    const meta = await jr.json();
+    const buf = await br.arrayBuffer();
+    if (!meta?.files || meta.size !== buf.byteLength) return { ok: false };
+    return { ok: true, meta, buf };
+  })().catch(() => ({ ok: false })));
+}
+
+function stickerTexture(image, fromBitmap = false) {
+  const t = new THREE.Texture(image);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (fromBitmap) {
+    // ImageBitmap 不吃 UNPACK_FLIP_Y_WEBGL（规范里对 ImageBitmap 忽略该参数），而 Image 走的是翻转上传。
+    // 不补这一步，整包出来的贴纸会上下颠倒（A/B 同帧对比实测：吉他/小喇叭全部倒着）。
+    // 这里用 UV 纵向镜像补回来：flipY=false + repeat.y=-1/offset.y=1，效果与逐张加载完全一致。
+    t.flipY = false;
+    t.repeat.set(1, -1);
+    t.offset.set(0, 1);
+  }
+  t.needsUpdate = true;
+  return t;
+}
+
+/** 并发装好所有贴纸纹理：能整包就整包，剩下的（无包/无 createImageBitmap/解码失败）逐张补。 */
+async function loadStickers(files, out) {
+  const loader = new THREE.TextureLoader();
+  const groups = new Map();
+  for (const f of files) {
+    const theme = (f.match(/^icons\/([^/]+)\//) || [])[1];
+    if (!theme) continue;
+    if (!groups.has(theme)) groups.set(theme, []);
+    groups.get(theme).push(f);
+  }
+  await Promise.all([...groups].map(async ([theme, list]) => {
+    const pack = await loadStickerPack(theme);
+    if (!pack.ok || typeof createImageBitmap !== 'function') return;
+    await Promise.all(list.map(async (f) => {
+      const r = pack.meta.files[f] || pack.meta.files[f.replace(/^icons\//, '')];   // 包内键是 index.json 的原路径（无 icons/ 前缀）
+      if (!r) return;
+      try {
+        const blob = new Blob([pack.buf.slice(r[0], r[0] + r[1])], { type: 'image/webp' });
+        out[f] = stickerTexture(await createImageBitmap(blob), true);
+      } catch { /* 单张坏了就走后面的逐张回退 */ }
+    }));
+  }));
+  // 回退：没有打包的、或整包解不出来的，逐张 TextureLoader（行为与 v3.48 一致）
+  const rest = files.filter((f) => !out[f]);
+  await Promise.all(rest.map((f) => loader.loadAsync(f).then((t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; out[f] = t;
+  }).catch(() => console.warn('贴纸加载失败', f))));
+}
+
 // ---------------------------------------------------------------- 氛围粒子 / 碰撞粒子的参数
 
 const AMBIENT = {
@@ -395,12 +463,9 @@ export class Stage {
       document.fonts.load(`160px ${font}`, lv.decals.map(d => d.text).join('') || '字'),
       document.fonts.load(`700 160px ${font}`, meta.title || '字'),
     ]).catch(() => {});
-    const stickerLoader = new THREE.TextureLoader();
     const stickerFiles = [...new Set(lv.stickers.map(s => s.file))];
     const stickerTex = {};
-    const stickersReady = Promise.all(stickerFiles.map(f => stickerLoader.loadAsync(f).then((t) => {
-      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; stickerTex[f] = t;
-    }).catch(() => console.warn('贴纸加载失败', f))));
+    const stickersReady = loadStickers(stickerFiles, stickerTex);
     this.stickersReady = stickersReady;      // 导出/预检要等它（宿主的 build 里已包含）
 
     // 球

@@ -6,7 +6,9 @@
   "description": "Music Reel · 音乐情绪卡片 MV 生成器（ADEP：云函数 + 项目库 + 存储 + 静态托管；前端 Vue 3 + Vite）",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "bun scripts/build/pack-stickers.mjs && vite build",
+    "stickers:pack": "bun scripts/build/pack-stickers.mjs",
+    "stickers:check": "bun scripts/build/pack-stickers.mjs --check",
     "preview": "vite preview",
     "serve": "bun --bun adep serve --static site --schema database/schema.sql --spa",
     "start": "bun --bun adep serve --host 0.0.0.0 --static site --schema database/schema.sql --spa",
