@@ -335,3 +335,17 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - 新增 `scripts/verify/verify-account.mjs`（本地内存 mock DB + 本地 HTTP mock 平台，不联网）：配置缺失 503、开放重定向 / state 校验、URL 不含 Key、me 未登录 / 无效 token 401；换票后会话只存摘要、逐表迁移与对账流水、平台 merge 方向与 Key 仅服务端、绑定与审计；同访客同账号幂等；跨设备合并余额相加；平台失败不落库；游客跨账号冲突 409、账号互并拒绝；伪造访客头越权、撤销 / 过期 401；前端静态断言（登录 / 退出 / 回调 / 清理 / 轮换 visitor）。接入 `package.json` `verify:account` 与 `verify:all`。
 - 回归：`verify:points` / `verify:points-music` / `verify:points-bills` / `verify:invoices` / `verify:points-risk` 全绿；`bun run build` 通过。
 - 生产迁移：`bun --bun adep db migrate database/schema.sql --plan` 复核后 `--confirm-db music-reel`（三张新表幂等创建，兼容存量库）。平台账号接口上线前不发布音乐站；上线后再执行迁移、`bun run deploy`、`bun run site:deploy` 与线上只读冒烟。
+
+
+## PAY-09 生产上线记录（2026-12-22）
+
+- **平台侧**：adep `b10b4519`（`project_auth_codes` 双 schema 迁移 SQLite `0140_closed_the_enforcers.sql` / PG `0123_elite_loa.sql`）与 `07097c6c`（`GET /projects/:projectId/auth/authorize`、`POST /auth/exchange`、`POST /external-users/merge`）；billing 50 文件 / 724 例全绿，db parity 158/158，validate:docs 通过。生产镜像 `adep:incr-20261222-092816`（`:latest` / `:20261222-pay09-auth`，回滚锚点 `:rollback-20261222-0930`）已切换，`health:200`、`exchange/merge` 未带项目 Key 返回 401、`project_auth_codes` 表存在。
+- **music-reel 侧**：生产迁移新建 `account_sessions` / `account_bindings` / `account_audit` 三表（新建表 3 / 新增列 0 / 跳过 11）；`bun run deploy` 发布 10 个函数（新增 `auth v1`，更新 `points v11`、`invoices v3`、`songs v22`、`videos v22`、`assets v20`、`audio v21`、`lyrics v20`、`repo v17`、`points-pay-notify v11`）；SPA 从干净 HEAD worktree 重新构建并 `site:deploy`（避免带入其他未提交改动），首页包 `index-CF7JJLA-.js`。
+- **线上只读冒烟**：`GET /api/auth/me`（游客）→ `loggedIn:false, loginEnabled:true`；`GET /api/auth/adep/start` → 平台 `adep.top` authorize URL，含 state 且不含项目 Key；带伪造/无效 `x-adep-session` 请求 `/api/points` → 401 `SESSION_INVALID`；无效 code 调 `/api/auth/adep/callback` → 400 `ACCOUNT_CODE_INVALID`；首页 200。真实账号在平台登录后回跳的端到端登录/归并需有平台登录态时再做验收。
+
+## PAY-10 生产真实闭环验收（2026-12-22，部分完成）
+
+- **已完成**：① 新增可重复只读冒烟 `scripts/verify/smoke-points-prod.mjs`（`bun run smoke:points -- --base=https://music-reel.adep.top`，37 项：积分概览 / 订单 / 流水 / 汇总 / 发票空态 / 账号 me 与授权 URL / 无效会话 401 / 首页静态；只发 GET、不产生订单/流水/发票），并接入 `.github/workflows/patrol.yml` 每日巡检；线上实跑 **37/37 通过**。② 双仓 push：`music-reel` main 推送 `origin`（Gitea）与 `github`（GitHub）；`adep` main 推送 `gitea/main`（具体见提交与远端分支）。
+- **阻塞一：站点统一 AI 音乐生成密钥缺失**。生产项目 env 仅见 `ADEP_PAYMENT_*` 等，未配置 `MUSIC_PROVIDER` / `MUSIC_API_BASE` / `MUSIC_API_KEY`（可选 `MUSIC_MODEL` / `MUSIC_STYLE_DEFAULT`），`GET /api/points` 下发 `pricing.siteConfigured:false`；因此无法用测试访客在线上跑通真实「成功生成扣 10 积分 / 失败自动退款」，需用户在平台项目 env 配置真实供应商后重跑验收（禁止伪造密钥或用假生成绕过）。本地 `verify:points-music` 45 项已覆盖扣费/退款逻辑。
+- **阻塞二：平台管理员登录态缺失**。无法登录 `https://adep.top/admin/invoices` 审核 PAY-05 留下的测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`（访客 `smoke_e88afc0e276a4285`，状态 `pending`），因此「开始处理 → 上传电子发票 → 开具 → 音乐站私有下载」真实链路未在生产跑通；平台后端 705 例与音乐站 `verify:invoices` 50 项覆盖逻辑。应用户登录管理员后按管理端流程审核测试申请，再复测下载同一文件。
+- **未伪造**：未创建管理员会话、未写入假发票文件、未改生产订单状态。

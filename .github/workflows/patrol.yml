@@ -41,6 +41,9 @@ jobs:
       - name: Verify (no browser)
         run: bun run verify:all -- --no-browser
 
+      - name: Points/payment read-only prod smoke
+        run: bun run smoke:points -- --base=https://music-reel.adep.top --out=output/points-smoke.json
+
       - name: "Prod patrol (quick: functional + capture)"
         id: patrol
         run: bun run patrol:prod -- --quick --base=https://music-reel.adep.top
