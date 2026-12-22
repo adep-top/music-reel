@@ -371,6 +371,30 @@ export function shiftRhythm(rhythm, offsetMs) {
  *        人声起音表：给了就把每个字在 ±maxShiftMs 内吸到元音起音上
  * @param {Array<object>} [o.sectionEdits]  逐段手动覆盖（墙色/道具/节奏），改过的段标 auto:false
  */
+/**
+ * 建台版数预算（v3.39）：`level.js` 的 tries 循环是「一版算一次布局，挑 violations 最小的」。
+ * 拆曲实测单版成本随碰撞数线性涨——33s / 52 拍单版 0.14s（24 版 <1s，无所谓）；
+ * 180s / 312 拍单版 ≈1.2s，而且 violations 停在同一个数上不再降，24 版白跑 29s；
+ * 更要命的是「先算后建」要跑 5 个候选 seed + 1 次真建 = 6 遍 → 线上 128s 卡在「正在搭建 3D 舞台」。
+ *
+ * 所以按拍数给预算：≤120 拍维持 24 版（与历史一致）；120–240 拍 10 版 / 4s 上限；>240 拍 8 版 / 6s 上限。
+ * 换 seed、改歌词这类「选 seed」场景只要镜头排序（camShift），用更粗的预算就够（{ pick: true }）。
+ */
+export function dropTries(beatCount = 0, { pick = false } = {}) {
+  const n = Number(beatCount) || 0
+  if (pick) return n <= 120 ? {} : { tries: 2, deadlineMs: 1200 }
+  if (n <= 120) return { tries: 24, deadlineMs: 0 }
+  if (n <= 240) return { tries: 8, deadlineMs: 3500 }
+  return { tries: 6, deadlineMs: 5000 }
+}
+
+/** 候选 seed 版数：长曲一版就上秒，候选从 5 收到 3 / 2，别为了 0.01 的构图差再等一倍时间 */
+export function dropVariants(beatCount = 0, requested = 5) {
+  const n = Number(beatCount) || 0
+  const cap = n > 240 ? 2 : n > 160 ? 3 : 5
+  return Math.max(1, Math.min(requested, cap))
+}
+
 export function buildDropData({
   title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
   offsetMs = 0, lineShifts = null, align = null, sectionEdits = null,
@@ -462,6 +486,9 @@ export function buildDropData({
     stickerEvery: 1.5,
     ball: { color: BALLS[sd % BALLS.length] },
     sections,
+    // 版数预算随曲长缩放：短曲 24 版（挑得细，实测 0.14s×24 也不到 1s）；长曲（≥160 拍）单版就 1s 以上，
+    // 而 violations 常常停在同一数上不再下降 → 只给 8 版 + 6s 硬预算，避免「正在搭建 3D 舞台」卡到分钟级。
+    ...dropTries(beats.beats?.length ?? beats.length ?? 0),
   }
   // 图片立牌：`pic:*` 展开成整组（缺图库时退化成普通道具，不让关卡直接崩）
   const usedPics = pics ? expandPicProps(sections, pics) : {}

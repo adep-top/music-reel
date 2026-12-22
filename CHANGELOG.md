@@ -2,6 +2,24 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 第 53 轮（v3.42 长曲纸墙建台提速）
+
+**三分钟的歌不再卡在「正在搭建 3D 舞台」上两分钟**：312 拍的长曲建台从 **128.7s → 19.3s**（线上实测），本地干净环境 8.9s；短曲（52 拍）路径完全不变。同时把「节拍就绪」的巡检口径拆成「节拍解析」与「建台」两条，避免用一个旧编排台时代的 3s 门槛去卡 3D 舞台。
+
+### 变更
+- **关卡版数预算（`public/marble-drop/js/level.js`）**：`buildLevel` 的 tries 循环加「连续 3 版没有改善就收（`staleStop`）」与 `deadlineMs` 硬时间预算，实际跑了几版/耗时写回 `level.build`。
+- **按曲长给预算（`web/src/render/mdPlan.js`）**：新增 `dropTries()` / `dropVariants()`——≤120 拍维持 24 版（实测 2 版即 0 违规）；120–240 拍 8 版/3.5s；>240 拍 6 版/5s；候选 seed 从 5 收到 2–3。
+- **选 seed 用粗预算（`web/src/render/dropPick.js`）**：`pickBestSeed` 接受 `budget` 覆盖，长曲候选只粗算 camShift（`{tries:2, deadlineMs:1200}`）。
+- **建台耗时拆开（`web/src/pages/Drop.vue` / `marbleDrop.js` / `host.html`）**：`__dropTiming` 新增 `pickMs`（比选）/ `stageMs`（iframe 真建）/ `levelBuild`（tries 预算与实跑）/ `violations`。
+- **巡检口径（`scripts/review/wav-repack-e2e.mjs`）**：`beatReadySec` 降为观测项；断言改为 `rhythmResolveMs ≤3s` + `levelBuild.ms ≤8s（长）/2s（短）` + `buildMs ≤30s（长）/8s（短）`。
+- **引擎缓存版本**：改 `public/marble-drop/*` 必递增，`public/sw.js` 的 `CACHE_VERSION` 升到 `md-v2`。
+
+### 关键坑
+- **`violations` 不收敛时 24 版全是白跑**：长曲停在 25 就再也不降，`tries` 越多只是越慢；一定要有「连续 N 版无改善就收」+ 时间预算，不能只靠 `violations===0`。
+- **`stageT0` 是组件里的 ref**：在 `buildStage` 里用同名局部变量计时会把它覆盖成 number，抛错后 `__dropTiming` 永不写入、页面只剩 2D 兜底（本地 `verify:drop` 6 项红）。局部计时器改名 `stageClock`。
+- **「节拍就绪」在纸墙下不是同一个指标**：旧门槛 3s 来自只解析节拍的 2D 编排台；纸墙这一路的耗时是「关卡 tries + iframe 场景构建 + 引擎资源首下」，必须分开量、分开卡。
+- **并行 Agent 发布会互相覆盖**：本轮期间线上 `index-*.js` 在 `DMmS2ecn` / `CF7JJLA-` 之间来回——一次「无预热冷启动 172s」的探针其实是打到了旧包。发布后必须 `curl` 核对 bundle 名与 `sw.js` 的 `CACHE_VERSION`。
+
 ## [Unreleased] · 第 50 轮（v3.36 – v3.38）
 
 **打包瘦身 + 巡检迁口径 + 窄屏收口 + 上传超时**：首屏 JS 从 1233.9KB 降到 224.0KB（gzip 87.8KB）；每日线上巡检终于盯的是默认页面（3D 纸墙）；320–414px 横向溢出归零；「上传成片」不会再停在一个百分比上不动。

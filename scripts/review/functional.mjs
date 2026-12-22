@@ -396,17 +396,25 @@ let visitorADemoId = ''
     await cp.screenshot({ path: join(OUT, `${TAG}-composer-upload-result.png`), fullPage: true })
     await cp.locator('button:has-text("去编排")').click({ noWaitAfter: true }).catch(() => {})
     await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
-  await bridgeLegacy(cp)
-    await waitEditorReady(cp)
-    // C8. 线上存储直链与站点不同源（adep.top，无 CORS 头）：节拍分析须经 /api/audio 分片代理拿到音频字节，chip 显示已对齐
-    let chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
-    let rhythmChipText = chipsText.find((t) => /节拍/.test(t)) || chipsText.join(' | ')
-    for (let i = 0; i < 25 && /分析节拍中/.test(rhythmChipText); i++) {
-      await sleep(1000)
-      chipsText = await cp.locator('.status-chip').allInnerTexts().catch(() => [])
-      rhythmChipText = chipsText.find((t) => /节拍/.test(t)) || chipsText.join(' | ')
+    // C8（v3.37 起走默认页面 3D 纸墙）：线上存储直链与站点不同源（adep.top，无 CORS 头），
+    // 上传歌曲的节拍必须经 /api/audio 分片代理现场分析出来，纸墙标题区 chip 显示「N 拍 · 本次分析」。
+    if (/#\/drop\//.test(cp.url())) {
+      await cp.waitForFunction(() => {
+        const t = window.__dropTiming
+        return !!t && t.rhythmResolvedAt && !document.querySelector('.stage-mask')
+      }, null, { timeout: 240000 }).catch(() => {})
+      const c8 = await cp.evaluate(() => {
+        const t = window.__dropTiming || {}
+        const chip = document.querySelector('[data-rhythm-source]')
+        return { rhythmSource: t.rhythmSource, beats: t.beats, rhythmResolveMs: t.rhythmResolveMs, buildMs: t.buildMs, hits: t.hits, sections: t.sections, chip: (chip?.textContent || '').trim(), chipSource: chip?.getAttribute('data-rhythm-source') || '' }
+      })
+      add('C8 上传歌曲进入纸墙后节拍分析成功（跨域存储走 /api/audio 分片代理）',
+        (c8.rhythmSource === 'analyzed' || c8.rhythmSource === 'cache') && c8.beats > 0 && c8.hits > 0 && c8.sections >= 1 && /节拍\s*\d+\s*拍/.test(c8.chip), c8)
+    } else {
+      add('C8 上传歌曲进入纸墙后节拍分析成功（跨域存储走 /api/audio 分片代理）', false, `未落到纸墙：${cp.url()}`)
     }
-    add('C8 上传歌曲进入编排台后节拍分析成功（跨域存储走 /api/audio 分片代理）', /节拍已对齐/.test(rhythmChipText), rhythmChipText.trim())
+    await bridgeLegacy(cp)
+    await waitEditorReady(cp)
 
     // C3. 编排台：吉祥物避让 + 模板卡排版（R1-12）+ 物理页文案折叠（R1-08）
     for (const pos of ['top', 'bottom']) {

@@ -29,9 +29,10 @@ function loadLevelModule() {
  * @param {(seed:number)=>object} makeData 生成 { plan, beats, lyrics, pics }（buildDropData 的封装）
  * @param {number[]} seeds 候选 seed
  * @param {object} manifest 贴纸清单（关卡里挑贴纸用）
+ * @param {{tries?:number, deadlineMs?:number}} [budget] 版数预算覆盖（长曲用更粗的预算，只要能排镜头顺序）
  * @returns {Promise<{seed:number, camShift:number, data:object}|null>} 失败返回 null，调用方退化成「直接建第一版」
  */
-export async function pickBestSeed({ makeData, seeds, manifest }) {
+export async function pickBestSeed({ makeData, seeds, manifest, budget = null }) {
   try {
     const { buildLevel, attach } = await loadLevelModule()
     let best = null
@@ -39,7 +40,8 @@ export async function pickBestSeed({ makeData, seeds, manifest }) {
     for (const sd of seeds) {
       try {
         const data = makeData(sd)
-        const lv = attach(buildLevel(data.plan, data.beats, manifest, data.lyrics, data.pics))
+        const plan = budget ? { ...data.plan, ...budget } : data.plan
+        const lv = attach(buildLevel(plan, data.beats, manifest, data.lyrics, data.pics))
         const shift = Math.abs(lv.camAt(0)[0] - lv.camAt(lv.T0)[0])
         all.push({ seed: sd, camShift: Math.round(shift * 100) / 100 })
         // 0.05 的容差：几乎打平时留先算出来的那版，避免为了 0.01 换掉已经定下来的构图

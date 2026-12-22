@@ -33,6 +33,8 @@ export class DropStage {
     this.hits = host.info.hits
     this.secs = host.info.secs
     this.camShift = host.info.camShift || 0
+    this.levelBuild = host.info.levelBuild || null
+    this.violations = host.info.violations ?? null
   }
 
   /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData */

@@ -16,7 +16,7 @@ const args = Object.fromEntries(
 const BASE = args.base || 'http://127.0.0.1:5173'
 
 // v3.28：默认生成效果已改为 3D 纸墙（#/drop/:id）。本脚本断言/截图的是旧版编排台，
-// 落到 drop 后显式转到 /editor-legacy/:id 继续，断言口径不变（prod-e2e 的指标迁移见 P2-24）。
+// 落到 drop 后先按默认路径截纸墙（v3.37），再显式转到 /editor-legacy/:id 截旧编排台的检查器/标签页（历史结构与回归口径不变）。
 async function bridgeLegacy(p) {
   const m = /#\/drop\/([^/?#]+)/.exec(p.url())
   if (!m) return
@@ -145,6 +145,23 @@ async function runDesktop() {
   await sleep(500)
   await page.locator('button:has-text("一键体验示例作品")').click()
   await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
+  // v3.37：默认落点是 3D 纸墙，先按默认路径截「真实首屏形态」，再桥接旧编排台截检查器/标签页（历史结构与回归口径不变）
+  if (/#\/drop\//.test(page.url())) {
+    await page.waitForFunction(() => {
+      const t = window.__dropTiming
+      return !!t && t.hits > 0 && t.rhythmResolvedAt && !document.querySelector('.stage-mask')
+    }, null, { timeout: 180000 }).catch(() => {})
+    await sleep(1200)
+    await page.mouse.move(5, 5)
+    await shot(page, 'd-drop-play')
+    await checkOverflow(page, 'd-drop')
+    const dropInfo = await page.evaluate(() => {
+      const t = window.__dropTiming || {}
+      const chip = document.querySelector('[data-rhythm-source]')
+      return { hits: t.hits, sections: t.sections, beats: t.beats, buildMs: t.buildMs, seed: t.seed, rhythmSource: t.rhythmSource, chip: (chip?.textContent || '').trim() }
+    })
+    report.checks.push({ label: 'drop wall 关卡/节拍/分段', ok: dropInfo.hits > 0 && dropInfo.sections >= 1 && dropInfo.beats > 0, snippet: dropInfo })
+  }
   await bridgeLegacy(page)
   await sleep(5500)
   await shot(page, 'd-editor-play')

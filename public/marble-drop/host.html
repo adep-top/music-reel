@@ -45,6 +45,8 @@
         const c0 = level.camAt(level.T0), c1 = level.camAt(0)
         this.info = {
           T0: level.T0, T1: level.T1, hits: level.hits.length, secs: level.secs.length,
+          // 关卡版数预算与实际跑了多少版、单版耗时（v3.39）：长曲建台慢时先看这个
+          levelBuild: level.build || null, violations: level.violations,
           // 片头取景：预卷时刻与正片开始的镜头横向差（越大，墙上的标题越容易被推出画面）
           camShift: Math.abs(c1[0] - c0[0]),
         }

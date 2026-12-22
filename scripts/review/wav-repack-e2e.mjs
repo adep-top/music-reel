@@ -1,6 +1,7 @@
 // R7-04 超大无损 WAV 客户端 16-bit 重打包端到端验证（本地 dev 或线上均可）：
 //   上传 >49MiB 的无损 WAV（48kHz / 24-bit 立体声 180s ≈51.8MB）→ Composer 显示「转换中…」→ 重打包为 16-bit WAV（≈34.56MB）
-//   → UI 明示「无损大文件已转为 16-bit WAV 直传（xx MB）」→ 试听 → 节拍 → 导出成片（≤45MiB）→ 作品库悬停首播。
+//   → UI 明示「无损大文件已转为 16-bit WAV 直传（xx MB）」→ 试听 → 3D 纸墙（#/drop/:id）节拍/建台 → 导出成片（≤45MiB）→ 作品库悬停首播。
+//   v3.37 起口径走纸墙：节拍来源/建台指标读 window.__dropTiming，chip 读 .drop-title .tag，不再桥接旧编排台。
 // 本地 dev（adep 模拟存储无直传）会回退分片并提示「改用分片上传」；线上应走直传单文件（direct-single）。
 // 用法：
 //   bun scripts/review/wav-repack-e2e.mjs --base=http://127.0.0.1:5173 --file=output/review-r7/long-180s-24bit.wav --out=output/review-r7 --tag=local7
@@ -20,12 +21,6 @@ const args = Object.fromEntries(
 )
 const BASE = (args.base || 'https://music-reel.adep.top').replace(/\/$/, '')
 
-// v3.28：默认落点已是 3D 纸墙；本脚本指标取自旧版编排台，先转过去再继续
-async function bridgeLegacy(p) {
-  const m = /#\/drop\/([^/?#]+)/.exec(p.url())
-  if (!m) return
-  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
-}
 const IS_PROD = /\/\/music-reel\.adep\.top$/.test(BASE)
 const FILE = resolve(args.file || '')
 const OUT = resolve(args.out || 'output/review-r7')
@@ -148,20 +143,54 @@ try {
   await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   const videoId = page.url().match(/#\/(?:editor|drop)\/([^/?#]+)/)?.[1] || ''
   step('editor-open', { videoId })
-  await bridgeLegacy(page)
-  await page.waitForFunction(() => /节拍已对齐/.test(document.body.innerText), null, { timeout: 240000 })
-  report.measurements.beatReadySec = Math.round((Date.now() - tEd) / 100) / 10
-  const chips = await page.evaluate(() => [...document.querySelectorAll('.status-chip')].map((e) => e.textContent.trim().replace(/\s+/g, ' ')))
-  const rhythmSource = await page.evaluate(() => document.querySelector('.status-chip[data-rhythm-source]')?.getAttribute('data-rhythm-source') || '')
+  // v3.37：默认落点就是 3D 纸墙（#/drop/:id），指标直接读 __dropTiming，不再桥接旧编排台
+  const tEd2 = tEd
+  await page.waitForFunction(() => {
+    const t = window.__dropTiming
+    return !!t && t.rhythmResolvedAt && t.hits > 0 && !document.querySelector('.stage-mask')
+  }, null, { timeout: 240000 })
+  const timing = await page.evaluate(() => window.__dropTiming || {})
+  report.measurements.dropTiming = {
+    rhythmSource: timing.rhythmSource, rhythmResolveMs: timing.rhythmResolveMs,
+    clickToRhythmResolvedMs: timing.clickToRhythmResolvedMs, mountToRhythmResolvedMs: timing.mountToRhythmResolvedMs,
+    buildMs: timing.buildMs, seed: timing.seed, hits: timing.hits, sections: timing.sections, beats: timing.beats,
+    pickMs: timing.pickMs ?? null, stageMs: timing.stageMs ?? null,
+    levelBuild: timing.levelBuild || null, violations: timing.violations ?? null,
+  }
+  step('drop-ready', report.measurements.dropTiming)
+  report.measurements.beatReadySec = Math.round((Date.now() - tEd2) / 100) / 10
+  const chips = await page.evaluate(() => [...document.querySelectorAll('.drop-title .tag')].map((e) => e.textContent.trim().replace(/\s+/g, ' ')))
+  const rhythmSource = await page.evaluate(() => document.querySelector('[data-rhythm-source]')?.getAttribute('data-rhythm-source') || '')
   const audioByteFetches = songByteFetchLog.length - bytesMark
   Object.assign(report.measurements, { rhythmSource, audioByteFetches, audioFetchList: songByteFetchLog.slice(bytesMark).slice(0, 6) })
   step('beat-ready', { sec: report.measurements.beatReadySec, chips, rhythmSource, audioByteFetches })
-  if (rhythmSource !== 'cache') fail(`编辑器节拍未命中入库缓存（data-rhythm-source=${JSON.stringify(rhythmSource)}）：${JSON.stringify(chips)}`)
+  if (rhythmSource !== 'cache') fail(`纸墙节拍未命中入库缓存（data-rhythm-source=${JSON.stringify(rhythmSource)}）：${JSON.stringify(chips)}`)
+  if (!(timing.beats > 0)) fail(`纸墙未拿到节拍数：${JSON.stringify(report.measurements.dropTiming)}`)
+  if (!(timing.hits > 0) || !(timing.sections >= 1)) fail(`纸墙关卡数据异常（hits/sections）：${JSON.stringify(report.measurements.dropTiming)}`)
   if (audioByteFetches !== 0) fail(`编辑器打开有节拍缓存的歌曲仍发起整段音频字节请求 ${audioByteFetches} 次（应为 0）：${JSON.stringify(songByteFetchLog.slice(bytesMark).slice(0, 6))}`)
-  if (!(report.measurements.beatReadySec <= 3)) fail(`节拍就绪非秒级（R8 目标 <2–3s）：${report.measurements.beatReadySec}s`)
-  const bm = /节拍已对齐\s*·\s*(\d+)\s*拍/.exec(chips.join(' | '))
-  if (!bm || !(Number(bm[1]) > 0)) fail(`未出现「节拍已对齐 · N 拍」：${JSON.stringify(chips)}`)
+  // v3.39 口径拆分：`beatReadySec` 现在是「点去编排 → 纸墙建台完成」，含 3D 舞台搭建（长曲要比节拍解析贵得多）。
+  // 真正的 R8「节拍就绪」看 __dropTiming.rhythmResolveMs（缓存命中毫秒级）；建台单独按曲长给预算：
+  // 长曲（≥160 拍）一版关卡就上秒，预算内 ≤20s；短曲（<160 拍）仍守 3s。
+  const beatsN = Number(timing.beats) || 0
+  const long = beatsN >= 160
+  const levelBudgetMs = long ? 8000 : 2000      // 关卡 tries 总耗时（v3.39 前长曲是 29s）
+  const buildBudgetMs = long ? 30000 : 8000     // 含 iframe 场景构建；headless 走 SwiftShader 软件 GL，比真机贵 2–3 倍
+  report.measurements.buildBudgetMs = buildBudgetMs
+  if (!(Number(timing.rhythmResolveMs) <= 3000)) {
+    fail(`节拍解析非秒级（rhythmResolveMs=${timing.rhythmResolveMs}ms）`)
+  }
+  // 关卡预算是最硬的指标：它只跟「版数 × 单版成本」有关，不受网络/GL 影响（v3.39 前 24 版白跑 29s → 128s 卡建台）
+  const levelMs = Number(timing.levelBuild?.ms) || 0
+  if (!(levelMs <= levelBudgetMs)) {
+    fail(`关卡版数预算失效（${beatsN} 拍，预算 ${levelBudgetMs}ms）：${levelMs}ms ${JSON.stringify(timing.levelBuild)}`)
+  }
+  if (!(Number(timing.buildMs) <= buildBudgetMs)) {
+    fail(`纸墙建台超预算（${beatsN} 拍，预算 ${buildBudgetMs}ms）：${timing.buildMs}ms ${JSON.stringify(report.measurements.dropTiming)}`)
+  }
+  const bm = /节拍\s*(\d+)\s*拍/.exec(chips.join(' | '))
+  if (!bm || !(Number(bm[1]) > 0)) fail(`未出现「节拍 N 拍 · 缓存 · 零下载」节拍 chip：${JSON.stringify(chips)}`)
   else report.measurements.beats = Number(bm[1])
+  if (bm && Number(bm[1]) !== Number(timing.beats)) fail(`节拍 chip 与 __dropTiming 不一致：chip=${bm[1]} timing=${timing.beats}`)
   if (args.expectBeats && Number(bm?.[1]) !== Number(args.expectBeats)) fail(`编辑器显示节拍数与预期不一致：期望 ${args.expectBeats}，实际 ${bm?.[1] ?? '无'}`)
   await page.screenshot({ path: join(OUT, `${TAG}-editor-ready.png`) })
 
@@ -181,6 +210,18 @@ try {
   }, 150)
   await expBtn.click()
   await page.waitForSelector('.download-btn', { state: 'visible', timeout: 45 * 60 * 1000 })
+  // v3.38：下载链接在上传开始前就挂上了，必须等记录真的 exported 再清探针/校验
+  {
+    const deadline = Date.now() + 240000
+    let last = null
+    while (Date.now() < deadline) {
+      const probe = await api(`/api/videos/${videoId}`)
+      last = probe.json?.video || null
+      if (last && last.status === 'exported' && last.resultUrl) break
+      await sleep(1000)
+    }
+    if (!last || last.status !== 'exported') fail(`成片上传未完成（等待 240s 后 status=${last?.status || 'none'}）`)
+  }
   clearInterval(phaseProbe)
   report.measurements.exportSec = Math.round((Date.now() - tExp) / 100) / 10
   const directPctKey = Object.keys(phaseFirst).find((k) => /^上传成片\s*x%/.test(k))

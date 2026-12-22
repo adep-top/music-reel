@@ -15,7 +15,7 @@ import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
-  DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits,
+  DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
 } from '../render/mdPlan.js'
 import { pickBestSeed } from '../render/dropPick.js'
 import {
@@ -265,7 +265,9 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
   const cached = useCache && variants > 1 ? readSeedCache(cacheKey) : 0
   const startSeed = cached || nextSeed
-  const count = cached ? 1 : Math.max(1, Math.min(variants, 5))
+  // 长曲（312 拍）一版关卡就上秒，候选 seed 从 5 收到 2–3（v3.39，见 mdPlan.dropVariants）
+  const beatN = rhythm?.beats?.length || 0
+  const count = cached ? 1 : dropVariants(beatN, Math.max(1, Math.min(variants, 5)))
   const cands = Array.from({ length: count }, (_, i) => ((startSeed - 1 + i) % 5) + 1)
   const makeData = (sd) => buildDropData({
     title: title.value,
@@ -276,20 +278,25 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
     sectionEdits: cfg.sections,
   })
-  // 纯数学比选（几毫秒级）；失败（老浏览器/取不到模块）就退化成直接建第一版
+  // 纯数学比选（短曲几毫秒级、长曲用粗预算几秒）；失败（老浏览器/取不到模块）就退化成直接建第一版
   let picked = null
+  let pickMs = 0
   if (count > 1) {
     loadingText.value = '正在比选镜头最稳的一版…'
-    picked = await pickBestSeed({ makeData, seeds: cands, manifest })
+    const pickT0 = performance.now()
+    picked = await pickBestSeed({ makeData, seeds: cands, manifest, budget: dropTries(beatN, { pick: true }) })
+    pickMs = Math.round(performance.now() - pickT0)
     if (disposed) return
   }
   const data = picked?.data || makeData(picked?.seed || cands[0])
   loadingText.value = '正在搭建 3D 舞台…'
   await destroyStage()
+  const stageClock = performance.now()
   const s = await DropStage.create({
     plan: data.plan, beats: data.beats, lyrics: data.lyrics, manifest, pics: data.pics,
     w: size.w, h: size.h, shadowSize: size.shadow,
   })
+  const stageMs = Math.round(performance.now() - stageClock)
   if (disposed) { s.dispose(); return }
   const best = s
   const bestData = data
@@ -331,6 +338,11 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       sectionEdits: (cfg.sections || []).filter((e) => e && e.startSec !== undefined).length,
       lostEdits: lostEdits.value.length,
       buildMs: Math.round(performance.now() - buildT0),
+      // 建台耗时拆开：pickMs = 候选 seed 比选（纯数学），stageMs = iframe 真建（three + 关卡 tries）
+      // 长曲慢时先看这两项，别再把「比选」和「真建」混成一个数（v3.39）
+      pickMs, stageMs,
+      // 关卡内部：版本预算 / 实际跑了几版 / 单版耗时 / 违规数（长曲排得下排不下看 violations）
+      levelBuild: best.levelBuild || null, violations: best.violations ?? null,
       seedFromCache: !!cached,
       pick: picked?.all || null,
       // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台

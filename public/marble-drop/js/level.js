@@ -1072,13 +1072,27 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   }
   const items = [...lyr, ...ctaItems(plan, lyrics, ev)].sort((a, b) => a.t0 - b.t0);
   const seed0 = plan.seed || 1;
+  // 版数预算：短曲 24 版（挑得细），长曲由 mdPlan 按拍数下调；deadlineMs 是硬时间预算（长曲兜底）
+  const tries = Math.max(1, Math.min(24, plan.tries ?? 24));
+  const deadlineMs = Math.max(0, Number(plan.deadlineMs) || 0);
+  const benchT0 = Date.now();
   let best = null;
-  for (let a = 0; a < (plan.tries ?? 24); a++) {
+  let stale = 0;                 // 连续多少版没有改善
+  let used = 0;                  // 实际跑了几版（诊断用）
+  const staleStop = Math.max(1, plan.staleStop ?? 3);
+  for (let a = 0; a < tries; a++) {
+    used = a + 1;
     const lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
-    if (!best || lv.violations < best.violations) best = lv;
+    if (!best || lv.violations < best.violations) { best = lv; stale = 0; } else stale++;
     if (best.violations === 0) break;
+    // 长曲（312 拍 / 450+ 次碰撞）单版就要 1s 以上，而且 violations 常常停在同一个数上再也不降：
+    // 连续 3 版没有改善、或超时预算就收手，避免白跑 20 多版（线上实测 24 版 29s × 6 次 = 128s 卡在「正在搭建 3D 舞台」）
+    if (stale >= staleStop) break;
+    if (deadlineMs && Date.now() - benchT0 > deadlineMs) break;
   }
   const lv = best;
+  // 诊断：实际跑了几版、预算多少、单版耗时（线上 `__dropTiming` 与巡检靠这几个数判断「建台慢」是版数问题还是引擎问题）
+  lv.build = { tries, used, deadlineMs, ms: Date.now() - benchT0 };
   const ss = plan.sections;
   lv.camSx = plan.camera?.lazy;
   lv.secs = ss.map((s, k) => {
