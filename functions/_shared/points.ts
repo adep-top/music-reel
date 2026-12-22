@@ -1,5 +1,6 @@
 // 积分账户 / 充值订单 / 幂等入账 / 原子消费（预扣-结算-退款）/ 流水查询的共享逻辑（points / points-pay-notify 共用）。
 import { externalFetch, genId, now, withTimeout } from './util'
+import { findVoucherByCode, normalizeVoucherCode } from './voucher'
 import {
   assertPlatformOrderMatches,
   isPlatformPaid,
@@ -985,15 +986,74 @@ export async function redeemPoints(
   if (redeemCfg.invalid > 0) {
     await alertPointsAnomaly(ctx, ALERT_TYPES.REDEEM_CONFIG_INVALID, { invalid: redeemCfg.invalid })
   }
+
+  // PAY-14：运营后台生成的兑换码（数据库仅存哈希）优先；不受 env POINTS_REDEEM_ENABLED 开关限制。
+  const normalized = normalizeVoucherCode(code)
+  const voucher = await findVoucherByCode(ctx, normalized)
+  if (voucher) {
+    const ts = now()
+    if (voucher.status !== 'active') throw new RedeemError('REDEEM_CODE_NOT_FOUND', 404, '兑换码无效或已禁用')
+    if (voucher.expires_at != null && Number(voucher.expires_at) <= ts) {
+      throw new RedeemError('REDEEM_CODE_EXPIRED', 409, '兑换码已过期')
+    }
+    const bizId = `voucher:${voucher.id}`
+    const existing = await ctx.cloud.db
+      .table('points_ledger')
+      .where('visitor_id', visitor)
+      .where('biz_type', 'redeem')
+      .where('biz_id', bizId)
+      .where('reason', 'grant')
+      .first()
+    if (existing) {
+      return { already: true, redeemed: false, points: Number(voucher.points), balance: await getBalance(ctx, visitor) }
+    }
+    let claim: { changes?: number } | null = null
+    try {
+      claim = await ctx.cloud.db.writeQuery(
+        'UPDATE points_ops_vouchers SET used_count = used_count + 1 WHERE id = ? AND status = \'active\' AND (max_uses = 0 OR used_count < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
+        [voucher.id, ts]
+      )
+    } catch {
+      // 测试内存库/旧运行时不支持该 SQL 时按记录状态回退（生产 SQLite/PG 走原子更新）
+      const fresh = await ctx.cloud.db.table('points_ops_vouchers').where('id', voucher.id).first()
+      const used = Number(fresh?.used_count ?? voucher.used_count)
+      const maxUses = Number(fresh?.max_uses ?? voucher.max_uses)
+      if (!fresh || fresh.status !== 'active' || (maxUses > 0 && used >= maxUses)) {
+        claim = { changes: 0 }
+      } else {
+        await ctx.cloud.db.table('points_ops_vouchers').where('id', voucher.id).update({ used_count: used + 1 })
+        claim = { changes: 1 }
+      }
+    }
+    if ((claim?.changes ?? 0) === 0) {
+      const fresh = await ctx.cloud.db.table('points_ops_vouchers').where('id', voucher.id).first()
+      if (fresh && fresh.expires_at != null && Number(fresh.expires_at) <= ts) {
+        throw new RedeemError('REDEEM_CODE_EXPIRED', 409, '兑换码已过期')
+      }
+      throw new RedeemError('REDEEM_CODE_EXHAUSTED', 409, '兑换码已被领完')
+    }
+    const res = await grantPoints(ctx, {
+      visitor,
+      amount: Number(voucher.points),
+      reason: 'grant',
+      bizType: 'redeem',
+      bizId,
+      memo: '兑换码充值',
+    })
+    return { already: res.already, redeemed: !res.already, points: Number(voucher.points), balance: res.balance }
+  }
+
+  // 兼容既有 env 兑换码（POINTS_REDEEM_ENABLED=1 才启用）
   if (!resolveRedeemEnabled(ctx)) throw new RedeemError('REDEEM_DISABLED', 404, '兑换码暂未启用')
-  const conf = redeemCfg.codes.get(code)
+  const conf = redeemCfg.codes.get(code) || redeemCfg.codes.get(normalized)
   if (!conf) throw new RedeemError('REDEEM_CODE_NOT_FOUND', 404, '兑换码无效或已禁用')
 
+  const envKey = redeemCfg.codes.has(code) ? code : normalized
   const existing = await ctx.cloud.db
     .table('points_ledger')
     .where('visitor_id', visitor)
     .where('biz_type', 'redeem')
-    .where('biz_id', code)
+    .where('biz_id', envKey)
     .where('reason', 'grant')
     .first()
   if (existing) {
@@ -1003,11 +1063,11 @@ export async function redeemPoints(
   const ts = now()
   await ctx.cloud.db.writeQuery(
     'INSERT OR IGNORE INTO points_redeem_codes (code, points, max_uses, used_count, enabled, created_at) VALUES (?, ?, ?, ?, 1, ?)',
-    [code, conf.points, conf.maxUses, 0, ts]
+    [envKey, conf.points, conf.maxUses, 0, ts]
   )
   const claim = await ctx.cloud.db.writeQuery(
     'UPDATE points_redeem_codes SET used_count = used_count + 1 WHERE code = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)',
-    [code]
+    [envKey]
   )
   if ((claim?.changes ?? 0) === 0) throw new RedeemError('REDEEM_CODE_EXHAUSTED', 409, '兑换码已被领完')
 
@@ -1016,7 +1076,7 @@ export async function redeemPoints(
     amount: conf.points,
     reason: 'grant',
     bizType: 'redeem',
-    bizId: code,
+    bizId: envKey,
     memo: '兑换码充值',
   })
   return { already: res.already, redeemed: !res.already, points: conf.points, balance: res.balance }

@@ -183,6 +183,34 @@ CREATE TABLE IF NOT EXISTS points_redeem_codes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_points_redeem_enabled ON points_redeem_codes (enabled);
+-- ---------- PAY-14 运营后台：兑换码（仅存哈希）/ 审计日志 ----------
+CREATE TABLE IF NOT EXISTS points_ops_vouchers (
+  id            TEXT PRIMARY KEY,
+  code_hash     TEXT NOT NULL UNIQUE,                    -- sha256(规范化大写兑换码)；不落明文
+  code_mask     TEXT NOT NULL,                           -- 仅展示末 4 位，如 MR-****-****-7K2P
+  points        INTEGER NOT NULL,
+  max_uses      INTEGER NOT NULL DEFAULT 1,              -- 0 = 不限次数
+  used_count    INTEGER NOT NULL DEFAULT 0,
+  status        TEXT NOT NULL DEFAULT 'active',          -- active | disabled
+  note          TEXT,
+  batch_id      TEXT,
+  expires_at    INTEGER,                                 -- 毫秒；NULL = 不过期
+  created_by    TEXT NOT NULL DEFAULT 'ops',
+  created_at    INTEGER NOT NULL,
+  disabled_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_points_ops_vouchers_status ON points_ops_vouchers (status, created_at);
+
+CREATE TABLE IF NOT EXISTS points_ops_audit (
+  id            TEXT PRIMARY KEY,
+  actor         TEXT NOT NULL,                           -- 操作人标签（后台输入，默认 ops-admin）
+  action        TEXT NOT NULL,                           -- voucher_create / voucher_disable / voucher_enable / manual_grant
+  target        TEXT,                                    -- 批量 id / 兑换码 id / 归属 owner
+  detail        TEXT,                                    -- JSON 摘要（不含密钥、兑换码明文）
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_points_ops_audit_created ON points_ops_audit (created_at);
+
 
 -- ---------- PAY-09 账号登录绑定与资产归属 ----------
 -- 账号会话：前端 localStorage 保存会话 token（`mrs_` 前缀 + 32 字节 base64url）；

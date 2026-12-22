@@ -40,6 +40,7 @@ import {
   syncOrderWithPlatform,
 } from './_shared/points'
 import { resolveMusicPricing } from './_shared/aiConfig'
+import { hasActiveOpsVoucher } from './_shared/voucher'
 import {
   EXPORT_ATTEMPT_RE,
   EXPORT_HOLD_BIZ,
@@ -118,7 +119,8 @@ export default async function points(ctx: AdepContext) {
     // PAY-12：pricing 同时下发站点 AI 单价与高清导出档位单价（0=免费）。
     const pricing = { ...resolveMusicPricing(ctx.env), exportHdCost: resolveExportHdCost(ctx.env) }
     const expiry = await expirySummary(ctx, owner)
-    const redeemEnabled = resolveRedeemEnabled(ctx)
+    // PAY-14：env 开关或后台存在有效兑换码时开启兑换入口。
+    const redeemEnabled = resolveRedeemEnabled(ctx) || (await hasActiveOpsVoucher(ctx))
     return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled })
   }
 

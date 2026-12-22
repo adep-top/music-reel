@@ -94,6 +94,9 @@ async function requestOnce(fn, opts = {}) {
     url += (url.includes('?') ? '&' : '?') + new URLSearchParams(query).toString()
   }
   const init = { method, headers: { 'x-visitor-id': getVisitorId() } }
+  if (opts.headers && typeof opts.headers === 'object') {
+    for (const [k, v] of Object.entries(opts.headers)) if (v !== undefined && v !== null) init.headers[k] = String(v)
+  }
   const sessionToken = getAccountToken()
   if (sessionToken) init.headers['x-adep-session'] = sessionToken
   if (form) init.body = form
@@ -787,5 +790,13 @@ export const api = {
     detail: (id) => request(`invoices/${id}`),
     /** 下载电子发票（JSON + base64：{ fileName, fileSize, contentType, dataBase64 }） */
     download: (id) => request(`invoices/${id}/file`),
+  },
+  // PAY-14 运营后台：所有请求必须携带管理密钥 x-ops-secret（仅本标签页 sessionStorage 保存，不落 localStorage/仓库）。
+  ops: {
+    dashboard: (params, secret) => request('points-ops/dashboard', { query: params, headers: { 'x-ops-secret': secret } }),
+    audit: (params, secret) => request('points-ops/audit', { query: params, headers: { 'x-ops-secret': secret } }),
+    createVouchers: (body, secret, actor) => request('points-ops/vouchers', { method: 'POST', json: body, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
+    setVoucherStatus: (id, status, secret, actor) => request(`points-ops/vouchers/${id}/status`, { method: 'POST', json: { status }, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
+    grant: (body, secret, actor) => request('points-ops/grants', { method: 'POST', json: body, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
   },
 }
