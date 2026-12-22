@@ -354,14 +354,16 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 
 - **平台侧**：adep `b10b4519`（`project_auth_codes` 双 schema 迁移 SQLite `0140_closed_the_enforcers.sql` / PG `0123_elite_loa.sql`）与 `07097c6c`（`GET /projects/:projectId/auth/authorize`、`POST /auth/exchange`、`POST /external-users/merge`）；billing 50 文件 / 724 例全绿，db parity 158/158，validate:docs 通过。生产镜像 `adep:incr-20261222-092816`（`:latest` / `:20261222-pay09-auth`，回滚锚点 `:rollback-20261222-0930`）已切换，`health:200`、`exchange/merge` 未带项目 Key 返回 401、`project_auth_codes` 表存在。
 - **music-reel 侧**：生产迁移新建 `account_sessions` / `account_bindings` / `account_audit` 三表（新建表 3 / 新增列 0 / 跳过 11）；`bun run deploy` 发布 10 个函数（新增 `auth v1`，更新 `points v11`、`invoices v3`、`songs v22`、`videos v22`、`assets v20`、`audio v21`、`lyrics v20`、`repo v17`、`points-pay-notify v11`）；SPA 从干净 HEAD worktree 重新构建并 `site:deploy`（避免带入其他未提交改动），首页包 `index-CF7JJLA-.js`。
-- **线上只读冒烟**：`GET /api/auth/me`（游客）→ `loggedIn:false, loginEnabled:true`；`GET /api/auth/adep/start` → 平台 `adep.top` authorize URL，含 state 且不含项目 Key；带伪造/无效 `x-adep-session` 请求 `/api/points` → 401 `SESSION_INVALID`；无效 code 调 `/api/auth/adep/callback` → 400 `ACCOUNT_CODE_INVALID`；首页 200。真实账号在平台登录后回跳的端到端登录/归并需有平台登录态时再做验收。
+- **线上只读冒烟**：`GET /api/auth/me`（游客）→ `loggedIn:false, loginEnabled:true`；`GET /api/auth/adep/start` → 平台 `adep.top` authorize URL，含 state 且不含项目 Key；带伪造/无效 `x-adep-session` 请求 `/api/points` → 401 `SESSION_INVALID`；无效 code 调 `/api/auth/adep/callback` → 400 `ACCOUNT_CODE_INVALID`；首页 200。**真实账号回跳端到端验收（2026-12-22 完成）**：在内置浏览器打开 `https://music-reel.adep.top/#/points`，游客余额 50 时点击顶栏「登录」→ 命中平台现有超级管理员会话自动授权回跳 → 音乐站显示「已登录：超级管理员 · 积分与订单已绑定账号」与「资产归属：平台账号（跨设备同步；游客资产已归并）」，余额 50 保留；`/api/auth/me` 带 `x-adep-session` 返回 200 `loggedIn:true, loginEnabled:true`，`account{ id: meHIcx9eXvuMlVKZM5aCuH94dg4Rx3kE, externalUserRef: adep_user_meHIcx9eXvuMlVKZM5aCuH94dg4Rx3kE, displayName: 超级管理员, email: adep@foxmail.com }`；刷新页面登录态保持。非管理员真实账号回跳可另行补测（不阻塞 PAY-09 验收）。
 
-## PAY-10 生产真实闭环验收（2026-12-22，部分完成）
+## PAY-10 生产真实闭环验收（2026-12-22，已完成；仅余 PAY-08 支付宝外部依赖）
 
-- **已完成**：① 新增可重复只读冒烟 `scripts/verify/smoke-points-prod.mjs`（`bun run smoke:points -- --base=https://music-reel.adep.top`，37 项：积分概览 / 订单 / 流水 / 汇总 / 发票空态 / 账号 me 与授权 URL / 无效会话 401 / 首页静态；只发 GET、不产生订单/流水/发票），并接入 `.github/workflows/patrol.yml` 每日巡检；线上实跑 **37/37 通过**。② 双仓 push：`music-reel` main 推送 `origin`（Gitea）与 `github`（GitHub）；`adep` main 推送 `gitea/main`（具体见提交与远端分支）。
-- **阻塞一：站点统一 AI 音乐生成密钥缺失**。生产项目 env 仅见 `ADEP_PAYMENT_*` 等，未配置 `MUSIC_PROVIDER` / `MUSIC_API_BASE` / `MUSIC_API_KEY`（可选 `MUSIC_MODEL` / `MUSIC_STYLE_DEFAULT`），`GET /api/points` 下发 `pricing.siteConfigured:false`；因此无法用测试访客在线上跑通真实「成功生成扣 10 积分 / 失败自动退款」，需用户在平台项目 env 配置真实供应商后重跑验收（禁止伪造密钥或用假生成绕过）。本地 `verify:points-music` 45 项已覆盖扣费/退款逻辑。
-- **阻塞二：平台管理员登录态缺失**。无法登录 `https://adep.top/admin/invoices` 审核 PAY-05 留下的测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`（访客 `smoke_e88afc0e276a4285`，状态 `pending`），因此「开始处理 → 上传电子发票 → 开具 → 音乐站私有下载」真实链路未在生产跑通；平台后端 705 例与音乐站 `verify:invoices` 50 项覆盖逻辑。应用户登录管理员后按管理端流程审核测试申请，再复测下载同一文件。
-- **未伪造**：未创建管理员会话、未写入假发票文件、未改生产订单状态。
+- **已完成（基础）**：① 新增可重复只读冒烟 `scripts/verify/smoke-points-prod.mjs`（`bun run smoke:points -- --base=https://music-reel.adep.top`，37 项：积分概览 / 订单 / 流水 / 汇总 / 发票空态 / 账号 me 与授权 URL / 无效会话 401 / 首页静态；只发 GET、不产生订单/流水/发票），并接入 `.github/workflows/patrol.yml` 每日巡检；线上实跑 **37/37 通过**。② 双仓 push：`music-reel` main 推送 `origin`（Gitea）与 `github`（GitHub）；`adep` main 推送 `gitea/main`（具体见提交与远端分支）。
+- **真实 AI 音乐生成扣费（已解除）**：生产配置真实 API `100.64.0.2:43140`；用测试访客 `v_smoke_ai_real_20261222` 人工发放 10 分后跑通真实生成——预扣 10 分后余额 0，`songs v29`（新增 `timeoutMs=120000`、下载超时 90s，`5662aa2`）在约 20s 内把生成音频回存项目存储（266777 bytes）并 `settle`，歌曲 `succeeded`；`GET /api/points` 的 `pricing.siteConfigured` 已为 true。失败退款逻辑由 `verify:points-music` 45 项本地覆盖。
+- **管理员发票审核 / 开具 / 私有下载（已解除）**：管理员已登录 `https://adep.top/admin/invoices` 对测试申请 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b`（访客 `smoke_e88afc0e276a4285`）走完「开始处理 → 上传电子发票 → 开具」；此前下载 502 已由 `ca5e066`（兼容平台 `cloud.fetch` 普通对象响应头）修复并部署 `invoices v9`，修复后音乐站侧私有下载返回 **200 / 880 bytes PDF**。
+- **PAY-09 真实平台账号回跳登录（已解除）**：内置浏览器打开 `#/points`，游客余额 50 → 顶栏「登录」→ 命中平台现有超级管理员会话自动授权回跳 → 显示「已登录：超级管理员 · 积分与订单已绑定账号」「资产归属：平台账号（跨设备同步；游客资产已归并）」且余额保持 50；`/api/auth/me` 带 `x-adep-session` 返回 200 `loggedIn:true loginEnabled:true account{id:meHIcx9eXvuMlVKZM5aCuH94dg4Rx3kE, externalUserRef:adep_user_meHIcx9eXvuMlVKZM5aCuH94dg4Rx3kE, displayName:超级管理员, email:adep@foxmail.com}`；刷新后登录态保持。
+- **未伪造**：未创建管理员会话、未写入假发票文件、未改生产订单状态；测试访客/测试数据保留说明见各节验收记录。
+- **仍遗留（非 PAY-10 阻塞）**：① PAY-08 支付宝商户资料/收款额度未就绪，`ADEP_PAYMENT_CHANNELS` 仍仅 `wechatpay`；② 非管理员真实账号回跳可另行抽测（PAY-09 授权/换票/归并链路已由超级管理员账号端到端验证）。
 
 ## PAY-11 每日资金对账与补单（2026-12-22，已上线并线上验收）
 
@@ -529,4 +531,4 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - 运营后台为单密钥模式（`x-ops-secret`），没有平台 `super_admin` 细粒度角色；密钥泄露需在平台 env 轮换 `POINTS_OPS_SECRET` 并通知运营重新登录（会话自动 401 退出）。审计操作人来自前端自报 `x-ops-actor`，已清洗但非强身份。
 - 看板聚合按单次最多读取 accounts 5000 / ledger 10000 / orders 5000 / audit 500 行设计，适合当前项目规模；数据量放大后需改为 SQL 聚合分页。
 - 兑换码明文仅创建时返回一次，遗失只能禁用后重新生成；禁用/过期/耗尽不删除记录。人工发放 `requestId` 全局唯一且跨归属冲突，重试请复用同一 `requestId`。
-- PAY-10 外部阻塞仍未解除：站点 AI 供应商密钥未配置（`GET /api/points` `siteConfigured:false`），平台管理员登录态缺失导致测试发票 `3a64228c-f65c-4d9c-9a94-9acdb1342c9b` 仍 pending；PAY-08 支付宝未启用。均未伪造。
+- PAY-10 外部阻塞已全部解除（2026-12-22）：站点 AI 真实 API 已配置并跑通测试访客真实生成扣 10 分/结算（`songs v29` 约 20s 回存 266777 bytes，歌曲 succeeded）；管理员已走完测试发票审核/开具，下载 502 修复（`ca5e066`，`invoices v9`）后返回 200/880 bytes PDF；真实超级管理员账号回跳登录/资产归并验收通过。现仅余 PAY-08 支付宝商户额度（外部依赖），非管理员真实账号回跳可另行抽测。
