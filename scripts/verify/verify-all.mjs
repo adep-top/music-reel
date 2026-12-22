@@ -73,4 +73,7 @@ if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['
 if (!run('小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], true)) {
   console.error('\n✗ verify:all：verify:drop:calib 失败'); process.exit(1)
 }
+if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）', 'bun', ['scripts/verify/verify-sticker-lazy.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:stickers 失败'); process.exit(1)
+}
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')

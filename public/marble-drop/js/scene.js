@@ -482,8 +482,10 @@ export class Stage {
     const stickerTiming = { awaitedDecodes: 0, deferred: 0, firstFrameMs: null, allMs: null };
     // 首帧可见集合：与 render 的 cull 同一套判据（留 2px 余量，宁可多解 2 张也不能漏——漏了首帧就缺贴纸）
     const [cx0, cy0] = lv.camAt(lv.T0);
-    const elW = this.renderer.domElement.width, elH = this.renderer.domElement.height;
-    const aspect = elW && elH ? elW / elH : 1;       // 拿不到画布比例就按竖屏 1080×1920（aspect=1 → spanX=13）
+    // v3.50.1：aspect 优先取 host.build 传入的 w/h（此时 canvas 还是默认 300×150，用它会算成 2 → spanX=22，
+    // 一级解多了、收益被摊薄）；取不到再退 canvas 尺寸，最后兜底竖屏 aspect=1 → spanX=13，与 render cull 同口径。
+    const w0 = opts.w || this.renderer.domElement.width, h0 = opts.h || this.renderer.domElement.height;
+    const aspect = w0 && h0 ? w0 / h0 : 1;
     const spanX = 9 * Math.max(1, aspect) + 4;
     const visibleAt = (s) => Math.abs(s.x - cx0) < spanX + s.r + 2 && Math.abs(s.y - (cy0 - 0.9)) < 12 + s.r + 2;
     const wantAll = !!opts.stickerAll;                // A/B：强制旧行为（全解后才首帧），用于同帧像素对比
@@ -492,6 +494,28 @@ export class Stage {
     const frameFiles = [...new Set(framePlacements.map(s => s.file))];
     const stickerLoader = new THREE.TextureLoader();
 
+    // 贴纸注册表（v3.50.1 TDZ 修复）：必须在两个 IIFE 之前声明。二级 IIFE 在 `await stickersFrameReady`
+    // 续体里就可能跑到 flushStickers()，若此时 setLevel 还卡在 `await fontReady` 没到声明处，
+    // 会抛 `Cannot access 'flushStickers' before initialization`，把 stickersReady 变成 rejected、
+    // ensureStickers() 直接抛错。组还没建时 pendingCbs 为空，flushStickers() 自然空转，语义不变。
+    const texMap = stickerTex;
+    const mats = {};
+    const pendingCbs = new Map();
+    const applyFile = (f) => {
+      const mm = mats[f];
+      if (!mm || !texMap[f]) return;
+      mm[0].map = texMap[f]; mm[1].map = texMap[f];
+      mm[0].needsUpdate = true; mm[1].needsUpdate = true;
+    };
+    const flushStickers = () => {
+      for (const [f, cbs] of pendingCbs) {
+        if (!texMap[f]) continue;
+        applyFile(f);
+        cbs.forEach(cb => cb());
+        pendingCbs.delete(f);
+      }
+    };
+
     // 一级：建台路径内 await 的部分（首帧可见集合）
     const stickersFrameReady = (async () => {
       const missing = await decodeFiles(frameFiles, stickerTex);
@@ -499,20 +523,33 @@ export class Stage {
       stickerTiming.firstFrameMs = Math.round(performance.now() - buildStart);
       stickerTiming.awaitedDecodes = framePlacements.length;
     })();
-    // 二级：首帧之后后台解，按 `lv.stickers` 顺序每批 2 张、批间让出到 rAF
+    // 二级：首帧之后后台解，按 `lv.stickers` 顺序每批 2 张、批间让出到 rAF。
+    // best-effort：单批解码异常只 console.warn，stickersReady 绝不允许 reject（后台补图不能把导出拖死）；
+    // allMs 无论成败都写上，便于诊断。
     const stickersReady = (async () => {
-      await stickersFrameReady;
-      const pending = deferredPlacements.filter(s => !stickerTex[s.file]);
-      const BATCH = 2;
-      for (let i = 0; i < pending.length; i += BATCH) {
-        const todo = [...new Set(pending.slice(i, i + BATCH).map(s => s.file).filter(f => !stickerTex[f]))];
-        const missing = await decodeFiles(todo, stickerTex);
-        await decodeFallback(missing, stickerTex, stickerLoader);
-        flushStickers();
-        if (i + BATCH < pending.length) await new Promise(r => requestAnimationFrame(r));
+      let pending = [];
+      try {
+        await stickersFrameReady;
+        pending = deferredPlacements.filter(s => !stickerTex[s.file]);
+        const BATCH = 2;
+        for (let i = 0; i < pending.length; i += BATCH) {
+          try {
+            const todo = [...new Set(pending.slice(i, i + BATCH).map(s => s.file).filter(f => !stickerTex[f]))];
+            const missing = await decodeFiles(todo, stickerTex);
+            await decodeFallback(missing, stickerTex, stickerLoader);
+            flushStickers();
+          } catch (e) {
+            console.warn('[stickers] 二级批次解码失败', e);
+          }
+          if (i + BATCH < pending.length) await new Promise(r => requestAnimationFrame(r));
+        }
+        stickerTiming.deferred = pending.length;
+      } catch (e) {
+        console.warn('[stickers] 二级解码失败', e);
+        stickerTiming.deferred = deferredPlacements.length;
+      } finally {
+        stickerTiming.allMs = Math.round(performance.now() - buildStart);
       }
-      stickerTiming.deferred = pending.length;
-      stickerTiming.allMs = Math.round(performance.now() - buildStart);
     })();
     this.stickersFrameReady = stickersFrameReady;
     this.stickersReady = stickersReady;      // 导出/预检要等它（全解完）
@@ -605,25 +642,8 @@ export class Stage {
 
     // 贴纸（带一层淡淡的投影，像真的贴在墙上）；一级（首帧可见集合）已解完才建组，二级后台补纹理
     await stickersFrameReady;
-    const texMap = stickerTex;
-    const mats = {};
     this.stickers = [];
-    // 待补文件 → 组回调：二级解码到位后把 map 赋上、组显出来
-    const pendingCbs = new Map();
-    const applyFile = (f) => {
-      const mm = mats[f];
-      if (!mm || !texMap[f]) return;
-      mm[0].map = texMap[f]; mm[1].map = texMap[f];
-      mm[0].needsUpdate = true; mm[1].needsUpdate = true;
-    };
-    const flushStickers = () => {
-      for (const [f, cbs] of pendingCbs) {
-        if (!texMap[f]) continue;
-        applyFile(f);
-        cbs.forEach(cb => cb());
-        pendingCbs.delete(f);
-      }
-    };
+    // 待补文件 → 组回调注册表（pendingCbs / mats / applyFile / flushStickers）已在 IIFE 之前声明，见上
     const addSticker = (s, i) => {
       const mm = mats[s.file] || (mats[s.file] = [
         new THREE.MeshStandardMaterial({ map: texMap[s.file] || null, transparent: true, alphaTest: 0.02, depthWrite: false, roughness: 0.55, metalness: 0 }),

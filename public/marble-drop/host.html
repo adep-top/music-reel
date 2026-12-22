@@ -40,7 +40,7 @@
       try {
         level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director))
         stage = new Stage(canvas, { capture: true, shadowSize })
-        await stage.setLevel(level, '', { stickerAll })
+        await stage.setLevel(level, '', { stickerAll, w, h })
         this.resize(w, h)
         stage.render(level.T0)
         this.ready = true
@@ -70,6 +70,13 @@
     },
     // 导出 / 预检 / 自动导出抽帧之前必须 await 它：等贴纸全解完，否则前几帧会缺贴纸
     ensureStickers() { return stage ? stage.stickersReady : Promise.resolve() },
+    // 贴纸组可见统计（verify:stickers 诊断用）：total=组总数、visible=已显、hidden=仍隐藏
+    stickerStats() {
+      if (!stage || !stage.stickers) return { total: 0, visible: 0, hidden: 0 };
+      const total = stage.stickers.length;
+      const visible = stage.stickers.filter((x) => x.g.visible).length;
+      return { total, visible, hidden: total - visible };
+    },
     draw(t) { stage.render(t) },
     png(t) { stage.render(t); return canvas.toDataURL('image/png') },
     dispose() {
