@@ -184,6 +184,50 @@ CREATE TABLE IF NOT EXISTS points_redeem_codes (
 
 CREATE INDEX IF NOT EXISTS idx_points_redeem_enabled ON points_redeem_codes (enabled);
 
+-- ---------- PAY-09 账号登录绑定与资产归属 ----------
+-- 账号会话：前端 localStorage 保存会话 token（`mrs_` 前缀 + 32 字节 base64url）；
+-- 服务端只存 sha256 摘要，不落明文 token/code/Key；会话过期或撤销后旧 token 一律 401，不回落游客态。
+CREATE TABLE IF NOT EXISTS account_sessions (
+  id            TEXT PRIMARY KEY,
+  token_hash    TEXT NOT NULL UNIQUE,                    -- sha256(token)，唯一索引兜底重放
+  account_ref   TEXT NOT NULL,                           -- 账号归属标识：adep_user_<平台 userId>
+  adep_user_id  TEXT,                                    -- 平台用户 id（审计/排查用）
+  display_name  TEXT,
+  email         TEXT,
+  expires_at    INTEGER NOT NULL,                        -- 过期时间（毫秒）；过期即失效
+  revoked_at    INTEGER,                                 -- 主动退出时间（NULL = 未撤销）
+  created_at    INTEGER NOT NULL,
+  last_seen_at  INTEGER                                  -- 最近一次有效使用时间（可空）
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions (account_ref);
+
+-- 访客 ↔ 账号绑定：一个 visitor_id 只能绑定一个账号（唯一约束）；账号间互并由服务端拒绝。
+-- merge_summary 为平台/本地归并计数的 JSON 文本（可空），供审计与排查，不落敏感信息。
+CREATE TABLE IF NOT EXISTS account_bindings (
+  id              TEXT PRIMARY KEY,
+  account_ref     TEXT NOT NULL,
+  visitor_id      TEXT NOT NULL UNIQUE,
+  adep_user_id    TEXT,
+  merge_summary   TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+
+-- 账号审计：登录成功 / 绑定冲突 / 归并失败 / 退出等事件留痕；不记录明文 token、code、Key、邮箱等敏感信息。
+CREATE TABLE IF NOT EXISTS account_audit (
+  id           TEXT PRIMARY KEY,
+  action       TEXT NOT NULL,                           -- login_success | login_conflict_visitor | login_conflict_account | login_merge_failure | logout
+  account_ref  TEXT,
+  visitor_id   TEXT,
+  outcome      TEXT NOT NULL,                           -- success | conflict | failure | revoked
+  detail       TEXT,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit (account_ref, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_account_audit_visitor ON account_audit (visitor_id, created_at DESC);
+
 -- ---------- PAY-01 存量库幂等迁移 ----------
 -- 新列（biz_type/biz_id/memo/balance_after）由迁移按 CREATE TABLE 声明自动补齐缺列；
 -- 下面 UPDATE 均带 NULL 守卫，重复执行不丢数据、不覆盖已有余额。

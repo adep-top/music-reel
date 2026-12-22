@@ -11,8 +11,9 @@
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
 import {
   genId, now, extOf, normalizeText, jsonParseSafe, parseLyrics, pathSegments, externalFetch, withTimeout,
-  visitorIdOf, visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
+  visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 import {
   resolveMusicConfig,
   resolveAiMusicCost,
@@ -237,11 +238,11 @@ async function getSongDetail(
   db: AdepCloudDbTable,
   id: string,
   cfg: MusicRuntimeConfig,
-  visitor: string,
+  owner: string,
 ) {
   let row = await db.where('id', id).first()
   // R1-01：只允许归属访客读取（无主历史数据 / 别人的歌曲一律视为不存在）
-  if (!row || !visitor || row.visitor_id !== visitor) return null
+  if (!row || !owner || row.visitor_id !== owner) return null
 
   if (row.status === 'running' && row.external_id && cfg.enabled && cfg.base) {
     try {
@@ -250,16 +251,16 @@ async function getSongDetail(
         try {
           await settleSucceeded(ctx, db, id, String(row.external_id), info)
           // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
-          await settleHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id })
+          await settleHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id })
         } catch (e) {
           await db.where('id', id).update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
-          await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+          await refundHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
         }
         row = await db.where('id', id).first()
       } else if (info.status === 'failed') {
         await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
         // PAY-02：服务商明确失败 → 幂等退款；重复轮询不会重复加余额。
-        await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+        await refundHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
         row = await db.where('id', id).first()
       }
     } catch (e) {
@@ -278,19 +279,21 @@ export default async function songs(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'songs')
   const sub = segs[0] || ''
   const db = ctx.cloud.db.table('songs')
-  const visitor = visitorIdOf(ctx)
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
 
   // ---------- 列表 / 详情 ----------
   if (ctx.method === 'GET') {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (id) {
       const { config: cfg } = resolveMusicConfig(ctx.env, null)
-      const row = await getSongDetail(ctx, db, id, cfg, visitor)
+      const row = await getSongDetail(ctx, db, id, cfg, owner)
       if (!row) return notFoundResp()
       return { ok: true, song: rowToSong(row) }
     }
-    if (!visitor) return { ok: true, songs: [] }
-    const rows = await db.where('visitor_id', visitor).orderBy('created_at', 'desc').limit(50).get()
+    if (!owner) return { ok: true, songs: [] }
+    const rows = await db.where('visitor_id', owner).orderBy('created_at', 'desc').limit(50).get()
     return { ok: true, songs: rows.map(rowToSong) }
   }
 
@@ -301,7 +304,7 @@ export default async function songs(ctx: AdepContext) {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
     if (error) return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
-    const row = await getSongDetail(ctx, db, id, cfg, visitor)
+    const row = await getSongDetail(ctx, db, id, cfg, owner)
     if (!row) return notFoundResp()
     return { ok: true, song: rowToSong(row) }
   }
@@ -363,7 +366,7 @@ export default async function songs(ctx: AdepContext) {
       return { __adepHttp: { status: 400, body: { ok: false, code: 'AI_CONFIG_INVALID', message: '缺少 API 地址（MUSIC_API_BASE / 前端 AI 配置）' } } }
     }
 
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
 
     // PAY-02：仅站点统一配置（source=env）扣积分；用户自带 Key（source=user）不扣；站点未配置不扣；单价 0 为免费。
     const cost = resolveAiMusicCost(ctx.env)
@@ -384,7 +387,7 @@ export default async function songs(ctx: AdepContext) {
     if (requestIdRaw) {
       const existing = await db.where('id', requestIdRaw).first()
       if (existing) {
-        if (existing.visitor_id !== visitor) {
+        if (existing.visitor_id !== owner) {
           return { __adepHttp: { status: 409, body: { ok: false, code: 'SONG_ID_CONFLICT', message: '歌曲标识已被占用' } } }
         }
         const row = await db.where('id', requestIdRaw).first()
@@ -392,7 +395,7 @@ export default async function songs(ctx: AdepContext) {
           ok: true,
           song: rowToSong(row!),
           already: true,
-          points: { cost: 0, charged: false, balance: await getBalance(ctx, visitor) },
+          points: { cost: 0, charged: false, balance: await getBalance(ctx, owner) },
         }
       }
       id = requestIdRaw
@@ -402,11 +405,11 @@ export default async function songs(ctx: AdepContext) {
     let held = false
     if (charge) {
       try {
-        const hold = await holdPoints(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, amount: cost, memo: `AI 音乐生成 · ${title}` })
+        const hold = await holdPoints(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, amount: cost, memo: `AI 音乐生成 · ${title}` })
         held = hold.held
       } catch (e) {
         if (e instanceof PointsBalanceError) {
-          const balance = await getBalance(ctx, visitor)
+          const balance = await getBalance(ctx, owner)
           return {
             __adepHttp: {
               status: 402,
@@ -426,7 +429,7 @@ export default async function songs(ctx: AdepContext) {
 
     await db.insert({
       id,
-      visitor_id: visitor,
+      visitor_id: owner,
       title,
       source: 'ai',
       prompt,
@@ -458,27 +461,27 @@ export default async function songs(ctx: AdepContext) {
         if (info.status === 'succeeded') {
           await settleSucceeded(ctx, db, id, externalId, info)
           // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
-          await settleHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id })
+          await settleHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id })
           break
         }
         if (info.status === 'failed') {
           await db.where('id', id).update({ status: 'failed', error: '音乐生成失败（服务商返回 failed）' })
           // PAY-02：服务商明确失败 → 幂等退款；重复轮询不会重复加余额。
-          await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+          await refundHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
           break
         }
       }
     } catch (e) {
       await db.where('id', id).update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
       // PAY-02：创建任务失败 / 异常失败 → 幂等退款（未预扣过则不动余额）。
-      await refundHold(ctx, { visitor, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
+      await refundHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id, memo: 'AI 音乐生成失败退款' })
     }
 
     const row = await db.where('id', id).first()
     return {
       ok: true,
       song: rowToSong(row!),
-      points: { cost: charge ? cost : 0, charged: held, balance: await getBalance(ctx, visitor) },
+      points: { cost: charge ? cost : 0, charged: held, balance: await getBalance(ctx, owner) },
     }
   }
 
@@ -486,7 +489,7 @@ export default async function songs(ctx: AdepContext) {
   if (ctx.method === 'POST' && sub === 'upload') {
     const file = ctx.files[0]
     if (!file) return { __adepHttp: { status: 400, body: { ok: false, error: 'FILE_REQUIRED' } } }
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
 
     const id = genId()
     const ext = extOf(file.name)
@@ -509,7 +512,7 @@ export default async function songs(ctx: AdepContext) {
 
     await db.insert({
       id,
-      visitor_id: visitor,
+      visitor_id: owner,
       title,
       source: 'upload',
       prompt: null,
@@ -531,14 +534,14 @@ export default async function songs(ctx: AdepContext) {
   // ---------- 直传签发（R5）：POST /api/songs/upload-url → { uploadId, uploadUrl, path, expiresAt } ----------
   // 浏览器拿 uploadUrl 直接 PUT 存储（≤50MiB 单对象），完成后 POST /api/songs/upload-complete 凭 uploadId 登记。
   if (ctx.method === 'POST' && sub === 'upload-url') {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     await sweepUploads(ctx) // R6-03：惰性清扫过期凭证（异常吞掉，不阻塞签发）
     const body = (ctx.body ?? {}) as { filename?: string; ext?: string; mime?: string }
     const ext = safeAudioExt(body.ext || (body.filename ? extOf(body.filename) : ''))
     const mime = audioMimeOf(ext, body.mime)
     const uploadId = genUploadId()
     const path = `songs/up_${uploadId}.${ext}`
-    const issued = await issueDirectUpload({ ctx, uploadId, visitor, kind: 'song', videoId: null, path, ext, mime, prefix: 'songs/' })
+    const issued = await issueDirectUpload({ ctx, uploadId, owner, kind: 'song', videoId: null, path, ext, mime, prefix: 'songs/' })
     if (!issued.ok) return issued
     return {
       ok: true, uploadId: issued.uploadId, uploadUrl: issued.uploadUrl, path: issued.path,
@@ -550,7 +553,7 @@ export default async function songs(ctx: AdepContext) {
   // 前端把 >3MB 的音频按 3MB 切片：每片 POST /api/songs/upload-chunk（multipart: chunk, uploadId, index, total）
   // 存到 songs/up_<uploadId>.part<index>；全部传完再 POST /api/songs/upload-complete（JSON）建歌曲记录。
   if (ctx.method === 'POST' && sub === 'upload-chunk') {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { uploadId?: string; index?: number | string; total?: number | string }
     const uploadId = String(body.uploadId || '')
     const index = Number(body.index)
@@ -567,7 +570,7 @@ export default async function songs(ctx: AdepContext) {
   }
 
   if (ctx.method === 'POST' && sub === 'upload-complete') {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { uploadId?: string; total?: number | string; path?: string; filename?: string; title?: string; lyrics?: string; durationMs?: number | string; mime?: string; rhythm?: unknown; onsets?: unknown }
     const uploadId = String(body.uploadId || '')
     const hasTotal = body.total !== undefined && body.total !== null && body.total !== ''
@@ -584,18 +587,18 @@ export default async function songs(ctx: AdepContext) {
     // R7-01 幂等：凭证已消费且同访客同 uploadId 的歌曲已在库（audio_url 含 up_<uploadId>）→ 直接返回已建记录（already:true），不重复插入
     if (!hasTotal) {
       const claim = await claimDirectUpload({
-        ctx, uploadId, visitor, kind: 'song', videoId: null,
+        ctx, uploadId, owner, kind: 'song', videoId: null,
         path: body.path ? String(body.path) : undefined,
       })
       if (!claim.ok) return claim.resp
       if (claim.already && claim.artifact) {
         return { ok: true, song: rowToSong(claim.artifact), via: 'direct', already: true }
       }
-      await markUploadUsed(ctx, claim.row, visitor)
+      await markUploadUsed(ctx, claim.row, owner)
       const id = genId()
       await db.insert({
         id,
-        visitor_id: visitor,
+        visitor_id: owner,
         title,
         source: 'upload',
         prompt: null,
@@ -635,7 +638,7 @@ export default async function songs(ctx: AdepContext) {
     const id = genId()
     await db.insert({
       id,
-      visitor_id: visitor,
+      visitor_id: owner,
       title,
       source: 'upload',
       prompt: null,
@@ -656,16 +659,16 @@ export default async function songs(ctx: AdepContext) {
   // ---------- 回写节拍预分析缓存（R8）----------
   // 旧歌 / 回退路径（编辑器下载音频重新分析）成功后尽力回写，下次打开秒出节拍；只允许归属访客更新自己的歌。
   if (ctx.method === 'POST' && sub === 'rhythm') {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { id?: string; rhythm?: unknown }
     const id = typeof body.id === 'string' ? body.id : ''
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const row = await db.where('id', id).first()
     // 跨访客 / 不存在 / 无主历史数据统一 404（不泄露归属）
-    if (!row || row.visitor_id !== visitor) return notFoundResp()
+    if (!row || row.visitor_id !== owner) return notFoundResp()
     const rhythm = serializeRhythm(body.rhythm)
     if (!rhythm) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_RHYTHM' } } }
-    await db.where('id', id).where('visitor_id', visitor).update({ rhythm_json: rhythm })
+    await db.where('id', id).where('visitor_id', owner).update({ rhythm_json: rhythm })
     const fresh = await db.where('id', id).first()
     return { ok: true, rhythm: parseRhythmJson(fresh?.rhythm_json ?? rhythm) }
   }
@@ -673,16 +676,16 @@ export default async function songs(ctx: AdepContext) {
   // ---------- 回写人声起音缓存（v3.25）----------
   // 工作台首次分析完人声后尽力回写（含量化波形缩略），下次打开直接命中；只允许归属访客更新自己的歌。
   if (ctx.method === 'POST' && sub === 'onsets') {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { id?: string; onsets?: unknown }
     const id = typeof body.id === 'string' ? body.id : ''
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const row = await db.where('id', id).first()
     // 跨访客 / 不存在 / 无主历史数据统一 404（不泄露归属）
-    if (!row || row.visitor_id !== visitor) return notFoundResp()
+    if (!row || row.visitor_id !== owner) return notFoundResp()
     const onsets = serializeOnsets(body.onsets)
     if (!onsets) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_ONSETS' } } }
-    await db.where('id', id).where('visitor_id', visitor).update({ onsets_json: onsets })
+    await db.where('id', id).where('visitor_id', owner).update({ onsets_json: onsets })
     const fresh = await db.where('id', id).first()
     return { ok: true, onsets: parseOnsetsJson(fresh?.onsets_json ?? onsets) }
   }
@@ -699,12 +702,12 @@ export default async function songs(ctx: AdepContext) {
       onsets?: unknown
     }
     if (!body.audioUrl) return { __adepHttp: { status: 400, body: { ok: false, error: 'AUDIO_URL_REQUIRED' } } }
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const id = genId()
     const title = normalizeText(body.title || '未命名歌曲')
     await db.insert({
       id,
-      visitor_id: visitor,
+      visitor_id: owner,
       title,
       source: body.source || 'upload',
       prompt: null,
@@ -726,10 +729,10 @@ export default async function songs(ctx: AdepContext) {
   if (ctx.method === 'DELETE') {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
-    if (!visitor) return notFoundResp()
+    if (!owner) return notFoundResp()
     const row = await db.where('id', id).first()
-    if (!row || row.visitor_id !== visitor) return notFoundResp()
-    await db.where('id', id).where('visitor_id', visitor).delete()
+    if (!row || row.visitor_id !== owner) return notFoundResp()
+    await db.where('id', id).where('visitor_id', owner).delete()
     // R6-02：删行后 best-effort 清理存储对象（单文件 / 全部分片）与关联 uploads 凭证行；站内 /assets/... 不可删；失败不阻断响应
     try {
       const paths: Array<string | null> = [storagePathOfUrl(row.audio_url)]

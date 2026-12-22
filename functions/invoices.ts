@@ -8,9 +8,10 @@
 //   GET  /api/invoices                   申请记录列表
 //   GET  /api/invoices/:applicationId    申请详情
 //   GET  /api/invoices/:applicationId/file  私有下载电子发票（JSON + base64，no-store）
-// 安全口径：externalUserRef 一律取自服务端 x-visitor-id，绝不接受客户端传入的访客 / 项目标识；
+// 安全口径：externalUserRef 一律取自服务端解析出的归属（会话账号或 x-visitor-id 游客），绝不接受客户端传入的访客 / 项目标识；
 // 项目 Key 只从 ctx.env 读取并出现在服务端请求头，不下发前端、不写日志与响应。
-import { pathSegments, visitorIdOf, visitorRequiredResp } from './_shared/util'
+import { pathSegments, visitorRequiredResp } from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 import {
   InvoiceGatewayError,
   resolveInvoiceConfig,
@@ -68,8 +69,10 @@ function b64(bytes: Uint8Array): string {
 
 export default async function invoices(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'invoices')
-  const visitor = visitorIdOf(ctx)
-  if (!visitor) return visitorRequiredResp()
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
+  if (!owner) return visitorRequiredResp()
 
   const cfg = resolveInvoiceConfig(ctx)
   if (!cfg) {
@@ -80,13 +83,13 @@ export default async function invoices(ctx: AdepContext) {
     // ---------- 抬头簿 ----------
     if (segs[0] === 'titles' && segs.length === 1) {
       if (ctx.method === 'GET') {
-        const titles = await listTitles(ctx, cfg, visitor)
+        const titles = await listTitles(ctx, cfg, owner)
         return json(200, { ok: true, titles })
       }
       if (ctx.method === 'POST') {
         const v = validateTitleInput(ctx.body)
         if (!v.ok) return json(400, { ok: false, error: v.code, message: v.message })
-        const title = await createTitle(ctx, cfg, visitor, v.title)
+        const title = await createTitle(ctx, cfg, owner, v.title)
         return json(200, { ok: true, title })
       }
     }
@@ -99,11 +102,11 @@ export default async function invoices(ctx: AdepContext) {
       if (ctx.method === 'PUT') {
         const v = validateTitleInput(ctx.body)
         if (!v.ok) return json(400, { ok: false, error: v.code, message: v.message })
-        const title = await updateTitle(ctx, cfg, visitor, titleId, v.title)
+        const title = await updateTitle(ctx, cfg, owner, titleId, v.title)
         return json(200, { ok: true, title })
       }
       if (ctx.method === 'DELETE') {
-        await deleteTitle(ctx, cfg, visitor, titleId)
+        await deleteTitle(ctx, cfg, owner, titleId)
         return json(200, { ok: true })
       }
     }
@@ -113,7 +116,7 @@ export default async function invoices(ctx: AdepContext) {
       const q = (ctx.query ?? {}) as Record<string, unknown>
       const limit = intParam(q.limit, 20, 100)
       const offset = intParam(q.offset, 0, 100000)
-      const res = await listEligibleOrders(ctx, cfg, visitor, limit, offset)
+      const res = await listEligibleOrders(ctx, cfg, owner, limit, offset)
       return json(200, { ok: true, ...res })
     }
 
@@ -123,13 +126,13 @@ export default async function invoices(ctx: AdepContext) {
         const q = (ctx.query ?? {}) as Record<string, unknown>
         const limit = intParam(q.limit, 20, 100)
         const offset = intParam(q.offset, 0, 100000)
-        const res = await listApplications(ctx, cfg, visitor, limit, offset)
+        const res = await listApplications(ctx, cfg, owner, limit, offset)
         return json(200, { ok: true, ...res })
       }
       if (ctx.method === 'POST') {
         const v = validateApplyInput(ctx.body)
         if (!v.ok) return json(400, { ok: false, error: v.code, message: v.message })
-        const application = await applyInvoice(ctx, cfg, visitor, v)
+        const application = await applyInvoice(ctx, cfg, owner, v)
         return json(200, { ok: true, application })
       }
     }
@@ -140,7 +143,7 @@ export default async function invoices(ctx: AdepContext) {
       if (!ID_RE.test(applicationId)) {
         return json(400, { ok: false, error: 'INVOICE_BAD_APPLICATION_ID', message: '发票申请标识不正确' })
       }
-      const download = await downloadInvoiceFile(ctx, cfg, visitor, applicationId)
+      const download = await downloadInvoiceFile(ctx, cfg, owner, applicationId)
       return json(
         200,
         {
@@ -160,7 +163,7 @@ export default async function invoices(ctx: AdepContext) {
       if (!ID_RE.test(applicationId)) {
         return json(400, { ok: false, error: 'INVOICE_BAD_APPLICATION_ID', message: '发票申请标识不正确' })
       }
-      const application = await getApplication(ctx, cfg, visitor, applicationId)
+      const application = await getApplication(ctx, cfg, owner, applicationId)
       return json(200, { ok: true, application })
     }
 

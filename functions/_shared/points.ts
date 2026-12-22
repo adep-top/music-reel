@@ -503,7 +503,9 @@ export async function closeOrderWithRemote(
 // ---------- 原子消费：预扣 hold → 结算 settle / 退款 refund（PAY-01） ----------
 
 export interface HoldInput {
-  visitor: string
+  /** 数据归属：会话账号 ref 或游客 id（兼容旧键 visitor）。 */
+  owner?: string
+  visitor?: string
   bizType: string
   bizId: string
   amount: number
@@ -518,7 +520,7 @@ export interface HoldResult {
 }
 
 function normalizeBiz(input: HoldInput): { visitor: string; bizType: string; bizId: string; amount: number; memo: string | null } {
-  const visitor = String(input.visitor ?? '')
+  const visitor = String(input.owner ?? input.visitor ?? '')
   const bizType = String(input.bizType ?? '').trim()
   const bizId = String(input.bizId ?? '').trim()
   const amount = Math.floor(Number(input.amount))
@@ -611,9 +613,9 @@ export interface SettleResult {
 /** 结算：预扣单确认消费，不再动余额；已结算/已退款幂等返回，不重复记账。 */
 export async function settleHold(
   ctx: AdepContext,
-  input: { visitor: string; bizType: string; bizId: string }
+  input: { owner?: string; visitor?: string; bizType: string; bizId: string }
 ): Promise<SettleResult> {
-  const visitor = String(input.visitor ?? '')
+  const visitor = String(input.owner ?? input.visitor ?? '')
   const bizType = String(input.bizType ?? '').trim()
   const bizId = String(input.bizId ?? '').trim()
   const hold = await findHold(ctx, visitor, bizType, bizId)
@@ -644,9 +646,9 @@ export interface RefundResult {
 /** 退款：把预扣积分回补入账，写 reason=refund 流水与 balance_after；已退款幂等返回，不重复加余额。 */
 export async function refundHold(
   ctx: AdepContext,
-  input: { visitor: string; bizType: string; bizId: string; memo?: string | null }
+  input: { owner?: string; visitor?: string; bizType: string; bizId: string; memo?: string | null }
 ): Promise<RefundResult> {
-  const visitor = String(input.visitor ?? '')
+  const visitor = String(input.owner ?? input.visitor ?? '')
   const bizType = String(input.bizType ?? '').trim()
   const bizId = String(input.bizId ?? '').trim()
   const hold = await findHold(ctx, visitor, bizType, bizId)

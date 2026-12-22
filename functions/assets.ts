@@ -3,17 +3,20 @@
 //   POST /api/assets   multipart 图片（字段：file，可选 kind / name）
 import {
   genId, now, extOf, normalizeText,
-  visitorIdOf, visitorRequiredResp, toStoredUrl, fromStoredUrl,
+  visitorRequiredResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 
 export default async function assets(ctx: AdepContext) {
   const db = ctx.cloud.db.table('assets')
-  const visitor = visitorIdOf(ctx)
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
 
   if (ctx.method === 'GET') {
-    if (!visitor) return { ok: true, assets: [] }
+    if (!owner) return { ok: true, assets: [] }
     const kind = typeof ctx.query.kind === 'string' ? ctx.query.kind : ''
-    let q = db.where('visitor_id', visitor).orderBy('created_at', 'desc').limit(50)
+    let q = db.where('visitor_id', owner).orderBy('created_at', 'desc').limit(50)
     if (kind) q = q.where('kind', kind)
     const rows = await q.get()
     return {
@@ -25,7 +28,7 @@ export default async function assets(ctx: AdepContext) {
   if (ctx.method === 'POST') {
     const file = ctx.files[0]
     if (!file) return { __adepHttp: { status: 400, body: { ok: false, error: 'FILE_REQUIRED' } } }
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
 
     const id = genId()
     const ext = extOf(file.name)
@@ -42,7 +45,7 @@ export default async function assets(ctx: AdepContext) {
 
     await db.insert({
       id,
-      visitor_id: visitor,
+      visitor_id: owner,
       kind,
       name,
       url,

@@ -7,8 +7,9 @@
 //   POST   /api/videos/:id/upload-url  签发成片 / 封面直传 URL（R5，仅归属访客）
 import {
   genId, now, jsonParseSafe, normalizeText, pathSegments,
-  visitorIdOf, visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
+  visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 import {
   genUploadId, issueDirectUpload, claimDirectUpload, markUploadUsed, UPLOAD_ID_RE, type UploadRow,
   sweepUploads, storagePathOfUrl, removeStoragePaths, findUploads, deleteUploadRows,
@@ -80,13 +81,15 @@ export default async function videos(ctx: AdepContext) {
     action = segs[1] || ''
   }
   const db = ctx.cloud.db.table('videos')
-  const visitor = visitorIdOf(ctx)
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
 
   // 取当前访客自己的作品；不存在或属于别人都返回 null（对外统一 404，不泄露存在性）
   async function ownedRow(vid: string) {
-    if (!visitor || !vid) return null
+    if (!owner || !vid) return null
     const row = await db.where('id', vid).first()
-    if (!row || row.visitor_id !== visitor) return null
+    if (!row || row.visitor_id !== owner) return null
     return row
   }
 
@@ -99,14 +102,14 @@ export default async function videos(ctx: AdepContext) {
       if (!row) return notFoundResp()
       return { ok: true, video: rowToVideo(row) }
     }
-    if (!visitor) return { ok: true, videos: [] }
-    const rows = await db.where('visitor_id', visitor).orderBy('created_at', 'desc').limit(50).get()
+    if (!owner) return { ok: true, videos: [] }
+    const rows = await db.where('visitor_id', owner).orderBy('created_at', 'desc').limit(50).get()
     return { ok: true, videos: rows.map(rowToVideo) }
   }
 
   // ---------- 新建 ----------
   if (ctx.method === 'POST' && !id && !action) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as {
       title?: string
       songId?: string
@@ -118,7 +121,7 @@ export default async function videos(ctx: AdepContext) {
     const ts = now()
     await db.insert({
       id: vid,
-      visitor_id: visitor,
+      visitor_id: owner,
       title,
       song_id: body.songId ?? null,
       config_json: JSON.stringify(config),
@@ -144,7 +147,7 @@ export default async function videos(ctx: AdepContext) {
     const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm'
     const videoUploadId = genUploadId()
     const issued = await issueDirectUpload({
-      ctx, uploadId: videoUploadId, visitor, kind: 'video-result', videoId: id,
+      ctx, uploadId: videoUploadId, owner, kind: 'video-result', videoId: id,
       path: `videos/${id}.${ext}`, ext, mime, prefix: 'videos/',
     })
     if (!issued.ok) return issued
@@ -152,7 +155,7 @@ export default async function videos(ctx: AdepContext) {
     if (body.withCover !== false) {
       const coverUploadId = genUploadId()
       const c = await issueDirectUpload({
-        ctx, uploadId: coverUploadId, visitor, kind: 'video-cover', videoId: id,
+        ctx, uploadId: coverUploadId, owner, kind: 'video-cover', videoId: id,
         path: `videos/${id}-cover.jpg`, ext: 'jpg', mime: 'image/jpeg', prefix: 'videos/',
       })
       if (c.ok) cover = { uploadId: c.uploadId, uploadUrl: c.uploadUrl, path: c.path, expiresAt: c.expiresAt }
@@ -182,7 +185,7 @@ export default async function videos(ctx: AdepContext) {
       if (uploadId) {
         if (!UPLOAD_ID_RE.test(uploadId)) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_ID', message: '上传凭证格式不正确' } } }
         const claim = await claimDirectUpload({
-          ctx, uploadId, visitor, kind: 'video-result', videoId: id,
+          ctx, uploadId, owner, kind: 'video-result', videoId: id,
           path: body.path ? String(body.path) : undefined,
         })
         if (!claim.ok) return claim.resp
@@ -197,7 +200,7 @@ export default async function videos(ctx: AdepContext) {
       if (coverUploadId) {
         if (!UPLOAD_ID_RE.test(coverUploadId)) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_UPLOAD_ID', message: '上传凭证格式不正确' } } }
         const c = await claimDirectUpload({
-          ctx, uploadId: coverUploadId, visitor, kind: 'video-cover', videoId: id,
+          ctx, uploadId: coverUploadId, owner, kind: 'video-cover', videoId: id,
           path: body.coverPath ? String(body.coverPath) : undefined,
         })
         if (!c.ok) return c.resp
@@ -210,12 +213,12 @@ export default async function videos(ctx: AdepContext) {
       }
       patch.result_url = resultUrl
       patch.cover_url = coverUrl
-      await db.where('id', id).where('visitor_id', visitor).update(patch)
-      for (const c of claims) await markUploadUsed(ctx, c.row, visitor)
+      await db.where('id', id).where('visitor_id', owner).update(patch)
+      for (const c of claims) await markUploadUsed(ctx, c.row, owner)
       const row = await db.where('id', id).first()
       return { ok: true, video: rowToVideo(row!), via: 'direct' }
     }
-    await db.where('id', id).where('visitor_id', visitor).update({
+    await db.where('id', id).where('visitor_id', owner).update({
       status: 'exported',
       result_url: toStoredUrl(body.resultUrl ?? null),
       cover_url: toStoredUrl(body.coverUrl ?? null),
@@ -255,7 +258,7 @@ export default async function videos(ctx: AdepContext) {
       coverUrl = toStoredUrl((await ctx.cloud.storage.getUrl(cpath)).url)
     }
 
-    await db.where('id', id).where('visitor_id', visitor).update({
+    await db.where('id', id).where('visitor_id', owner).update({
       status: 'exported',
       result_url: resultUrl,
       result_parts_json: null, // R5：单文件成片覆盖旧的成片时清掉历史分片清单，避免作品库仍按分片组装
@@ -318,7 +321,7 @@ export default async function videos(ctx: AdepContext) {
       await ctx.cloud.storage.upload(cpath, coverFile.data, { visibility: 'public', contentType: coverFile.type || 'image/jpeg' })
       coverUrl = toStoredUrl((await ctx.cloud.storage.getUrl(cpath)).url)
     }
-    await db.where('id', id).where('visitor_id', visitor).update({
+    await db.where('id', id).where('visitor_id', owner).update({
       status: 'exported',
       result_url: urls[0],
       result_parts_json: JSON.stringify({ mime, urls }),
@@ -350,7 +353,7 @@ export default async function videos(ctx: AdepContext) {
     if (body.status !== undefined) patch.status = body.status
     if (body.resultUrl !== undefined) patch.result_url = toStoredUrl(body.resultUrl)
     if (body.coverUrl !== undefined) patch.cover_url = toStoredUrl(body.coverUrl)
-    await db.where('id', id).where('visitor_id', visitor).update(patch)
+    await db.where('id', id).where('visitor_id', owner).update(patch)
     const row = await db.where('id', id).first()
     if (!row) return notFoundResp()
     return { ok: true, video: rowToVideo(row) }
@@ -361,7 +364,7 @@ export default async function videos(ctx: AdepContext) {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
-    await db.where('id', id).where('visitor_id', visitor).delete()
+    await db.where('id', id).where('visitor_id', owner).delete()
     // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
     try {
       const paths: Array<string | null> = [

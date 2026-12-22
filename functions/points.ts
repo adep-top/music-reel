@@ -1,7 +1,8 @@
 // 积分中心：GET /api/points（余额 + 套餐 + 最近订单）
 //           POST /api/points/order（创建充值订单并返回平台托管收银页 payUrl）
 //           POST /api/points/order-status（向平台查单核验并幂等入账）
-import { genId, now, pathSegments, visitorIdOf, visitorRequiredResp } from './_shared/util'
+import { genId, now, pathSegments, visitorRequiredResp } from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 import {
   POINTS_PACKAGES,
   PaymentGatewayError,
@@ -62,21 +63,23 @@ function intParam(raw: unknown, fallback: number, max: number): number {
 
 export default async function points(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'points')
-  const visitor = visitorIdOf(ctx)
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
 
   // ---------- GET /api/points ----------
   if (ctx.method === 'GET' && segs.length === 0) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const resolved = resolvePaymentConfig(ctx)
     // 惰性归位超时订单（平台已付不误关；异常不阻断列表）+ 过期批次 sweep；失败不影响读数。
-    await sweepExpiredOrders(ctx, resolved.config, visitor).catch(() => undefined)
-    await sweepExpiredLots(ctx, visitor).catch(() => undefined)
-    const balance = await getBalance(ctx, visitor)
-    const orders = await listOrders(ctx, visitor, { limit: 20 })
-    const recent = await listLedger(ctx, visitor, { limit: 20 })
+    await sweepExpiredOrders(ctx, resolved.config, owner).catch(() => undefined)
+    await sweepExpiredLots(ctx, owner).catch(() => undefined)
+    const balance = await getBalance(ctx, owner)
+    const orders = await listOrders(ctx, owner, { limit: 20 })
+    const recent = await listLedger(ctx, owner, { limit: 20 })
     const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
     const pricing = resolveMusicPricing(ctx.env)
-    const expiry = await expirySummary(ctx, visitor)
+    const expiry = await expirySummary(ctx, owner)
     const redeemEnabled = resolveRedeemEnabled(ctx)
     return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled })
   }
@@ -106,9 +109,9 @@ export default async function points(ctx: AdepContext) {
 
   // ---------- GET /api/points/orders（充值订单分页/筛选，严格访客隔离） ----------
   if (ctx.method === 'GET' && segs[0] === 'orders' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const resolved = resolvePaymentConfig(ctx)
-    await sweepExpiredOrders(ctx, resolved.config, visitor).catch(() => undefined)
+    await sweepExpiredOrders(ctx, resolved.config, owner).catch(() => undefined)
     const q = (ctx.query ?? {}) as Record<string, unknown>
     const status = strParam(q.status)
     if (status && !isOrderStatus(status)) {
@@ -116,32 +119,32 @@ export default async function points(ctx: AdepContext) {
     }
     const limit = intParam(q.limit, 20, 100)
     const offset = intParam(q.offset, 0, 100000)
-    const result = await listOrders(ctx, visitor, { status: status || undefined, limit, offset })
+    const result = await listOrders(ctx, owner, { status: status || undefined, limit, offset })
     return json(200, { ok: true, ...result })
   }
 
   // ---------- GET /api/points/ledger（流水 + 变动后余额，访客隔离） ----------
   if (ctx.method === 'GET' && segs[0] === 'ledger' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const parsed = parseLedgerFilter()
     if (parsed.error) return parsed.error
-    const result = await listLedger(ctx, visitor, parsed.filter!)
-    const balance = await getBalance(ctx, visitor)
+    const result = await listLedger(ctx, owner, parsed.filter!)
+    const balance = await getBalance(ctx, owner)
     return json(200, { ok: true, balance, ...result })
   }
 
   // ---------- GET /api/points/ledger-summary（区间/类型汇总，后端聚合） ----------
   if (ctx.method === 'GET' && segs[0] === 'ledger-summary' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const parsed = parseLedgerFilter()
     if (parsed.error) return parsed.error
-    const summary = await summarizeLedger(ctx, visitor, parsed.filter!)
+    const summary = await summarizeLedger(ctx, owner, parsed.filter!)
     return json(200, { ok: true, ...summary })
   }
 
   // ---------- POST /api/points/order ----------
   if (ctx.method === 'POST' && segs[0] === 'order' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { packageId?: unknown; channel?: unknown }
     const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : ''
     const pkg = packageById(packageId)
@@ -154,7 +157,7 @@ export default async function points(ctx: AdepContext) {
 
     // 下单频率限制：窗口内订单数超限 → 429，不调用平台、不产生订单（limit=0 关闭）。
     try {
-      await checkOrderRateLimit(ctx, visitor)
+      await checkOrderRateLimit(ctx, owner)
     } catch (e) {
       if (e instanceof OrderRateLimitError) {
         return json(429, { ok: false, error: 'RATE_LIMITED', message: e.message, retryAfter: e.retryAfter })
@@ -186,7 +189,7 @@ export default async function points(ctx: AdepContext) {
     const orders = ctx.cloud.db.table('points_orders')
     await orders.insert({
       id: orderId,
-      visitor_id: visitor,
+      visitor_id: owner,
       package_id: pkg.id,
       points: pkg.points,
       amount_fen: pkg.amountFen,
@@ -205,7 +208,7 @@ export default async function points(ctx: AdepContext) {
         outTradeNo: orderId,
         amountMinor: pkg.amountFen,
         subject: `Music Reel · ${pkg.points} 积分`,
-        externalUserRef: visitor,
+        externalUserRef: owner,
         returnUrl: `${cfg.appPublicUrl}/#/points`,
         callbackUrl: `${cfg.appPublicUrl}/api/points-pay-notify`,
       })
@@ -226,11 +229,11 @@ export default async function points(ctx: AdepContext) {
           channel,
           updated_at: updatedTs,
         })
-      const fresh = await findOwnOrder(ctx, orderId, visitor)
+      const fresh = await findOwnOrder(ctx, orderId, owner)
       return json(200, {
         ok: true,
         order: orderView(fresh ?? { id: orderId, package_id: pkg.id, points: pkg.points, amount_fen: pkg.amountFen, status: 'pending', pay_url: payUrl, platform_order_no: created.order.orderNo, channel, created_at: ts, paid_at: null }),
-        balance: await getBalance(ctx, visitor),
+        balance: await getBalance(ctx, owner),
       })
     } catch (error) {
       await closePendingOrder(ctx, orderId).catch(() => undefined)
@@ -241,10 +244,10 @@ export default async function points(ctx: AdepContext) {
 
   // ---------- POST /api/points/order-status ----------
   if (ctx.method === 'POST' && segs[0] === 'order-status' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { orderId?: unknown }
     const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
-    const local = await findOwnOrder(ctx, orderId, visitor)
+    const local = await findOwnOrder(ctx, orderId, owner)
     if (!local) return json(404, { ok: false, error: 'ORDER_NOT_FOUND', message: '订单不存在' })
     const resolved = resolvePaymentConfig(ctx)
     if (!resolved.config) {
@@ -261,12 +264,12 @@ export default async function points(ctx: AdepContext) {
 
   // ---------- POST /api/points/redeem（兑换码发放，幂等） ----------
   if (ctx.method === 'POST' && segs[0] === 'redeem' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { code?: unknown }
     const code = typeof body.code === 'string' ? body.code.trim() : ''
     if (!code) return json(400, { ok: false, error: 'BAD_CODE', message: '请输入兑换码' })
     try {
-      const res = await redeemPoints(ctx, visitor, code)
+      const res = await redeemPoints(ctx, owner, code)
       return json(200, { ok: true, already: res.already, points: res.points, balance: res.balance })
     } catch (error) {
       if (error instanceof RedeemError) {
@@ -278,10 +281,10 @@ export default async function points(ctx: AdepContext) {
 
   // ---------- POST /api/points/order-close（本人待支付订单主动关闭） ----------
   if (ctx.method === 'POST' && segs[0] === 'order-close' && segs.length === 1) {
-    if (!visitor) return visitorRequiredResp()
+    if (!owner) return visitorRequiredResp()
     const body = (ctx.body ?? {}) as { orderId?: unknown }
     const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
-    const local = await findOwnOrder(ctx, orderId, visitor)
+    const local = await findOwnOrder(ctx, orderId, owner)
     if (!local) return json(404, { ok: false, error: 'ORDER_NOT_FOUND', message: '订单不存在或不属于当前访客' })
     if (local.status === 'paid' || local.status === 'closed' || local.status === 'refunded') {
       const message = local.status === 'paid' ? '订单已支付，无法关闭' : '订单已关闭，无法重复操作'
