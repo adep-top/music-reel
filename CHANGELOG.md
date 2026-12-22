@@ -15,6 +15,10 @@
 - 本地干净 worktree（HEAD + 本改动，dev 5195，`ADEP_SERVE_DB=sqlite`）：`verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:marble` 通过、`verify:auto` 38/38、`verify:auto:e2e` 21/21。
 - 建台口径（52 拍示例，冷 context + 绕过 SW）：第 1 次 `wall 771ms / buildMs 496ms`（`pickMs 183 + stageMs 304`）、`iconStart 180 / iconEnd 185`；第 2 次 `wall 639ms / buildMs 411ms`；截图确认贴纸与手写标题齐全。
 
+### 线上实测（发布 `134ca89` 后）
+- 绕过 SW 真冷启动 3 次：引擎仍 23 请求 / 1,191,674B（贴纸 16 张 527,966B、字体 452,044B），贴纸首个请求 **726ms → 525/531/1034ms**、最后一张 1762–2248ms，`buildMs 2133 / 2623 / 2451ms` —— 与改前 2368ms **在噪声内持平**：线上瓶颈是字节与 16 个请求排队，不是串行等待。
+- `patrol:prod:quick` 全绿（functional 35 PASS / 0 FAIL、capture 21 图 / 溢出 0 / errors 0，报告 `output/patrol/20261222-031909/`），纸墙 `buildMs 547ms`、`hits 81`、`sections 3`、`rhythmSource=cache`。
+
 ### 注意
 - 本轮只消除「串行等待」，贴纸字节未降（icons 16 张仍 528KB，已是引擎最大单项）；贴纸源图 ~396px 对最大渲染 ~322px 已接近临界，不要粗暴降分辨率。
 - `verify:auto:e2e` 在多台 dev server + 多个 Chrome 并行争 CPU 时会因 120s 等不到「下载成片」假红 3 项；复核前先关掉多余服务单跑。
