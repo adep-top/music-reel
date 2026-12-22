@@ -18,8 +18,12 @@
 - 同帧 A/B（按需解 vs `stickerAll:true`，t=8s / 16s）：差异像素 **0 / 0**（0.00%）、平均通道差 **0 / 0**。
 - `verify:drop` 22/22、`verify:drop:calib` 32/32、`verify:marble` 通过、`verify:auto` 38/38、`verify:auto:e2e` 21/21、`verify:align` 75/75、`verify:no-tts` 14/14、`stickers:check` 20 主题全过；`hits 81`、`sections 3` 与改前一致。
 
-### 线上实测（发布后，绕过 SW 真冷启动 3 次）
-- （待发布后补）
+### 线上实测（发布后，`serviceWorkers:'block'` + 新 context 绕 SW 真冷启动，两组各 3 次）
+- 对照组（v3.49 基线）：`buildMs 2703/2692/2840`（中位 2703）、整包下完 2236/2318/2351ms、总量 1,189,611B、首个贴纸请求 858/1142/1383ms、`hits 81`。
+- **第 1 组（fresh browser，`after-prod.json`）**：`buildMs 646/746/573`（中位 **646**）、`stageMs 439/547/375`（中位 439）、`pickMs 198/192/189`（中位 192）；贴纸一级 **6** / 二级 **14**，`firstFrameMs 182/319/153`（中位 182）、`allMs 385/506/330`（中位 385）。
+- **第 2 组（带 `_pack` 资源时序，`after-prod-pack.json`）**：`buildMs 917/579/1214`（中位 **917**）、`stageMs 705/375/1010`（中位 705）；`firstFrameMs 376/154/783`（中位 376）、`allMs 582/345/975`（中位 582）；`night.bin` 523,466B、下载 362/141/769ms（中位 362）、起始 238/145/146ms；`night.json` 906B。
+- **结论**：`buildMs` 中位 2703 → 646 / 917ms（两组分别约 **−2.06s / −1.79s**，远超 ~200ms 目标）；首个贴纸可见时刻 `firstFrameMs` 153–376ms 中位，早于基线首个贴纸请求 858/1142/1383ms；`hits 81`、`sections 3` 与基线一致。组间方差来自 headless SwiftShader 与网络抖动（第 2 组 run3 慢网 bin 769ms，`firstFrameMs 783 / allMs 975` 随之抬高）；二级 14 张在镜头走到后段贴纸之前已解完（`allMs` 均在 `buildMs` 内或紧随其后，导出前 `ensureStickers()` 兜底）。
+- 部署校验：`curl https://music-reel.adep.top/sw.js` = `md-v6`；线上 `scene.js` 含 `stickersFrameReady/stickerTiming/ensureStickers` 11 处标记；首屏 bundle `index-DhNXvKLH.js`。走查访客数据已由 `cleanup.mjs` 清走（9 访客 / 9 歌曲 / 9 作品，0 失败）。
 
 ## [v3.49] · 第 56 轮（贴纸整包直取，16 个请求并成 1 个）
 
