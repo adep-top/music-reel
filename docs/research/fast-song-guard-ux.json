@@ -7,23 +7,92 @@
   "snapshotSha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
   "cacheVersion": "md-v11",
   "scope": {
-    "changed": ["web/src/render/marbleLimits.js", "web/src/pages/Composer.vue", "web/src/pages/Drop.vue", "scripts/verify/verify-fast-song-guard.mjs"],
-    "untouched": ["public/marble-drop/*", "物理 240Hz 子步", "≤2px 穿透约束", "violations 门槛", "容量守卫门限", "≤40ms 时序门槛"],
+    "changed": [
+      "web/src/render/marbleLimits.js",
+      "web/src/pages/Composer.vue",
+      "web/src/pages/Drop.vue",
+      "scripts/verify/verify-fast-song-guard.mjs"
+    ],
+    "untouched": [
+      "public/marble-drop/*",
+      "物理 240Hz 子步",
+      "≤2px 穿透约束",
+      "violations 门槛",
+      "容量守卫门限",
+      "≤40ms 时序门槛"
+    ],
     "noCodePublished": true
   },
   "guardContract": {
     "readableReason": true,
-    "numbersInReason": ["BPM", "字间隔 ms", "句长 chars", "总字数"],
-    "actionEntries": ["split-lines", "换歌词", "切纯音乐模式"],
+    "numbersInReason": [
+      "BPM",
+      "字间隔 ms",
+      "句长 chars",
+      "总字数"
+    ],
+    "actionEntries": [
+      "split-lines",
+      "换歌词",
+      "切纯音乐模式"
+    ],
     "codeOnlyInCollapsedDetail": true,
     "validatorAndGuardSharedThresholds": true,
     "sameInputSameConclusion": true
   },
   "consistencyTable": [
-    { "label": "demo 基线", "validatorOk": true, "nodes": 36, "chars": 36, "dropped": 0, "hits": null, "maxMs": null, "p95Ms": null, "minGapPx": null, "overTolFrames": null, "note": "校验过 ↔ 一字一片" },
-    { "label": "375ms（≈160BPM）4×11 连续", "validatorOk": false, "nodes": 0, "chars": 44, "dropped": 44, "hits": 0, "maxMs": null, "p95Ms": null, "minGapPx": 0, "overTolFrames": 0, "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式" },
-    { "label": "250ms（≈240BPM）4×11 连续", "validatorOk": false, "nodes": 0, "chars": 44, "dropped": 44, "hits": 0, "maxMs": null, "p95Ms": null, "minGapPx": 0, "overTolFrames": 0, "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式" },
-    { "label": "拆后可修复档（3 句 ×11 字 @700ms，拆 6/5）", "validatorOk": true, "nodes": 33, "chars": 33, "dropped": 0, "hits": 33, "maxMs": 16.7, "p95Ms": 16.7, "minGapPx": 64.64, "overTolFrames": 0, "note": "拆后一字一片、片片必撞、时序 ≤40ms、无超容差穿透" }
+    {
+      "label": "demo 基线",
+      "validatorOk": true,
+      "nodes": 36,
+      "chars": 36,
+      "dropped": 0,
+      "hits": null,
+      "maxMs": null,
+      "p95Ms": null,
+      "minGapPx": null,
+      "overTolFrames": null,
+      "note": "校验过 ↔ 一字一片"
+    },
+    {
+      "label": "375ms（≈160BPM）4×11 连续",
+      "validatorOk": false,
+      "nodes": 0,
+      "chars": 44,
+      "dropped": 44,
+      "hits": 0,
+      "maxMs": null,
+      "p95Ms": null,
+      "minGapPx": 0,
+      "overTolFrames": 0,
+      "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式"
+    },
+    {
+      "label": "250ms（≈240BPM）4×11 连续",
+      "validatorOk": false,
+      "nodes": 0,
+      "chars": 44,
+      "dropped": 44,
+      "hits": 0,
+      "maxMs": null,
+      "p95Ms": null,
+      "minGapPx": 0,
+      "overTolFrames": 0,
+      "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式"
+    },
+    {
+      "label": "拆后可修复档（3 句 ×11 字 @700ms，拆 6/5）",
+      "validatorOk": true,
+      "nodes": 33,
+      "chars": 33,
+      "dropped": 0,
+      "hits": 33,
+      "maxMs": 16.7,
+      "p95Ms": 16.7,
+      "minGapPx": 64.64,
+      "overTolFrames": 0,
+      "note": "拆后一字一片、片片必撞、时序 ≤40ms、无超容差穿透"
+    }
   ],
   "repair": {
     "rule": "长句按拍点拆成 6–9 字短句，守同句字序、不丢字、不改文字，只加句内断点；时间按原句时间窗均分",
@@ -61,25 +130,143 @@
       "report": "output/patrol/20261222-172622/patrol-summary.json",
       "functional": "35/35 PASS, errors 0",
       "capture": "21 shots, errors 0, overflow 0",
-      "prodE2eExport": { "ok": true, "errors": 0, "exportSec": 35.6, "renderSec": 11.4, "uploadSec": 24.2, "uploadMode": "direct-single", "sizeMB": 24.28 },
+      "prodE2eExport": {
+        "ok": true,
+        "frames": 1005,
+        "bytes": 25460721,
+        "bytesMiB": 24.28,
+        "durationSec": 33.53,
+        "exportSec": 35.6,
+        "renderSec": 11.4,
+        "uploadSec": 24.2,
+        "uploadMode": "direct-single",
+        "resolution": "1080x1920@30fps"
+      },
       "stageVerdict": "正常（short · 52 拍）",
-      "stage": { "levelBuildMedianMs": 11, "levelBuildSamplesMs": [11, 12, 11], "iframeBootMedianMs": 8.7, "libParseMedianMs": 55.2, "glInitMedianMs": 25.5, "setLevelMedianMs": 37.6, "otherMedianMs": 89.8, "baselineLevelBuildMedianMs": 20, "regressionRatio": 1.9 },
-      "navId": ["1797960669830.2", "1797960691897.7", "1797960700906.8"],
+      "stage": {
+        "levelBuildMedianMs": 11,
+        "levelBuildSamplesMs": [
+          11,
+          12,
+          11
+        ],
+        "iframeBootMedianMs": 8.7,
+        "libParseMedianMs": 55.2,
+        "glInitMedianMs": 25.5,
+        "setLevelMedianMs": 37.6,
+        "otherMedianMs": 89.8,
+        "baselineLevelBuildMedianMs": 20,
+        "regressionRatio": 1.9
+      },
+      "navId": [
+        "1797960669830.2",
+        "1797960691897.7",
+        "1797960700906.8"
+      ],
       "navIdDistinct": true,
       "note": "首次跑撞后端网关瞬时 502（/api/auth/me · /api/points · /api/videos），API 恢复后重跑全绿；502 为后端瞬时抖动"
     },
     "ab:stage": {
       "mode": "local-dev fixture",
-      "fixture52": { "variantA": { "levelBuildSamplesMs": [16, 67], "medianMs": 41.5 }, "variantB": { "levelBuildSamplesMs": [13, 65], "medianMs": 39.0 }, "baselineMedianMs": 20, "thresholdMs": 38, "verdict": "本地夹具种子伪迹（慢样本单次抖动），线上 patrol 52 拍 levelBuild 中位 11ms 正常，非回归" },
-      "fixture312": { "variantA": { "levelBuildSamplesMs": [2933, 1793], "medianMs": 2363 }, "variantB": { "levelBuildSamplesMs": [2905, 1794], "medianMs": 2349.5 }, "baselineMedianMs": 2558, "thresholdMs": 4860, "verdict": "正常无回归（A ×0.924 / B ×0.919）" },
+      "fixture52": {
+        "variantA": {
+          "levelBuildSamplesMs": [
+            16,
+            67
+          ],
+          "medianMs": 41.5
+        },
+        "variantB": {
+          "levelBuildSamplesMs": [
+            13,
+            65
+          ],
+          "medianMs": 39
+        },
+        "baselineMedianMs": 20,
+        "thresholdMs": 38,
+        "verdict": "本地夹具种子伪迹（慢样本单次抖动），线上 patrol 52 拍 levelBuild 中位 11ms 正常，非回归"
+      },
+      "fixture312": {
+        "variantA": {
+          "levelBuildSamplesMs": [
+            2933,
+            1793
+          ],
+          "medianMs": 2363
+        },
+        "variantB": {
+          "levelBuildSamplesMs": [
+            2905,
+            1794
+          ],
+          "medianMs": 2349.5
+        },
+        "baselineMedianMs": 2558,
+        "thresholdMs": 4860,
+        "verdict": "正常无回归（A ×0.924 / B ×0.919）"
+      },
       "navId": "fixture 模式返回体不采集 navId；navId 互不相同判定见 patrol:prod:quick 线上三次采样"
     }
   },
   "browserEvidence": {
     "note": "本地 dev 真机路径取证（output/p241-ux.mjs，gitignored）：POST /api/songs（带歌词+入库节拍缓存）→ POST /api/videos → #/drop/:id。两档夹具与离线回归同源。",
     "fixtures": {
-      "A": { "beatMs": 375, "bpm": 160, "lines": 4, "charsPerLine": 11, "verdict": "pure-music", "hits": 113, "beats": 119, "sections": 15, "shots": ["output/p241-ux/A1-guard-card.png", "output/p241-ux/A2-pure-music-wall.png"], "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持", "suggestion": "快段字间隔已到单字密度极限（<0.45s（≈160BPM）），自动拆句也无法缓解，建议改用纯音乐模式", "buttons": ["换歌词", "切纯音乐模式"], "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.41s" },
-      "B": { "beatMs": 700, "bpm": 86, "lines": 3, "charsPerLine": 11, "verdict": "split-lines", "hits": 121, "beats": 64, "sections": 4, "lyricsAfterSplit": 6, "violations": 0, "shots": ["output/p241-ux/B1-guard-before.png", "output/p241-ux/B2-after-split.png", "output/p241-ux/B3-stage-built.png", "output/p241-ux/B4-exported.png"], "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.70s < 0.8s，快段长句（≥10 字）当前不支持", "suggestion": "快段长句（≥10 字）字间隔需 ≥0.8s；可拆成 6–9 字短句（短句需 ≥0.45s（≈86BPM）），仍排不下则改纯音乐模式", "buttons": ["自动拆成短句", "换歌词", "切纯音乐模式"], "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.70s", "export": { "frames": 1467, "bytes": 37010500, "bytesMiB": 35.3, "expSec": 11.1, "verdict": "warn", "warnReason": "低置信 1 字（1/33≈3%），对位提示非守卫拦截" } }
+      "A": {
+        "beatMs": 375,
+        "bpm": 160,
+        "lines": 4,
+        "charsPerLine": 11,
+        "verdict": "pure-music",
+        "hits": 113,
+        "beats": 119,
+        "sections": 15,
+        "shots": [
+          "output/p241-ux/A1-guard-card.png",
+          "output/p241-ux/A2-pure-music-wall.png"
+        ],
+        "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持",
+        "suggestion": "快段字间隔已到单字密度极限（<0.45s（≈160BPM）），自动拆句也无法缓解，建议改用纯音乐模式",
+        "buttons": [
+          "换歌词",
+          "切纯音乐模式"
+        ],
+        "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.41s"
+      },
+      "B": {
+        "beatMs": 700,
+        "bpm": 86,
+        "lines": 3,
+        "charsPerLine": 11,
+        "verdict": "split-lines",
+        "hits": 121,
+        "beats": 64,
+        "sections": 4,
+        "lyricsAfterSplit": 6,
+        "violations": 0,
+        "shots": [
+          "output/p241-ux/B1-guard-before.png",
+          "output/p241-ux/B2-after-split.png",
+          "output/p241-ux/B3-stage-built.png",
+          "output/p241-ux/B4-exported.png"
+        ],
+        "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.70s < 0.8s，快段长句（≥10 字）当前不支持",
+        "suggestion": "快段长句（≥10 字）字间隔需 ≥0.8s；可拆成 6–9 字短句（短句需 ≥0.45s（≈86BPM）），仍排不下则改纯音乐模式",
+        "buttons": [
+          "自动拆成短句",
+          "换歌词",
+          "切纯音乐模式"
+        ],
+        "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.70s",
+        "export": {
+          "frames": 1467,
+          "bytes": 37010500,
+          "bytesMiB": 35.3,
+          "expSec": 11.1,
+          "verdict": "warn",
+          "warnReason": "低置信 1 字（1/33≈3%），对位提示非守卫拦截"
+        }
+      }
     },
     "afterState": "Composer.vue 上传预检卡 + Drop.vue 守卫卡：归因 + 建议 + 自动拆句 / 换歌词 / 切纯音乐入口；技术码仅进折叠详情；Drop 超域禁导出。",
     "observed404": "6 条 404（/api/songs/onsets 回写 ×2、/api/videos/:id 与 /upload-url 探测 ×4），本地 sim 路由既有行为，与本轮守卫改动无关；干净 demo 夹具复跑 0 失败。"

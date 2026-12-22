@@ -343,6 +343,10 @@
       "capture": "21 shots",
       "export": {
         "ok": true,
+        "frames": 1005,
+        "bytes": 25460721,
+        "bytesMiB": 24.28,
+        "durationSec": 33.53,
         "exportSec": 35.6,
         "renderSec": 11.4,
         "uploadSec": 24.2,

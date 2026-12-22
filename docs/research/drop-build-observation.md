@@ -104,6 +104,6 @@ P2-39 复核发现：线上 312 拍 `buildMs` 报 10.5 / 26.2 / 23.7s，另跑�
 
 ## 7. 边界与遗留
 
-- **`patrol:prod:quick` 带宽恢复后复跑已全绿（2026-12-23，`output/patrol/20261222-172622/patrol-summary.json`）**：functional 35/35、capture 21 图、prod-e2e export `ok=true`（24.28MiB / 35.6s，render 11.4s / upload 24.2s），errors 0。stage 判定正常（short · 52 拍）：`levelBuild` 中位 **11ms**（基线 20ms，采样 11/12/11），iframeBoot 8.7ms / glInit 25.5ms 均在环境带内；`navId` 三次互不相同。此前观测窗口平台静态带宽抖动（vendor three 691KB curl 35–47s ≈15KB/s、`networkidle` 30s 超时）为平台托管带宽问题，非代码回归；恢复后 three.module.min.js 691,648B / 1.38s ≈500KB/s。
+- **`patrol:prod:quick` 带宽恢复后复跑已全绿（2026-12-23，`output/patrol/20261222-172622/patrol-summary.json`）**：functional 35/35、capture 21 图、prod-e2e export `ok=true`（**1005 帧** / 25,460,721B ≈24.28MiB / 33.53s，render 11.4s / upload 24.2s，帧数 ffprobe `nb_frames` 实测），errors 0。stage 判定正常（short · 52 拍）：`levelBuild` 中位 **11ms**（基线 20ms，采样 11/12/11），iframeBoot 8.7ms / glInit 25.5ms 均在环境带内；`navId` 三次互不相同。此前观测窗口平台静态带宽抖动（vendor three 691KB curl 35–47s ≈15KB/s、`networkidle` 30s 超时）为平台托管带宽问题，非代码回归；恢复后 three.module.min.js 691,648B / 1.38s ≈500KB/s。
 - **`ab:stage` 夹具复跑（2026-12-23，本地 dev，每变体 2 次）**：312 拍 A 中位 2363ms / B 2349.5ms（基线 2558，×0.92 内无回归）；52 拍 A 41.5ms / B 39ms，慢样本 67/65ms 为本地夹具种子伪迹（见 §4.1），线上 patrol 52 拍 `levelBuild` 中位 11ms 正常。明细见 `docs/research/fast-song-guard-ux.md` §6.2 与 `output/bench/ab-stage-{52,312}-p241.json`。
 - **可比口径纪律**：跨时段 `buildMs/stageMs` 绝对值不可比；可比只有 `levelBuild.ms` 与同会话交错 A/B。

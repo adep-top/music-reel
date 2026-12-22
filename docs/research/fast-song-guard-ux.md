@@ -110,7 +110,7 @@ T10 离线度量证明：160BPM 以上连续长句（375/250/220ms 拍距，4×1
 ### 6.1 `patrol:prod:quick`（线上 prod，`output/patrol/20261222-172622/patrol-summary.json`）
 
 - **functional 35/35 PASS，errors 0；capture 21 张截图，errors / overflow 0；prod-e2e export `ok=true`，errors 0**，总耗时 432.2s。
-- 导出成片：export 35.6s（render 11.4s / upload 24.2s，`direct-single`），体积 **24.28MiB**；巡检访客数据已清理。
+- 导出成片：export 35.6s（render 11.4s / upload 24.2s，`direct-single`），**1005 帧 / 25,460,721B（≈24.28MiB）/ 33.53s**，1080×1920 @30fps（帧数 ffprobe 实测 `nb_frames=1005`，非按时长估算）；巡检访客数据已清理。
 - **stage 子段判定：正常（class short · 52 拍）**，`levelBuild` 中位 **11ms / 基线 20ms**（回归比 1.9，阈值 38ms）。三次采样 `levelBuild` = **11 / 12 / 11ms**。
   - 子段中位（ms）：`iframeBoot 8.7`（环境带 2000）· `libParse 55.2` · `glInit 25.5`（环境带 2500）· `levelBuild 11` · `setLevel 37.6` · `other 89.8`；`iframeBoot`/`glInit` 均在环境带内，无环境抬升。
   - **`navId` 三次互不相同**：`1797960669830.2` / `1797960691897.7` / `1797960700906.8`（非 reload 重复采样）。
