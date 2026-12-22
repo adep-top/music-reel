@@ -2,6 +2,46 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [Unreleased] · 发票互锁与体验增强（对齐 `image-text-edit` P10-T1）
+
+**参考 `image-text-edit` 官方发票实现，补齐音乐站发票侧「已退款不可开票」兜底与开票面板体验。纯发票侧改动，无数据库 / 环境变量变更。**
+
+### 变更
+- `functions/_shared/invoices.ts`：新增 `INVOICE_ACTIVE_APPLICATION_STATUSES`（`pending/issuing/issued`，`rejected` 释放订单）、`INVOICE_APPLICATION_LOOKUP_MAX_PAGES`（20 页 × 100 = 2000 条）、`isActiveInvoiceApplicationStatus`、`InvoiceOrderRef`、`invoiceApplicationMatchesOrder`、`findActiveInvoiceApplicationForOrder`（超限 fail-closed 抛 `503 INVOICE_LOOKUP_INCOMPLETE`）、`assertOrdersInvoiceable`（已退款 / 不在平台可开票列表 → `409 INVOICE_ORDER_NOT_ELIGIBLE`）。
+- `functions/_shared/points.ts`：新增 `findOrdersByAnyIds`（按本地订单号 / `platform_order_no` 批量去重查询 `points_orders`，最多 100 个）。
+- `functions/invoices.ts`：`eligible-orders` 过滤平台 `status=refunded` 与本地 `points_orders.status=refunded`（`outTradeNo` 对齐本地订单号）并同步扣减 `total`；`submit` 调用平台申请前执行 `assertOrdersInvoiceable` 预检；`safeError` 保留 `INVOICE_LOOKUP_INCOMPLETE` 的 503。
+- `web/src/components/PointsCenter.vue`：开票申请备注输入（`note`，≤200 字）；可开票订单改 100 条/页并支持「加载更多（还有 N 笔）」与预选跨页查找；申请记录展示总条数与处理中自动刷新提示；提交成功提示含申请号并高亮新申请；`INVOICE_ORDER_NOT_ELIGIBLE` 明确文案并刷新可开票列表；提交校验/错误改写入 `submitError`（修复原 `eligibleError.value` 误用）；文案补充「已退款订单不可开票」与订单详情已退款提示。
+- `scripts/verify/verify-invoices.mjs`（50 → 74 项）与 `scripts/verify/verify-points-page.mjs`：覆盖已退款过滤与 total 扣减、提交前预检（本地单号 / 平台滞后返回）、`findActiveInvoiceApplicationForOrder` 分页匹配与 2000 条 fail-closed、`findOrdersByAnyIds`，以及面板新交互静态断言。
+
+### 边界说明
+- 参考项目的「退款发起前互锁」（管理端退款命中有效发票申请 → `409 PAYMENT_ORDER_INVOICED`，查询异常/超限 fail-closed 503）在 music-reel 暂不生效：本站没有管理员主动退款 / 原路退款入口（仅平台通知已退款后的逆向撤销 `revokePaidOrderRefund`）。本次已移植 `findActiveInvoiceApplicationForOrder` 共享 helper 与测试；未来新增管理端退款入口时必须在发起退款前调用。
+
+### 验收
+- `bun run verify:invoices` 74/74、`bun run verify:points-page`、`bunx --bun vite build` 全绿；未执行生产发布（上线需部署 `invoices` 云函数与 SPA）。
+
+## [Unreleased] · 免费领积分（公众号关注奖励 / 每日签到，PAY-15）
+
+**参照 `image-text-edit` 接入 adep 平台通用 app-rewards：关注公众号一次性 +25、每日签到 +2，积分入本应用账本；仅登录账号可领，本地幂等。**
+
+### 变更
+- `functions/_shared/mpRewards.ts`（新建）：平台客户端（`X-Adep-App-Key/Secret`、10s 超时、稳定错误码归一）+ `creditMpReward` 本地入账幂等（`points_mp_claims` 占位成功才 `grantPoints`，异常回滚台账行允许重试）。
+- `functions/points.ts`：新增 `POST /api/points/mp-status|mp-qrcode|mp-claim-follow|mp-checkin`，全部要求登录会话（未登录 `401 LOGIN_REQUIRED`，不请求平台），owner 只取会话 `account_ref`、不信任 body.userId。
+- `database/schema.sql`：新增 `points_mp_claims(owner_id, claim_key, platform_entry_id, points, created_at)`，主键 `(owner_id, claim_key)`（关注终身一次、签到 `mp_checkin:YYYY-MM-DD` 一天一次）。
+- `functions/_shared/points.ts`：流水 `reason` 增加 `mp_follow` / `mp_checkin`（汇总计入赠送发放）。
+- `web/src/api.js` / `PointsCenter.vue` / `PointsPage.vue` / `points.js`：积分中心新增「免费领积分」页签（`?tab=earn`）——未登录提示登录；获取公众号关注二维码 + 3s 轮询，扫码关注后自动领取；每日签到按钮与「今日已签到」；兑换码充值卡片复用；未配置密钥显示服务未配置 + 重试，不阻塞其它功能；关窗/卸载停止轮询。
+- `.env.example` + `scripts/set-mp-rewards-secret.mjs`：新增 `ADEP_MP_REWARDS_BASE_URL/APP_KEY/APP_SECRET`（secret 仅服务端）与写本地 `.env` / 线上 `music-reel` prod env 的脚本（`isSecret=true`，校验原有键无丢失）。
+- `scripts/verify/verify-points-mp.mjs` + `verify:points-mp`：53 项不联网回归（结构断言/平台契约/错误口径/关注与签到入账幂等/账号隔离/入账异常回滚重试）。
+
+### 上线前置（待执行）
+1. 平台 `super_admin` 调 `POST /api/v1/admin/wechat/app-rewards/apps` 登记 `{"appKey":"music-reel","name":"Music Reel","followPoints":25,"checkinPoints":2}`，保存一次性返回的 secret；
+2. `ADEP_MP_REWARDS_APP_SECRET=<secret> node scripts/set-mp-rewards-secret.mjs --all`；
+3. 迁移数据库（新增 `points_mp_claims`）并发布云函数（`points` 含 mp-* 路由）；
+4. 平台侧需开启 `WECHAT_MP_ENABLED` 且公众号凭据齐备，出网白名单含 `adep.top`（当前已含）。
+
+### 验收
+- `bun run verify:points-mp` 53/53、`bun run verify:points`、`bun run verify:points-page`、`bunx --bun vite build` 全绿。
+- 文档同步：`docs/points-payment.md`（免费领积分节）、`docs/requirements-marbleFrost.md` v3.54、`docs/plan-marbleFrost.md` PAY-15、`README.md`、`AGENTS.md`。
+
 ## [Unreleased] · 第 60 轮（v3.53 贴纸整包等待期预取，P2-37）
 
 **先度量后动手：主题由歌词+节拍确定性决定，音乐台等待期把预测主题的贴纸整包空闲预取进 HTTP 缓存；props 立牌经离线评估不集中，否决整包/分档。**
@@ -11,8 +51,8 @@
 - **props 立牌否决**：`scripts/build/props-hit-stats.mjs` 250 关，props webp 2,029,274B（4 组 ×16 张），仅 34/250 关（13.6%）含图片立牌，组内 rnd 均匀轮换、频次平直，Top4 组累计覆盖 13.6%，不集中，不为 props 另起整包/分档预取。产物 `docs/research/props-hit-stats.md` / `.json`。
 
 ### 变更
-- `web/src/enginePrefetch.js` 新增 `prefetchStickerPacks({lines, rhythm, durationMs})`：`whenIdle` 空闲 + `priority:'low'` 只抓 `_pack/<theme>.json`+`.bin`；失败静默、不阻塞交互；`warmupBlocked()`（saveData/2G）跳过照旧；已进 `#/drop|#/editor` 不重复预取；同主题内存去重 + HTTP 缓存兜底；`?noPrefetchStickers=1` 仅 A/B 对照（默认开启）。
-- `web/src/pages/Composer.vue` 在 `showSong(created)` 收敛点接入预取；`web/src/pages/Drop.vue` `__dropTiming` 追加 `prefetch={predicted, actual, hitThemes, wastedThemes, wastedBytes, fetchedAt}`。
+- `web/src/enginePrefetch.js` 新增 `prefetchStickerPacks({lines, rhythm, durationMs, songId})`：`whenIdle` 空闲 + `priority:'low'` 只抓 `_pack/<theme>.json`+`.bin`；失败静默、不阻塞交互；`warmupBlocked()`（saveData/2G）跳过照旧；已进 `#/drop|#/editor` 不重复预取；同主题内存去重 + HTTP 缓存兜底；`?noPrefetchStickers=1` 仅 A/B 对照（默认开启）。记录带身份 key（`song:<id>`，缺 id 退 `fp:<句数>:<歌词总长>:<时长>` 指纹）与 `predictedDurationMs`；空预测 / 无 fresh 分支都落窗覆盖旧身份，避免跨作品残留。
+- `web/src/pages/Composer.vue` 在 `showSong(created)` 收敛点接入预取；时长口径对齐 Drop（`created?.durationMs || 30000`，不用本地 fileDurMs 估算顶替）并传 songId。`web/src/pages/Drop.vue` `__dropTiming` 追加 `prefetch={record, predicted, actual, hitThemes, wastedThemes, wastedBytes, fetchedAt, predictedDurationMs}`；key 不匹配记 `record='stale'`（predicted=[]、wastedBytes=0），无记录 `record='none'`，匹配 `record='matched'`。
 - 只改 `web/src/*`，未动 `public/marble-drop/*`，`CACHE_VERSION` 维持 **md-v8**。
 
 ### 验收（本地，dev 5173，52 拍示例，冷 context、block SW，hit/miss 各 ×3）
@@ -23,7 +63,10 @@
 - **命中组**（音乐台上传+歌词触发真实预取）：`buildMs 1197/1058/952`（均值 1069）、`stageMs 969/730/749`（均值 816）、`pickMs 201/273/194`、`firstFrameMs 26/28/23`、`allMs 125/126/115`；预取空闲段 `night.json` 606B @3.27–4.29s、`night.bin` 523,166B @3.30–4.94s，纸墙段缓存再校验 @5.66–9.12s（body 走缓存）；`predicted=["night"]`、`actual=["night"]`、`hitThemes=["night"]`、`wastedBytes=0`。
 - **未命中组**（冷启动直接进纸墙）：`buildMs 1674/1634/1434`（均值 1581）、`stageMs 1476/1436/1195`（均值 1369）、`pickMs 188/190/227`、`firstFrameMs 808/1212/377`、`allMs 900/null/477`；`night.bin` 523,166B @3.00–3.17s 冷下。
 - 对照 v3.52 基线 `buildMs 1566/1755/1953`（均值 1758）：命中组均值 ≈ **−39.2%**，未命中组 −10.1% 同档；首帧贴纸命中 23–28ms vs 未命中 377–1212ms。miss 组 run2 `allMs=null`（二级解码时序字段缺一次，best-effort 口径内）。
-- 312 拍浏览器 A/B 未跑：预测成本与 pack 字节与拍数无关，离线 312 档 80 关已覆盖；长曲建台基线沿用 `verify:long` 与线上巡检口径。
+- **300 拍长曲本地 A/B ×3**（180s / 150 字 / 300 拍 / 9 段，夹具 `compactSparse150`）：预测 `night`+`music` 2 主题、预取 ≈1,020,282B；hit 均值 `buildMs 10918` / `pickMs 4943` / `stageMs 5963` / `firstFrameMs 64.3`、`record=matched`、`wastedBytes=0`；miss 均值 `11311` / `5049` / `6249` / `70.3`、`record=none`；差值 buildMs −3.5%、stageMs −4.6%（本地快网 firstFrame 不显著）。本关 music 为尾奏段、贴纸未在引擎落地，引擎未请求 music 包，该包属潜在浪费（线上以 `prefetch.actual`/`wastedBytes` 观测，不改引擎排布）。**线上 prod 禁 SW 冷 context ×3**（312 拍 / 485 命中 / 9 段，访客清理 6/6）：命中均值 `buildMs 6291` / `pickMs 2804` / `stageMs 3478` / `firstFrameMs 31`、`record=matched`、`wastedBytes=0`；未命中 `6726` / `2722` / `3995` / `580.7`、`record=none`；差值 buildMs −6.5%、stageMs −12.9%、firstFrame −550ms（29–34ms vs 356–748ms）。
+- **durationMs 敏感性扫描**（同歌词+节拍 ×{0.9,0.95,1.0,1.05,1.1} + 缺值落 30000，250 关）：±5% 内 0 关变化；×0.9 时 62/250（24.8%）多切出 `music` 间奏主题；缺值落 30000 时 46/250（18.4%）主题漂移（+38/−8）。链路审计：上传路径两侧同源；AI 路径 durationMs 可能为 null、两侧都落 30000；Composer 旧兜底的本地 fileDurMs 估算 Drop 侧看不到，已对齐。
+- **跨作品残留 bug 修复**：旧 `!fresh.length` 分支只写内存不落 `window.__prefetchStickers`，先预取 A → 回音乐台进 B（主题都在缓存）→ Drop 读到 A 旧记录，predicted/bytes 归错、wastedBytes 脏；修法见上（身份 key + 两分支落窗 + record 状态）。
+- **不预取边界**：纯音乐 / 无歌词 `predictThemes` 返空不预取；进纸墙后改歌词 / 拖句 / 重新切段致主题漂移，预取包计入 `wastedBytes`、不二次预取；saveData / 2G 跳过。
 - `verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 9/9、`verify:no-tts` 14/14、`verify:align` 75/75、`verify:drop:calib` 32/32、`stickers:check` 20 主题、`font:check` 三片全绿。
 
 ## [Unreleased] · 第 59 轮（v3.52 手写体第三片，频次三片切分）

@@ -200,6 +200,226 @@
       "total": 573914
     }
   },
+  "durationSensitivity": {
+    "factors": [
+      {
+        "factor": 0.9,
+        "levels": 250,
+        "changed": 62,
+        "changedRate": 0.248,
+        "addedTotal": 62,
+        "removedTotal": 0,
+        "avgAddedPerChanged": 1,
+        "avgRemovedPerChanged": 0,
+        "wasteBytes": 30783620,
+        "missingBytes": 0,
+        "changedRows": [
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          },
+          {
+            "beats": 120,
+            "added": [
+              "music"
+            ],
+            "removed": []
+          }
+        ]
+      },
+      {
+        "factor": 0.95,
+        "levels": 250,
+        "changed": 0,
+        "changedRate": 0,
+        "addedTotal": 0,
+        "removedTotal": 0,
+        "avgAddedPerChanged": 0,
+        "avgRemovedPerChanged": 0,
+        "wasteBytes": 0,
+        "missingBytes": 0,
+        "changedRows": []
+      },
+      {
+        "factor": 1,
+        "levels": 250,
+        "changed": 0,
+        "changedRate": 0,
+        "addedTotal": 0,
+        "removedTotal": 0,
+        "avgAddedPerChanged": 0,
+        "avgRemovedPerChanged": 0,
+        "wasteBytes": 0,
+        "missingBytes": 0,
+        "changedRows": []
+      },
+      {
+        "factor": 1.05,
+        "levels": 250,
+        "changed": 0,
+        "changedRate": 0,
+        "addedTotal": 0,
+        "removedTotal": 0,
+        "avgAddedPerChanged": 0,
+        "avgRemovedPerChanged": 0,
+        "wasteBytes": 0,
+        "missingBytes": 0,
+        "changedRows": []
+      },
+      {
+        "factor": 1.1,
+        "levels": 250,
+        "changed": 0,
+        "changedRate": 0,
+        "addedTotal": 0,
+        "removedTotal": 0,
+        "avgAddedPerChanged": 0,
+        "avgRemovedPerChanged": 0,
+        "wasteBytes": 0,
+        "missingBytes": 0,
+        "changedRows": []
+      }
+    ],
+    "missing": {
+      "scenario": "missing-durationMs-30000",
+      "levels": 250,
+      "changed": 46,
+      "addedTotal": 38,
+      "removedTotal": 8,
+      "wasteBytes": 18867380,
+      "missingBytes": 3972080,
+      "changedRate": 0.184
+    }
+  },
   "verdict": {
     "gate": "full-prefetch",
     "strictRate": 1,
