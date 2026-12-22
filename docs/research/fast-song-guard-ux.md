@@ -2,6 +2,7 @@
 
 > 配套数据：[`fast-song-guard-ux.json`](fast-song-guard-ux.json)。前置度量见 [`fast-song-timing.md`](fast-song-timing.md)（T10，v3.59）。
 > 本轮**只改提示与自动拆句，不放宽任何判据**：≤40ms 时序门槛、240Hz 子步、≤2px 穿透、`violations` 门槛、容量守卫门限均未动。
+> **已发布上线**：线上 `https://music-reel.adep.top/`，首页 bundle `assets/index-450yURFK.js`（271.84KB / gzip 101.89KB，three 未回首屏包）；H19 文案落在懒加载 chunk——`marbleLimits-6st-jH-m.js`（「这首排不下」）、`Composer-C2AjD5DV.js` / `Drop-DGOmPXm_.js`（「自动拆成短句」「切纯音乐模式」），线上 grep 可验；`sw.js` 仍 `md-v11`。
 
 ## 1. 背景与问题
 
@@ -125,7 +126,18 @@ T10 离线度量证明：160BPM 以上连续长句（375/250/220ms 拍距，4×1
 
 - **52 拍注**：本地合成夹具 `levelBuild` 随种子起伏（夹具伪迹，基线判定不得被本地夹具触发）；两档慢样本 67 / 65ms 为单次种子抖动，快样本 16 / 13ms 低于基线，线上 patrol 52 拍 `levelBuild` 中位 11ms 正常。
 - **312 拍**：两变体中位均在基线 ×1.9 内且低于基线，长曲建台无退化；Δ(B−A) `levelBuild` −13.5ms，stickerAll 对照无负向。
-- **`navId` 说明**：fixture 模式脚本返回体不采集 `navId`（每次新建/销毁本地 iframe）；`navId` 互不相同的硬断言在 prod-e2e patrol 的线上三次采样已核对（见 6.1）。
+- **`navId` 说明**：fixture 模式脚本返回体不采集 `navId`（每次新建/销毁本地 iframe）；`navId` 互不相同的硬断言在 prod-e2e patrol 的线上三次采样已核对（见 6.1 / 6.3）。
+
+### 6.3 发布后复跑 `patrol:prod:quick`（线上 prod，`output/patrol/20261222-174437/patrol-summary.json`）
+
+> 前端重新 publish 后趁带宽窗口复跑，确认新前端在线上 functional + prod-e2e 均绿、stage 判定仍正常。
+
+- **functional 35/35 PASS，errors 0；capture 21 张截图，errors / overflow 0；prod-e2e export `ok=true`，errors 0**，总耗时 335s。
+- 导出成片：export 35.5s（render 10.7s / upload 24.8s，`direct-single`），**1005 帧 / 25,460,721B（≈24.28MiB）/ 33.53s**，1080×1920 @30fps（帧数 ffprobe `nb_frames=1005` 实测）；巡检访客数据已清理。
+- **stage 子段判定：正常（class short · 52 拍）**，`levelBuild` 中位 **12ms / 基线 20ms**（回归比 1.9，阈值 38ms）。三次采样 `levelBuild` = **12 / 12 / 10ms**。
+  - 子段中位（ms）：`iframeBoot 5.5`（环境带 2000）· `libParse 55.6` · `glInit 27.2`（环境带 2500）· `levelBuild 12` · `setLevel 34.6` · `other 96.0`；`iframeBoot`/`glInit` 均在环境带内。
+  - **`navId` 三次互不相同**：`1797961691453.7` / `1797961695819.8` / `1797961697923.3`（非 reload 重复采样）。
+- 复核：线上首页 200（0.48s）；`index-450yURFK.js` 可达，H19 三句文案在对应懒 chunk 内 grep 命中（见抬头）；`sw.js` = `md-v11`。
 
 ## 7. 边界与未做
 

@@ -207,6 +207,62 @@
         "verdict": "正常无回归（A ×0.924 / B ×0.919）"
       },
       "navId": "fixture 模式返回体不采集 navId；navId 互不相同判定见 patrol:prod:quick 线上三次采样"
+    },
+    "published": {
+      "url": "https://music-reel.adep.top/",
+      "homeBundle": "assets/index-450yURFK.js",
+      "homeBundleSizeKB": 271.84,
+      "homeBundleGzipKB": 101.89,
+      "h19Chunks": {
+        "headline": "marbleLimits-6st-jH-m.js（「这首排不下」）",
+        "actions": [
+          "Composer-C2AjD5DV.js",
+          "Drop-DGOmPXm_.js（「自动拆成短句」「切纯音乐模式」）"
+        ]
+      },
+      "swCacheVersion": "md-v11",
+      "threeNotInFirstScreen": true,
+      "note": "H19 文案在懒加载 chunk，首页 index 不含；线上 grep 可验。"
+    },
+    "patrol:prod:quick-postPublish": {
+      "report": "output/patrol/20261222-174437/patrol-summary.json",
+      "functional": "35/35 PASS, errors 0",
+      "capture": "21 shots, errors 0, overflow 0",
+      "prodE2eExport": {
+        "ok": true,
+        "frames": 1005,
+        "bytes": 25460721,
+        "bytesMiB": 24.28,
+        "durationSec": 33.53,
+        "exportSec": 35.5,
+        "renderSec": 10.7,
+        "uploadSec": 24.8,
+        "uploadMode": "direct-single",
+        "resolution": "1080x1920@30fps"
+      },
+      "stageVerdict": "正常（short · 52 拍）",
+      "stage": {
+        "levelBuildMedianMs": 12,
+        "levelBuildSamplesMs": [
+          12,
+          12,
+          10
+        ],
+        "iframeBootMedianMs": 5.5,
+        "libParseMedianMs": 55.6,
+        "glInitMedianMs": 27.2,
+        "setLevelMedianMs": 34.6,
+        "otherMedianMs": 96,
+        "baselineLevelBuildMedianMs": 20,
+        "regressionRatio": 1.9
+      },
+      "navId": [
+        "1797961691453.7",
+        "1797961695819.8",
+        "1797961697923.3"
+      ],
+      "navIdDistinct": true,
+      "totalSec": 335
     }
   },
   "browserEvidence": {
