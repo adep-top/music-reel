@@ -182,6 +182,7 @@ bun run verify:points-risk # PAY-07 运营风控单测（54 项，不联网：�
 bun run verify:account  # PAY-09 账号登录绑定与资产归并单测（本地内存 mock DB + 本地 HTTP mock 平台，不联网：配置 503/开放重定向与 state 校验/URL 不含 Key、会话只存摘要、逐表迁移与对账流水、平台 merge 方向、幂等不重复加余额、跨设备余额相加、失败不落库、两类冲突 409、伪造访客头越权、撤销/过期 401、退出轮换 visitor、前端静态断言）
 bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 demo/piano-slow-fast；需 ffmpeg；--strict 失败退出码 1）
 bun run verify:auto      # 无歌词自动氛围歌词单测（38 项：快/慢/无节拍/30–180s/混合节拍，校验通过且节点数==字数、确定性；不联网）
+bun run verify:fast-song-guard # 快歌长句拦截可读提示 + 一键拆句回归（不联网：超域必出可读提示含数字与动作入口、技术码不进主文案、拆句字数守恒/多重集/顺序一致、校验层×容量守卫口径一致；可修复档拆后一字一片、片片必撞、时序 ≤40ms、无超容差穿透）
 bun run verify:auto:e2e  # 一键生成 MV 端到端（21 项，需先 bun run dev：loading 遮罩 + 默认纯音乐保留球与拨片 + 一键导出出下载成片 + 开启自动歌词拨片就位 + 0 次 TTS 念白请求）
 bun run verify:drop      # 3D 纸墙版端到端（22 项，需先 bun run dev）：关卡建成 / 碰撞 ≥8 且 ≥1 次每秒 / 分段 ≥2 / 无 2.6s 以上空墙 / 抽 4 帧有内容 / 导出走精确帧且帧数=时长×30 / 成片三个时间点画面不同（静帧守卫）/ 自检报告帧数与体积对得上且无 NaN / 落库
 bun run verify:align     # 对位纯函数单测（75 项，不联网）：LRC/SRT/VTT/纯文本解析 / lrclib 检索（注入 mock）/ 合成谐波起音误差 ≤25ms / 噪声下仍抓全 / 逐字吸附与超窗不吸 / 相位估计 / 关卡 offset·lineShifts·分段覆盖 / 成片自检报告判定与文件名清洗

@@ -1,0 +1,69 @@
+{
+  "version": "v3.60",
+  "round": 66,
+  "task": "P2-41",
+  "date": "2026-12-23",
+  "title": "快歌长句被拦时的可读提示 + 一键缓解",
+  "snapshotSha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
+  "cacheVersion": "md-v11",
+  "scope": {
+    "changed": ["web/src/render/marbleLimits.js", "web/src/pages/Composer.vue", "web/src/pages/Drop.vue", "scripts/verify/verify-fast-song-guard.mjs"],
+    "untouched": ["public/marble-drop/*", "物理 240Hz 子步", "≤2px 穿透约束", "violations 门槛", "容量守卫门限", "≤40ms 时序门槛"],
+    "noCodePublished": true
+  },
+  "guardContract": {
+    "readableReason": true,
+    "numbersInReason": ["BPM", "字间隔 ms", "句长 chars", "总字数"],
+    "actionEntries": ["split-lines", "换歌词", "切纯音乐模式"],
+    "codeOnlyInCollapsedDetail": true,
+    "validatorAndGuardSharedThresholds": true,
+    "sameInputSameConclusion": true
+  },
+  "consistencyTable": [
+    { "label": "demo 基线", "validatorOk": true, "nodes": 36, "chars": 36, "dropped": 0, "hits": null, "maxMs": null, "p95Ms": null, "minGapPx": null, "overTolFrames": null, "note": "校验过 ↔ 一字一片" },
+    { "label": "375ms（≈160BPM）4×11 连续", "validatorOk": false, "nodes": 0, "chars": 44, "dropped": 44, "hits": 0, "maxMs": null, "p95Ms": null, "minGapPx": 0, "overTolFrames": 0, "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式" },
+    { "label": "250ms（≈240BPM）4×11 连续", "validatorOk": false, "nodes": 0, "chars": 44, "dropped": 44, "hits": 0, "maxMs": null, "p95Ms": null, "minGapPx": 0, "overTolFrames": 0, "note": "校验拒 ↔ 排布全弃，无静默破片；动作指向纯音乐模式" },
+    { "label": "拆后可修复档（3 句 ×11 字 @700ms，拆 6/5）", "validatorOk": true, "nodes": 33, "chars": 33, "dropped": 0, "hits": 33, "maxMs": 16.7, "p95Ms": 16.7, "minGapPx": 64.64, "overTolFrames": 0, "note": "拆后一字一片、片片必撞、时序 ≤40ms、无超容差穿透" }
+  ],
+  "repair": {
+    "rule": "长句按拍点拆成 6–9 字短句，守同句字序、不丢字、不改文字，只加句内断点；时间按原句时间窗均分",
+    "charConservation": true,
+    "charMultisetIdentical": true,
+    "orderAndTextIdentical": true,
+    "revalidateAfterRepair": true,
+    "repairableBand": "快段长句（≥10 字）字间隔 0.45–0.8s；拆成短句后字间隔 ≥0.45s",
+    "unrepairableBand": "字间隔 <0.45s（单字密度极限），拆句救不回，引导纯音乐模式"
+  },
+  "verify": {
+    "verify:fast-song-guard": "pass",
+    "verify:marble": "pass",
+    "verify:drop": "22/22",
+    "verify:auto:e2e": "21/21",
+    "verify:auto": "38/38",
+    "verify:stickers": "pass",
+    "verify:drop:calib": "32/32",
+    "verify:align": "75/75",
+    "verify:no-tts": "14/14",
+    "verify:ai": "pass",
+    "stickers:check": "20 主题",
+    "font:check": "三片全绿",
+    "viteBuild": "index 271.83KB，three 未回首屏包"
+  },
+  "online": {
+    "bandwidth": {
+      "resource": "/marble-drop/vendor/three.module.min.js",
+      "bytes": 691648,
+      "downloadedBytes": 401184,
+      "durationSec": 25,
+      "speedBpsApprox": 16047,
+      "note": "平台静态限速；ab:stage / patrol:prod:quick 浏览器段阻塞，按规则跳过，待带宽恢复复跑"
+    },
+    "ab:stage": "deferred-bandwidth",
+    "patrol:prod:quick": "deferred-bandwidth"
+  },
+  "browserEvidence": {
+    "note": "超域产品路径复现需注入快歌夹具（375/250ms 节拍）；本轮以离线回归断言守卫契约（可读提示含数字与入口、码不进主文案、拆句守恒与口径一致）。verify:drop / auto:e2e 已在真实产品路径（本地 dev）跑通导出，未出现守卫误拦。",
+    "beforeState": "T10 已记录：375/250/220ms 连续多句 0/44 被容量守卫全弃 + 校验拦截，用户侧只见到按钮灰 / 无引导 / 裸码风险。",
+    "afterState": "Composer.vue 上传预检卡 + Drop.vue 守卫卡：归因 + 建议 + 自动拆句 / 换歌词 / 切纯音乐入口；技术码仅进折叠详情；Drop 超域禁导出。"
+  }
+}

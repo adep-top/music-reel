@@ -28,6 +28,7 @@ import { exportVideo, exportFormats } from '../render/exporter.js'
 import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
+import { validateMarbleInput, guardVerdict, autoRepairLines } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
 import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 
@@ -82,7 +83,7 @@ const autoAlign = reactive({ running: false, report: null, prevOffsetMs: 0, ab: 
 const lyricsSource = ref('song')   // song | lrclib | import
 const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
-  safe: true, loop: true, ambient: false, ignorePrecheck: false,
+  safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
 })
 
 let stage = null
@@ -174,6 +175,32 @@ const rhythmLabel = computed(() => {
 })
 // 手动覆盖按「时间锚点」存：段落被重切后锚点找不到归属的会进这里（不串段，只提示）
 const lostEdits = computed(() => lostSectionEdits(sections.value, cfg.sections))
+// P2-41 快歌长句守卫：与上传页共用同一份 MARBLE_LIMITS 阈值，同一输入同一结论；
+// 超域给可读归因 + 建议 + 动作入口，技术码只进折叠诊断详情。
+const frostGuard = computed(() => {
+  if (cfg.lyricsOff) return { ok: true, verdict: null, errors: [] }
+  const lines = originLines.value
+  if (!lines.length) return { ok: true, verdict: null, errors: [] }
+  const v = validateMarbleInput({ durationMs, lines, rhythm: rhythmCache })
+  return { ok: v.ok, verdict: guardVerdict(v), errors: v.errors, stats: v.stats }
+})
+
+// 一键缓解：把可拆句长句按拍点拆成 6–9 字短句（守字序、不丢字、不改文字），写回歌词并重建
+function applyAutoSplitDrop() {
+  const rep = autoRepairLines({ durationMs, lines: originLines.value, rhythm: rhythmCache })
+  if (!rep.changed) { toast('当前歌词没有可自动拆分的长句', 'error'); return }
+  cfg.lyrics = rep.lines
+  readOriginLines()
+  toast(`已拆 ${rep.repairs.length} 句长句，正在重建舞台…`, 'success')
+  scheduleRebuild(0)
+}
+function toPureMusicDrop() {
+  cfg.lyricsOff = true
+  cfg.lyrics = []
+  readOriginLines()
+  toast('已切到纯音乐模式（不渲染歌词 / 拨片）', 'success')
+  scheduleRebuild(0)
+}
 const vocalLabel = computed(() => ({
   idle: '未分析人声',
   analyzing: '正在听人声…',
@@ -261,6 +288,7 @@ async function destroyStage() {
 
 /** 原始歌词行（过滤空行 + 按时间排序）：行下标要和关卡里的歌词行一一对应，拖拽才有意义 */
 function readOriginLines() {
+  if (cfg.lyricsOff) { originLines.value = []; return [] }
   const src = (cfg.lyrics?.length ? cfg.lyrics : (song.value?.lyrics?.lines || []))
     .map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
     .filter((l) => l.text.trim())
@@ -967,6 +995,7 @@ function loadCfgFrom(videoRow) {
   if (typeof d.loop === 'boolean') cfg.loop = d.loop
   if (typeof d.ambient === 'boolean') cfg.ambient = d.ambient
   if (typeof d.ignorePrecheck === 'boolean') cfg.ignorePrecheck = d.ignorePrecheck
+  if (typeof d.lyricsOff === 'boolean') cfg.lyricsOff = d.lyricsOff
   cfgLoaded = true
 }
 
@@ -979,7 +1008,7 @@ function saveCfg() {
       offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
       lyrics: cfg.lyrics, lyricsSource: lyricsSource.value,
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
-      ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck,
+      ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
     }
     // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
     api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
@@ -1079,6 +1108,12 @@ async function rebuild() {
 
 async function onExport() {
   if (!stage || exporting.value) return
+  // P2-41：超域（快歌长句 / 字数 / 曲长）先拦住导出，给可读归因与缓解入口，不产出破片成片
+  if (!frostGuard.value.ok) {
+    const v = frostGuard.value.verdict
+    toast(`${v.reason} ${v.suggestion}`, 'error')
+    return
+  }
   pause()
   // 渲染前抽帧预检：先确认每一段都有画面，别把空帧渲染成 30 秒成片
   let pcInfo = { ran: false, frames: 0, blank: 0, loopDiff: null }
@@ -1357,7 +1392,7 @@ onBeforeUnmount(() => {
           <a v-if="downloadUrl" class="btn ghost dl download-btn" data-testid="download-btn" :href="downloadUrl" :download="downloadName" title="下载成片">
             <Icon name="download" :size="15" />下载
           </a>
-          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage" @click="onExport">
+          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
           </button>
@@ -1419,6 +1454,22 @@ onBeforeUnmount(() => {
       </div>
 
       <aside class="drop-side">
+        <div v-if="frostGuard.verdict && !frostGuard.ok" class="card frost-guard">
+          <div class="guard-title">{{ frostGuard.verdict.headline }}</div>
+          <div class="guard-reason">{{ frostGuard.verdict.reason }}</div>
+          <div class="guard-suggest">{{ frostGuard.verdict.suggestion }}</div>
+          <div class="guard-actions">
+            <button v-if="frostGuard.verdict.action === 'split-lines'" type="button" class="btn sm primary" @click="applyAutoSplitDrop">
+              <Icon name="wand" :size="14" /> 自动拆成短句
+            </button>
+            <button type="button" class="btn sm" @click="openLyrics">换歌词</button>
+            <button type="button" class="btn sm ghost" @click="toPureMusicDrop">切纯音乐模式</button>
+          </div>
+          <details class="guard-detail">
+            <summary>诊断详情</summary>
+            <span v-if="frostGuard.verdict.detail">码：{{ frostGuard.verdict.detail.code }}<template v-if="frostGuard.verdict.detail.chars"> · 句长 {{ frostGuard.verdict.detail.chars }} 字</template><template v-if="frostGuard.verdict.detail.gapMs"> · 字间隔 {{ (frostGuard.verdict.detail.gapMs / 1000).toFixed(2) }}s</template></span>
+          </details>
+        </div>
         <div class="card">
           <div class="row">
             <button class="btn primary wide" :disabled="loading || !stage" @click="togglePlay">
@@ -1688,6 +1739,13 @@ onBeforeUnmount(() => {
 .export-strip i { display: block; height: 100%; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .2s; }
 .drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; }
 .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
+.frost-guard { border-color: rgba(255,120,140,.32); color: #ffc9d0; }
+.guard-title { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
+.guard-reason { font-size: 12.5px; line-height: 1.55; }
+.guard-suggest { font-size: 12px; line-height: 1.55; margin-top: 4px; opacity: .92; }
+.guard-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.guard-detail { margin-top: 8px; font-size: 11.5px; color: var(--muted, #9aa); }
+.guard-detail summary { cursor: pointer; }
 .row { display: flex; gap: 8px; align-items: center; }
 .row.wrap { flex-wrap: wrap; margin-top: 8px; }
 .row.between { justify-content: space-between; }

@@ -22,6 +22,24 @@ export const MARBLE_LIMITS = {
   fastLongLineChars: 10,
   fastShortMinChars: 6,
   fastShortMinGapMs: 450,
+  // 自动拆句：拆出的短句目标字数区间 6–9（守字序、不丢字、不改文字）
+  autoSplitMinChars: 6,
+  autoSplitMaxChars: 9,
+}
+
+/** 可执行动作枚举：拆句 / 删字降密 / 放缓节拍 / 切纯音乐模式。 */
+export const GUARD_ACTION = {
+  SPLIT: 'split-lines',
+  SHORTEN: 'shorten',
+  SLOW: 'slow-down',
+  PURE: 'pure-music',
+}
+
+/** 由拍距（ms）估算 BPM；缺节拍时退 null。 */
+export function bpmFromPeriod(beatPeriodMs) {
+  const p = Number(beatPeriodMs)
+  if (!(p > 0)) return null
+  return Math.round(60000 / p)
 }
 
 /** 与 buildRunNodes 一致的字数口径：去掉空白后逐 code point 计数。 */
@@ -126,11 +144,83 @@ export function validateMarbleInput({ durationMs, lines, rhythm } = {}) {
     lineStats.sort((a, b) => a.li - b.li)
   }
 
+  errors.forEach((e) => decorate(e, rhythm))
+
   return {
     ok: errors.length === 0,
     errors,
     warnings,
     stats: { durationMs: dur, totalChars, maxLineChars, lines: lineStats },
+  }
+}
+
+/** 把一句文本切成 6–9 字短句（守字序、不丢字；返回字数组的数组）。 */
+export function chunkChars(text, { min = MARBLE_LIMITS.autoSplitMinChars, max = MARBLE_LIMITS.autoSplitMaxChars } = {}) {
+  const chars = Array.from(String(text || '').replace(/\s/g, ''))
+  if (!chars.length) return []
+  const chunks = Math.ceil(chars.length / max)
+  const size = Math.ceil(chars.length / chunks)
+  const out = []
+  for (let i = 0; i < chars.length; i += size) out.push(chars.slice(i, i + size))
+  return out
+}
+
+/**
+ * 一键缓解：把可拆句拦截的长句按拍点拆成 6–9 字短句，重跑校验。
+ * 守同句字序、不丢字、不改文字内容，只增加句内断点（时间按原句时间窗均分）。
+ * 救不回（单字密度极限 / 曲长 / 总字数）时保持拦截，动作指向纯音乐模式。
+ * @returns {{ok:boolean, changed:boolean, lines:Array, repairs:Array, errors:Array, verdict:object}}
+ */
+export function autoRepairLines({ durationMs, lines, rhythm } = {}) {
+  const L = MARBLE_LIMITS
+  const source = (Array.isArray(lines) ? lines : []).map((l) => ({ startMs: Number(l?.startMs) || 0, text: String(l?.text || '') }))
+  const v0 = validateMarbleInput({ durationMs, lines: source, rhythm })
+  if (v0.ok) {
+    return { ok: true, changed: false, lines: source, repairs: [], errors: [], verdict: guardVerdict(v0) }
+  }
+  const splittable = new Set([GUARD_ACTION.SPLIT])
+  const byLi = new Map(v0.errors.filter((e) => Number.isInteger(e.li)).map((e) => [e.li, e]))
+  const out = []
+  const repairs = []
+  let changed = false
+  source.forEach((l, i) => {
+    const er = byLi.get(i)
+    const chars = Array.from(l.text.replace(/\s/g, ''))
+    if (er && splittable.has(er.action) && chars.length > L.autoSplitMaxChars) {
+      const pieces = chunkChars(l.text)
+      const nextStart = i < source.length - 1 ? source[i + 1].startMs : (Number(durationMs) || 30000)
+      const span = Math.max(nextStart - l.startMs, chars.length * 160)
+      pieces.forEach((piece, k) => {
+        out.push({ startMs: Math.round(l.startMs + (span * k) / pieces.length), text: piece.join('') })
+      })
+      repairs.push({ li: i, chars: chars.length, pieces: pieces.length, code: er.code })
+      changed = true
+    } else {
+      out.push(l)
+    }
+  })
+  const v1 = validateMarbleInput({ durationMs, lines: out, rhythm })
+  return { ok: v1.ok, changed, lines: out, repairs, errors: v1.errors, verdict: guardVerdict(v1) }
+}
+
+/**
+ * 汇总成界面可直接消费的判定块：主文案（可读归因 + 建议 + 动作），技术码仅进 detail。
+ * 校验层与容量守卫共用 MARBLE_LIMITS 同一套阈值，保证同一输入同一结论。
+ */
+export function guardVerdict(v) {
+  if (!v) v = { ok: true, errors: [], warnings: [] }
+  if (v.ok) {
+    return { ok: true, headline: '已在支持范围内', reason: '', suggestion: '', action: null, detail: null, warnings: v.warnings || [] }
+  }
+  const e = v.errors[0] || {}
+  return {
+    ok: false,
+    headline: '这首排不下，下面是具体原因与调整建议',
+    reason: e.message || '',
+    suggestion: e.suggestion || '',
+    action: e.action || GUARD_ACTION.PURE,
+    detail: { code: e.code ?? '', li: e.li, chars: e.chars, gapMs: e.gapMs },
+    warnings: v.warnings || [],
   }
 }
 
@@ -162,6 +252,50 @@ export function parseLyricLines(raw, durationMs) {
   const total = durationMs && durationMs > 0 ? durationMs : lines.length * 4500
   const step = Math.round(total / lines.length)
   return lines.map((t, i) => ({ startMs: i * step, text: t }))
+}
+
+/** 按错误码补结构化动作与可读建议（主文案不含技术码，码仅进折叠诊断详情）。 */
+function decorate(e, rhythm) {
+  const L = MARBLE_LIMITS
+  const bpm = bpmFromPeriod(rhythm?.beatPeriod)
+  const bpmText = bpm ? `（≈${bpm}BPM）` : ''
+  switch (e.code) {
+    case 'E_DURATION_OUT':
+      e.action = GUARD_ACTION.SHORTEN
+      e.suggestion = `曲长需在 ${L.minDurationMs / 1000}–${L.maxDurationMs / 1000}s；可截取到 ${L.maxDurationMs / 1000}s 以内，或改用纯音乐模式`
+      break
+    case 'E_TOTAL_CHARS':
+      e.action = GUARD_ACTION.SHORTEN
+      e.suggestion = `歌词需 ≤${L.maxChars} 字，可删减长句，或改用纯音乐模式`
+      break
+    case 'E_LINE_CHARS':
+      e.action = GUARD_ACTION.SPLIT
+      e.suggestion = `单句 ≤${L.maxLineChars} 字；可点「自动拆句」按拍点拆成 ${L.autoSplitMinChars}–${L.autoSplitMaxChars} 字短句，或手动断句`
+      break
+    case 'E_FAST_LONG_DENSE':
+      // 短句密度下限 0.45s：拍距仍低于该值时拆句也救不回，只能转纯音乐
+      e.action = (e.gapMs ?? 0) < L.fastShortMinGapMs ? GUARD_ACTION.PURE : GUARD_ACTION.SPLIT
+      e.suggestion = e.action === GUARD_ACTION.PURE
+        ? `快段字间隔已到单字密度极限（<${(L.fastShortMinGapMs / 1000).toFixed(2)}s${bpmText}），自动拆句也无法缓解，建议改用纯音乐模式`
+        : `快段长句（≥${L.fastLongLineChars} 字）字间隔需 ≥${(L.fastMinGapMs / 1000).toFixed(1)}s；可拆成 ${L.autoSplitMinChars}–${L.autoSplitMaxChars} 字短句（短句需 ≥${(L.fastShortMinGapMs / 1000).toFixed(2)}s${bpmText}），仍排不下则改纯音乐模式`
+      break
+    case 'E_FAST_SHORT_DENSE':
+      e.action = GUARD_ACTION.PURE
+      e.suggestion = `快段短句字间隔 <${(L.fastShortMinGapMs / 1000).toFixed(2)}s${bpmText}，已到单字密度极限；建议改用纯音乐模式`
+      break
+    case 'E_SLOW_DENSE':
+      e.action = GUARD_ACTION.SLOW
+      e.suggestion = `慢段相邻字间隔需 ≥${(L.slowMinGapMs / 1000).toFixed(1)}s；建议拉长句间时间窗或放缓节拍，否则改纯音乐模式`
+      break
+    case 'E_SLOW_LONG_DENSE':
+      e.action = GUARD_ACTION.SPLIT
+      e.suggestion = `慢段长句字间隔需 ≥${(L.slowLongLineMinGapMs / 1000).toFixed(1)}s；可拆成短句或拉长时间窗`
+      break
+    default:
+      e.action = GUARD_ACTION.PURE
+      e.suggestion = '超出当前支持范围，建议改用纯音乐模式'
+  }
+  return e
 }
 
 /** 把校验错误拼成界面提示（最多显示前 3 条，其余概括）。 */

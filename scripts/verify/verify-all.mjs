@@ -42,6 +42,7 @@ steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['sc
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
+steps.push(['快歌长句拦截可读提示 + 一键拆句', 'bun', ['scripts/verify/verify-fast-song-guard.mjs']])
 steps.push(['小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）', 'bun', ['scripts/verify/align.mjs']])
 if (spawnSync('ffmpeg', ['-version']).status === 0) {
   steps.push(['T3 真实歌曲节拍回归', 'bun', ['scripts/verify/rhythm-samples.mjs', '--strict']])

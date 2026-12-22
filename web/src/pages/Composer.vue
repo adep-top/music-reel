@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { friendlyError, toast } from '../ui.js'
-import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, formatInputErrors } from '../render/marbleLimits.js'
+import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, guardVerdict, autoRepairLines, GUARD_ACTION } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
@@ -138,15 +138,35 @@ const fileSizeText = computed(() => {
 
 // 上传前只做静态范围提示（曲长 / 总字数 / 单句长度）与无节拍下的字距预估；
 // 真正的节奏校验在编辑器拿到节拍表后由 validateMarbleInput 负责，两处共用同一份规则。
-const frostPreview = computed(() => {
+const frostInput = computed(() => {
   if (mode.value !== 'upload' || !fileDurMs.value) return null
-  const v = validateMarbleInput({
+  return validateMarbleInput({
     durationMs: fileDurMs.value,
     lines: parseLyricLines(up.lyrics, fileDurMs.value),
     rhythm: null,
   })
-  return v.ok ? null : formatInputErrors(v.errors, 2)
 })
+const frostVerdict = computed(() => (frostInput.value ? guardVerdict(frostInput.value) : null))
+
+// 一键缓解：把可拆句的长句按拍点拆成 6–9 字短句（守字序、不丢字、不改文字），写回歌词框
+function applyAutoSplit() {
+  const rep = autoRepairLines({
+    durationMs: fileDurMs.value,
+    lines: parseLyricLines(up.lyrics, fileDurMs.value),
+    rhythm: null,
+  })
+  if (!rep.changed) { toast('当前歌词没有可自动拆分的长句', 'error'); return }
+  up.lyrics = rep.lines.map((l) => l.text).join('\n')
+  toast(`已把 ${rep.repairs.length} 句长句拆成短句，可再检查一遍`, 'success')
+}
+function toPureMusic() {
+  up.genLyrics = false
+  up.renderLyrics = false
+  toast('已切到纯音乐模式（不渲染歌词 / 拨片）', 'success')
+}
+function focusLyrics() {
+  nextTick(() => document.getElementById('up-lyrics')?.focus())
+}
 
 // 歌词实时统计（纯文本 / LRC 均可解析）
 const lyricStats = computed(() => {
@@ -624,8 +644,22 @@ onBeforeUnmount(stopPoll)
           </p>
           <p v-if="preRhythmLabel" class="hint pre-rhythm-hint" :data-state="preRhythmState" :style="preRhythmState === 'ok' ? 'color:#9be7c4' : 'color:#ffd9a8'">{{ preRhythmLabel }}</p>
           <p v-if="uploadNotice" class="hint" style="color:#9be7c4">{{ uploadNotice }}</p>
-          <div v-if="frostPreview" class="note-card" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
-            若使用「弹珠落片 · 霜玻风铃」模板：{{ frostPreview }}（仍可上传用于其它模板；霜玻风铃不会进入排布）
+          <div v-if="frostVerdict && !frostVerdict.ok" class="note-card frost-guard" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
+            <div class="guard-title">「弹珠落片 · 霜玻风铃」{{ frostVerdict.headline }}</div>
+            <div class="guard-reason">{{ frostVerdict.reason }}</div>
+            <div class="guard-suggest">{{ frostVerdict.suggestion }}</div>
+            <div class="guard-actions">
+              <button v-if="frostVerdict.action === 'split-lines'" type="button" class="btn sm primary" @click="applyAutoSplit">
+                <Icon name="wand" :size="14" /> 自动拆成短句
+              </button>
+              <button type="button" class="btn sm" @click="focusLyrics">去改歌词</button>
+              <button type="button" class="btn sm ghost" @click="toPureMusic">切纯音乐模式</button>
+            </div>
+            <details class="guard-detail">
+              <summary>诊断详情</summary>
+              <span v-if="frostVerdict.detail">码：{{ frostVerdict.detail.code }}<template v-if="frostVerdict.detail.chars"> · 句长 {{ frostVerdict.detail.chars }} 字</template><template v-if="frostVerdict.detail.gapMs"> · 字间隔 {{ (frostVerdict.detail.gapMs / 1000).toFixed(2) }}s</template></span>
+            </details>
+            <p class="hint" style="margin-top:6px">仍可上传用于其它模板；霜玻风铃不会进入排布。节拍就绪后还会在编排台再核一次。</p>
           </div>
         </div>
 
@@ -738,4 +772,11 @@ onBeforeUnmount(stopPoll)
 @media (max-width: 560px) {
   .ai-status-btn { width: 100%; justify-content: center; }
 }
+.frost-guard { border-radius: 14px; padding: 12px 14px; }
+.guard-title { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
+.guard-reason { font-size: 12.5px; line-height: 1.55; }
+.guard-suggest { font-size: 12px; line-height: 1.55; margin-top: 4px; opacity: .92; }
+.guard-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.guard-detail { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+.guard-detail summary { cursor: pointer; }
 </style>

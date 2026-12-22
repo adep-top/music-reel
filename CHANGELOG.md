@@ -2,7 +2,25 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 快歌时序度量（v3.59 / T10，数据否决不改代码）
+## [Unreleased] · 快歌长句拦截可读提示 + 一键拆句（v3.60 / P2-41）
+
+**超域从「按钮灰 / 裸技术码 / 无提示」改为可读归因 + 真实阈值建议 + 动作入口；一键拆句守字序、不丢字、不改文字，拆后重跑校验直接可用。不放宽任何判据。**
+
+### 变更
+- `web/src/render/marbleLimits.js`：错误对象补结构化 `action`（`split-lines/shorten/slow-down/pure-music`）与可读 `suggestion`；新增 `guardVerdict`（主文案 + 动作，技术码只进 `detail`）、`autoRepairLines`（按拍点拆 6–9 字短句并重跑校验）、`chunkChars` / `bpmFromPeriod`。校验层与容量守卫共用同一套 `MARBLE_LIMITS` 阈值，同一输入同一结论。
+- `web/src/pages/Composer.vue`：上传预检超域出提示卡（归因含 BPM / 字间隔 / 句长 / 字数，建议 + 自动拆句 / 换歌词 / 切纯音乐入口，技术码仅进折叠详情）。
+- `web/src/pages/Drop.vue`：纸墙守卫卡同款提示；超域禁用导出、`onExport` 拦截不产出破片；纯音乐切换落 `cfg.lyricsOff` 并随 `config.drop` 持久化。
+- 新增回归 `scripts/verify/verify-fast-song-guard.mjs`（`verify:fast-song-guard`，串进 `verify:all`）：可读提示含数字与入口、技术码不进主文案、拆句守恒 / 多重集 / 顺序一致、校验 × 容量守卫口径一致；可修复档拆后 33/33 命中、max 16.7ms、0 穿透帧。
+- **未改**：≤40ms 时序门槛、240Hz 子步、≤2px 穿透、`violations` 门槛、容量守卫门限；250 关快照 sha256 `211b99a2…` 逐字段一致；只改 `web/src/*`，未动 `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。
+- 报告 `docs/research/fast-song-guard-ux.md` + `.json`。
+
+### 验收
+- `verify:marble`、`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`verify:fast-song-guard` 全绿；`stickers:check` 20、`font:check` 三片全绿。
+- 线上 `patrol:prod:quick` / `ab:stage` 受平台静态限速（three.js 691,648B 实测 ≈16KB/s）阻塞，记录实测速率待带宽恢复复跑。
+
+---
+
+## v3.59 · 快歌时序度量（T10，数据否决不改代码）
 
 **先量后改：离线度量快歌（高 BPM / 小拍距）命中率与命中时序偏差；承诺支持域内已满足 ≤40ms 硬约束，本轮不改排片/物理/引擎。**
 
