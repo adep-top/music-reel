@@ -25,6 +25,25 @@
 - **结论**：`buildMs` 中位 2703 → 646 / 917ms（两组分别约 **−2.06s / −1.79s**，远超 ~200ms 目标）；首个贴纸可见时刻 `firstFrameMs` 153–376ms 中位，早于基线首个贴纸请求 858/1142/1383ms；`hits 81`、`sections 3` 与基线一致。组间方差来自 headless SwiftShader 与网络抖动（第 2 组 run3 慢网 bin 769ms，`firstFrameMs 783 / allMs 975` 随之抬高）；二级 14 张在镜头走到后段贴纸之前已解完（`allMs` 均在 `buildMs` 内或紧随其后，导出前 `ensureStickers()` 兜底）。
 - 部署校验：`curl https://music-reel.adep.top/sw.js` = `md-v6`；线上 `scene.js` 含 `stickersFrameReady/stickerTiming/ensureStickers` 11 处标记；首屏 bundle `index-DhNXvKLH.js`。走查访客数据已由 `cleanup.mjs` 清走（9 访客 / 9 歌曲 / 9 作品，0 失败）。
 
+### v3.50.1 冷启动竞态修复（补丁，`md-v7`）
+
+**修的 bug**：TDZ 竞态——`flushStickers`/`texMap`/`mats`/`pendingCbs`/`applyFile` 原在 `await stickersFrameReady` 之后才 `const` 声明；二级 IIFE 在一级解完的续体里可能先跑到 `flushStickers()`，而 `setLevel` 还卡在 `await fontReady`，抛 `ReferenceError: Cannot access 'flushStickers' before initialization`，`stickersReady` rejected → `ensureStickers()` 抛错、导出/预检失败、`allMs` 永不写。触发场景正是「整包命中 SW 缓存（快）+ 手写体真下（慢）」的老访客冷启动。
+
+**变更**：
+- 注册表整段提到两个 IIFE 之前声明（组没建时 `pendingCbs` 为空，`flushStickers()` 空转，语义不变）。
+- 二级 IIFE 整段 try/catch：单批解码异常只 `console.warn`，`stickersReady` **绝不 reject**（后台补图 best-effort，不能因一张贴纸拖死导出）；`allMs` 无论成败都写。
+- 一级 aspect 口径：`setLevel` 时 canvas 还是默认 300×150（`resize` 在其后），旧算 `aspect=2 → spanX=22` 一级解多了；改由 `host.build()` 把 `w/h` 传入 `setLevel(level,'',{stickerAll,w,h})`，优先用传入 w/h 算 aspect（1080×1920 → 1 → spanX=13，与 render cull 同口径），取不到再退 canvas / 兜底 1；仍是首帧可见集合超集，不漏贴。
+- 新增 `scripts/verify/verify-sticker-lazy.mjs` + `bun run verify:stickers`（4 断言：慢字体竞态无 pageerror / allMs 有值 / 全显；一级收敛 awaited<total 且 deferred>0 且 firstFrameMs<allMs；A/B t=8/16s 差异 <1%；ensure 后无 `visible=false`）；已串入 `verify:all` 浏览器段。
+- `public/sw.js` `CACHE_VERSION` `md-v6` → `md-v7`。
+
+**验收（本地复跑）**：`verify:stickers` 9/9（A 侧 awaited 6/25、deferred 14、firstFrame 31、allMs 124；B 侧 awaited 21、deferred 0；A/B 两帧差异 0%、通道差 0）、`verify:drop` 22/22（1005/1005 帧、报告 verdict ok、无 NaN）、`verify:auto:e2e` 21/21、`verify:marble` 通过、`verify:auto` 38/38、`verify:no-tts` 14/14、`stickers:check` 20 主题全过；`hits 81`、`sections 3`、`violations 0`、`camShift 3.16` 不变。
+
+**线上实测（`serviceWorkers:'block'` + 新 context 绕 SW 两组各 3 次）**：
+- 第 1 组（`after-v7.json`）：`buildMs 718/593/1013`（中位 **718**）、`stageMs 506/386/808`（中位 506）、`pickMs 199/197/197`（中位 197），一级 6 / 二级 14，`firstFrameMs 228/164/449`（中位 228）、`allMs 443/346/640`（中位 443）。
+- 第 2 组（`after-v7-pack.json`）：`buildMs 601/614/882`（中位 **614**）、`stageMs 395/403/676`（中位 403），`firstFrameMs 164/172/439`（中位 172）、`allMs 351/358/638`（中位 358）；`night.bin` 523,466B / 下载 153/159/422ms（中位 159）、起始 151/155/146ms，`night.json` 906B。
+- 对照 v3.49 基线 `buildMs` 中位 2703、v3.50 首档 646 / 917；本档中位 718 / 614，同区间，修复为正确性（竞态）而非再压耗时。`hits 81`、`sections 3`、`violations 0` 不变；组间方差来自 headless SwiftShader 与网络抖动（第 2 组 run3 慢网 bin 422ms）。
+- 部署校验：线上 `sw.js` = `md-v7`；Drop chunk 含 `ensureStickers`；`scene.js` 含 TDZ 修复 / `opts.w` aspect 标记。走查访客数据已清理（6 访客 / 6 歌曲 / 6 作品，0 失败）。
+
 ## [v3.49] · 第 56 轮（贴纸整包直取，16 个请求并成 1 个）
 
 **贴纸不再一张张下**：同一主题的 16 张 webp 由构建脚本按字节原样拼成一个 `.bin` + 偏移表，引擎 1 个请求拿整包、按切片就地解码。零重编码（像素与逐张完全一致），同帧 A/B 对比平均通道差 0.77/765、差异像素 0.6%；同一份作品的引擎请求 25 → 9，本地建台 496 → 250ms。
