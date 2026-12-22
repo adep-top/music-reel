@@ -143,7 +143,33 @@
 - 250 关离线快照（hits / secs / stickers / decals 逐字段）：改动后 `output/bench/snapshot-after-instr.json` sha256 = `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922`，与 `snapshot-baseline.json` 完全一致。
 - 本轮插桩未改任何排布 / 物理 / 预算语义；`levelBuild.tries/used/deadlineMs/ms` 与 `violations` 口径不变。
 
-## 7. 边界与遗留
+## 7. 线上实测（prod，禁 SW 冷 context，2026-12-22）
+
+> headless SwiftShader 冷编译 + 资源竞争下，`buildMs/stageMs` 波动极大（同夹具 2.4s → 23.5s）；**可比口径是 `levelBuild.ms`**（只跟「版数 × 单版成本」有关，不受网络/GL 影响）。探针访客 6 个测后已清理（6 视频 + 6 歌曲，无残留）。
+
+### 7.1 312 拍长曲（312 拍 / 485 命中 / 9 段）×3
+
+| 次 | buildMs | pickMs | stageMs | levelBuild ms | used | violations | hits | sections | prefetch |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10521 | 2734 | 7777 | 2558 | 5/6 | 3 | 485 | 9 | matched · wastedBytes 0 |
+| 2 | 26194 | 2737 | 23443 | 2543 | 5/6 | 3 | 485 | 9 | matched · wastedBytes 0 |
+| 3 | 23685 | 3081 | 20591 | 2687 | 5/6 | 3 | 485 | 9 | matched · wastedBytes 0 |
+| 均值 | 20133 | 2851 | 17270 | **2596** | 5 | 3 | 485 | 9 | — |
+
+对照 v3.56 基线：`buildMs 6291 / pickMs 2804 / stageMs 3478`；`levelBuild` 基线 v3.42 3.4s（used 4 / viol 15）。本轮 `levelBuild` 2.54–2.69s（used 5 / viol 3 / hits 485 不变），排布口径未退化；stageMs 偏高为 headless 冷 GL/资源波动，不在 buildLevel 内。
+
+### 7.2 52 拍短曲 ×3（短曲不退步核对）
+
+| 次 | buildMs | pickMs | stageMs | levelBuild ms | used | violations | hits |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 19570 | 228 | 19330 | 30 | 1/24 | 0 | 81 |
+| 2 | 23673 | 195 | 23469 | 17 | 1/24 | 0 | 81 |
+| 3 | 2629 | 198 | 2423 | 13 | 1/24 | 0 | 81 |
+| 均值 | 15291 | 207 | 15074 | **20** | 1 | 0 | 81 |
+
+短曲 `levelBuild` 13–30ms、首版收敛、violations 0、hits 81 不变；stageMs 波动同样来自冷 GL/资源。`patrol:prod:quick`：functional 35/0、capture 17 图 0 错 0 溢出。
+
+## 8. 边界与遗留
 
 - 本地 warm 浏览器数字与线上冷 JS / 慢机型存在差异；线上 312 拍 `stageMs 3478` 比本地 warm 2258ms 高约 1.2s，差额主要是冷 JS 编译 / GC / 机型与资源竞争，占比结构（buildLevel 为大头）不变。
 - 485 拍夹具为程序合成句，只用于上限压测；真实长尾分布由线上 `__dropTiming` 观测兜底。

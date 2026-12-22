@@ -22,7 +22,7 @@
 
 **④ 质量复核与版本**：250 关快照 sha256 `211b99a2…` 与基线逐字段一致；本轮改 `public/marble-drop/js/level.js` + `scene.js` + `host.html` → `sw.js` `CACHE_VERSION md-v9 → md-v10`。
 
-**验收**：`verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 全绿、`verify:drop:calib` 32/32、`verify:align` 75/75、`verify:no-tts` 14/14、`verify:ai` 通过、`stickers:check` 20 主题、`font:check` 三片全绿；线上 312 拍 ×3 冷启动对照与 `patrol:prod:quick` 见需求文档本轮实测段。报告 `docs/research/drop-build-profile.md` + `.json`。
+**验收**：`verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:auto` 38/38、`verify:marble` 通过、`verify:stickers` 全绿、`verify:drop:calib` 32/32、`verify:align` 75/75、`verify:no-tts` 14/14、`verify:ai` 通过、`stickers:check` 20 主题、`font:check` 三片全绿。**线上实测（prod，禁 SW 冷 context，2026-12-22）**：312 拍 ×3 `levelBuild` 均值 2596ms（used 5、viol 3、hits 485），52 拍 ×3 `levelBuild` 均值 20ms（used 1、viol 0、hits 81），短曲不退步；headless 冷 GL 波动大，可比口径为 `levelBuild.ms`。`patrol:prod:quick` functional 35/0、capture 17 图 0 错 0 溢出；探针访客 6 个已清理。报告 `docs/research/drop-build-profile.md` + `.json`。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

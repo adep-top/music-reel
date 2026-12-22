@@ -245,5 +245,80 @@
     "file": "output/bench/snapshot-baseline.json",
     "sha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
     "match": true
+  },
+  "onlineProd": {
+    "note": "headless SwiftShader 冷启动波动大，可比口径为 levelBuild.ms；探针访客已清理",
+    "beats312": {
+      "runs": [
+        {
+          "buildMs": 10521,
+          "pickMs": 2734,
+          "stageMs": 7777,
+          "levelBuildMs": 2558,
+          "used": 5,
+          "violations": 3,
+          "hits": 485,
+          "sections": 9
+        },
+        {
+          "buildMs": 26194,
+          "pickMs": 2737,
+          "stageMs": 23443,
+          "levelBuildMs": 2543,
+          "used": 5,
+          "violations": 3,
+          "hits": 485,
+          "sections": 9
+        },
+        {
+          "buildMs": 23685,
+          "pickMs": 3081,
+          "stageMs": 20591,
+          "levelBuildMs": 2687,
+          "used": 5,
+          "violations": 3,
+          "hits": 485,
+          "sections": 9
+        }
+      ],
+      "levelBuildMsMean": 2596,
+      "buildMsMean": 20133,
+      "stageMsMean": 17270
+    },
+    "beats52": {
+      "runs": [
+        {
+          "buildMs": 19570,
+          "pickMs": 228,
+          "stageMs": 19330,
+          "levelBuildMs": 30,
+          "used": 1,
+          "violations": 0,
+          "hits": 81
+        },
+        {
+          "buildMs": 23673,
+          "pickMs": 195,
+          "stageMs": 23469,
+          "levelBuildMs": 17,
+          "used": 1,
+          "violations": 0,
+          "hits": 81
+        },
+        {
+          "buildMs": 2629,
+          "pickMs": 198,
+          "stageMs": 2423,
+          "levelBuildMs": 13,
+          "used": 1,
+          "violations": 0,
+          "hits": 81
+        }
+      ],
+      "levelBuildMsMean": 20,
+      "buildMsMean": 15291,
+      "stageMsMean": 15074
+    },
+    "patrol": "functional 35/0 · capture 17 shots 0 error 0 overflow"
   }
 }

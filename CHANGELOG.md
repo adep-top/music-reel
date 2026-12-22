@@ -15,6 +15,7 @@
 ### 验收
 - 250 关快照 sha256 `211b99a2…` 与基线逐字段一致；`violations` 口径不变。
 - 回归：`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:marble`、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`stickers:check` 20、`font:check` 全绿。
+- 线上 prod 禁 SW 冷 context：312 拍 ×3 `levelBuild` 均值 2596ms（used 5/6、viol 3、hits 485、prefetch matched/wastedBytes 0），52 拍 ×3 均值 20ms（used 1、viol 0、hits 81），短曲不退步；headless 冷 GL 下 `buildMs/stageMs` 波动大，可比口径为 `levelBuild.ms`。`patrol:prod:quick` functional 35/0、capture 17 图 0 错 0 溢出；探针访客 6 个测后已清理。
 - `public/marble-drop/js/level.js` + `scene.js` + `host.html` 属 `public/marble-drop/*`，`sw.js` `CACHE_VERSION md-v9 → md-v10`（防老访客读旧引擎）。
 
 ## [Unreleased] · 贴纸预取同源取包 + 字体中片命中率度量（v3.56 / P2-38）
