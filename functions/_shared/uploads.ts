@@ -91,7 +91,9 @@ function storageOf(ctx: AdepContext) {
 export interface IssueUploadInput {
   ctx: AdepContext
   uploadId: string
-  visitor: string
+  /** 数据归属：会话账号 ref 或游客 id（兼容旧键 visitor）。 */
+  owner?: string
+  visitor?: string
   kind: UploadKind
   videoId?: string | null
   path: string
@@ -118,9 +120,10 @@ export async function issueDirectUpload(input: IssueUploadInput): Promise<IssueU
   if (!signedUrl || !supportsPublicUpload(signedUrl)) return directUploadUnavailable()
   const uploadUrl = putUrlForPath(signedUrl, input.path)
   const db = input.ctx.cloud.db.table('uploads')
+  const owner = String(input.owner ?? input.visitor ?? '')
   await db.insert({
     id: input.uploadId,
-    visitor_id: input.visitor,
+    visitor_id: owner,
     kind: input.kind,
     video_id: input.videoId ?? null,
     path: input.path,
@@ -159,7 +162,9 @@ async function objectExists(ctx: AdepContext, path: string): Promise<boolean> {
 export interface ClaimInput {
   ctx: AdepContext
   uploadId: string
-  visitor: string
+  /** 数据归属：会话账号 ref 或游客 id（兼容旧键 visitor）。 */
+  owner?: string
+  visitor?: string
   kind: UploadKind
   videoId?: string | null
   path?: string
@@ -208,7 +213,8 @@ export async function claimDirectUpload(input: ClaimInput): Promise<ClaimResult>
   const db = input.ctx.cloud.db.table('uploads')
   const row = (await db.where('id', input.uploadId).first()) as UploadRow | null
   if (!row) return { ok: false, resp: httpError(400, 'UPLOAD_INVALID', '上传凭证无效或已过期，请重新上传') }
-  if (!input.visitor || row.visitor_id !== input.visitor) {
+  const owner = String(input.owner ?? input.visitor ?? '')
+  if (!owner || row.visitor_id !== owner) {
     return { ok: false, resp: httpError(403, 'UPLOAD_FORBIDDEN', '上传凭证不属于当前访客，已拒绝登记') }
   }
   if (row.kind !== input.kind || String(row.video_id || '') !== String(input.videoId || '')) {
@@ -238,9 +244,9 @@ export async function claimDirectUpload(input: ClaimInput): Promise<ClaimResult>
 }
 
 /** 消费直传凭证（标记 used_at，一个凭证只能登记一次）。 */
-export async function markUploadUsed(ctx: AdepContext, row: UploadRow, visitor: string): Promise<void> {
+export async function markUploadUsed(ctx: AdepContext, row: UploadRow, owner: string): Promise<void> {
   const db = ctx.cloud.db.table('uploads')
-  await db.where('id', row.id).where('visitor_id', visitor).update({ used_at: now() })
+  await db.where('id', row.id).where('visitor_id', owner).update({ used_at: now() })
 }
 // ---------- R6-02：删除作品 / 歌曲时回收存储对象与 uploads 凭证行 ----------
 
