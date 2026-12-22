@@ -13,6 +13,8 @@ const center = read('../../web/src/components/PointsCenter.vue')
 const points = read('../../web/src/points.js')
 const drop = read('../../web/src/pages/Drop.vue')
 const composer = read('../../web/src/pages/Composer.vue')
+const apiJs = read('../../web/src/api.js')
+const pointsFn = read('../../functions/points.ts')
 
 console.log('\n== 1. 独立路由与顶栏入口 ==')
 ok(router.includes("const PointsPage = () => import('./pages/PointsPage.vue')"), 'router 懒加载 PointsPage')
@@ -48,6 +50,11 @@ ok(center.includes('发票状态更新：') && center.includes('toast(`发票状
 ok(center.includes('app.status === \'issued\' && app.hasFile') && center.includes('downloadInvoice(app)'), '已开具可下载电子发票')
 ok(center.includes('invoiceFocusId') && center.includes('is-focused'), '?invoice= 深链定位并高亮对应申请')
 ok(center.includes('stopInvoicePoll()'), '组件卸载清理轮询定时器')
+
+console.log('\n== 4b. 支付查单健壮性 ==')
+ok(apiJs.includes("syncOrder: (orderId) => request('points/order-status'") && apiJs.includes('timeoutMs: 20000'), '前端查单请求带 20s 超时，避免永久停在查询中')
+ok(center.includes('let syncQueued = false') && center.includes('if (syncing.value) {') && center.includes('syncQueued = true'), '查单在途时保留 postMessage/轮询触发，结束后补查')
+ok(pointsFn.includes('export const timeoutMs = 30000'), 'points 云函数超时 30s，覆盖平台刷新查单耗时')
 
 console.log('\n== 5. 移动端布局与构建 ==')
 ok(center.includes('.points-page-wrap .points-panel.embedded') && center.includes('@media (max-width: 640px)'), '独立页嵌入样式 + 移动端媒体查询')

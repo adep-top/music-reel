@@ -743,7 +743,8 @@ export const api = {
   points: {
     me: () => request('points'),
     createOrder: (packageId, channel) => request('points/order', { method: 'POST', json: channel ? { packageId, channel } : { packageId } }),
-    syncOrder: (orderId) => request('points/order-status', { method: 'POST', json: { orderId } }),
+    // 查单可能触发平台向支付渠道刷新；设前端超时，避免请求悬挂让支付浮层永久停在「查询中…」
+    syncOrder: (orderId) => request('points/order-status', { method: 'POST', json: { orderId }, timeoutMs: 20000 }),
     /** 充值订单分页/筛选（严格按访客隔离）：{ limit, offset, status? } */
     orders: (params) => request('points/orders', { query: params }),
     /** 主动关闭本人待支付订单；关闭前后端先向平台核验，已支付则按正常入账返回 paid。 */

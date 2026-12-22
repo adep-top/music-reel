@@ -46,6 +46,7 @@ const POLL_INTERVAL_MS = 2500
 const MAX_POLLS = 240
 let pollTimer = null
 let pollCount = 0
+let syncQueued = false
 
 // ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
 const TABS = [
@@ -225,6 +226,7 @@ function stopPoll() {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  syncQueued = false
 }
 
 async function reload() {
@@ -287,7 +289,12 @@ async function onClosed() {
 }
 
 async function syncCurrent(silent) {
-  if (!pay.value || syncing.value) return
+  if (!pay.value) return
+  // 支付成功 postMessage 与轮询可能同时到达：在途期间不丢触发，结束后立即补查一次。
+  if (syncing.value) {
+    syncQueued = true
+    return
+  }
   syncing.value = true
   try {
     const res = await api.points.syncOrder(pay.value.id)
@@ -304,6 +311,10 @@ async function syncCurrent(silent) {
     if (!silent) payStatusText.value = e?.message || '查询支付状态失败，请稍后重试'
   } finally {
     syncing.value = false
+    if (syncQueued) {
+      syncQueued = false
+      if (pay.value) syncCurrent(true)
+    }
   }
 }
 

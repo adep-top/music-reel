@@ -532,3 +532,12 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - 看板聚合按单次最多读取 accounts 5000 / ledger 10000 / orders 5000 / audit 500 行设计，适合当前项目规模；数据量放大后需改为 SQL 聚合分页。
 - 兑换码明文仅创建时返回一次，遗失只能禁用后重新生成；禁用/过期/耗尽不删除记录。人工发放 `requestId` 全局唯一且跨归属冲突，重试请复用同一 `requestId`。
 - PAY-10 外部阻塞已全部解除（2026-12-22）：站点 AI 真实 API 已配置并跑通测试访客真实生成扣 10 分/结算（`songs v29` 约 20s 回存 266777 bytes，歌曲 succeeded）；管理员已走完测试发票审核/开具，下载 502 修复（`ca5e066`，`invoices v9`）后返回 200/880 bytes PDF；真实超级管理员账号回跳登录/资产归并验收通过。超级管理员与普通非管理员真实账号回跳均已端到端验收；现仅余 PAY-08 支付宝商户额度（外部依赖）。
+
+## 支付查单健壮性加固（2026-12-22，已上线）
+
+- **现象**：真实微信支付订单 `id_6abff5e29fe583c846a0`（平台单 `ORD-20261222-8942532b83`，¥1.00 / 10 积分，账号 `aaa`）在平台收银台 iframe 已显示「✅ 支付成功」时，订单实际已在 11:42:15 入账（`points_ledger` +10，余额 10），但外层积分页可能短时（甚至在请求悬挂时持续）停在「等待支付… / 查询中…」与余额 0。
+- **加固**：
+  - 前端 `api.points.syncOrder` 增加 20s 请求超时，避免挂起请求让 `syncing` 一直为 true、轮询全部被跳过；
+  - `PointsCenter.vue` 增加 `syncQueued`：轮询与平台 `postMessage` 在途期间不丢触发，当前查单结束后立即补查一次；
+  - `functions/points.ts` 增加 `export const timeoutMs = 30000`，覆盖平台 `refresh=1` 渠道刷新（外部查单本身 12s 超时）的耗时。
+- **回归与验收**：`verify:points`、`verify:reconcile`、`verify:points-page`（新增 3 项查单健壮性断言）、`verify:account`、`verify:points-risk` 全绿；`bun run build` 通过；`points v19` 与站点构建 `2026-12-22T03:46:03.811Z` 已上线；线上刷新积分页显示 `aaa`、余额 `10`，订单 `status=paid`，`/api/points/order-status` 返回 `paid:true`；`smoke:points` 37/37 通过。

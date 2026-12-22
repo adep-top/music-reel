@@ -1,6 +1,8 @@
 // 积分中心：GET /api/points（余额 + 套餐 + 最近订单）
 //           POST /api/points/order（创建充值订单并返回平台托管收银页 payUrl）
 //           POST /api/points/order-status（向平台查单核验并幂等入账）
+// 查单可能触发平台向支付渠道刷新，给云函数留足 12s 外部查单超时之外的余量。
+export const timeoutMs = 30000
 import { genId, now, pathSegments, visitorRequiredResp } from './_shared/util'
 import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
 import {
