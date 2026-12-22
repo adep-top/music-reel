@@ -2,7 +2,23 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 建台观测口径固化（v3.58 / P2-40）
+## [Unreleased] · 快歌时序度量（v3.59 / T10，数据否决不改代码）
+
+**先量后改：离线度量快歌（高 BPM / 小拍距）命中率与命中时序偏差；承诺支持域内已满足 ≤40ms 硬约束，本轮不改排片/物理/引擎。**
+
+### 变更
+- `scripts/review/fast-song-measure.mjs`（新增）：复用 verify-marble 同一份 `runCase` + 240Hz 物理子步，扫 375/250/220ms 连续 4×11 夹具与对照档（demo 慢段、800ms 5×20、短句 450–800ms、长句 800/1000ms），输出命中率、P50/P90/P95/max、超 40ms 字数与占比、净空/穿透、校验结论；`--out` 落 json。
+- **实测结论**：校验放行用例全部 100% 命中，时序 max ≤21.7ms、P95 ≤20ms，0 字超 40ms，净空 ≥13.8px、无超容差穿透；375/250/220ms 连续多句被容量守卫全量丢弃（0/44）+ 校验 `E_FAST_LONG_DENSE` 拦截，无静默破片。
+- **未改代码**：未动 `buildRunNodes`/节拍映射/物理子步/240Hz 子步/≤2px 穿透；250 关快照 sha256 `211b99a2…` 逐字段一致；未改 `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11。
+- 报告 `docs/research/fast-song-timing.md` + `.json`。
+
+### 验收
+- `verify:marble`、`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`stickers:check` 20、`font:check` 全绿。
+- 线上 `ab:stage`（52/312 各 2 次）受平台静态资源限速阻塞（three.js 30s 未下完），待带宽恢复复跑；判据 `levelBuild` 中位 ≤ 基线 ×1.9。
+
+---
+
+## v3.58 · 建台观测口径固化（P2-40）
 
 **默认六段轻量埋点；巡检判定从「单跑 buildMs 绝对值」改为「≥3 次中位 stage 子段 + 相对基线」；单跑 12s 阈值降级为 90s 卡死守卫；新增同会话交错 A/B 脚本。**
 

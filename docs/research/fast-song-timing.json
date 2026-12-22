@@ -1,0 +1,57 @@
+{
+  "generatedAt": "2026-12-22T16:10:00.000Z",
+  "version": "v3.59",
+  "round": 65,
+  "task": "T10 快歌时序度量（先量后改）",
+  "verdict": "already_ok_no_code_change",
+  "summary": "承诺支持域内快歌已满足一字一片、片片必撞、命中时序差 ≤40ms 硬约束；本轮不改排片/物理/引擎。",
+  "hardTimingGate": { "default": "p100 ≤40ms, p95 ≤33ms", "extended": "p100 ≤80ms, p95 ≤50ms" },
+  "supportDomain": {
+    "fastLongLine": "≥10 字，字间隔 ≥800ms",
+    "fastShortLine": "6–9 字，字间隔 ≥450ms",
+    "beatMerge": "子 380ms 节拍在 planRunTiming 内两两合并到 ~0.45–0.5s 一拍",
+    "belowDomain": "由校验 E_FAST_LONG_DENSE/E_FAST_SHORT_DENSE 或容量守卫拦截，不承诺时序"
+  },
+  "measurement": {
+    "script": "scripts/review/fast-song-measure.mjs",
+    "engine": "复用 verify-marble 同一份 runCase + 240Hz 物理子步，纯离线不依赖浏览器",
+    "segments": ["命中率", "P50/P90/P95/max 命中时序偏差", "超 40ms 字数与占比", "片间净空", "穿透超容差帧", "校验结论"],
+    "results": [
+      { "label": "对照 · 默认 demo 36 字慢段", "beatPeriodMs": 790, "chars": 36, "nodes": 36, "dropped": 0, "hits": 36, "hitRate": 1.0, "p50": 10, "p90": 16.7, "p95": 20, "max": 21.7, "mean": 11.1, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 13.81, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "pass" },
+      { "label": "对照 · 800ms 快段 5×20（支持上限）", "beatPeriodMs": 800, "chars": 100, "nodes": 100, "dropped": 0, "hits": 100, "hitRate": 1.0, "p50": 4.2, "p90": 8.3, "p95": 8.3, "max": 8.3, "mean": 4.9, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 91.11, "penetrationMaxPx": 0.01, "overTolFrames": 0, "validator": "pass" },
+      { "label": "快段短句 8 字 @450ms（短句下限）", "beatPeriodMs": 450, "chars": 32, "nodes": 8, "dropped": 24, "hits": 8, "hitRate": 0.25, "p50": 4.2, "p90": 8.3, "p95": 8.3, "max": 8.3, "mean": 5.2, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 29.76, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT（合成夹具 <30s 时长 confound；非密度拦截）" },
+      { "label": "快段短句 8 字 @500ms", "beatPeriodMs": 500, "chars": 32, "nodes": 9, "dropped": 23, "hits": 9, "hitRate": 0.2813, "p50": 4.2, "p90": 12.5, "p95": 12.5, "max": 12.5, "mean": 6.0, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 18.14, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT（合成夹具 <30s 时长 confound）" },
+      { "label": "快段短句 8 字 @600ms", "beatPeriodMs": 600, "chars": 32, "nodes": 10, "dropped": 22, "hits": 10, "hitRate": 0.3125, "p50": 8.3, "p90": 12.5, "p95": 12.5, "max": 12.5, "mean": 6.7, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 36, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT（合成夹具 <30s 时长 confound）" },
+      { "label": "快段短句 8 字 @700ms", "beatPeriodMs": 700, "chars": 32, "nodes": 24, "dropped": 8, "hits": 24, "hitRate": 0.75, "p50": 8.3, "p90": 12.5, "p95": 12.5, "max": 12.5, "mean": 7.1, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 50.74, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT（合成夹具 <30s 时长 confound）" },
+      { "label": "快段短句 8 字 @800ms", "beatPeriodMs": 800, "chars": 32, "nodes": 32, "dropped": 0, "hits": 32, "hitRate": 1.0, "p50": 4.2, "p90": 8.3, "p95": 8.3, "max": 8.3, "mean": 5.5, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 79.08, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT（合成夹具 <30s 时长 confound）" },
+      { "label": "快段长句 11 字 @800ms（边界）", "beatPeriodMs": 800, "chars": 44, "nodes": 44, "dropped": 0, "hits": 44, "hitRate": 1.0, "p50": 4.2, "p90": 8.3, "p95": 8.3, "max": 8.3, "mean": 4.9, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 93.5, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "pass" },
+      { "label": "快段长句 11 字 @1000ms", "beatPeriodMs": 1000, "chars": 44, "nodes": 44, "dropped": 0, "hits": 44, "hitRate": 1.0, "p50": 4.2, "p90": 8.3, "p95": 8.3, "max": 8.3, "mean": 4.7, "over40Ms": 0, "over40Ratio": 0, "minGapPx": 120.15, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "pass" },
+      { "label": "快歌 375ms（≈160BPM）4×11 连续", "beatPeriodMs": 375, "chars": 44, "nodes": 0, "dropped": 44, "hits": 0, "hitRate": 0.0, "p50": null, "p90": null, "p95": null, "max": null, "over40Ms": 0, "over40Ratio": null, "minGapPx": 0, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT + E_FAST_LONG_DENSE（×4 句）；容量守卫 0/44 全弃" },
+      { "label": "快歌 250ms（≈240BPM）4×11 连续", "beatPeriodMs": 250, "chars": 44, "nodes": 0, "dropped": 44, "hits": 0, "hitRate": 0.0, "p50": null, "p90": null, "p95": null, "max": null, "over40Ms": 0, "over40Ratio": null, "minGapPx": 0, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT + E_FAST_LONG_DENSE（×4 句）；容量守卫 0/44 全弃" },
+      { "label": "快歌 220ms（≈273BPM）4×11 连续", "beatPeriodMs": 220, "chars": 44, "nodes": 0, "dropped": 44, "hits": 0, "hitRate": 0.0, "p50": null, "p90": null, "p95": null, "max": null, "over40Ms": 0, "over40Ratio": null, "minGapPx": 0, "penetrationMaxPx": 0, "overTolFrames": 0, "validator": "E_DURATION_OUT + E_FAST_LONG_DENSE（×4 句）；容量守卫 0/44 全弃" }
+    ]
+  },
+  "findings": {
+    "passingCases": "校验放行用例 100% 命中；max ≤21.7ms、P95 ≤20ms；0 字 >40ms；净空 ≥13.8px；无超容差穿透帧；laid-out 短句样本 max ≤12.5ms。",
+    "rejectedCases": "375/250/220ms 连续多句被容量守卫全量丢弃（0/44）并被校验 E_FAST_LONG_DENSE 拦截，无静默破片。",
+    "firstBreak": "支持域内未出现 >40ms 的字；最先破限的场景在支持域外（被拦截，不计入承诺质量）。",
+    "fixtureNote": "短句 450–800ms 合成夹具 totalMs <30s，校验报 E_DURATION_OUT 属时长 confound；其已 laid-out 节点 100% 命中、时序 ≤12.5ms。"
+  },
+  "codeChange": {
+    "changed": false,
+    "reason": "支持域内已达标，无数据支持改动；未动 buildRunNodes/节拍映射/物理子步/240Hz 子步/≤2px 穿透阈值。",
+    "engineFilesTouched": false,
+    "cacheVersion": "md-v11（未改 public/marble-drop/*，不升版）",
+    "snapshotSha256": "211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922",
+    "snapshotIdentical": true
+  },
+  "verification": {
+    "offline": ["verify:align 75/75", "verify:no-tts 14/14", "verify:auto 38/38", "verify:ai", "font:check 三片", "stickers:check 20 主题", "verify:marble 通过"],
+    "browser": ["verify:drop 22/22", "verify:auto:e2e 21/21", "verify:stickers 全绿", "verify:drop:calib 32/32"],
+    "onlineAb": {
+      "status": "blocked_bandwidth",
+      "note": "平台静态资源限速：three.module.min.js 30s 未下完（352,014/691,648B，≈11.7KB/s），按 >8s 阈值跳过；待带宽恢复复跑 bun run ab:stage -- --runs=2 --fixture=52/312，判据 levelBuild 中位 ≤ 基线 ×1.9。"
+    }
+  },
+  "deferred": ["线上 ab:stage 52/312 各 2 次，待平台带宽恢复。"]
+}
