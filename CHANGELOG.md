@@ -2,7 +2,24 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
-## [Unreleased] · 发票互锁与体验增强（对齐 `image-text-edit` P10-T1）
+## [Unreleased] · 贴纸预取同源取包 + 字体中片命中率度量（v3.56 / P2-38）
+
+**① 修贴纸预取过度抓取：预测端与引擎走同一份取包条件；② 字体中片/扩片触发率度量（只出报告，不切字体、不动产物/引擎）。**
+
+### 变更
+- `public/marble-drop/js/level.js`：抽出并导出共享纯函数 `stickerSamplingWindow({plan, beats, lastHitT, T0, T1, loop})`、`secIndexAt(secs, t)`、`candidateThemesInWindow({T0, tStick, every, secs, manifest})`；引擎采样循环改用同一窗口纯函数（数学与原实现逐字段等价），`buildLevel` 输出逐字段不变。
+- `web/src/enginePrefetch.js`：新增 `loadLevelShared()`（fetch+Blob 引入 level.js，模块级缓存，只取纯函数、不跑 buildLevel）；`predictThemes` 改用共享纯函数按采样窗口 + 清单过滤算候选主题，不再按段主题全集预测；`beats.last` 近似最后碰撞时刻。
+- `public/marble-drop/host.html` / `web/src/render/marbleDrop.js` / `web/src/pages/Drop.vue`：`host.info` 增 `stickerFiles`，桥接透传；`actual` 改为引擎落位贴纸文件归属主题（`icons/<theme>/` 路径归组，与 scene.js 同口径），废弃旧段全集口径。
+- `scripts/build/theme-predict-stats.mjs`：新同源口径度量（A=落位贴纸主题、P=窗口候选、新旧浪费对照、tStick 近似偏差）；`docs/research/theme-predict-stats.md/.json` 重生成。
+- `scripts/build/font-mid-hit-stats.mjs`（新增）+ `docs/research/font-mid-hit-stats.md/.json`：三语料命中率度量（demo 5 / 自动池 68 / docs 引文 2758 旁证 / 离线 250 / 线上 51 全为 demo+夹具），结论 **B 不再动**——真实用户语料缺失，抬热片 N 净账不成立，扩片维持按需。
+
+### 验收
+- 250 关离线快照改动前后全等（hits/secs/stickers/decals 0 差异）；离线 `wastedBytes=0`、`missedThemes=0`；tStick 近似偏差均值 +0.579s（< 一个采样步长 1.5s）。
+- 线上 prod 禁 SW 冷 context：52 拍命中 buildMs 均值 950（基线 1069）；312 拍长曲命中 6 次均值 6360 / 中位 6294（基线 6291），命中组 `wastedThemes` 全空、`wastedBytes=0`。访客 18 个测后已清理 18/18。
+- 回归：`verify:drop` 22、`verify:auto:e2e` 21、`verify:stickers` 全绿、`verify:marble`、`verify:auto` 38、`verify:align` 75、`verify:no-tts` 14、`verify:drop:calib` 32、`stickers:check` 20、`font:check` 三片全绿。
+- `public/marble-drop/js/level.js` + `host.html` 属 `public/marble-drop/*`，`sw.js` `CACHE_VERSION md-v8 → md-v9`（防老访客读旧引擎）；字体产物未动、未切片。
+
+## v3.55 · 发票互锁与体验增强（对齐 `image-text-edit` P10-T1）
 
 **参考 `image-text-edit` 官方发票实现，补齐音乐站发票侧「已退款不可开票」兜底与开票面板体验。纯发票侧改动，无数据库 / 环境变量变更。**
 
