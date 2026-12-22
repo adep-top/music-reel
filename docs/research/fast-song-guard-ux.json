@@ -62,8 +62,12 @@
     "patrol:prod:quick": "deferred-bandwidth"
   },
   "browserEvidence": {
-    "note": "超域产品路径复现需注入快歌夹具（375/250ms 节拍）；本轮以离线回归断言守卫契约（可读提示含数字与入口、码不进主文案、拆句守恒与口径一致）。verify:drop / auto:e2e 已在真实产品路径（本地 dev）跑通导出，未出现守卫误拦。",
-    "beforeState": "T10 已记录：375/250/220ms 连续多句 0/44 被容量守卫全弃 + 校验拦截，用户侧只见到按钮灰 / 无引导 / 裸码风险。",
-    "afterState": "Composer.vue 上传预检卡 + Drop.vue 守卫卡：归因 + 建议 + 自动拆句 / 换歌词 / 切纯音乐入口；技术码仅进折叠详情；Drop 超域禁导出。"
+    "note": "本地 dev 真机路径取证（output/p241-ux.mjs，gitignored）：POST /api/songs（带歌词+入库节拍缓存）→ POST /api/videos → #/drop/:id。两档夹具与离线回归同源。",
+    "fixtures": {
+      "A": { "beatMs": 375, "bpm": 160, "lines": 4, "charsPerLine": 11, "verdict": "pure-music", "hits": 113, "beats": 119, "sections": 15, "shots": ["output/p241-ux/A1-guard-card.png", "output/p241-ux/A2-pure-music-wall.png"], "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.41s < 0.8s，快段长句（≥10 字）当前不支持", "suggestion": "快段字间隔已到单字密度极限（<0.45s（≈160BPM）），自动拆句也无法缓解，建议改用纯音乐模式", "buttons": ["换歌词", "切纯音乐模式"], "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.41s" },
+      "B": { "beatMs": 700, "bpm": 86, "lines": 3, "charsPerLine": 11, "verdict": "split-lines", "hits": 121, "beats": 64, "sections": 4, "lyricsAfterSplit": 6, "violations": 0, "shots": ["output/p241-ux/B1-guard-before.png", "output/p241-ux/B2-after-split.png", "output/p241-ux/B3-stage-built.png", "output/p241-ux/B4-exported.png"], "reason": "第 1 句「弹珠落片霜玻风铃…」(11 字) 快段字间隔 0.70s < 0.8s，快段长句（≥10 字）当前不支持", "suggestion": "快段长句（≥10 字）字间隔需 ≥0.8s；可拆成 6–9 字短句（短句需 ≥0.45s（≈86BPM）），仍排不下则改纯音乐模式", "buttons": ["自动拆成短句", "换歌词", "切纯音乐模式"], "detail": "码：E_FAST_LONG_DENSE · 句长 11 字 · 字间隔 0.70s", "export": { "frames": 1467, "bytes": 37010500, "bytesMiB": 35.3, "expSec": 11.1, "verdict": "warn", "warnReason": "低置信 1 字（1/33≈3%），对位提示非守卫拦截" } }
+    },
+    "afterState": "Composer.vue 上传预检卡 + Drop.vue 守卫卡：归因 + 建议 + 自动拆句 / 换歌词 / 切纯音乐入口；技术码仅进折叠详情；Drop 超域禁导出。",
+    "observed404": "6 条 404（/api/songs/onsets 回写 ×2、/api/videos/:id 与 /upload-url 探测 ×4），本地 sim 路由既有行为，与本轮守卫改动无关；干净 demo 夹具复跑 0 失败。"
   }
 }

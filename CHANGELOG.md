@@ -16,7 +16,8 @@
 
 ### 验收
 - `verify:marble`、`verify:drop` 22、`verify:auto:e2e` 21、`verify:auto` 38、`verify:stickers`、`verify:drop:calib` 32、`verify:align` 75、`verify:no-tts` 14、`verify:ai`、`verify:fast-song-guard` 全绿；`stickers:check` 20、`font:check` 三片全绿。
-- 线上 `patrol:prod:quick` / `ab:stage` 受平台静态限速（three.js 691,648B 实测 ≈16KB/s）阻塞，记录实测速率待带宽恢复复跑。
+- 真机路径取证（本地 dev）：A 档 375ms≈160BPM 切纯音乐后进纸墙（hits 113）；B 档 700ms≈86BPM 自动拆句成 6 短句、建台成功并导出 **1467 帧 / 37,010,500B（≈35.30MiB）/ 11.1s**；截图 `output/p241-ux/`（gitignored）。
+- 线上 `patrol:prod:quick` / `ab:stage` 受平台静态限速（three.js 691,648B 复测 ≈34.0KB/s，20s 未取完）阻塞，记录实测速率待带宽恢复复跑。
 
 ---
 
