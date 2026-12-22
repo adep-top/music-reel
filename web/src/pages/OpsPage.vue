@@ -269,8 +269,12 @@ onMounted(async () => {
           <article class="ops-card"><span>期间扣减</span><b data-testid="ops-stat-deducted">{{ dash.summary.deductedPoints }}</b></article>
           <article class="ops-card"><span>净增</span><b data-testid="ops-stat-net">{{ dash.summary.netPoints }}</b></article>
           <article class="ops-card"><span>已支付订单</span><b data-testid="ops-stat-orders">{{ dash.summary.ordersPaidCount }} 笔</b><small>{{ fmtYuan(dash.summary.ordersPaidAmountFen) }}</small></article>
+          <article class="ops-card"><span>付费账号 / 客单价</span><b data-testid="ops-stat-paid-accounts">{{ dash.summary.paidAccounts }} / {{ fmtYuan(dash.summary.avgOrderAmountFen) }}</b></article>
           <article class="ops-card"><span>期间支付</span><b data-testid="ops-stat-period-orders">{{ dash.summary.periodPaidCount }} 笔</b><small>{{ fmtYuan(dash.summary.periodPaidAmountFen) }}</small></article>
+          <article class="ops-card"><span>待支付订单</span><b data-testid="ops-stat-pending-orders">{{ dash.summary.pendingOrders }} 笔</b></article>
+          <article class="ops-card"><span>期间过期积分</span><b data-testid="ops-stat-expired">{{ dash.summary.expiredPoints }}</b></article>
           <article class="ops-card"><span>生效兑换码 / 已核销</span><b data-testid="ops-stat-vouchers">{{ dash.summary.activeVouchers }} / {{ dash.summary.redeemedUses }}</b></article>
+          <article class="ops-card"><span>最近对账</span><b data-testid="ops-stat-reconcile">{{ dash.summary.latestReconcile ? dash.summary.latestReconcile.status : '暂无' }}</b><small v-if="dash.summary.latestReconcile">差异 {{ dash.summary.latestReconcile.diffCount }} · {{ fmtTime(dash.summary.latestReconcile.startedAt) }}</small></article>
         </div>
 
         <div class="ops-daily" data-testid="ops-daily">

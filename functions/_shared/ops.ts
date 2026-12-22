@@ -334,6 +334,28 @@ export async function getOpsDashboard(ctx: AdepContext, opts: { days?: number; o
   const periodPaidCount = paidInPeriod.length
   const periodPaidAmountFen = paidInPeriod.reduce((s, r) => s + Number(r.amount_fen ?? 0), 0)
 
+  const paidAccounts = new Set(paidOrders.map((r) => String(r.visitor_id ?? '')).filter(Boolean)).size
+  const avgOrderAmountFen = ordersPaidCount > 0 ? Math.round(ordersPaidAmountFen / ordersPaidCount) : 0
+  const pendingOrders = orderRows.filter((r) => r.status === 'pending').length
+  const expiredPoints = periodLedger.filter((r) => r.reason === 'expire').reduce((s, r) => s + Math.abs(Number(r.delta ?? 0)), 0)
+
+  let latestReconcile: Record<string, unknown> | null = null
+  try {
+    const runs = await ctx.cloud.db.table('points_reconcile_runs').orderBy('started_at', 'desc').limit(1).get()
+    const run = runs?.[0]
+    if (run) {
+      latestReconcile = {
+        runId: String(run.id ?? ''),
+        status: String(run.status ?? ''),
+        diffCount: Number(run.diff_count ?? 0),
+        newDiffCount: Number(run.new_diff_count ?? 0),
+        alertedCount: Number(run.alerted_count ?? 0),
+        startedAt: Number(run.started_at ?? 0),
+        finishedAt: run.finished_at ? Number(run.finished_at) : null,
+      }
+    }
+  } catch { /* 对账表不存在或暂不可读时不阻断看板 */ }
+
   const vouchers = await listVouchers(ctx, 100)
   const activeVouchers = vouchers.filter((v) => v.effectiveStatus === 'active').length
   const redeemedUses = vouchers.reduce((s, v) => s + Number(v.usedCount ?? 0), 0)
@@ -383,10 +405,15 @@ export async function getOpsDashboard(ctx: AdepContext, opts: { days?: number; o
       netPoints,
       ordersPaidCount,
       ordersPaidAmountFen,
+      paidAccounts,
+      avgOrderAmountFen,
+      pendingOrders,
+      expiredPoints,
       periodPaidCount,
       periodPaidAmountFen,
       activeVouchers,
       redeemedUses,
+      latestReconcile,
     },
     daily: [...dailyMap.values()],
     recentLedger,
