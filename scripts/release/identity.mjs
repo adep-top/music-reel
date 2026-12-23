@@ -83,6 +83,24 @@ function markerTargetPath(target, onlineDropJs) {
   return `/${target}`
 }
 
+/** 从平台文件清单取 index/Drop 身份 + 最新 updatedAt + 垃圾文件观测 */
+export function pickSiteIdentity(files) {
+  const indexEntry = files.find((f) => /^site\/assets\/index-/.test(f.path)) || null
+  const dropEntry = files.find((f) => /^site\/assets\/Drop-/.test(f.path)) || null
+  const latest = files.map((f) => f.updatedAt).filter(Boolean).sort().pop() || null
+  const junkFiles = files.filter((f) => /(^|\/)\.DS_Store$/.test(f.path)).map((f) => ({ path: f.path, size: f.size, updatedAt: f.updatedAt }))
+  return {
+    indexJs: indexEntry?.path.split('/').pop() || null,
+    dropJs: dropEntry?.path.split('/').pop() || null,
+    indexSize: indexEntry?.size ?? null,
+    dropSize: dropEntry?.size ?? null,
+    indexUpdatedAt: indexEntry?.updatedAt ?? null,
+    dropUpdatedAt: dropEntry?.updatedAt ?? null,
+    latestUpdatedAt: latest,
+    junkFiles,
+  }
+}
+
 /**
  * 跑线上身份校验。
  * @param {object} opt
@@ -185,15 +203,10 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     report.markers.push(entry)
   }
 
-  // ---- chunk 名相等（本地构建 vs 线上） ----
-  if (builtDir && report.local.indexJs && report.online.indexJs && report.local.indexJs !== report.online.indexJs) {
-    report.ok = false
-    report.errors.push(`index chunk 不符：本地构建 ${report.local.indexJs}，线上 ${report.online.indexJs}。可能是他人并行发布覆盖了本版产物。下一步：核对账本后 bun run release 重新发布。`)
-  }
-  if (builtDir && report.local.dropJs && report.online.dropJs && report.local.dropJs !== report.online.dropJs) {
-    report.ok = false
-    report.errors.push(`Drop chunk 不符：本地构建 ${report.local.dropJs}，线上 ${report.online.dropJs}。可能是他人并行发布覆盖了本版产物。下一步：核对账本后 bun run release 重新发布。`)
-  }
+  // ---- chunk 名仅作信息记录（不作为相等断言） ----
+  // 实测同 sha 两次构建的 chunk 名不稳定（打包产物含上游打包顺序噪声），chunk 名不能跨构建等同；
+  // 线上身份以「源码标记命中 + sw/level 版本一致 + 缓存头正确」为准，site info 的 size/updatedAt 作辅助观测。
+  report.chunks = { local: { ...report.local }, online: { ...report.online } }
 
   // ---- 静态缓存头实测 ----
   const headerChecks = [

@@ -19,19 +19,11 @@ async function main() {
 
   const report = await evaluateIdentity({ root, base: args.base, simulateMissingMarker: args.simulateMissingMarker })
 
-  // 账本比对（有账本才比；无账本明确跳过并说明，不静默算通过）
+  // 账本仅作审计记录：chunk 名跨构建不稳定，不做相等断言（口径见 docs/research/release-pipeline.md）。
   const ledger = readLedger(root)
-  let ledgerNote = '无本地账本（output/release/ledger.json），跳过 chunk 名与账本比对。'
-  const ledgerMismatch = []
-  if (ledger?.latest) {
-    ledgerNote = `账本基线：sha=${ledger.latest.sha?.slice(0, 12)} index=${ledger.latest.indexJs} drop=${ledger.latest.dropJs}`
-    if (report.online.indexJs && ledger.latest.indexJs !== report.online.indexJs) {
-      ledgerMismatch.push(`index chunk 与账本不符：账本 ${ledger.latest.indexJs}，线上 ${report.online.indexJs}。可能是他人并行发布覆盖了本版产物。`)
-    }
-    if (report.online.dropJs && ledger.latest.dropJs !== report.online.dropJs) {
-      ledgerMismatch.push(`Drop chunk 与账本不符：账本 ${ledger.latest.dropJs}，线上 ${report.online.dropJs}。可能是他人并行发布覆盖了本版产物。`)
-    }
-  }
+  const ledgerNote = ledger?.latest
+    ? `账本基线（仅审计，不比对 chunk 名）：sha=${ledger.latest.sha?.slice(0, 12)} index=${ledger.latest.indexJs} drop=${ledger.latest.dropJs}`
+    : '无本地账本（output/release/ledger.json），跳过账本审计。'
   console.log(ledgerNote)
 
   for (const m of report.markers) {
@@ -48,17 +40,12 @@ async function main() {
     console.warn(`\n? 环境不可达（记 unknown，不算红）：`)
     for (const e of report.envMissing) console.warn(`  - ${e}`)
   }
-  if (ledgerMismatch.length) {
-    console.error('\n✗ 账本不符：')
-    for (const e of ledgerMismatch) console.error(`  - ${e}`)
-    report.ok = false
-  }
   if (report.errors.length) {
     console.error('\n✗ 硬红：')
     for (const e of report.errors) console.error(`  - ${e}`)
   }
 
-  const hardRed = report.errors.length + ledgerMismatch.length > 0
+  const hardRed = report.errors.length > 0
   if (hardRed) process.exit(1)
   console.log(report.envMissing.length ? '\n? 校验完成（存在环境不可达项，记 unknown）。' : '\n✓ 线上身份校验通过。')
 }

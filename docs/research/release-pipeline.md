@@ -23,8 +23,10 @@
 }
 ```
 
-- **发布前**读一次取基线身份（index/Drop chunk 名 + 最新 `updatedAt`），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）退为可选补充。
-- **发布后**再读一次，断言「新 index/Drop 名 = 本次 worktree 构建名」且清单里对应条目存在。commit 区间拿不到 sha 时记 `unknown` + 可见的 `--since`，不编造版本号。
+- **发布前**读一次取基线身份（index/Drop chunk 名 + size + 最新 `updatedAt`），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）退为可选审计。
+- **发布后**再读一次，核验平台清单里 index/Drop 产物存在；size/updatedAt 落身份表观测。commit 区间拿不到 sha 时记 `unknown` + 可见的 `--since`，不编造版本号。
+
+> **chunk 名不作相等断言（实测结论）**：同 sha 两次构建产出的 chunk 名不稳定（打包产物含上游打包顺序噪声，连续两次构建可复现一致、间隔构建则变名）。因此「线上 chunk 名 == 本地构建名」不能当断言；线上身份以「源码标记命中 + sw/level 版本一致 + 缓存头正确」为准，site info 的 size/updatedAt 与 chunk 名仅作辅助观测。
 
 ## 3. 统一发布入口 `bun run release`
 
@@ -65,7 +67,7 @@
 
 ## 7. 残余边界（如实写明）
 
-- **平台不回版本号 / sha**：身份核对只能比对 chunk 名 + 标记 + 版本号 + 缓存头；chunk 名基于内容哈希，已实测同 sha 两次构建 chunk 名与内容 sha 稳定（见 `docs/research/deterministic-build.md`），因此「chunk 名相等」是有效断言。若将来观测到 chunk 名不稳定，退回 `size + updatedAt + 标记命中` 组合口径。
+- **平台不回版本号 / sha**：身份核对只能比对源码标记 + 版本号 + 缓存头；chunk 名已实测跨构建不稳定（见 §2），不作相等断言，仅以 site info 的 size/updatedAt 辅助观测。
 - **macOS 垃圾文件随发布上传**：线上清单存在 `site/.DS_Store`（6148B，2026-12-20）。发布流程只在 meta 记 `junkFiles` 观测项，**不在发布流程里加删除逻辑**（平台侧操作，风险大于收益）。
 - **账本是本机 gitignored 文件**：换机器 / 清 `output/` 后账本基线丢失，verify 跳过该项；平台侧 site info 仍是主判据。
 - **functions 发布不写前端账本**：`--only functions` 不覆盖前端 chunk 身份记录。

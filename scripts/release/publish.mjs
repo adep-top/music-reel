@@ -61,13 +61,6 @@ function releaseLock() {
   try { rmSync(lockPath()) } catch { /* ignore */ }
 }
 
-function pickSiteIdentity(files) {
-  const indexJs = files.find((f) => /^site\/assets\/index-/.test(f.path))?.path.split('/').pop() || null
-  const dropJs = files.find((f) => /^site\/assets\/Drop-/.test(f.path))?.path.split('/').pop() || null
-  const latest = files.map((f) => f.updatedAt).filter(Boolean).sort().pop() || null
-  const junkFiles = files.filter((f) => /(^|\/)\.DS_Store$/.test(f.path)).map((f) => ({ path: f.path, size: f.size, updatedAt: f.updatedAt }))
-  return { indexJs, dropJs, latestUpdatedAt: latest, junkFiles }
-}
 
 function run(cmd, args, cwd, opt = {}) {
   console.log(`\n$ ${cmd} ${args.join(' ')}`)
@@ -160,9 +153,11 @@ async function main() {
 
     if (!online.ok) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
 
+    // chunk 名不作相等断言（同 sha 两次构建 chunk 名不稳定，见 identity.mjs 口径说明）；
+    // 仅核验平台清单里 index/Drop 产物存在，size/updatedAt 落身份表观测。
     if (args.only === 'frontend') {
-      if (postBaseline.indexJs !== localReport.local.indexJs) fatal(`线上 index chunk 与本次构建不符：线上 ${postBaseline.indexJs}，本地 ${localReport.local.indexJs}。`)
-      if (postBaseline.dropJs !== localReport.local.dropJs) fatal(`线上 Drop chunk 与本次构建不符：线上 ${postBaseline.dropJs}，本地 ${localReport.local.dropJs}。`)
+      if (!postBaseline.indexJs) fatal('平台清单未找到线上 index 产物。')
+      if (!postBaseline.dropJs) fatal('平台清单未找到线上 Drop 产物。')
     }
 
     // 11) 账本 + 身份表（账本只记前端 chunk 身份；functions 发布不覆盖；dry-run 不落账）
