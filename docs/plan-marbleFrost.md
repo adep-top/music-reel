@@ -271,7 +271,7 @@
 **做法**：
 - **统一发布入口 `bun run release`**（`scripts/release/publish.mjs`）：主工作树已跟踪改动干净 → 仓库外 detached worktree（`node_modules` 软链、`.env` 只读复制不落日志/meta）→ worktree 构建 → 跟踪文件改动检测 → 本地标记预检 → 上传（前端 `adep site deploy <worktree>/site --spa`；functions `--only functions`）→ 发布后 site info 复核产物存在 + 标记/版本/缓存头通过 → 账本 + 身份表；`finally` 清理。`deploy`/`site:deploy`/`frontend:deploy` 别名全部收编，禁止裸 `adep publish`。
 - **外部发布锁**：临时目录锁记 `pid/sha/startedAt/hostname/cwd`；存活 <20min 拒绝第二条并打印持锁者；死 PID / >20min stale 警告抢占。
-- **平台侧身份**：`adep site info --json` 清单作发布前基线（`baselineSource:'platform-site-info'`，同名遗留 chunk 按 updatedAt 取最新）与发布后复核；commit sha 区间取不到记 `unknown` + 可见 `--since`。chunk 名是确定性产物（两棵独立干净 worktree 同 commit 逐字节一致），发布后硬断言线上名 == 本次构建名。
+- **平台侧身份**：`adep site info --json` 清单作发布前基线（`baselineSource:'platform-site-info'`，同名遗留 chunk 按 updatedAt 取最新）与发布后门禁复核；commit sha 区间取不到记 `unknown` + 可见 `--since`。chunk 名是确定性产物（两棵独立干净 worktree 同 commit 逐字节一致），发布后硬断言线上名 == 本次构建名。门禁最多 3 轮退避重试，仍 unknown 非零退出，meta 记 `verificationComplete:false` + `unknownItems`；巡检 H20 的 unknown/skipped 0 退出口径不变。
 - **只读巡检 `bun run verify:prod-markers`**（`scripts/verify/verify-prod-markers.mjs`）：判定与发布入口共用 `scripts/release/identity.mjs`；标记清单 `scripts/release/markers.json`（版本比对 + 存在性）；缺失/版本/chunk 身份/缓存头不符硬红退出 1、下载失败 unknown 退出 0；有账本时比对线上 vs 最近本机发布，`--adopt` 认领，无账本跳过说明。
 - **接入巡检**：`patrol.mjs` envLimited 提前退出前先跑 `prod-markers` step，结果进 `patrol-summary.prodMarkers`；硬红仍让巡检非零退出；`patrol:prod:quick` 与 CI 自动带上。
 

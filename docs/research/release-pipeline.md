@@ -30,7 +30,7 @@
 
 ## 3. 统一发布入口 `bun run release`
 
-流程（`scripts/release/publish.mjs`）：
+流程（`scripts/release/publish.mjs`）：默认不带参数即发布当前 **HEAD**；`--sha=` 仅用于补发历史 commit（隔离 worktree 按该 sha 构建），正常发布不加。`--only functions` 跳过前端门禁，`verificationComplete=null`。
 
 1. **主工作树干净才放行**：`git status --porcelain` 存在已跟踪改动即拒绝（未跟踪文件不阻塞）。
 2. **外部发布锁**：锁文件在系统临时目录（仓库外），记 `pid / sha / startedAt / hostname / cwd`；持锁存活且 <20min 第二条被拒并打印持锁者；死 PID 或 >20min 判定 stale，警告后抢占。
@@ -39,8 +39,8 @@
 5. **worktree 内 `bun run build`**；构建后 `git status --porcelain` 检测跟踪文件改动（贴纸包 / 字体重生成若动了跟踪文件属异常，拒绝发布）。
 6. **本地预检**：标记必须在本地产物命中；此阶段线上仍是旧产物，不参与 chunk 名比对。
 7. **上传**：默认前端 `adep site deploy <worktree>/site --spa`（预构建直传，避免 CLI 按 npm 探测 manager 的二次构建；实测该通道保留 `public/_headers` 缓存头与 SPA 回退，见 §6）；functions 需 `--only functions` 显式开关，走 `adep publish --only functions`，且跳过前端身份断言。
-8. **发布后复核**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，平台清单含线上 index 与 Drop 产物，**且线上 index/Drop 名 == 本次 worktree 构建名**；任一不符即中止并出可读红（期望 vs 实际 + 下一步）。
-9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、`chunkCheck` 判定结果、逐条标记、缓存头、垃圾文件观测、commit 区间；`--only functions` 时 `chunkCheck=null`）。
+8. **发布后复核（门禁，非巡检口径）**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，平台清单含线上 index 与 Drop 产物，**且线上 index/Drop 名 == 本次 worktree 构建名**。发布是显式动作：拿不到确定结论（仍 `unknown`）不许判通过——最多 3 轮（间隔 5s / 10s，总 <40s）退避重试，仍有 unknown 则非零退出、可读红列出未决项与下一步；meta 记 `verificationComplete:false` + `unknownItems`。`chunkCheck` 不替代该判定。硬红（标记缺失/版本不符/chunk 不符/头不符）同样中止并出可读红。
+9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、`chunkCheck`、`verificationComplete`、`unknownItems`、`verifyAttempts`、逐条标记、缓存头、垃圾文件观测、commit 区间；`--only functions` 时 `verificationComplete=null`、`chunkCheck=null`）。
 10. `finally` 清理 worktree、删 `.env` 副本、释放锁。中止走 `throw ReleaseError` + 顶层 catch 收尾退出，**保证 finally 一定执行**（不再用 `process.exit(1)` 跳过收尾）。
 
 `package.json` 别名：`deploy` / `site:deploy` / `frontend:deploy` 全部收编到 `bun run release`（functions / frontend 对应 `--only`），不再保留裸 `adep publish` 入口。
@@ -50,6 +50,7 @@
 - 与发布入口共用 `scripts/release/identity.mjs` 同一套判定，不写两份逻辑。
 - 标记清单 `scripts/release/markers.json`：sw `CACHE_VERSION`、level `LEVEL_VERSION` 为版本比对（正则捕获值 vs 仓库源码解析值）；其余为存在性标记（`deadlineIgnored` / `lockVersion` / `staleStop` / `mr-drop-layout` / `layoutSource` / 签名模板 `` `${c}##${u}` ``）。
 - 判定分级：chunk 完整下到、标记缺失 / 版本不符 / chunk 身份不符 / 缓存头不符 = 硬红（退出 1）；下载失败 / 超时 = 环境不可达，记 `unknown`（退出 0，不记 PASS）。
+- **门禁 vs 巡检口径区分**：`verify:prod-markers` / patrol 是只读巡检，弱网记 `unknown` / `skipped-by-env` 且 0 退出（H20，不变）；`bun run release` 是显式发布动作，发布后复核拿不到确定结论即非零退出，不许把「验不了」当成「通过」。
 - **账本比对**：有本机账本时，线上 index/Drop 名必须等于账本最近一次本机发布记录；不一致出可读红（「线上产物不是本机账本记录的那次发布，可能被并行线/其它机器覆盖」+ 下一步：正常发布走 `bun run release`；确认是他人正常发布则 `bun run verify:prod-markers --adopt` 认领并写账本）。无账本时明确说明跳过该项，不静默算通过；不一致**不降为 warn**。
 - **破缓存**：`level.js`（`/marble-drop/*` 仅 `max-age=600`）、`/index.html`、`/` 等非 immutable 抓取带 `?v=<运行戳>`，避免 CDN/本地缓存返回 10 分钟内旧副本误判；`/assets/*` 按 immutable-by-name、`/sw.js` 按 no-cache 不加破缓存（代码注释写明理由）。
 - 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/*` `max-age=600`。大体积 assets index 的头检测走 **HEAD** 只读响应头（弱网不拉 273KB body；HEAD 不支持/405 或失败再回落 GET）；`/index.html`、`/`、`/sw.js` 体小保持 GET。实测 HEAD 0B / 0.45s，GET 273,031B / 13.74s。

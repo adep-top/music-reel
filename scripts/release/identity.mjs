@@ -136,10 +136,22 @@ export function pickSiteIdentity(files) {
  * @param {boolean} [opt.adopt] 认领模式：跳过账本比对（由调用方把当前线上身份落账）
  * @param {object} [opt.ledger] 本机发布账本（仅纯线上校验时用于比对历史身份）
  */
-export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null }) {
+export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
   const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, markers: [], headers: [], errors: [], envMissing: [] }
+
+  // 门禁反证：模拟平台不可达，全部校验项记 unknown（不发真实网络请求）。
+  if (simulateUnreachable) {
+    for (const m of markers) {
+      report.markers.push({ id: m.id, target: m.target, pattern: m.pattern, status: 'unknown', required: m.required, desc: m.desc, localHit: null, expected: m.kind === 'version' ? (m.target === 'sw' ? expected.swVersion : expected.levelVersion) : null, actual: null })
+    }
+    for (const label of ['/assets/* immutable', '/index.html no-cache', '/ no-cache', '/sw.js no-cache']) {
+      report.headers.push({ path: '/', status: 'unknown', actual: null, label, detail: '模拟平台不可达' })
+    }
+    report.envMissing.push('模拟平台不可达（--simulate-verify-unreachable）：所有线上校验项记 unknown。')
+    return report
+  }
 
   // ---- 本地构建产物（release 流程） ----
   if (builtDir && existsSync(join(builtDir, 'index.html'))) {

@@ -172,7 +172,7 @@ bun run release --dry-run       # 只在隔离 worktree 构建 + 本地预检，
 bun run verify:prod-markers      # 只读核对线上标记 / 版本 / 缓存头（发布后复核、巡检常驻）
 ```
 
-- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。发布后经 `adep site info --json` 复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）。身份表落 `output/release/<时间戳>/meta.json`。口径详见 `docs/research/release-pipeline.md`。
+- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。发布后门禁复核最多 3 轮退避重试，仍有 unknown 非零退出（meta 记 `verificationComplete:false` + `unknownItems`），复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）。身份表落 `output/release/<时间戳>/meta.json`。口径详见 `docs/research/release-pipeline.md`。
 
 ### 验证（marbleFrost）
 

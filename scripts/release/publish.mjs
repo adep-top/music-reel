@@ -1,8 +1,9 @@
 // P2-50 统一发布入口：bun run release
 // 职责：主工作树干净才放行 → 外部发布锁（防并行 agent/多条线同树裸发布互相覆盖）→ 基线身份 →
-// 仓库外 detached worktree → 本地构建 → 跟踪文件改动检测 → 标记/chunk 预检 → 上传 → 平台侧身份复核 → 账本 + 身份表。
+// 仓库外 detached worktree → 本地构建 → 跟踪文件改动检测 → 标记/chunk 预检 → 上传 → 门禁复核 → 账本 + 身份表。
 // 反证：--simulate-missing-marker=<id> 只在本地预检/线上复核环节把该标记判缺失；--simulate-stale-online-chunk 强制 chunk 身份不符；
-//       --simulate-build-fail 模拟构建失败，验证锁与 worktree 被 finally 清理。均不留生产脏改动、不重复真发布。
+//       --simulate-build-fail 模拟构建失败，验证锁与 worktree 被 finally 清理；--simulate-verify-unreachable 模拟平台不可达，验证门禁失败路径。
+//       反证均不留生产脏改动、不重复真发布。
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -20,7 +21,7 @@ class ReleaseError extends Error {
 }
 
 function parseArgs(argv) {
-  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, dryRun: false }
+  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, simulateVerifyUnreachable: false, dryRun: false }
   for (const a of argv.slice(2)) {
     if (a.startsWith('--sha=')) out.sha = a.slice(6)
     else if (a.startsWith('--only=')) out.only = a.slice(7)
@@ -29,6 +30,7 @@ function parseArgs(argv) {
     else if (a.startsWith('--simulate-missing-marker=')) out.simulateMissingMarker = a.slice(26)
     else if (a === '--simulate-stale-online-chunk') out.simulateStaleOnlineChunk = true
     else if (a === '--simulate-build-fail') out.simulateBuildFail = true
+    else if (a === '--simulate-verify-unreachable') out.simulateVerifyUnreachable = true
     else if (a === '--dry-run') out.dryRun = true
   }
   if (!['frontend', 'functions'].includes(out.only)) throw new Error(`--only 只支持 frontend|functions，收到 ${out.only}`)
@@ -37,6 +39,21 @@ function parseArgs(argv) {
 
 function fatal(msg, meta) {
   throw new ReleaseError(msg, meta)
+}
+
+function sleep(ms) { return new Promise((res) => setTimeout(res, ms)) }
+
+/** 仍记 unknown 的校验项：标记 id + 缓存头 label，供发布门禁列出去向。 */
+function unknownItems(online) {
+  const out = []
+  for (const m of online.markers) if (m.status === 'unknown') out.push(`标记 ${m.id} (${m.target})`)
+  for (const h of online.headers) if (h.status === 'unknown') out.push(`缓存头 ${h.label}`)
+  return out
+}
+
+/** 验收完成：所有 required 标记 hit、4 条缓存头 ok（不得残留 unknown；chunkCheck 不替代该判定）。 */
+function isVerificationComplete(online) {
+  return online.markers.every((m) => m.status === 'hit') && online.headers.every((h) => h.status === 'ok')
 }
 
 function lockPath() {
@@ -83,7 +100,7 @@ async function main() {
   const dirty = clean.stdout.split('\n').filter((l) => l && !l.startsWith('??'))
   if (dirty.length) fatal('主工作树有未提交改动，拒绝发布。先提交/ stash，或在隔离 worktree 处理。', { dirty })
 
-  // 2) 解析 sha 与 commit 区间
+  // 2) 解析 sha 与 commit 区间（默认 HEAD；--sha 仅用于补发历史 commit）
   const sha = git(['rev-parse', args.sha], root).stdout
   const shortSha = sha.slice(0, 12)
   const ledger = readLedger(root)
@@ -140,10 +157,12 @@ async function main() {
       console.log(`本地预检通过：index=${localReport.local.indexJs} drop=${localReport.local.dropJs}`)
     }
 
-    // 9) 上传
+    // 9) 上传（反证开关不二次真实部署）
     if (args.only === 'functions') {
       const pub = run('adep', ['publish', '--only', 'functions'], wtDir)
       if (pub.status !== 0) fatal('functions 发布失败。')
+    } else if (args.simulateVerifyUnreachable) {
+      console.log('\n--simulate-verify-unreachable：跳过真实部署，仅验证门禁失败路径。')
     } else if (!args.dryRun) {
       const dep = run('adep', ['site', 'deploy', builtDir, '--spa'], wtDir)
       if (dep.status !== 0) fatal('前端静态发布失败。')
@@ -151,32 +170,43 @@ async function main() {
       console.log('\n--dry-run：跳过实际上传。')
     }
 
-    // 10) 平台侧复核。functions-only 不碰前端产物，跳过前端身份断言（不跑 chunk/标记/版本/缓存头比对）。
+    // 10) 门禁复核。functions-only 不碰前端产物，跳过前端身份断言（verificationComplete=null）。
+    // 门禁口径：发布是显式动作，拿不到确定结论（仍 unknown）就不许判通过；巡检（H20）的 unknown/skipped 口径与此不同。
     let postFiles = []
     try { postFiles = platformSiteInfo(root) } catch (e) { fatal(`发布后读取 site info 失败：${e.message}`) }
     const postBaseline = pickSiteIdentity(postFiles)
     let online = null
+    let verificationComplete = null
+    const verifyAttempts = []
     if (args.only === 'frontend') {
-      online = await evaluateIdentity({
-        root, base: args.base, builtDir, ledger,
-        simulateMissingMarker: args.simulateMissingMarker,
-        simulateStaleOnlineChunk: args.simulateStaleOnlineChunk,
-        assertChunkMatch: !args.dryRun,
-      })
+      const VERIFY_TRIES = 3
+      for (let attempt = 1; attempt <= VERIFY_TRIES; attempt++) {
+        online = await evaluateIdentity({
+          root, base: args.base, builtDir, ledger,
+          simulateMissingMarker: args.simulateMissingMarker,
+          simulateStaleOnlineChunk: args.simulateStaleOnlineChunk,
+          simulateUnreachable: args.simulateVerifyUnreachable,
+          assertChunkMatch: !args.dryRun,
+        })
+        const pending = unknownItems(online)
+        verifyAttempts.push({ attempt, pendingUnknown: pending.length, unknown: pending, envMissing: online.envMissing.slice() })
+        if (pending.length === 0) break
+        if (attempt < VERIFY_TRIES) await sleep(attempt === 1 ? 5000 : 10000)
+      }
+      verificationComplete = isVerificationComplete(online)
       if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
-
-      // 核验平台清单里 index/Drop 产物存在；chunk 名已在上面按确定性打包比对相等。
       if (!postBaseline.indexJs) fatal('平台清单未找到线上 index 产物。')
       if (!postBaseline.dropJs) fatal('平台清单未找到线上 Drop 产物。')
     }
 
-    // 11) 账本 + 身份表（账本只记前端 chunk 身份；functions 发布不覆盖；dry-run 不落账）
+    // 11) 账本 + 身份表（账本只记前端 chunk 身份；functions 发布不覆盖；dry-run 不落账；门禁未完成不记账本）
     const exp = readRepoExpectations(root)
     const entry = {
       sha, at: new Date().toISOString(), indexJs: localReport?.local.indexJs ?? null, dropJs: localReport?.local.dropJs ?? null,
       swVersion: exp.swVersion, levelVersion: exp.levelVersion,
     }
-    if (args.only === 'frontend' && !args.dryRun) appendLedger(root, entry)
+    const ledgerOk = args.only === 'frontend' && !args.dryRun && verificationComplete !== false
+    if (ledgerOk) appendLedger(root, entry)
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     const metaDir = join(root, 'output/release', stamp)
@@ -187,6 +217,9 @@ async function main() {
       local: { ...entry },
       online: online?.online ?? null,
       chunkCheck: online?.chunkCheck ?? null,
+      verificationComplete,
+      unknownItems: verificationComplete === false ? unknownItems(online) : [],
+      verifyAttempts,
       markers: online?.markers ?? [],
       headers: online?.headers ?? [],
       junkFiles: postBaseline.junkFiles,
@@ -194,6 +227,14 @@ async function main() {
       config: { base: args.base },
     }
     if (!args.dryRun) writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta, null, 2))
+
+    if (verificationComplete === false) {
+      const pending = unknownItems(online)
+      fatal('发布已上传（site deploy 成功），但线上校验未完成：下列标记/头不可达，因此不能当作已验收。\n' +
+        pending.map((u) => `  - ${u}`).join('\n') +
+        '\n下一步：稍后跑 `bun run verify:prod-markers` 复核；或重跑 `bun run release`（幂等）。',
+        { unknownItems: pending, verifyAttempts })
+    }
     if (args.dryRun) {
       console.log(`\n✓ dry-run 预检通过：未上传，未落账本（index=${entry.indexJs || 'n/a'} drop=${entry.dropJs || 'n/a'}）`)
     } else {
