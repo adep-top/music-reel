@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node
 import { join, resolve } from 'node:path'
 import { findChrome } from '../verify/browser.mjs'
 import { cleanupVisitor } from './cleanup.mjs'
-import { gotoReady } from './nav.mjs'
+import { gotoReady, ROUTE } from './nav.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -166,7 +166,7 @@ const shot = async (name) => {
 
 try {
   // 1) 首页（gotoReady：关键选择器就绪，不靠 networkidle）
-  await gotoReady(page, BASE + '/#/', { selector: '.entry-card, .hero-visual, .topbar, .page-root, #app' })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(1000)
   await page.mouse.move(1010, 420)
   await sleep(400)
@@ -178,7 +178,7 @@ try {
   await scanVisibleDefects(page, 'home')
 
   // 2) 音乐台（上传区，AI 配置入口可见即可，不必点开）
-  await gotoReady(page, BASE + '/#/composer', { selector: '.seg, .upload-drop, .composer-root, #up-title, .page-root, #app' })
+  await gotoReady(page, BASE + '/#/composer', { route: ROUTE.composer })
   await sleep(900)
   await page.mouse.move(700, 300)
   await sleep(200)
@@ -197,7 +197,7 @@ try {
 
   // 4) drop-guard：A 档不可救守卫卡（含 BPM / 字间隔数字 + 切纯音乐模式按钮；技术码只在折叠详情）
   //    必须等舞台遮罩 / toast / 解析中文案全部消失再截（D2：不许留加载态转圈）。
-  await gotoReady(page, BASE + '/#/drop/' + a.videoId, { selector: '.drop-page, #app' })
+  await gotoReady(page, BASE + '/#/drop/' + a.videoId, { route: ROUTE.drop })
   await page.waitForSelector('.frost-guard', { timeout: 60000 })
   await waitStable(page)
   const guardA = await readGuard(page)
@@ -208,7 +208,7 @@ try {
   await scanVisibleDefects(page, 'drop-guard')
 
   // 5) drop-stage：B 档进纸墙 → 自动拆成短句 → 建台完成（标题 + 节拍 chip + 导出条都在）
-  await gotoReady(page, BASE + '/#/drop/' + b.videoId, { selector: '.drop-page, #app' })
+  await gotoReady(page, BASE + '/#/drop/' + b.videoId, { route: ROUTE.drop })
   await page.waitForSelector('.frost-guard', { timeout: 60000 })
   const guardB = await readGuard(page)
   report.guardB = guardB
@@ -232,7 +232,7 @@ try {
 
   // 6) 重录 preview.webp：回到 B 档纸墙舞台，先点播放（父画布只在播放 loop 里逐帧重绘），
   //    canvas 实时采样 13s → 640×1136 圆角帧；cwebp 逐帧编码 → webpmux 合成无限循环动画 WebP。
-  await gotoReady(page, BASE + '/#/drop/' + b.videoId, { selector: '.drop-page, #app' })
+  await gotoReady(page, BASE + '/#/drop/' + b.videoId, { route: ROUTE.drop })
   await page.waitForFunction(() => {
     const t = window.__dropTiming
     return !!t && t.hits > 0
@@ -314,7 +314,7 @@ try {
     return out
   })
   report.createdDrafts = createdTitles.length
-  await gotoReady(page, BASE + '/#/gallery', { selector: '.g-card, .gallery-root, .page-root, #app' })
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
   await sleep(1200)
   await page.mouse.move(700, 500)
   await sleep(200)
@@ -322,7 +322,7 @@ try {
   await scanVisibleDefects(page, 'gallery')
 
   // 8) 顶栏「开源 + Star」悬停浮层（星数取不到时数字隐藏、入口仍在）
-  await gotoReady(page, BASE + '/#/', { selector: '.entry-card, .hero-visual, .topbar, .page-root, #app' })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(800)
   await page.locator('.repo-link').hover()
   await sleep(600)

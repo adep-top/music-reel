@@ -96,7 +96,7 @@ const ctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: '
 const page = await newPage(ctx, 'A')
 try {
   // A1. 路由切换后滚动位置是否重置
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(500)
   await page.evaluate(() => window.scrollTo(0, 900))
   await sleep(200)
@@ -112,7 +112,7 @@ try {
   // A2. 编辑器在 1440×900 / 1366×768 下是否需要滚动才能看到底部状态与时间轴
   for (const vp of [{ width: 1440, height: 900 }, { width: 1366, height: 768 }]) {
     await page.setViewportSize(vp)
-    await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
     await sleep(400)
     await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
 await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -137,15 +137,19 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   await page.setViewportSize({ width: 1440, height: 900 })
 
   // A3. 预览舞台元素级高清截图（检查拨片/文字/轨道/阴影细节）
-  await gotoReady(page, BASE + '/#/editor-legacy', { selector: ROUTE.legacy })
-  await sleep(1200)
-  const stage = page.locator('.stage, .preview-stage, .stage-wrap').first()
-  if (await stage.count()) {
-    await stage.screenshot({ path: join(OUT, `${TAG}-stage-crop.png`) }).catch((e) => add('A3 stage crop', false, e.message))
+  // 复用上一轮编排台的作品 id：无 id 的 editor-legacy 会被应用重定向到首页，不能作为路由就绪判据。
+  const legacyId = (page.url().match(/#\/(?:editor-legacy|drop)\/([^/?#]+)/) || [])[1]
+  if (legacyId) {
+    await gotoReady(page, BASE + `/#/editor-legacy/${legacyId}`, { route: ROUTE.legacy })
+    await sleep(1200)
+    const stage = page.locator('.stage, .preview-stage, .stage-wrap').first()
+    if (await stage.count()) {
+      await stage.screenshot({ path: join(OUT, `${TAG}-stage-crop.png`) }).catch((e) => add('A3 stage crop', false, e.message))
+    }
   }
 
   // A4. 导入上传音乐流程（歌曲 + 纯文本歌词）
-  await gotoReady(page, BASE + '/#/composer?mode=upload', { selector: ROUTE.composer })
+  await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
   await sleep(600)
   await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
   await sleep(600)
@@ -176,7 +180,7 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   }
 
   // A5. 超长单句歌词拦截
-  await gotoReady(page, BASE + '/#/composer?mode=upload', { selector: ROUTE.composer })
+  await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
   await sleep(500)
   await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
   await sleep(500)
@@ -202,7 +206,7 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   }
 
   // A6. 编辑器模板切换（非 frost 模板）+ 播放无报错
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(400)
   await page.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
 await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -234,16 +238,17 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   add('A8 切换配色无报错', errors.length === beforeColor, errors.slice(beforeColor))
 
   // A9. 作品库搜索与筛选
-  // H21：不等空态/加载态文案当就绪判据——先抓 GET /api/videos 列表响应体，再要求 DOM 卡片数与响应条数一致；
-  // 过滤态等「共 0 个作品」/「没有匹配的作品」这个明确结论信号，不靠固定 sleep。
+  // H21 / v3.67：就绪判据必须同时满足「路由已切到 gallery」+「列表接口响应到达」；
+  // 先抓 GET /api/videos 响应体，再要求 DOM 卡片数与响应条数一致；过滤态等「共 0 个作品」/「没有匹配的作品」
+  // 这个明确结论信号，不靠固定 sleep。响应拿不到必须明确失败，不许静默退化成 DOM 空态。
   const videoListResps = []
   const listRespHandler = (r) => {
     const u = r.url()
     if (r.request().method() === 'GET' && /\/api\/videos(\?|$)/.test(u) && !/\/api\/videos\/[^/?#]/.test(u) && !u.includes('id=')) videoListResps.push(r)
   }
   page.on('response', listRespHandler)
-  await gotoReady(page, BASE + '/#/gallery', { selector: ROUTE.gallery })
-  // 列表响应可能在监听挂上后才发出；waitForResponse 兜底，超时回退到 DOM 加载信号（不造假绿）
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
+  // 列表响应可能在监听挂上后才发出；waitForResponse 兜底，超时即明确失败（不拿 DOM 空态造假绿）
   let listResp = videoListResps[0]
   if (!listResp) {
     listResp = await page.waitForResponse(
@@ -255,30 +260,34 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   if (listResp) {
     try { respVideos = (await listResp.json()).videos || [] } catch { respVideos = null }
   }
-  // 等 DOM 就绪：有响应时卡片数 == 响应条数；响应缺失时退而等工具栏/空态渲染出来
-  await page.waitForFunction((n) => {
-    const cards = document.querySelectorAll('.g-card').length
-    if (n == null) return [...document.querySelectorAll('.toolbar-count, .empty-state h3')].length > 0
-    return cards === n
-  }, respVideos == null ? null : respVideos.length, { timeout: 20000 })
-  const total = await page.locator('.g-card').count()
-  if (respVideos && respVideos.length === 0) {
-    add('A9 作品库搜索过滤', false, `作品库列表返回 0 条：前置数据没建成或访客上下文不对（GET /api/videos → videos=[]），total=${total}`)
+  if (!listResp || respVideos == null) {
+    add('A9 作品库搜索过滤', false, `没抓到 GET /api/videos 列表响应（route=${await page.evaluate(() => location.hash)}），无法判定作品库就绪：前置数据没建成或访客上下文不对`)
     await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+    page.off('response', listRespHandler)
   } else {
-    await page.locator('input[type=search], input[placeholder*="搜索"]').first().fill('不存在的标题xyz')
-    // 过滤态专属信号：计数行「共 0 个作品」或搜索无结果 h3 出现（筛完确实 0 条的结论，不是加载证据）
-    await page.waitForFunction(() => {
-      const count = document.querySelector('.toolbar-count')?.textContent || ''
-      const h3 = [...document.querySelectorAll('.empty-state h3')].map((e) => e.textContent).join('|')
-      return /共\s*0\s*个作品/.test(count) || /没有匹配的作品/.test(h3)
-    }, null, { timeout: 20000 })
-    const filtered = await page.locator('.g-card').count()
-    const emptyText = await page.locator('.page-root').innerText()
-    const respConsistent = respVideos == null ? true : total === respVideos.length
-    add('A9 作品库搜索过滤', total > 0 && filtered === 0 && respConsistent && /没有|未找到|暂无|空/.test(emptyText),
-      { total, filtered, respCount: respVideos ? respVideos.length : null, respConsistent, emptyHint: (emptyText.match(/[^\n]*(没有|未找到|暂无)[^\n]*/g) || []).slice(0, 2) })
-    await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+    // 等 DOM 就绪：卡片数 == 响应条数（数量稳定，不靠 sleep）
+    await page.waitForFunction((n) => document.querySelectorAll('.g-card').length === n, respVideos.length, { timeout: 20000 })
+    const total = await page.locator('.g-card').count()
+    if (respVideos.length === 0) {
+      add('A9 作品库搜索过滤', false, `作品库列表返回 0 条：前置数据没建成或访客上下文不对（GET /api/videos → videos=[]），total=${total}`)
+      await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+    } else {
+      await page.locator('input[type=search], input[placeholder*="搜索"]').first().fill('不存在的标题xyz')
+      // 过滤态专属信号：计数行「共 0 个作品」或搜索无结果 h3 出现（筛完确实 0 条的结论，不是加载证据）
+      await page.waitForFunction(() => {
+        const count = document.querySelector('.toolbar-count')?.textContent || ''
+        const h3 = [...document.querySelectorAll('.empty-state h3')].map((e) => e.textContent).join('|')
+        return /共\s*0\s*个作品/.test(count) || /没有匹配的作品/.test(h3)
+      }, null, { timeout: 20000 })
+      const filtered = await page.locator('.g-card').count()
+      const emptyText = await page.locator('.page-root').innerText()
+      const respConsistent = total === respVideos.length
+      // 收尾断言：只认过滤态专属文案「没有匹配的作品」，不再用单字「空」扫整页正文（跨页残留/全局文案会误命中）
+      const emptyHint = (emptyText.match(/[^\n]*(没有匹配的作品|还没有作品)[^\n]*/g) || []).slice(0, 2)
+      add('A9 作品库搜索过滤', total > 0 && filtered === 0 && respConsistent && /没有匹配的作品/.test(emptyText),
+        { total, filtered, respCount: respVideos.length, respConsistent, emptyHint })
+      await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+    }
   }
   page.off('response', listRespHandler)
 
@@ -315,7 +324,7 @@ const mctx = await newContext({
 const mp = await newPage(mctx, 'B')
 try {
   // B1. 首页滚动到中段点击 CTA → 进入编辑器后滚动位置
-  await gotoReady(mp, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(mp, BASE + '/#/', { route: ROUTE.home })
   await sleep(700)
   await mp.evaluate(() => window.scrollTo(0, 600))
   await sleep(200)
@@ -331,7 +340,7 @@ try {
   await mp.screenshot({ path: join(OUT, `${TAG}-m-after-nav-scroll.png`) })
 
   // B2. 移动端编辑器点击一键体验后落点
-  await gotoReady(mp, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(mp, BASE + '/#/', { route: ROUTE.home })
   await sleep(500)
   await mp.locator('button:has-text("一键体验示例作品")').tap({ noWaitAfter: true })
 await mp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -394,7 +403,7 @@ let visitorADemoId = ''
         { name: 'composer-ai', url: '/#/composer?mode=ai' },
         { name: 'composer-upload', url: '/#/composer?mode=upload' },
       ]) {
-        await gotoReady(cp, BASE + target.url, { selector: target.name === 'home' ? ROUTE.home : ROUTE.composer })
+        await gotoReady(cp, BASE + target.url, { route: target.name === 'home' ? ROUTE.home : ROUTE.composer })
         await sleep(900)
         for (const pos of ['top', 'mid', 'bottom']) {
           await cp.evaluate((i) => {
@@ -414,7 +423,7 @@ let visitorADemoId = ''
 
     // C2. 音乐台上传后：深色试听播放器替换原生 audio；记录示例作品地址供 C3 使用
     await cp.setViewportSize({ width: 1440, height: 900 })
-    await gotoReady(cp, BASE + '/#/composer?mode=upload', { selector: ROUTE.composer })
+    await gotoReady(cp, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
     await sleep(500)
     await cp.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
     await sleep(500)
@@ -507,7 +516,7 @@ let visitorADemoId = ''
     await cp.screenshot({ path: join(OUT, `${TAG}-editor-insp-motion.png`) })
 
     // C6. 首页示例作品（访客 A）→ 记录URL，并校验接口返回的都是相对地址（R1-02）
-    await gotoReady(cp, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(cp, BASE + '/#/', { route: ROUTE.home })
     await sleep(500)
     await cp.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
 await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -540,7 +549,7 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   try {
     const dctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
     const dp = await newPage(dctx, 'C2', { expect404: true })
-    await gotoReady(dp, BASE + '/#/gallery', { selector: ROUTE.gallery })
+    await gotoReady(dp, BASE + '/#/gallery', { route: ROUTE.gallery })
     await sleep(900)
     const bGalleryCards = await dp.locator('.g-card').count()
     const bHomeText = await dp.evaluate(async () => {
@@ -548,13 +557,13 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
       const list = await fetch('/api/videos', { headers }).then((r) => r.json())
       return { visitor: localStorage.getItem('music-reel-visitor-id'), videos: (list.videos || []).length }
     })
-    await gotoReady(dp, BASE + '/#/gallery', { selector: ROUTE.gallery })
+    await gotoReady(dp, BASE + '/#/gallery', { route: ROUTE.gallery })
     await sleep(600)
     await dp.screenshot({ path: join(OUT, `${TAG}-visitor-b-gallery.png`) })
     // 访客 B 直接访问访客 A 的作品链接
     let bEditorShowsNotFound = false
     if (visitorAEditorUrl) {
-      await gotoReady(dp, visitorAEditorUrl, { selector: ROUTE.legacy })
+      await gotoReady(dp, visitorAEditorUrl, { route: ROUTE.legacy })
       let txt = ''
       for (let i = 0; i < 30; i++) {
         await sleep(500)
@@ -578,7 +587,7 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   const mctx2 = await newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
   const mp2 = await newPage(mctx2, 'D1')
   try {
-    await gotoReady(mp2, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(mp2, BASE + '/#/', { route: ROUTE.home })
     await sleep(900)
     const mh = await mp2.evaluate(() => {
       const c2 = document.querySelector('.float-chip.c2')
@@ -610,7 +619,7 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   const dctx2 = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   const dp2 = await newPage(dctx2, 'D2')
   try {
-    await gotoReady(dp2, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(dp2, BASE + '/#/', { route: ROUTE.home })
     await sleep(400)
     await dp2.locator('button:has-text("一键体验示例作品")').click({ noWaitAfter: true })
 await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -687,7 +696,7 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   })
   try {
     // E1. 懒加载：打开含 2 条已导出分片成片的作品库，不发起任何 /api/audio 预取，视频也无 src
-    await gotoReady(ep, BASE + '/#/gallery', { selector: ROUTE.gallery })
+    await gotoReady(ep, BASE + '/#/gallery', { route: ROUTE.gallery })
     await sleep(1600)
     const onOpen = await ep.evaluate(() => ({
       cards: document.querySelectorAll('.g-card').length,
@@ -730,7 +739,7 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
     add('E4 分片成片下载中按钮显示百分比进度（R4-05）', seenLabels.some((t) => /下载中\s*\d+%/.test(t)), { seenLabels, file: dl.suggestedFilename(), audioReqsTotal: audioReqs.length })
 
     // E5. 关闭 AI 配置弹窗后，顶栏 AI 按钮不残留 focus ring（已主动失焦、:focus-visible 不命中，R4-06）
-    await gotoReady(ep, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(ep, BASE + '/#/', { route: ROUTE.home })
     await sleep(600)
     await ep.locator('.topbar .ai-cfg-btn').click({ noWaitAfter: true })
     await ep.locator('.ai-dialog').waitFor({ state: 'visible', timeout: 4000 })
@@ -845,7 +854,7 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   })
   try {
     // F1. 作品库直传单文件：直接 <video src=adep.top 直链>，打开无 /api/audio
-    await gotoReady(fp, BASE + '/#/gallery', { selector: ROUTE.gallery })
+    await gotoReady(fp, BASE + '/#/gallery', { route: ROUTE.gallery })
     await sleep(900)
     const open = await fp.evaluate(() => {
       const v = document.querySelector('.g-card video')
@@ -875,7 +884,7 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
     const uploadPosts = []
     fp.on('request', (r) => { console.error('[req]', r.method(), r.url()) })
     fp.on('request', (r) => { try { if (r.method() === 'POST' && /\/api\/songs\/upload$/.test(new URL(r.url()).pathname)) uploadPosts.push(r.url()) } catch { /* 忽略 */ } })
-    await gotoReady(fp, BASE + '/#/composer?mode=upload', { selector: ROUTE.composer })
+    await gotoReady(fp, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
     await sleep(600)
     await fp.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
     await sleep(800)

@@ -8,19 +8,31 @@ export const NAV_READY_TIMEOUT_MS = 60000 // 关键选择器兜底超时（仅�
 export const IDLE_TIMEOUT_MS = 5000 // networkidle 可选短等待，超时忽略
 
 // 各路由导航后必须就绪的真实业务元素（原本靠 networkidle 隐式保证的「页面已渲染」由这些显式选择器顶上）。
-// 末位 #app/.page-root 是 SPA 根节点兜底，保证选择器在空列表（如访客 B 的作品库）下也能命中。
+// v3.67 / H21：每条路由带 `expect`（location.hash 正则）——先等路由真的切到该路由，再等业务元素就绪；
+// 选择器只取「该路由专属」的标记，不再用 `.page-root` / `#app` / `.topbar` 这类全局节点（跨页残留 DOM 会误命中）。
 export const ROUTE = {
-  home: '.entry-card, .hero-visual, .topbar, .page-root, #app',
-  composer: '.seg, .upload-drop, .composer-root, #up-title, .page-root, #app',
-  gallery: '.g-card, .gallery-root, .page-root, #app',
-  legacy: '.studio-bar, .page-root, .editor-stage, .stage, #app',
+  home: { expect: /#\/?$/, selector: '.hero-visual, .entry-card' },
+  composer: { expect: /#\/composer/, selector: '.composer-layout, #up-title' },
+  gallery: { expect: /#\/gallery/, selector: '.page-head h1, .search-box, .gallery-grid' },
+  legacy: { expect: /#\/editor-legacy/, selector: '.legacy-bar, .studio-bar, .stage-col' },
+  drop: { expect: /#\/drop\//, selector: '.drop-page' },
 }
 
-// 导航到就绪：domcontentloaded → 显式选择器/waitForFunction 就绪；networkidle 降级为可选短等待，超时忽略。
+// 先等路由 hash 命中（跨页残留 DOM 不算新页就绪）；expect 为正则的 source 字符串，浏览器侧重建。
+async function waitRouteExpect(page, expect, timeout) {
+  if (!expect) return
+  await page.waitForFunction((source) => new RegExp(source).test(location.hash), expect.source, { timeout })
+}
+
+// 导航到就绪：domcontentloaded → 路由 hash 命中 → 显式选择器/waitForFunction 就绪；networkidle 降级为可选短等待，超时忽略。
 // 不删断言：原本后续步骤里的 waitForURL / waitForFunction / locator.waitFor 全部保留，本函数只替换导航门槛。
+// opts：`route`（ROUTE 条目）或显式 `selector` / `expect` / `readyFn`；`route` 优先于显式 selector/expect。
 export async function gotoReady(page, url, opts = {}) {
-  const { selector, readyFn, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const { route, selector: selOpt, expect: expOpt, readyFn, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const selector = route ? route.selector : selOpt
+  const expect = route ? route.expect : expOpt
   await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await waitRouteExpect(page, expect, timeout)
   if (selector) {
     await page.locator(selector).first().waitFor({ state: 'attached', timeout })
   } else if (readyFn) {
@@ -31,8 +43,11 @@ export async function gotoReady(page, url, opts = {}) {
 
 // reload 到就绪（替代原来的 page.reload({ waitUntil: 'networkidle' })）。
 export async function reloadReady(page, opts = {}) {
-  const { selector, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const { route, selector: selOpt, expect: expOpt, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const selector = route ? route.selector : selOpt
+  const expect = route ? route.expect : expOpt
   await page.reload({ waitUntil: 'domcontentloaded' })
+  await waitRouteExpect(page, expect, timeout)
   if (selector) await page.locator(selector).first().waitFor({ state: 'attached', timeout })
   if (idle) await page.waitForLoadState('networkidle', { timeout: idleTimeout }).catch(() => {})
 }

@@ -102,16 +102,16 @@ async function runDesktop() {
   recordErrors(page, 'desktop')
 
   // 1. 首页
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await page.evaluate(() => localStorage.clear())
-  await reloadReady(page, { selector: ROUTE.home })
+  await reloadReady(page, { route: ROUTE.home })
   await sleep(900)
   await page.mouse.move(1000, 420)
   await shot(page, 'd-home')
   await checkOverflow(page, 'd-home')
 
   // 2. 音乐台 · AI 模式
-  await gotoReady(page, BASE + '/#/composer', { selector: ROUTE.composer })
+  await gotoReady(page, BASE + '/#/composer', { route: ROUTE.composer })
   await sleep(700)
   await shot(page, 'd-composer-ai')
   await checkOverflow(page, 'd-composer-ai')
@@ -136,13 +136,13 @@ async function runDesktop() {
   await checkOverflow(page, 'd-composer-upload')
 
   // 4. 作品库
-  await gotoReady(page, BASE + '/#/gallery', { selector: ROUTE.gallery })
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
   await sleep(700)
   await shot(page, 'd-gallery')
   await checkOverflow(page, 'd-gallery')
 
   // 5. 首页 → 一键体验示例作品 → 编排台
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(500)
   await page.locator('button:has-text("一键体验示例作品")').click()
   await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
@@ -203,13 +203,13 @@ async function runMobile() {
   })
   const page = await ctx.newPage()
   recordErrors(page, 'mobile')
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(800)
   await shot(page, 'm-home')
   await shot(page, 'm-home-full', { fullPage: true })
   await checkOverflow(page, 'm-home')
 
-  await gotoReady(page, BASE + '/#/composer', { selector: ROUTE.composer })
+  await gotoReady(page, BASE + '/#/composer', { route: ROUTE.composer })
   await sleep(700)
   await shot(page, 'm-composer-ai')
   await shot(page, 'm-composer-ai-full', { fullPage: true })
@@ -228,11 +228,11 @@ async function runMobile() {
   await page.keyboard.press('Escape')
   await sleep(300)
 
-  await gotoReady(page, BASE + '/#/gallery', { selector: ROUTE.gallery })
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
   await sleep(600)
   await shot(page, 'm-gallery')
 
-  await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+  await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
   await sleep(400)
   await page.locator('button:has-text("一键体验示例作品")').tap()
   await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })

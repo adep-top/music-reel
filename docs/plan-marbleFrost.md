@@ -151,7 +151,7 @@
 
 ## P2-46（v3.66 / 第 72 轮）巡检等待谓词普查与反证 ✅（2026-12-23）
 
-**背景**：P2-45 返工期间 A9「作品库搜索过滤」偶发 `total=0` 假红（`output/patrol/20261223-010021/`）。初疑「空态在列表到达前提前渲染」，但核 `Gallery.vue` 后排除：`loaded=false` 期间模板不渲空态；真实根因是旧等待谓词用整页正文正则 `/没有|未找到|暂无|空/`，全局页脚「源码已开源」的 `空` 在 `GET /api/videos` 响应前误命中，提前返回后固定 `sleep(500)` 不足，慢响应下读到 0 卡。
+**背景**：P2-45 返工期间 A9「作品库搜索过滤」偶发 `total=0` 假红（`output/patrol/20261223-010021/`）。初疑「空态在列表到达前提前渲染」，但核 `Gallery.vue` 后排除：`loaded=false` 期间模板不渲空态。**v3.66 当时误判为全局静态文案误命中，该归因已被下方 v3.67 返工推翻**（页脚原文无「空」字、冷启动零命中；真因是跨页残留 DOM + 宽选择器，见 v3.67 条目）。
 
 **做法（只改 `scripts/**` + 文档）**：
 - 普查 `scripts/verify/*.mjs` + `scripts/review/*.mjs` 全部 `waitForFunction` / `locator.waitFor` / `waitForURL`，分 A 类（文案当就绪门槛，必须改）/ B 类（断言真实字段 / 按钮属性 / 媒体状态 / 结果竞态 / hash / 元素计数，保留并注明理由）。
@@ -159,7 +159,7 @@
   1. `functional.mjs` A9：挂 `page.on('response')` 收集列表响应（正则排除详情与 `?id=`），`gotoReady` 后 `waitForResponse` 兜底；解析响应体 `videos`；等 DOM 卡片数 == 响应条数（不靠 sleep）；过滤步等 `.toolbar-count`「共 0 个作品」或 h3「没有匹配的作品」；响应 0 条给可读红「前置数据没建成 / 访客上下文不对」；断言 `total>0 && filtered===0 && respConsistent && 空提示存在` 保留不放宽。
   2. `functional.mjs` `waitEditorReady`：状态判据从整页正文收窄到 `.stage-status .status-chip, .stage-status`。
   3. `verify-ai-config-ui.mjs` 三处：同式收窄到状态芯片选择器。
-- 反证：本地 dev 单实例（5173，跑完关闭、夹具清理），`page.route` 延迟列表接口 3s；旧谓词 273ms 被页脚 `空` 提前命中 → 0 卡假红；新谓词 3185ms 等到响应、卡片 2 == 响应 2 绿；无延迟两组 sanity 均绿。证据 `output/p2-46/evidence.json` + 四张截图（不入库）。
+- 反证（v1，已被 v3.67 判无效）：v1 harness 旧谓词返回对象被 `waitForFunction` 当 truthy 首次轮询即假返回，273ms「提前命中」记录不成立；v2 反证见下方 v3.67 返工条目。
 
 **验收**：
 - `verify:no-tts` 14/0；`verify:all -- --no-browser` 通过；慢歌快照 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922` 逐字段一致。
@@ -167,6 +167,24 @@
 - 报告 `docs/research/patrol-wait-predicates.md`（机制结论 + A/B 逐处对照表 + 反证记录）。
 
 **遗留**：`verify-ai-config-ui.mjs` 三处收窄谓词未在本地浏览器全流程实跑（依赖已打包站点与示例作品流程，不在 `verify:all` 内）；选择器已对照 `Editor.vue:1246-1253` 真实 DOM 核对，下一轮本地浏览器回归顺带复核。
+
+### P2-46 返工（v3.67 / 第 73 轮）：跨页残留 DOM 陷阱 + 导航路由特异性 ✅（2026-12-23）
+
+**背景（复核 v3.66 归因，两条被否）**：
+1. v3.66 称「页脚『源码已开源』含『空』字被误命中」——复核为假：页脚原文「由 adep 驱动 · 源码已开源 · 运营后台」无「空」字；gallery 冷启动正文对 `/没有|未找到|暂无|空/` 零命中。
+2. v1 反证 harness 旧谓词把箭头函数当字符串表达式传，`waitForFunction` 评估出函数对象被当 truthy，第一次轮询即假返回（133ms 未等），证据无效。
+
+**真实机制（本地确定性复现）**：旧编排台 `Editor.vue:1262` 常驻 `<kbd>空格</kbd>播放 / 暂停`；从 legacy 切到 `#/gallery` 时旧页 DOM 未卸载，旧谓词扫整页正文被残留「空格」的「空」提前命中；叠加 `ROUTE.gallery = '.g-card, .gallery-root, .page-root, #app'`——`.page-root`/`#app` 全局恒在，`gotoReady` 在上一页未卸载时就返回。纯冷启动复现不出，必须走跨页序列。
+
+**做法（仍只改 `scripts/**` + 文档）**：
+- `nav.mjs`：`gotoReady/reloadReady` 增 `expect`（location.hash 正则），先等 hash 命中再等业务元素；`ROUTE.*` 收紧到路由专属标记（home `.hero-visual, .entry-card`；composer `.composer-layout, #up-title`；gallery `.page-head h1, .search-box, .gallery-grid`；legacy `.legacy-bar, .studio-bar, .stage-col`；drop `.drop-page`）。调用点 `functional / capture / prod-e2e / refresh-assets` 全部改传 `route`。
+- `functional.mjs` A9：①等响应前先确认路由已切 gallery；②响应拿不到明确失败（不再静默退化成 DOM 空态）；③收尾断言去掉单字「空」，只认过滤态专属文案「没有匹配的作品」。
+- 新增常驻回归 `scripts/verify/verify-wait-predicates.mjs`（`bun run verify:wait-predicates`，已入 `verify:all` 浏览器段）：dev 上「editor-legacy → gallery + 列表接口延迟 3s」，断言 ①旧反例（原样副本注释标注）<300ms 命中且 cards=0；②新判据等到响应、卡片数 == 响应条数；③响应 0 条给可读红。
+- 反证 harness v2：真实函数 + arg 传入、返回布尔；TreeWalker 记命中词 / 上下文 / owner 标签 class。
+
+**验收**：本地 dev `patrol.mjs --quick` functional / capture 跑通；线上 `patrol:prod:quick` 全绿；`verify:wait-predicates` 三断言通过；快照 sha256 `211b99a2…` 一致；`CACHE_VERSION=md-v11`；未发布。
+
+**遗留**：C7 隔离拒绝态仍扫 body 文本（见主条目遗留），下一轮可收窄到 `.editor-error` 面板。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

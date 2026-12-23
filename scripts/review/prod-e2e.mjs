@@ -105,7 +105,7 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
   const bytesMark = songByteFetchLog.length
   // 1) 进入编排台
   if (isDemo) {
-    await gotoReady(page, BASE + '/#/', { selector: ROUTE.home })
+    await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
     await sleep(600)
     await page.evaluate(() => { window.__editorClickAt = performance.now() })
     await page.locator('button:has-text("一键体验示例作品")').click()
@@ -325,7 +325,7 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
 
   // 6) 作品库：打开不预取 /api/audio → <video src=adep.top 直链> 秒开悬停播放 → fetch(直链) 下载校验
   const audioBeforeGallery = audioReqLog.length
-  await gotoReady(page, BASE + '/#/gallery', { selector: ROUTE.gallery })
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
   await sleep(800)
   const card = page.locator('.g-card', { hasText: expectedTitle }).first()
   await card.waitFor({ state: 'visible', timeout: 20000 })
@@ -420,7 +420,7 @@ try {
     const sizeMB = Math.round((statSync(file).size / 1048576) * 100) / 100
     step('big-file', { file, sizeMB })
     const tUp = Date.now()
-    await gotoReady(page, BASE + '/#/composer?mode=upload', { selector: ROUTE.composer })
+    await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
     await sleep(700)
     const BIG_TITLE = args.title || '大文件直传实测 60s'
     await page.setInputFiles('input[type=file]', file)
