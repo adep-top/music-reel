@@ -91,10 +91,11 @@ function markerTargetPath(target, onlineDropJs) {
   return `/${target}`
 }
 
-/** 从平台文件清单取 index/Drop 身份 + 最新 updatedAt + 垃圾文件观测 */
+/** 从平台文件清单取 index/Drop 身份（同名遗留 chunk 按 updatedAt 取最新）+ 最新 updatedAt + 垃圾文件观测 */
 export function pickSiteIdentity(files) {
-  const indexEntry = files.find((f) => /^site\/assets\/index-[A-Za-z0-9_-]+\.js$/.test(f.path)) || null
-  const dropEntry = files.find((f) => /^site\/assets\/Drop-[A-Za-z0-9_-]+\.js$/.test(f.path)) || null
+  const newest = (re) => files.filter((f) => re.test(f.path)).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0] || null
+  const indexEntry = newest(/^site\/assets\/index-[A-Za-z0-9_-]+\.js$/)
+  const dropEntry = newest(/^site\/assets\/Drop-[A-Za-z0-9_-]+\.js$/)
   const latest = files.map((f) => f.updatedAt).filter(Boolean).sort().pop() || null
   const junkFiles = files.filter((f) => /(^|\/)\.DS_Store$/.test(f.path)).map((f) => ({ path: f.path, size: f.size, updatedAt: f.updatedAt }))
   return {
