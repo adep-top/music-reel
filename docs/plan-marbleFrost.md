@@ -149,6 +149,25 @@
 **遗留（v3.65 已关闭）**：原 `Home.vue` Hero 残留 TTS 措辞「每一下都念出声音」——v3.65 返工改为「原声之外只有瓷片叮当」（唯一 `web/src` 文案改动，行为未动）；同期物料返工：`waitStable` 稳定态判定（遮罩 / toast / 字体 / 加载文案全清），夹具标题改中性名「夜色温柔」/「旧窗台的夏天」，墙面标题贴纸不再出现 `P241`；守卫态导出按钮核查为 `disabled=true`、`opacity=0.5`、`cursor=not-allowed`（真禁用，非伪可点）。详见 requirements v3.65 条目。
 
 
+## P2-46（v3.66 / 第 72 轮）巡检等待谓词普查与反证 ✅（2026-12-23）
+
+**背景**：P2-45 返工期间 A9「作品库搜索过滤」偶发 `total=0` 假红（`output/patrol/20261223-010021/`）。初疑「空态在列表到达前提前渲染」，但核 `Gallery.vue` 后排除：`loaded=false` 期间模板不渲空态；真实根因是旧等待谓词用整页正文正则 `/没有|未找到|暂无|空/`，全局页脚「源码已开源」的 `空` 在 `GET /api/videos` 响应前误命中，提前返回后固定 `sleep(500)` 不足，慢响应下读到 0 卡。
+
+**做法（只改 `scripts/**` + 文档）**：
+- 普查 `scripts/verify/*.mjs` + `scripts/review/*.mjs` 全部 `waitForFunction` / `locator.waitFor` / `waitForURL`，分 A 类（文案当就绪门槛，必须改）/ B 类（断言真实字段 / 按钮属性 / 媒体状态 / 结果竞态 / hash / 元素计数，保留并注明理由）。
+- A 类改动：
+  1. `functional.mjs` A9：挂 `page.on('response')` 收集列表响应（正则排除详情与 `?id=`），`gotoReady` 后 `waitForResponse` 兜底；解析响应体 `videos`；等 DOM 卡片数 == 响应条数（不靠 sleep）；过滤步等 `.toolbar-count`「共 0 个作品」或 h3「没有匹配的作品」；响应 0 条给可读红「前置数据没建成 / 访客上下文不对」；断言 `total>0 && filtered===0 && respConsistent && 空提示存在` 保留不放宽。
+  2. `functional.mjs` `waitEditorReady`：状态判据从整页正文收窄到 `.stage-status .status-chip, .stage-status`。
+  3. `verify-ai-config-ui.mjs` 三处：同式收窄到状态芯片选择器。
+- 反证：本地 dev 单实例（5173，跑完关闭、夹具清理），`page.route` 延迟列表接口 3s；旧谓词 273ms 被页脚 `空` 提前命中 → 0 卡假红；新谓词 3185ms 等到响应、卡片 2 == 响应 2 绿；无延迟两组 sanity 均绿。证据 `output/p2-46/evidence.json` + 四张截图（不入库）。
+
+**验收**：
+- `verify:no-tts` 14/0；`verify:all -- --no-browser` 通过；慢歌快照 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922` 逐字段一致。
+- 未动 `web/src/*` / `public/marble-drop/*`；`CACHE_VERSION=md-v11`；未 `publish`；未改 points / invoices 脚本；未把 `networkidle` 加回导航主门槛（H20）。
+- 报告 `docs/research/patrol-wait-predicates.md`（机制结论 + A/B 逐处对照表 + 反证记录）。
+
+**遗留**：`verify-ai-config-ui.mjs` 三处收窄谓词未在本地浏览器全流程实跑（依赖已打包站点与示例作品流程，不在 `verify:all` 内）；选择器已对照 `Editor.vue:1246-1253` 真实 DOM 核对，下一轮本地浏览器回归顺带复核。
+
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 
 **① 修过度抓取（真问题，已改）**：v3.53 预测端按 `plan.sections[].stickers` 全集预测，落在采样窗口外的尾奏段 / 被落位判据刷掉的主题会被白抓。

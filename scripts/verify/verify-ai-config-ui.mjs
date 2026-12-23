@@ -100,7 +100,11 @@ try {
     await toLegacy(page)
     await page.waitForSelector('canvas', { timeout: 15000 })
     // 等布局守卫给出结果（36 字全排下：拨片 36 / 36 片已就位）
-    await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
+    // H21：就绪判据收窄到状态芯片选择器（不再扫整页正文，避免全局静态文案误命中）
+    await page.waitForFunction(() => {
+      const chip = document.querySelector('.stage-status .status-chip, .stage-status')
+      return !!chip && /36\s*\/\s*36/.test(chip.textContent || '')
+    }, null, { timeout: 20000 })
     const editorText = await page.locator('body').innerText()
     ok(/弹珠落片 · 霜玻风铃/.test(editorText), '示例作品默认模板为「弹珠落片 · 霜玻风铃」')
     const lyricTexts = await page.locator('.lyric-item input').evaluateAll((els) => els.map((e) => e.value).join('|'))
@@ -216,7 +220,11 @@ try {
     await page.locator('.ai-demo-btn').click()
     await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
     await toLegacy(page)
-    await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
+    // H21：就绪判据收窄到状态芯片选择器（不再扫整页正文，避免全局静态文案误命中）
+    await page.waitForFunction(() => {
+      const chip = document.querySelector('.stage-status .status-chip, .stage-status')
+      return !!chip && /36\s*\/\s*36/.test(chip.textContent || '')
+    }, null, { timeout: 20000 })
     ok(true, '弹窗内一键载入示例作品并进入编排台')
     await ctx.close()
   }
@@ -248,7 +256,11 @@ try {
     await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
     await toLegacy(page)
     await page.waitForSelector('canvas', { timeout: 15000 })
-    await page.waitForFunction(() => /36\s*\/\s*36/.test(document.body.innerText), null, { timeout: 20000 })
+    // H21：就绪判据收窄到状态芯片选择器（不再扫整页正文，避免全局静态文案误命中）
+    await page.waitForFunction(() => {
+      const chip = document.querySelector('.stage-status .status-chip, .stage-status')
+      return !!chip && /36\s*\/\s*36/.test(chip.textContent || '')
+    }, null, { timeout: 20000 })
     await page.waitForTimeout(1200)
     await page.screenshot({ path: join(OUT_DIR, 'mobile-demo-editor.png'), fullPage: false })
     ok(true, '移动端一键体验示例作品进入编排台，36 / 36 片就位')

@@ -83,7 +83,11 @@ async function bridgeLegacy(p) {
 
 async function waitEditorReady(p, timeout = 60000) {
   await p.locator('.stage canvas').first().waitFor({ state: 'attached', timeout }).catch(() => {})
-  await p.waitForFunction(() => /已就位|已对齐|片已排|未进入排布/.test(document.body.innerText || ''), null, { timeout: 15000 }).catch(() => {})
+  // H21：就绪判据收窄到状态芯片选择器（不再扫整页正文，避免全局静态文案误命中）
+  await p.waitForFunction(() => {
+    const chip = document.querySelector('.stage-status .status-chip, .stage-status')
+    return !!chip && /已就位|已对齐|片已排|未进入排布/.test(chip.textContent || '')
+  }, null, { timeout: 15000 }).catch(() => {})
   await sleep(500)
 }
 
@@ -230,20 +234,53 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   add('A8 切换配色无报错', errors.length === beforeColor, errors.slice(beforeColor))
 
   // A9. 作品库搜索与筛选
+  // H21：不等空态/加载态文案当就绪判据——先抓 GET /api/videos 列表响应体，再要求 DOM 卡片数与响应条数一致；
+  // 过滤态等「共 0 个作品」/「没有匹配的作品」这个明确结论信号，不靠固定 sleep。
+  const videoListResps = []
+  const listRespHandler = (r) => {
+    const u = r.url()
+    if (r.request().method() === 'GET' && /\/api\/videos(\?|$)/.test(u) && !/\/api\/videos\/[^/?#]/.test(u) && !u.includes('id=')) videoListResps.push(r)
+  }
+  page.on('response', listRespHandler)
   await gotoReady(page, BASE + '/#/gallery', { selector: ROUTE.gallery })
-  // 显式等作品卡或空态文案就绪（替代旧 networkidle 隐式保证的数据到达；不删 total>0 断言）
-  await page.waitForFunction(() => {
+  // 列表响应可能在监听挂上后才发出；waitForResponse 兜底，超时回退到 DOM 加载信号（不造假绿）
+  let listResp = videoListResps[0]
+  if (!listResp) {
+    listResp = await page.waitForResponse(
+      (r) => r.request().method() === 'GET' && /\/api\/videos(\?|$)/.test(r.url()) && !/\/api\/videos\/[^/?#]/.test(r.url()) && !r.url().includes('id='),
+      { timeout: 20000 }
+    ).catch(() => null)
+  }
+  let respVideos = null
+  if (listResp) {
+    try { respVideos = (await listResp.json()).videos || [] } catch { respVideos = null }
+  }
+  // 等 DOM 就绪：有响应时卡片数 == 响应条数；响应缺失时退而等工具栏/空态渲染出来
+  await page.waitForFunction((n) => {
     const cards = document.querySelectorAll('.g-card').length
-    return cards > 0 || /没有|未找到|暂无|空/.test(document.body.innerText)
-  }, null, { timeout: 20000 })
-  await sleep(500)
+    if (n == null) return [...document.querySelectorAll('.toolbar-count, .empty-state h3')].length > 0
+    return cards === n
+  }, respVideos == null ? null : respVideos.length, { timeout: 20000 })
   const total = await page.locator('.g-card').count()
-  await page.locator('input[type=search], input[placeholder*="搜索"]').first().fill('不存在的标题xyz')
-  await sleep(500)
-  const filtered = await page.locator('.g-card').count()
-  const emptyText = await page.locator('.page-root').innerText()
-  add('A9 作品库搜索过滤', total > 0 && filtered === 0 && /没有|未找到|暂无|空/.test(emptyText), { total, filtered, emptyHint: (emptyText.match(/[^\n]*(没有|未找到|暂无)[^\n]*/g) || []).slice(0, 2) })
-  await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+  if (respVideos && respVideos.length === 0) {
+    add('A9 作品库搜索过滤', false, `作品库列表返回 0 条：前置数据没建成或访客上下文不对（GET /api/videos → videos=[]），total=${total}`)
+    await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+  } else {
+    await page.locator('input[type=search], input[placeholder*="搜索"]').first().fill('不存在的标题xyz')
+    // 过滤态专属信号：计数行「共 0 个作品」或搜索无结果 h3 出现（筛完确实 0 条的结论，不是加载证据）
+    await page.waitForFunction(() => {
+      const count = document.querySelector('.toolbar-count')?.textContent || ''
+      const h3 = [...document.querySelectorAll('.empty-state h3')].map((e) => e.textContent).join('|')
+      return /共\s*0\s*个作品/.test(count) || /没有匹配的作品/.test(h3)
+    }, null, { timeout: 20000 })
+    const filtered = await page.locator('.g-card').count()
+    const emptyText = await page.locator('.page-root').innerText()
+    const respConsistent = respVideos == null ? true : total === respVideos.length
+    add('A9 作品库搜索过滤', total > 0 && filtered === 0 && respConsistent && /没有|未找到|暂无|空/.test(emptyText),
+      { total, filtered, respCount: respVideos ? respVideos.length : null, respConsistent, emptyHint: (emptyText.match(/[^\n]*(没有|未找到|暂无)[^\n]*/g) || []).slice(0, 2) })
+    await page.screenshot({ path: join(OUT, `${TAG}-gallery-empty.png`) })
+  }
+  page.off('response', listRespHandler)
 
   // A10. AI 配置弹窗：帮助悬浮 + 保存/清空校验
   await page.locator('.topbar .ai-cfg-btn').click({ noWaitAfter: true })
