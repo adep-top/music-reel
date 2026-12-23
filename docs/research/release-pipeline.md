@@ -59,6 +59,31 @@
 - **破缓存**：`level.js`（`/marble-drop/*` 仅 `max-age=600`）、`/index.html`、`/` 等非 immutable 抓取带 `?v=<运行戳>`，避免 CDN/本地缓存返回 10 分钟内旧副本误判；`/assets/*` 按 immutable-by-name、`/sw.js` 按 no-cache 不加破缓存（代码注释写明理由）。
 - 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/*` `max-age=600`。大体积 assets index 的头检测走 **HEAD** 只读响应头（弱网不拉 273KB body；HEAD 不支持/405 或失败再回落 GET）；`/index.html`、`/`、`/sw.js` 体小保持 GET。实测 HEAD 0B / 0.45s，GET 273,031B / 13.74s。
 
+## 4.1 产物清单 release-manifest（P2-52 / v3.77）
+
+P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下载 273KB index 体，有/无 adep 实测 174,628B / 447,659B，结论随机器环境漂移。P2-52 收口为：**产物自带清单，判活以清单为准，判活脚本不解析 bundle 体、不依赖 adep CLI**。
+
+`bun run build` 由 `scripts/build/release-manifest-plugin.mjs`（`apply:'build'`）在 bundle 落地后写 `site/release-manifest.json`（产物的一部分，只随 build/release 生成，禁手工上传、禁手改）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema` | 清单版本号（当前 1） |
+| `builtFrom.sha` | 构建时 `git rev-parse HEAD` |
+| `builtFrom.dirty` | 构建目录有无已跟踪改动（`git status --porcelain`，忽略 `??`） |
+| `builtFrom.branch` | 分支名；detached HEAD 记 `null` |
+| `builtAt` | 构建时间 ISO |
+| `chunks.index` / `chunks.drop` | `{name, bytes, md5}`：index / Drop chunk 裸文件名、字节数、md5 |
+| `others` | assets 下其余 js/css `{name, bytes, md5}`，供 HEAD 探活 |
+| `versions.sw` / `versions.level` | 从仓内 `public/sw.js` / `level.js` 现解析，不写死 |
+| `markers` | `[{id, target, kind, expected, hit}]`，在本地产物逐条实测命中 |
+
+**构建守门**：index/Drop chunk 找不到、任一 required 标记未命中、清单写不出来 → 构建直接失败，不许带残缺清单发布。
+
+**防陈旧断言（门禁与巡检两侧）**：
+- **发布门禁**（`publish.mjs` 步骤 10）：线上 manifest 的 `builtFrom.sha` == 本次 worktree sha；`chunks.index/drop.name` == 本次构建名；`versions` == 仓内。任一不符 → fatal、不记账本（与现有门禁同级，不降 warn）。meta 记 `manifestCheck:{shaMatch, chunksMatch, versionsMatch, manifestBytes}`；`--only functions` 置 `null`。
+- **只读巡检**（`identity.mjs` / `verify:prod-markers` / `patrol:lite`）：清单存在；index 名 == 线上 HTML 引用；drop 名 == 实际 Drop；`builtFrom.sha` vs 账本最新 sha（账本缺失记 info 不红）；versions vs 仓内；清单标记 id 集合与仓内 `markers.json` 一致、每条 `hit===true`，且**清单声明与线上实际 grep 结论一致**（不一致红，不许只信一边）。
+- **清单缓存头**：`public/_headers` 规定 `/release-manifest.json` = `public, max-age=60`，**不得 immutable**（清单随每次构建变，immutable 会让老访客拿旧清单对新 chunk）；SW 只缓存 `/marble-drop/` 与 `/assets/`，不纳管清单。
+
 ## 5. 接入巡检
 
 `scripts/review/patrol.mjs` 在 envLimited 提前退出**之前**先跑 `prod-markers` step（纯 HTTP，不依赖浏览器与带宽探测），结果进 `patrol-summary.prodMarkers`；环境受限跳过其余 step 时，prod-markers 的硬红仍让巡检非零退出。`patrol:prod:quick`（含 CI `patrol.yml`）自动带上。

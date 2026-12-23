@@ -51,6 +51,7 @@
 | v3.74 | 2026-12-23 | 新增 §6：发布收口残余边界（平台不回版本号 / 本机账本可丢 / 跨主机并发锁不覆盖），详见 `release-pipeline.md` |
 | v3.75 | 2026-12-23 | §6 补一条：chunk 名确定性限同一构建命令/runtime（`bun run build`）；`bunx --bun vite build` 是另一套稳定产物，事故归因由「脏树残留」改为「runtime 不一致」 |
 | v3.76 | 2026-12-23 | 新增 §7：弱网 lite 判活兜底（<500KB 静态身份/可达性），残余为不验交互/渲染/导出；lite 硬红参与巡检非零 |
+| v3.77 | 2026-12-23 | §7：lite v2 以 release-manifest.json 为唯一身份依据，断 adep 依赖与 bundle 体下载，预算 50KB；有/无 adep 字节一致 |
 
 ## 6. 发布收口残余边界（P2-50 / v3.74）
 
@@ -61,8 +62,8 @@
 
 ## 7. 弱网监控兜底口径（P2-51 / v3.76）
 
-- **原遗留口径已修正**：弱网（H20 envLimited）时 full 三个 step（functional/capture/prod-e2e）记 `skipped-by-env` 不跑；此前相当于弱网期间无监控。P2-51 起有 **lite 兜底**：`bun run patrol:lite` / `patrol:prod:quick` 里的 lite step 是纯 HTTP 最小判活，总下载 < 500KB，验静态产物身份（sw/level 版本、8 条标记、chunk 存在性、缓存头）。
+- **原遗留口径已修正**：弱网（H20 envLimited）时 full 三个 step（functional/capture/prod-e2e）记 `skipped-by-env` 不跑；此前相当于弱网期间无监控。P2-51 起有 **lite 兜底**：`bun run patrol:lite` / `patrol:prod:quick` 里的 lite step 是纯 HTTP 最小判活。
+- **P2-52（v3.77）已消除「预算随 adep 有无而变」**：lite v2 改以产物自带 `release-manifest.json` 为唯一身份依据，**不再调用 adep / platformSiteInfo，不再下载 index/level/host/Drop 体**；清单给全 chunk 名、字节、md5 与标记命中结论。有 adep 与无 adep 两次跑的下载字节完全一致（实测数字见 P2-52 发布回报），预算重定标 **50,000B**，其余 chunk 全 HEAD 探活。
 - **残余边界（如实写明）**：lite 只验静态身份与可达性，**不验交互、不验渲染、不验导出**；弱网下 full step 的交互/渲染/导出仍不验证。lite 面向已部署站，对 vite dev（无打包 chunk 名）会按静态站点口径判红，不作本地绿判。
 - H20 语义不变：受限档不记 full PASS；但 lite 硬红让巡检非零退出——「不限速时的红不算代码红」不等于「受限就免检」。
-- **lite 下载预算的两条实测路径（评审复核实测）**：装 `adep` 清单时走平台清单免下载，实测 **174,628B**（余量 325KB）；无 `adep`（CI/新机）时回落下载 index 体解析 Drop 名，实测 **447,659B**（余量仅 ≈52KB）。index chunk 再涨 >52KB 时无 adep 环境会 `BUDGET` 红——那是预算口径生效不是站点故障，届时改跑 `verify:prod-markers` 或提高 `--budget=`。
-- **lite 判红的两处已知噪声（不算误判，但读报告要看主因）**：①版本不符同时会带一条 `MARKER_MISSING [sw-cache-version]`（version 类标记与版本比对同根因，双报）；②本地静态夹具无 `public/_headers` 时必带 `HEADER_BAD`。线上真站不出现这两条。
+- **lite 判红的两处已知噪声（不算误判，但读报告要看主因）**：①版本不符可能同时带一条 version 类标记未命中（同根因双报）；②本地静态夹具无 `public/_headers` 时必带 `HEADER_BAD`。线上真站不出现这两条。

@@ -7,6 +7,7 @@ import { extname, resolve, sep } from 'node:path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import adep from '@adep/cli/vite'
+import releaseManifest from './scripts/build/release-manifest-plugin.mjs'
 
 const STORAGE_MIME = {
   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
@@ -54,7 +55,7 @@ function adepLocalStorage() {
 
 export default defineConfig({
   // 必须排在 adep() 之前：先拦下存储文件路径，其余 /api/* 再交给 adep 的云函数代理
-  plugins: [vue(), adepLocalStorage(), adep()],
+  plugins: [vue(), adepLocalStorage(), adep(), releaseManifest()],
   server: {
     host: '127.0.0.1',
   },

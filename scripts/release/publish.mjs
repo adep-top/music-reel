@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import {
   repoRoot, git, readRepoExpectations, platformSiteInfo,
-  evaluateIdentity, readLedger, appendLedger, pickSiteIdentity,
+  evaluateIdentity, readLedger, appendLedger, pickSiteIdentity, readLocalManifest,
 } from './identity.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
@@ -177,6 +177,7 @@ async function main() {
     const postBaseline = pickSiteIdentity(postFiles)
     let online = null
     let verificationComplete = null
+    let manifestCheck = null
     const verifyAttempts = []
     if (args.only === 'frontend') {
       const VERIFY_TRIES = 3
@@ -195,6 +196,24 @@ async function main() {
       }
       verificationComplete = isVerificationComplete(online)
       if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
+
+      // P2-52 清单门禁：线上 manifest 的 sha / chunk 名 / 版本必须与本次 worktree 构建一致。
+      // 与现有门禁同级，不许降级成 warn；任一不符 fatal、不记账本。functions-only 不碰前端产物，置 null。
+      if (args.only === 'frontend') {
+        const localMf = readLocalManifest(builtDir)
+        const om = online.manifest
+        if (!om?.present || !localMf) {
+          fatal('发布后清单核对失败：线上或本地 release-manifest.json 缺失。', { onlineManifestPresent: om?.present, hasLocalManifest: !!localMf })
+        }
+        const shaMatch = om.sha === sha
+        const chunksMatch = om.indexName === localMf.chunks.index.name && om.dropName === localMf.chunks.drop.name
+        const versionsMatch = om.versions?.sw === localMf.versions.sw && om.versions?.level === localMf.versions.level
+        manifestCheck = { shaMatch, chunksMatch, versionsMatch, manifestBytes: om.bytes }
+        if (!shaMatch || !chunksMatch || !versionsMatch) {
+          fatal('发布后清单门禁未通过：线上 manifest 与本次构建不符。', { manifestCheck })
+        }
+      }
+
       if (!postBaseline.indexJs) fatal('平台清单未找到线上 index 产物。')
       if (!postBaseline.dropJs) fatal('平台清单未找到线上 Drop 产物。')
     }
@@ -217,6 +236,7 @@ async function main() {
       local: { ...entry },
       online: online?.online ?? null,
       chunkCheck: online?.chunkCheck ?? null,
+      manifestCheck,
       verificationComplete,
       unknownItems: verificationComplete === false ? unknownItems(online) : [],
       verifyAttempts,

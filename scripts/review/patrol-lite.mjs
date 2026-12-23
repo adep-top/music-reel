@@ -1,19 +1,23 @@
-// P2-51 弱网最小判活巡检（只读、无浏览器、无副作用）：
-//   bun run patrol:lite [--base=https://music-reel.adep.top] [--out=output/p251] [--budget=500000]
-// 与 verify:prod-markers 的分工：prod-markers 复用发布身份判定层（含账本 chunk 比对）；
-// lite 是弱网兜底档——总下载预算 < 500KB（实测字节自断言，不虚标），覆盖 8 条标记 + 版本 + 缓存头。
-// 判定口径（与巡检 H20 不同）：lite 是显式判活，任何一项拿不到确定结论都非零退出，不许因为「下载少」软判通过。
-// 错误分四类，文案必须互相可区分：
+// P2-52 弱网最小判活巡检（只读、无浏览器、无副作用）—— lite v2：
+//   bun run patrol:lite [--base=https://music-reel.adep.top] [--out=output/p252] [--budget=50000]
+// v2 口径：判活一律以产物自带的 release-manifest.json 为准；不下载 index/level/host/Drop 体，
+// 不调用 adep CLI / platformSiteInfo（同一站点同一产物，有无 adep 结论与字节数完全一致）。
+// 下载预算默认 50,000B（实测字节自断言，不虚标）；除首页 HTML、清单、sw.js、index.html 外全部 HEAD。
+// 判定口径（与巡检 H20 不同）：lite 是显式判活，任何一项拿不到确定结论都非零退出，不许软判通过。
+// 错误分类（文案互相可区分）：
 //   UNREACHABLE       站点不可达（连接失败 / 5xx / 首页 404）
-//   CHUNK_MISSING     chunk 缺产物（404 / Content-Length=0）
-//   VERSION_MISMATCH  版本不匹配（sw CACHE_VERSION / level LEVEL_VERSION 期望 vs 实际）
-//   MARKER_MISSING    标记缺失（chunk 体已下到，grep 不到标记）
-// 另：HEADER_BAD 缓存头不符；BUDGET 实测字节超预算。
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { repoRoot, readRepoExpectations, extractAssets, platformSiteInfo, pickSiteIdentity } from '../release/identity.mjs'
+//   MANIFEST_MISSING  清单 404 / 非 JSON（产物不是 P2-52+ release 发布）
+//   MANIFEST_STALE    清单 chunk 名与线上 HTML 引用不符（疑似绕过 release 发了一次）
+//   VERSION_MISMATCH  清单/线上 sw 版本与仓内不符
+//   CHUNK_MISSING     chunk 404 / Content-Length=0
+//   CHUNK_SIZE_MISMATCH chunk Content-Length 与清单字节不符（半上传/上传不完整）
+//   MARKER_MISSING    清单标记集合不符 / 声明 hit=false
+//   HEADER_BAD        缓存头不符；BUDGET 实测字节超预算。
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { repoRoot, readRepoExpectations, extractAssets, fetchManifest } from '../release/identity.mjs'
 
-const DEFAULT_BUDGET = 500000
+const DEFAULT_BUDGET = 50000
 const DEFAULT_TIMEOUT = 10000
 
 function parseArgs(argv) {
@@ -28,36 +32,26 @@ function parseArgs(argv) {
   return out
 }
 
-function httpRequest(url, { method = 'GET', timeoutMs = DEFAULT_TIMEOUT, range = null } = {}) {
+async function httpGet(url, timeoutMs) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-  const headers = range ? { Range: range } : {}
   const startedAt = Date.now()
   try {
-    const res = fetch(url, { method, headers, signal: ctrl.signal, redirect: 'follow' })
-    return res.then((r) => r.text().then((text) => ({
-      ok: r.ok,
-      status: r.status,
-      headers: Object.fromEntries(r.headers),
-      text,
-      bytes: Buffer.byteLength(text),
-      elapsedMs: Date.now() - startedAt,
-      error: null,
-    }))).catch((e) => ({ ok: false, status: 0, headers: {}, text: '', bytes: 0, elapsedMs: Date.now() - startedAt, error: String(e?.message || e) }))
+    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
+    const text = await res.text()
+    return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), text, bytes: Buffer.byteLength(text), elapsedMs: Date.now() - startedAt, error: null }
   } catch (e) {
-    return Promise.resolve({ ok: false, status: 0, headers: {}, text: '', bytes: 0, elapsedMs: Date.now() - startedAt, error: String(e?.message || e) })
-  } finally {
-    clearTimeout(timer)
-  }
+    return { ok: false, status: 0, headers: {}, text: '', bytes: 0, elapsedMs: Date.now() - startedAt, error: String(e?.message || e) }
+  } finally { clearTimeout(timer) }
 }
 
-/** HEAD 只读响应头；405/HEAD 不支持或失败时回落 Range: bytes=0-0（只取首字节，不下载全量体）。 */
-async function probeChunk(url, timeoutMs) {
-  const head = await httpRequest(url, { method: 'HEAD', timeoutMs })
+/** HEAD 只读响应头；405/不支持或失败回落 Range: bytes=0-0（只取首字节）。 */
+async function probeHead(url, timeoutMs) {
+  const head = await httpHead(url, timeoutMs)
   const len = Number(head.headers['content-length'] || 0)
   if (head.ok && len > 0) return { ok: true, status: head.status, headers: head.headers, method: 'HEAD', bodyBytes: 0, error: null }
   if (head.status === 405 || !head.ok) {
-    const range = await httpRequest(url, { timeoutMs, range: 'bytes=0-0' })
+    const range = await httpGet(url, timeoutMs)
     if (range.ok && (range.status === 206 || range.status === 200) && Number(range.headers['content-length'] || 0) > 0) {
       return { ok: true, status: range.status, headers: range.headers, method: 'Range', bodyBytes: range.bytes, error: null }
     }
@@ -66,15 +60,25 @@ async function probeChunk(url, timeoutMs) {
   return { ok: false, status: head.status, headers: head.headers, method: 'HEAD', bodyBytes: 0, error: head.error || `HTTP ${head.status}` }
 }
 
+async function httpHead(url, timeoutMs) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' })
+    return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), error: null }
+  } catch (e) {
+    return { ok: false, status: 0, headers: {}, error: String(e?.message || e) }
+  } finally { clearTimeout(timer) }
+}
+
 export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = DEFAULT_TIMEOUT, root }) {
   root = root || repoRoot()
   const expected = readRepoExpectations(root)
-  const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
-
+  const repoMarkers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const report = {
     base, budget, ok: false, verdict: 'fail', totalBytes: 0,
     bytesByRequest: [], chunks: { indexJs: null, dropJs: null },
-    markers: [], headers: [], errors: [],
+    manifest: null, markers: [], headers: [], errors: [],
     startedAt: new Date().toISOString(), finishedAt: null, durationSec: null,
   }
   const addError = (class_, message) => report.errors.push({ class: class_, message })
@@ -82,139 +86,106 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     report.bytesByRequest.push({ label, url, bytes, method, status, ...extra })
 
   // 1) 首页 HTML（no-cache，破缓存）
-  const homeBust = `${base}/?v=${Date.now().toString(36)}`
-  const home = await httpRequest(homeBust, { timeoutMs })
+  const home = await httpGet(`${base}/?v=${Date.now().toString(36)}`, timeoutMs)
   note('home', `${base}/`, home.bytes, 'GET', home.status)
   if (home.error || !home.ok) {
-    addError('UNREACHABLE', `站点不可达：首页 ${base}/ 抓取失败（${home.error || `HTTP ${home.status}`}）。下一步：确认站点域名/进程是否在线，或稍后重跑；这不是标记或版本问题。`)
+    addError('UNREACHABLE', `站点不可达：首页 ${base}/ 抓取失败（${home.error || `HTTP ${home.status}`}）。下一步：确认站点域名/进程是否在线；这不是清单或版本问题。`)
     return finish(report)
   }
-  const assets = extractAssets(home.text)
-  report.chunks.indexJs = assets.indexJs
-  report.chunks.dropJs = assets.dropJs
+  const htmlAssets = extractAssets(home.text)
+  report.chunks.indexJs = htmlAssets.indexJs
 
-  // 2) chunk 存在性：HEAD（不支持则 Range 首字节）。index 体留到后面用于解析 Drop 名。
-  const chunkProbes = []
-  if (assets.indexJs) {
-    const r = await probeChunk(`${base}/assets/${assets.indexJs}`, timeoutMs)
-    chunkProbes.push({ name: assets.indexJs, kind: 'index', ...r })
-    note('chunk-index', `/assets/${assets.indexJs}`, r.bodyBytes, r.method, r.status)
-  } else {
-    addError('CHUNK_MISSING', `首页 HTML 未引用任何 index-*.js chunk。下一步：核对线上 index.html 是否为本次构建产物。`)
+  // 2) 产物清单（判活唯一身份依据）
+  const mf = await fetchManifest(base, timeoutMs)
+  note('manifest', '/release-manifest.json', mf.bytes, 'GET', mf.status)
+  if (!mf.present) {
+    addError('MANIFEST_MISSING', `产物未带清单（/release-manifest.json ${mf.error || `HTTP ${mf.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
+    return finish(report)
   }
+  const manifest = mf.json
+  report.manifest = { sha: manifest.builtFrom?.sha ?? null, indexName: manifest.chunks?.index?.name ?? null, dropName: manifest.chunks?.drop?.name ?? null, versions: manifest.versions ?? null, markers: manifest.markers ?? [] }
+  const mIndex = manifest.chunks?.index?.name ?? null
+  const mDrop = manifest.chunks?.drop?.name ?? null
+  const mOthers = Array.isArray(manifest.others) ? manifest.others : []
 
-  // Drop 名：优先平台清单（免下载）；取不到则回落 index 体解析（计入下载字节）。
-  let dropJs = assets.dropJs
-  if (!dropJs) {
-    try {
-      const files = platformSiteInfo(root)
-      dropJs = pickSiteIdentity(files).dropJs
-    } catch { /* 本地夹具/无清单：回落 index 体 */ }
-  }
-  if (!dropJs && report.chunks.indexJs) {
-    const idx = await httpRequest(`${base}/assets/${report.chunks.indexJs}`, { timeoutMs })
-    note('chunk-index-body', `/assets/${report.chunks.indexJs}`, idx.bytes, 'GET', idx.status)
-    if (idx.ok) report.chunks.dropJs = extractAssets(idx.text).dropJs || null
-    dropJs = report.chunks.dropJs
-  }
-  report.chunks.dropJs = dropJs
-
-  if (dropJs) {
-    const r = await probeChunk(`${base}/assets/${dropJs}`, timeoutMs)
-    chunkProbes.push({ name: dropJs, kind: 'drop', ...r })
-    note('chunk-drop', `/assets/${dropJs}`, r.bodyBytes, r.method, r.status)
-  } else {
-    // 不许悄悄跳过 drop 标记：平台清单与 index 体两条路都解析不到 Drop 名时显式报错。
-    addError('CHUNK_MISSING', 'Drop 懒加载 chunk 名无法解析（平台清单缺失且首页/index 体未引用 Drop-*.js）。下一步：核对线上产物是否完整发布；drop 三条 present 标记因此无法判定，不计通过。')
-  }
-  for (const c of chunkProbes) {
-    if (!c.ok) addError('CHUNK_MISSING', `chunk 缺产物：${c.name}（${c.method} ${c.status}${c.error ? `，${c.error}` : ''}）。下一步：核对线上 assets 目录是否完整发布；404 通常意味着 chunk 未上传或被并行线覆盖。`)
-  }
-
-  // 3) 需要下到体的文件：sw / level / host.html / Drop
-  const bodies = { sw: null, level: null, host: null, drop: null }
-
-  const sw = await httpRequest(`${base}/sw.js?v=${Date.now().toString(36)}`, { timeoutMs })
+  // 3) 线上 sw.js 运行时真相（2KB 体）
+  const sw = await httpGet(`${base}/sw.js?v=${Date.now().toString(36)}`, timeoutMs)
   note('sw.js', '/sw.js', sw.bytes, 'GET', sw.status)
-  if (sw.error || !sw.ok) addError('UNREACHABLE', `sw.js 不可达：${base}/sw.js（${sw.error || `HTTP ${sw.status}`}）。这是资源可达性问题，不是标记缺失。`)
-  else bodies.sw = sw.text
+  if (sw.error || !sw.ok) {
+    addError('UNREACHABLE', `sw.js 不可达：${base}/sw.js（${sw.error || `HTTP ${sw.status}`}）。这是资源可达性问题，不是标记缺失。`)
+  }
+  const onlineSw = /CACHE_VERSION\s*=\s*'([^']+)'/.exec(sw.text)?.[1] ?? null
 
-  const level = await httpRequest(`${base}/marble-drop/js/level.js?v=${Date.now().toString(36)}`, { timeoutMs })
-  note('level.js', '/marble-drop/js/level.js', level.bytes, 'GET', level.status)
-  if (level.error || !level.ok) addError('UNREACHABLE', `level.js 不可达：${base}/marble-drop/js/level.js（${level.error || `HTTP ${level.status}`}）。这是资源可达性问题，不是标记缺失。`)
-  else bodies.level = level.text
+  // 4) 断言①：清单 index 名 == 线上 HTML 实际引用
+  if (mIndex != null && mIndex !== htmlAssets.indexJs) {
+    addError('MANIFEST_STALE', `清单陈旧 [index]：清单声明 ${mIndex}，线上 HTML 引用 ${htmlAssets.indexJs || '无'}。可能有人绕过 bun run release 发了一次。下一步：干净 worktree 跑 bun run release 重新发布。`)
+  }
+  report.chunks.dropJs = mDrop
 
-  const host = await httpRequest(`${base}/marble-drop/host.html?v=${Date.now().toString(36)}`, { timeoutMs })
-  note('host.html', '/marble-drop/host.html', host.bytes, 'GET', host.status)
-  if (host.error || !host.ok) addError('UNREACHABLE', `host.html 不可达：${base}/marble-drop/host.html（${host.error || `HTTP ${host.status}`}）。这是资源可达性问题，不是标记缺失。`)
-  else if (host.bytes === 0) addError('CHUNK_MISSING', 'host.html 可达但为空（0 字节）。')
-  else bodies.host = host.text
-
-  if (dropJs) {
-    const drop = await httpRequest(`${base}/assets/${dropJs}`, { timeoutMs })
-    note('drop-body', `/assets/${dropJs}`, drop.bytes, 'GET', drop.status)
-    if (drop.error || !drop.ok) addError('UNREACHABLE', `Drop chunk 不可达：${dropJs}（${drop.error || `HTTP ${drop.status}`}）。`)
-    else bodies.drop = drop.text
+  // 5) 断言②：清单版本 == 仓内源码
+  if (manifest.versions?.sw !== expected.swVersion || manifest.versions?.level !== expected.levelVersion) {
+    addError('VERSION_MISMATCH', `清单版本与源码不符：清单 sw=${manifest.versions?.sw} level=${manifest.versions?.level}，仓内 sw=${expected.swVersion} level=${expected.levelVersion}。下一步：确认源码版本已随干净 worktree 的 release 发布。`)
+  }
+  // 6) 断言③：线上 sw 实际版本 == 清单版本
+  if (sw.ok && onlineSw !== manifest.versions?.sw) {
+    addError('VERSION_MISMATCH', `线上 sw 版本与清单不符：线上 CACHE_VERSION='${onlineSw}'，清单 '${manifest.versions?.sw}'（/sw.js）。下一步：确认 public/sw.js 已随 release 发布。`)
   }
 
-  // 4) 版本比对（sw / level）
-  if (bodies.sw != null) {
-    const m = /CACHE_VERSION\s*=\s*'([^']+)'/.exec(bodies.sw)
-    const actual = m?.[1] ?? null
-    if (actual !== expected.swVersion) {
-      addError('VERSION_MISMATCH', `sw 版本不符：期望 CACHE_VERSION='${expected.swVersion}'，线上 '${actual}'（/sw.js）。这是版本不一致，不是站点不可达。下一步：确认 public/sw.js 是否已随干净 worktree 的 bun run release 发布。`)
-    }
+  // 7) 断言④：清单标记集合 == 仓内；每条 hit===true
+  const repoIds = repoMarkers.map((m) => m.id)
+  const mfIds = report.manifest.markers.map((m) => m.id)
+  if (JSON.stringify([...repoIds].sort()) !== JSON.stringify([...mfIds].sort())) {
+    addError('MARKER_MISSING', `清单标记集合与仓内 markers.json 不一致：仓内 [${repoIds.join(', ')}]，清单 [${mfIds.join(', ')}]。`)
   }
-  if (bodies.level != null) {
-    const m = /LEVEL_VERSION\s*=\s*(\d+)/.exec(bodies.level)
-    const actual = m?.[1] ?? null
-    if (actual !== expected.levelVersion) {
-      addError('VERSION_MISMATCH', `level 版本不符：期望 LEVEL_VERSION=${expected.levelVersion}，线上 ${actual}（/marble-drop/js/level.js）。这是版本不一致，不是站点不可达。下一步：确认 public/marble-drop/js/level.js 是否已发布，并按需递增 CACHE_VERSION。`)
-    }
+  for (const mm of report.manifest.markers) {
+    if (mm.hit !== true) addError('MARKER_MISSING', `清单标记未命中：${mm.id}（清单声明 hit=false）。下一步：核对源码标记是否被压缩改写，重新发布。`)
+    const entry = { id: mm.id, target: mm.target, kind: mm.kind, status: mm.hit ? 'hit' : 'missing', expected: mm.expected, actual: null }
+    report.markers.push(entry)
   }
 
-  // 5) 8 条标记逐条判定
-  const bodyFor = (target) => target === 'sw' ? bodies.sw : target === 'level' ? bodies.level : bodies.drop
-  for (const marker of markers) {
-    const text = bodyFor(marker.target)
-    let hit = false, value = null, missing = false
-    if (text == null) {
-      missing = true
-    } else {
-      const re = new RegExp(marker.pattern)
-      const m = re.exec(text)
-      hit = !!m
-      value = m?.[1] ?? null
-      if (marker.kind === 'version' && hit && value !== (marker.target === 'sw' ? expected.swVersion : expected.levelVersion)) {
-        hit = false
-      }
+  // 8) 断言⑤：chunk HEAD 200 且 Content-Length == 清单字节
+  const probes = []
+  if (mIndex) probes.push({ label: 'index', name: mIndex, url: `${base}/assets/${mIndex}`, expectBytes: manifest.chunks.index.bytes })
+  if (mDrop) probes.push({ label: 'drop', name: mDrop, url: `${base}/assets/${mDrop}`, expectBytes: manifest.chunks.drop.bytes })
+  for (const o of mOthers) probes.push({ label: 'other', name: o.name, url: `${base}/assets/${o.name}`, expectBytes: o.bytes })
+  for (const p of probes) {
+    const r = await probeHead(p.url, timeoutMs)
+    note(`chunk-${p.label}`, `/assets/${p.name}`, r.bodyBytes, r.method, r.status)
+    if (!r.ok) {
+      addError('CHUNK_MISSING', `chunk 缺产物：${p.name}（${r.method} ${r.status}${r.error ? `，${r.error}` : ''}）。下一步：核对 assets 是否完整发布；404 通常意味着 chunk 未上传或被并行线覆盖。`)
+      continue
     }
-    report.markers.push({ id: marker.id, target: marker.target, kind: marker.kind, status: hit ? 'hit' : missing ? 'unreachable' : 'missing', expected: marker.kind === 'version' ? (marker.target === 'sw' ? expected.swVersion : expected.levelVersion) : null, actual: value })
-    if (!hit && !missing) {
-      addError('MARKER_MISSING', `标记缺失 [${marker.id}]（${marker.target}）：${marker.desc}；期望命中 /${marker.pattern}/，${marker.target} 产物已下到但 grep 不到。下一步：干净 worktree 跑 bun run release 重新发布；仍缺失则核对源码该标记是否被压缩改写。`)
+    const len = Number(r.headers['content-length'] || 0)
+    if (p.expectBytes != null && len !== p.expectBytes) {
+      addError('CHUNK_SIZE_MISMATCH', `chunk 体积不符：${p.name} 清单 ${p.expectBytes}B，实际 Content-Length=${len}B。可能上传不完整或半上传。下一步：干净 worktree 重跑 bun run release 重新发布。`)
     }
   }
 
-  // 6) 缓存头：assets 走 HEAD；其余复用已下载响应的头。
+  // 引擎文件只探可达（不下载体）：level.js / host.html
+  for (const [label, url] of [['level.js', `${base}/marble-drop/js/level.js`], ['host.html', `${base}/marble-drop/host.html`]]) {
+    const r = await probeHead(url, timeoutMs)
+    note(label, url.replace(base, ''), r.bodyBytes, r.method, r.status)
+    if (!r.ok) addError('CHUNK_MISSING', `${label} 不可达：${url}（${r.method} ${r.status}${r.error ? `，${r.error}` : ''}）。`)
+  }
+
+  // 9) 断言⑥：缓存头（assets 走 HEAD；其余复用已下载响应头；清单头来自清单 GET）
   const headerChecks = []
-  if (report.chunks.indexJs) {
-    const h = await httpRequest(`${base}/assets/${report.chunks.indexJs}`, { method: 'HEAD', timeoutMs })
-    headerChecks.push({ label: '/assets/* immutable', path: `/assets/${report.chunks.indexJs}`, expect: (cc) => /immutable/.test(cc) && /max-age=31536000/.test(cc), headers: h.headers, method: h.status === 405 ? 'GET-fallback' : 'HEAD', ok: h.ok })
-    note('header-assets', `/assets/${report.chunks.indexJs}`, 0, 'HEAD', h.status)
+  if (mIndex) {
+    const h = await httpHead(`${base}/assets/${mIndex}`, timeoutMs)
+    headerChecks.push({ label: '/assets/* immutable', path: `/assets/${mIndex}`, expect: (cc) => /immutable/.test(cc) && /max-age=31536000/.test(cc), headers: h.headers, method: 'HEAD', ok: h.ok })
+    note('header-assets', `/assets/${mIndex}`, 0, 'HEAD', h.status)
   }
-  if (home.headers['cache-control'] != null) {
-    headerChecks.push({ label: '/ no-cache', path: '/', expect: (cc) => /no-cache/.test(cc), headers: home.headers, method: 'GET', ok: true })
-  }
-  if (sw.headers['cache-control'] != null) {
-    headerChecks.push({ label: '/sw.js no-cache', path: '/sw.js', expect: (cc) => /no-cache/.test(cc), headers: sw.headers, method: 'GET', ok: true })
-  }
-  const idxHtml = await httpRequest(`${base}/index.html?v=${Date.now().toString(36)}`, { timeoutMs })
+  headerChecks.push({ label: '/ no-cache', path: '/', expect: (cc) => /no-cache/.test(cc), headers: home.headers, method: 'GET', ok: true })
+  headerChecks.push({ label: '/sw.js no-cache', path: '/sw.js', expect: (cc) => /no-cache/.test(cc), headers: sw.headers, method: 'GET', ok: sw.ok })
+  const idxHtml = await httpGet(`${base}/index.html?v=${Date.now().toString(36)}`, timeoutMs)
   note('index.html', '/index.html', idxHtml.bytes, 'GET', idxHtml.status)
   if (!idxHtml.error && idxHtml.ok) {
     headerChecks.push({ label: '/index.html no-cache', path: '/index.html', expect: (cc) => /no-cache/.test(cc), headers: idxHtml.headers, method: 'GET', ok: true })
   } else {
     addError('UNREACHABLE', `index.html 不可达：${base}/index.html（${idxHtml.error || `HTTP ${idxHtml.status}`}）。`)
   }
+  headerChecks.push({ label: '/release-manifest.json max-age=60', path: '/release-manifest.json', expect: (cc) => /max-age=60/.test(cc) && !/immutable/.test(cc), headers: mf.headers, method: 'GET', ok: mf.present })
+
   for (const chk of headerChecks) {
     const cc = chk.headers['cache-control'] || ''
     const ok = chk.ok && chk.expect(cc)
@@ -222,16 +193,15 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     if (!ok) addError('HEADER_BAD', `缓存头不符 [${chk.label}]：${chk.path} 实际 cache-control="${cc}"。下一步：核对 public/_headers 与平台静态托管配置。`)
   }
 
-  // 7) 预算自断言（实测字节，不虚标）
-  report.totalBytes = report.bytesByRequest.reduce((s, r) => s + r.bytes, 0)
-  if (report.totalBytes > budget) {
-    addError('BUDGET', `下载预算超限：实测 ${report.totalBytes}B > 预算 ${budget}B。回落办法：lite 仅作弱网判活，超预算时改跑完整 patrol:prod:quick；检查是否误下了大体积 chunk 体。`)
-  }
-
-  return finish(report)
+  // 10) 预算自断言（实测字节，不虚标）——在 finish 里统一计算，早退路径也带真实字节。
+  return finish(report, budget)
 }
 
-function finish(report) {
+function finish(report, budget) {
+  report.totalBytes = report.bytesByRequest.reduce((s, r) => s + r.bytes, 0)
+  if (report.totalBytes > budget) {
+    report.errors.push({ class: 'BUDGET', message: `下载预算超限：实测 ${report.totalBytes}B > 预算 ${budget}B。回落办法：lite 仅作弱网判活，超预算时改跑完整 patrol:prod:quick；检查是否误下了大体积体。` })
+  }
   report.finishedAt = new Date().toISOString()
   report.durationSec = +((new Date(report.finishedAt) - new Date(report.startedAt)) / 1000).toFixed(2)
   report.ok = report.errors.length === 0
@@ -244,7 +214,7 @@ async function main() {
   const root = repoRoot()
   const report = await evaluateLite({ base: args.base, budget: args.budget, timeoutMs: args.timeout, root })
 
-  const outDir = args.out || join(root, 'output/p251')
+  const outDir = args.out || join(root, 'output/p252')
   mkdirSync(outDir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[-:]/g, '-').replace(/\..*$/, '')
   const reportPath = join(outDir, `lite-${stamp}.json`)

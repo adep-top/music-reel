@@ -15,6 +15,10 @@
 /sw.js
   Cache-Control: no-cache
 
+# 产物身份清单（P2-52）：内容随每次构建变，只能短缓存；不许 immutable（否则老访客拿旧清单对新 chunk）
+/release-manifest.json
+  Cache-Control: public, max-age=60
+
 # 3D 引擎文件不带指纹（改它 = 改渲染效果），只给 10 分钟：配合 SW 的 CACHE_VERSION 递增生效
 /marble-drop/*
   Cache-Control: public, max-age=600

@@ -58,6 +58,33 @@ export function extractAssets(html) {
   return out
 }
 
+/** 拉取线上产物清单 release-manifest.json（P2-52）。返回 { present, status, json, bytes, headers, error }。 */
+export async function fetchManifest(base, timeoutMs = 15000) {
+  const url = bust(`${base}/release-manifest.json`)
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
+    const text = await res.text()
+    const headers = Object.fromEntries(res.headers)
+    if (!res.ok) return { present: false, status: res.status, json: null, bytes: Buffer.byteLength(text), headers, error: `HTTP ${res.status}` }
+    let json = null
+    try { json = JSON.parse(text) } catch (e) { return { present: false, status: res.status, json: null, bytes: Buffer.byteLength(text), headers, error: `非 JSON：${e.message}` } }
+    return { present: true, status: res.status, json, bytes: Buffer.byteLength(text), headers, error: null }
+  } catch (e) {
+    return { present: false, status: 0, json: null, bytes: 0, headers: {}, error: String(e?.message || e) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 读本地构建目录里的清单（release 流程本机预检/门禁比对用）。 */
+export function readLocalManifest(builtDir) {
+  const p = join(builtDir, 'release-manifest.json')
+  if (!existsSync(p)) return null
+  try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null }
+}
+
 function dropRefInIndex(indexJs) {
   return DROP_REF_RE.exec(indexJs)?.[1] ?? null
 }
@@ -136,10 +163,10 @@ export function pickSiteIdentity(files) {
  * @param {boolean} [opt.adopt] 认领模式：跳过账本比对（由调用方把当前线上身份落账）
  * @param {object} [opt.ledger] 本机发布账本（仅纯线上校验时用于比对历史身份）
  */
-export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false }) {
+export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
-  const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, markers: [], headers: [], errors: [], envMissing: [] }
+  const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [] }
 
   // 门禁反证：模拟平台不可达，全部校验项记 unknown（不发真实网络请求）。
   if (simulateUnreachable) {
@@ -249,6 +276,82 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     report.markers.push(entry)
   }
 
+  // ---- P2-52 产物清单（release-manifest.json）核对 ----
+  const manifestRes = await fetchManifest(base, 15000)
+  const mrep = {
+    present: manifestRes.present, status: manifestRes.status, bytes: manifestRes.bytes,
+    sha: null, indexName: null, dropName: null, versions: null, markers: [],
+    checks: { indexMatch: null, dropMatch: null, versionsMatch: null, shaMatch: null, markersConsistent: null },
+    errors: [],
+  }
+  report.manifest = mrep
+  if (!manifestRes.present) {
+    mrep.errors.push(`产物未带清单（/release-manifest.json ${manifestRes.error || `HTTP ${manifestRes.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
+    report.ok = false
+  } else {
+    const mf = manifestRes.json
+    mrep.sha = mf.builtFrom?.sha ?? null
+    mrep.indexName = mf.chunks?.index?.name ?? null
+    mrep.dropName = mf.chunks?.drop?.name ?? null
+    mrep.versions = mf.versions ?? null
+    mrep.markers = Array.isArray(mf.markers) ? mf.markers : []
+
+    const idxMatch = mrep.indexName != null && mrep.indexName === report.online.indexJs
+    mrep.checks.indexMatch = idxMatch
+    if (!idxMatch) {
+      report.errors.push(`清单陈旧 [index]：清单声明 ${mrep.indexName || '无'}，线上 HTML 引用 ${report.online.indexJs || '无'}。可能有人绕过 bun run release 发了一次。下一步：干净 worktree 跑 bun run release 重新发布。`)
+      report.ok = false
+    }
+    const dropMatch = mrep.dropName != null && mrep.dropName === report.online.dropJs
+    mrep.checks.dropMatch = dropMatch
+    if (!dropMatch) {
+      report.errors.push(`清单陈旧 [drop]：清单声明 ${mrep.dropName || '无'}，线上实际 ${report.online.dropJs || '无'}。下一步：核对是否被并行线/其它机器覆盖。`)
+      report.ok = false
+    }
+    const versionsMatch = mrep.versions?.sw === expected.swVersion && mrep.versions?.level === expected.levelVersion
+    mrep.checks.versionsMatch = versionsMatch
+    if (!versionsMatch) {
+      report.errors.push(`清单版本与源码不符：清单 sw=${mrep.versions?.sw} level=${mrep.versions?.level}，仓内 sw=${expected.swVersion} level=${expected.levelVersion}。下一步：确认源码版本已随干净 worktree 的 release 发布。`)
+      report.ok = false
+    }
+    // 账本 sha 比对只在纯线上巡检模式（无 builtDir）跑：发布门禁流程拿旧账本比对新发布 sha 是误判，
+    // 发布侧由 publish.mjs 把线上清单 sha 与本次 worktree 构建 sha 比对。
+    if (!builtDir && ledger?.latest?.sha) {
+      const shaMatch = mrep.sha === ledger.latest.sha
+      mrep.checks.shaMatch = shaMatch
+      if (!shaMatch) {
+        report.errors.push(`清单 sha 与账本不符：清单 ${mrep.sha?.slice(0, 12)}，账本 ${ledger.latest.sha.slice(0, 12)}。可能被并行线/其它机器绕过 release 覆盖；确认是他人正常发布则 --adopt 认领。`)
+        report.ok = false
+      }
+    }
+    const repoIds = markers.map((m) => m.id)
+    const mfIds = mrep.markers.map((m) => m.id)
+    const setOk = JSON.stringify([...repoIds].sort()) === JSON.stringify([...mfIds].sort())
+    mrep.checks.markersConsistent = setOk
+    if (!setOk) {
+      report.errors.push(`清单标记集合与仓内 markers.json 不一致：仓内 [${repoIds.join(', ')}]，清单 [${mfIds.join(', ')}]。`)
+      report.ok = false
+    }
+    for (const mm of mrep.markers) {
+      if (mm.hit !== true) {
+        report.errors.push(`清单标记未命中：${mm.id}（清单声明 hit=false）。`)
+        report.ok = false
+      }
+      const onlineEntry = report.markers.find((x) => x.id === mm.id)
+      if (onlineEntry) {
+        const onlineHit = onlineEntry.status === 'hit'
+        if (mm.hit !== onlineHit) {
+          report.errors.push(`清单与线上实际 grep 不一致：${mm.id} 清单 hit=${mm.hit}，线上 ${onlineHit ? '命中' : '未命中'}。不许只信一边。`)
+          report.ok = false
+        }
+      }
+    }
+  }
+  if (simulateStaleManifest) {
+    report.errors.push('清单陈旧（反证模拟）：强制判 manifest 与本次发布/账本不符。')
+    report.ok = false
+  }
+
   // ---- chunk 名身份比对（确定性打包：同 commit + 同 committed 输入 → 同名产物） ----
   // release 复核模式（builtDir）：线上 index/Drop 名必须等于本次 worktree 构建产物名。
   // 纯线上巡检模式：有本机账本时，线上名必须等于账本最近一次本机发布记录；无账本跳过该项。
@@ -311,6 +414,17 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     if (!ok) {
       report.ok = false
       report.errors.push(`缓存头不符 [${chk.label}]：${chk.path} 实际 cache-control="${cc}"。下一步：核对 public/_headers 与平台静态托管配置。`)
+    }
+  }
+
+  // 清单头：max-age=60 且不得 immutable（P2-52）。
+  if (manifestRes.present) {
+    const cc = manifestRes.headers['cache-control'] || ''
+    const ok = /max-age=60/.test(cc) && !/immutable/.test(cc)
+    report.headers.push({ path: '/release-manifest.json', status: ok ? 'ok' : 'bad', actual: cc, label: '/release-manifest.json max-age=60', method: 'GET' })
+    if (!ok) {
+      report.ok = false
+      report.errors.push(`缓存头不符 [/release-manifest.json max-age=60]：实际 cache-control="${cc}"（须 max-age=60 且不含 immutable）。下一步：核对 public/_headers。`)
     }
   }
 

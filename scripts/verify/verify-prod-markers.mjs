@@ -6,11 +6,12 @@
 import { repoRoot, git, evaluateIdentity, readLedger, appendLedger } from '../release/identity.mjs'
 
 function parseArgs(argv) {
-  const out = { base: 'https://music-reel.adep.top', simulateMissingMarker: null, simulateStaleOnlineChunk: false, adopt: false }
+  const out = { base: 'https://music-reel.adep.top', simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateStaleManifest: false, adopt: false }
   for (const a of argv.slice(2)) {
     if (a.startsWith('--base=')) out.base = a.slice(7)
     else if (a.startsWith('--simulate-missing-marker=')) out.simulateMissingMarker = a.slice(26)
     else if (a === '--simulate-stale-online-chunk') out.simulateStaleOnlineChunk = true
+    else if (a === '--simulate-stale-manifest') out.simulateStaleManifest = true
     else if (a === '--adopt') out.adopt = true
   }
   return out
@@ -26,6 +27,7 @@ async function main() {
     root, base: args.base, ledger, adopt: args.adopt,
     simulateMissingMarker: args.simulateMissingMarker,
     simulateStaleOnlineChunk: args.simulateStaleOnlineChunk,
+    simulateStaleManifest: args.simulateStaleManifest,
   })
 
   // 账本：有记录时比对线上 chunk 名 vs 最近一次本机发布；--adopt 认领时跳过比对并把当前线上身份落账。
@@ -54,6 +56,18 @@ async function main() {
   }
   if (report.chunkCheck.indexMatch !== null || report.chunkCheck.dropMatch !== null) {
     console.log(`chunk 身份：index=${report.chunkCheck.indexMatch ? '✓ 相等' : '✗ 不符'} drop=${report.chunkCheck.dropMatch ? '✓ 相等' : '✗ 不符'}`)
+  }
+
+  // P2-52 产物清单核对结果
+  const mf = report.manifest
+  if (mf) {
+    if (!mf.present) {
+      console.log('清单：✗ 未找到 /release-manifest.json（产物不是 P2-52+ release 发布）')
+    } else {
+      const c = mf.checks
+      const sym = (v) => v === null ? '?' : v ? '✓' : '✗'
+      console.log(`清单：sha=${mf.sha?.slice(0, 12) ?? '?'} index=${sym(c.indexMatch)} drop=${sym(c.dropMatch)} versions=${sym(c.versionsMatch)}${c.shaMatch !== null ? ` sha=${sym(c.shaMatch)}` : ''} markers=${sym(c.markersConsistent)}`)
+    }
   }
 
   if (report.envMissing.length) {

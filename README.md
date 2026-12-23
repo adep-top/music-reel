@@ -27,7 +27,7 @@
    - **歌词与分段**：歌词面板可直接搜 lrclib（免 key，按歌名/歌手/时长匹配，列出同步与纯文本结果）、粘贴 LRC / SRT / VTT（自动识别格式）或选文件导入，也能一键「恢复歌曲歌词」；分段表里每句可改墙色、道具、节奏密度，改过的段标「手动」并 `auto:false`（不再被自动方案覆盖），点 `↺` 恢复自动。
    - **排不下时的提示与出路（v3.60）**：歌词过长 / 过快排不下时，提示卡给中文可读归因与具体数字（句长、字间隔、对应 BPM，如「0.41s < 0.8s」），不再只给灰按钮或裸技术码；技术码只收在折叠的「诊断详情」里。可救的长句可一键「自动拆成短句」（按拍点拆 6–9 字，守字序、不丢字、不改文字，拆完重跑校验直接可用）；单字密度到极限（字间隔 <0.45s）拆句也缓解不了时，引导切纯音乐模式或换歌词，不产出破片成片。承诺域：快段长句 ≥0.8s、快段短句 ≥0.45s、慢段 ≥0.5s、慢段长句 ≥0.7s。
    - **自检报告（v3.27）**：导出成功后页面出现「自检报告」卡，可下载同名 `.md` / `.json`——记录相位、吸附字数与低置信字、起音来源、分段手调与失效、预检空白帧与首尾差、真实帧数/体积/编码通道与版本号；结论分「告警（warn，影响交付判断）」与「提示（info，知道就行）」，想批量复盘或贴进工单直接复制正文即可。样片脚本 `bun scripts/review/drop-calib-sample.mjs --auto` 会把报告与成片一起落到 `output/`。
-   - **打开速度（v3.32）**：进编排台先「算」再「建」——用引擎自带的纯 JS 关卡模块预算 5 个候选 seed 的片头镜头横移（`camShift`），挑最小的一版只建 1 个舞台（原来要真建 3 个）；选中的 seed 记住，复访直接跳过比选。引擎资源（`/marble-drop/`）与带 hash 的打包产物（`/assets/`）由 Service Worker 缓存，手写体按频次三片按需加载（热片 129KB 永远下，中片/扩片按 `unicode-range` 按需）。进站空闲时还会预热引擎自己的静态资源（`web/src/enginePrefetch.js`，three/手写体/关卡模块 1078KB），线上冷启动 16.3s → 1.7–2.5s。另有 `public/_headers` 下发缓存头（`/assets/*` immutable、HTML 与 `/sw.js` no-cache、`/marble-drop/*` 10 分钟），二次进入 20.9s → **0.43s**。改引擎文件时记得递增 `public/sw.js` 的 `CACHE_VERSION`。
+   - **打开速度（v3.32）**：进编排台先「算」再「建」——用引擎自带的纯 JS 关卡模块预算 5 个候选 seed 的片头镜头横移（`camShift`），挑最小的一版只建 1 个舞台（原来要真建 3 个）；选中的 seed 记住，复访直接跳过比选。引擎资源（`/marble-drop/`）与带 hash 的打包产物（`/assets/`）由 Service Worker 缓存，手写体按频次三片按需加载（热片 129KB 永远下，中片/扩片按 `unicode-range` 按需）。进站空闲时还会预热引擎自己的静态资源（`web/src/enginePrefetch.js`，three/手写体/关卡模块 1078KB），线上冷启动 16.3s → 1.7–2.5s。另有 `public/_headers` 下发缓存头（`/assets/*` immutable、HTML 与 `/sw.js` no-cache、`/marble-drop/*` 10 分钟、`/release-manifest.json` max-age=60 不 immutable），二次进入 20.9s → **0.43s**。改引擎文件时记得递增 `public/sw.js` 的 `CACHE_VERSION`。
    - **导出条（v3.30）**：页面右上是「氛围底 / 格式 / 下载 / 导出并保存」一条胶囊——氛围底是只铺页面的背景（不进成片），格式选 MP4/WEBM，导出后出现薄荷色「下载」，导出中按钮内直接显示进度百分比。
    - **手写体三片（v3.52）**：`public/marble-drop/fonts/` 的字体不是全量单文件，按真实中文频次切成同族三片——**热片** `ZCOOLKuaiLe-Regular.woff2`（频次前 1200 字 + ASCII + 标点，129.2KB，无 `unicode-range`，永远下载，也是唯一 preload/空闲预热目标）、**次高频片** `ZCOOLKuaiLe-Mid.woff2`（318.6KB，`HANDFONT-MID-RANGE` 按需）、**扩展片** `ZCOOLKuaiLe-Ext.woff2`（412.6KB，`HANDFONT-EXT-RANGE` 按需，生僻字）。三片 range 两两互斥、并集 = 字体全部展示字形；频次依据来自 wordfreq 派生表 `scripts/build/data/zhfreq-wordfreq.json`（交叉校验见 `docs/research/hand-font-frequency.md`）。由 `scripts/build/subset-hand-font.py` 从 `ZCOOLKuaiLe-Regular.ttf` 生成（需 fonttools + brotli，`bun run font:check` 校验并集/互斥/字形/宽度一致）；换字库或调 N 必须重跑生成器并递增 `sw.js` 的 `CACHE_VERSION`（现 `md-v10`）。
    - **贴纸整包直取（v3.49）**：每个主题的 16 张贴纸不再逐张下载——`scripts/build/pack-stickers.mjs` 把它们**按字节原样首尾拼接**成 `public/marble-drop/icons/_pack/<theme>.bin`（+ 一份偏移表 json），引擎只发 1 个请求拿整包，再按切片 `Blob.slice + createImageBitmap` 就地解码。零重编码、像素与逐张下载完全一致（同帧 A/B 对比：平均通道差 0.77/765、差异像素 0.6%），纹理数量与显存也不变。同一份作品引擎请求 25 → 9 个，建台 496 → 250ms（本地）。改贴纸图必须重跑 `bun run stickers:pack`，`bun run stickers:check` 会逐块比对字节（`build` 脚本已串上打包）。
@@ -170,7 +170,7 @@ bun run release                 # 统一发布入口：隔离 worktree 构建 �
 bun run release --only functions # 只发布云函数
 bun run release --dry-run       # 只在隔离 worktree 构建 + 本地预检，不实际上传
 bun run verify:prod-markers      # 只读核对线上标记 / 版本 / 缓存头（发布后复核、巡检常驻）
-bun run patrol:lite              # 弱网最小判活（只读、无浏览器、<500KB）：chunk 探活 + 版本 + 8 标记 + 缓存头；任一失败 exit 1
+bun run patrol:lite              # 弱网最小判活（只读、无浏览器、预算 50,000B）：以 release-manifest.json 清单为准，chunk HEAD 探活 + 版本 + 8 标记 + 缓存头；任一失败 exit 1
 bun run dev:worktree            # 仓库外隔离 worktree 起 dev server（--branch / --detached / --port），端口被占拒绝并打印占用者
 ```
 
