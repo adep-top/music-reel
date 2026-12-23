@@ -93,8 +93,8 @@ function markerTargetPath(target, onlineDropJs) {
 
 /** 从平台文件清单取 index/Drop 身份 + 最新 updatedAt + 垃圾文件观测 */
 export function pickSiteIdentity(files) {
-  const indexEntry = files.find((f) => /^site\/assets\/index-/.test(f.path)) || null
-  const dropEntry = files.find((f) => /^site\/assets\/Drop-/.test(f.path)) || null
+  const indexEntry = files.find((f) => /^site\/assets\/index-[A-Za-z0-9_-]+\.js$/.test(f.path)) || null
+  const dropEntry = files.find((f) => /^site\/assets\/Drop-[A-Za-z0-9_-]+\.js$/.test(f.path)) || null
   const latest = files.map((f) => f.updatedAt).filter(Boolean).sort().pop() || null
   const junkFiles = files.filter((f) => /(^|\/)\.DS_Store$/.test(f.path)).map((f) => ({ path: f.path, size: f.size, updatedAt: f.updatedAt }))
   return {
