@@ -372,20 +372,22 @@ export function shiftRhythm(rhythm, offsetMs) {
  * @param {Array<object>} [o.sectionEdits]  逐段手动覆盖（墙色/道具/节奏），改过的段标 auto:false
  */
 /**
- * 建台版数预算（v3.39）：`level.js` 的 tries 循环是「一版算一次布局，挑 violations 最小的」。
+ * 建台版数预算（v3.39 / P2-49 去墙钟）：`level.js` 的 tries 循环是「一版算一次布局，挑 violations 最小的」。
  * 拆曲实测单版成本随碰撞数线性涨——33s / 52 拍单版 0.14s（24 版 <1s，无所谓）；
  * 180s / 312 拍单版 ≈1.2s，而且 violations 停在同一个数上不再降，24 版白跑 29s；
  * 更要命的是「先算后建」要跑 5 个候选 seed + 1 次真建 = 6 遍 → 线上 128s 卡在「正在搭建 3D 舞台」。
  *
- * 所以按拍数给预算：≤120 拍维持 24 版（与历史一致）；120–240 拍 10 版 / 4s 上限；>240 拍 8 版 / 6s 上限。
- * 换 seed、改歌词这类「选 seed」场景只要镜头排序（camShift），用更粗的预算就够（{ pick: true }）。
+ * P2-49 起预算是纯确定性版数上限（tries），不再带任何墙钟 deadlineMs：停止判据只由 tries + 连续 staleStop
+ * 无改善 + violations===0 提前收决定，同一输入恒产同一版。按拍数给版数：≤120 拍 24 版（与历史一致）；
+ * 120–240 拍 8 版；>240 拍 6 版。换 seed、改歌词这类「选 seed」场景只要镜头排序（camShift），用更粗的
+ * 预算（{ pick: true }）：>120 拍也只跑 2 版，确定性收口、不再靠 1200ms 超时收手。
  */
 export function dropTries(beatCount = 0, { pick = false } = {}) {
   const n = Number(beatCount) || 0
-  if (pick) return n <= 120 ? {} : { tries: 2, deadlineMs: 1200 }
-  if (n <= 120) return { tries: 24, deadlineMs: 0 }
-  if (n <= 240) return { tries: 8, deadlineMs: 3500 }
-  return { tries: 6, deadlineMs: 5000 }
+  if (pick) return n <= 120 ? {} : { tries: 2 }
+  if (n <= 120) return { tries: 24 }
+  if (n <= 240) return { tries: 8 }
+  return { tries: 6 }
 }
 
 /** 候选 seed 版数：长曲一版就上秒，候选从 5 收到 3 / 2，别为了 0.01 的构图差再等一倍时间 */

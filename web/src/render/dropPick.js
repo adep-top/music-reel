@@ -13,7 +13,7 @@ let modP = null
  * 走 fetch + Blob URL 取，避免 Vite 把 public 目录的 JS 当源码转译（dev 下会 500）。
  * 这个模块自身没有 import，所以当 blob 模块加载是安全的。
  */
-function loadLevelModule() {
+export function loadLevelModule() {
   if (!modP) {
     modP = fetch('/marble-drop/js/level.js')
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`level.js ${r.status}`))))
@@ -25,11 +25,19 @@ function loadLevelModule() {
   return modP
 }
 
+/** 读取引擎版本号（LEVEL_VERSION）：布局缓存键必须带上它；取不到退 0（缓存按引擎版本失配处理） */
+export async function getLevelVersion() {
+  try {
+    const mod = await loadLevelModule()
+    return Number(mod.LEVEL_VERSION) || 0
+  } catch { return 0 }
+}
+
 /**
  * @param {(seed:number)=>object} makeData 生成 { plan, beats, lyrics, pics }（buildDropData 的封装）
  * @param {number[]} seeds 候选 seed
  * @param {object} manifest 贴纸清单（关卡里挑贴纸用）
- * @param {{tries?:number, deadlineMs?:number}} [budget] 版数预算覆盖（长曲用更粗的预算，只要能排镜头顺序）
+ * @param {{tries?:number}} [budget] 版数预算覆盖（长曲用更粗的预算，只要能排镜头顺序；P2-49 起不再有墙钟 deadlineMs）
  * @returns {Promise<{seed:number, camShift:number, data:object}|null>} 失败返回 null，调用方退化成「直接建第一版」
  */
 export async function pickBestSeed({ makeData, seeds, manifest, budget = null }) {

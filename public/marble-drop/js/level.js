@@ -1,6 +1,10 @@
 // 关卡生成：音乐的拍点 → 每一次碰撞的位置、速度、挡板法线（先定落点时刻，再反解弹道）。
 // 纯 JS，node 里跑（scripts/build.mjs），也在浏览器里跑（attach 之后才有 posAt / camAt）。
 
+// 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
+// 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
+export const LEVEL_VERSION = 1;
+
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
 export const ZB = 1.0;    // 小球运动平面离墙的距离
@@ -1120,17 +1124,26 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   }
   const items = [...lyr, ...ctaItems(plan, lyrics, ev)].sort((a, b) => a.t0 - b.t0);
   const seed0 = plan.seed || 1;
-  // 版数预算：短曲 24 版（挑得细），长曲由 mdPlan 按拍数下调；deadlineMs 是硬时间预算（长曲兜底）
+  // 确定性预算（P2-49）：停止判据只允许 tries（版数上限）+ 连续 staleStop 无改善 + violations===0 提前收，
+  // 禁止任何墙钟（Date.now/performance.now）参与继续/停止判断——同一输入必须恒产同一版。
+  // 旧调用方（旧视频 config / 旧 localStorage）可能仍带 plan.deadlineMs：忽略并记 deadlineIgnored=true，
+  // 时间只进 lv.build.ms 观测字段，不影响选版结果。
   const tries = Math.max(1, Math.min(24, plan.tries ?? 24));
-  const deadlineMs = Math.max(0, Number(plan.deadlineMs) || 0);
+  const deadlineIgnored = Object.prototype.hasOwnProperty.call(plan, 'deadlineMs') && Number(plan.deadlineMs) > 0;
+  // 锁定某一版（布局缓存命中复用）：只跑 plan.lockVersion 指定的那版，generate 的 seed/方向与全量搜索完全一致
+  const lockVersion = Number.isInteger(plan.lockVersion) && plan.lockVersion >= 0 && plan.lockVersion < tries ? plan.lockVersion : -1;
   const benchT0 = Date.now();
   if (PROF.on) { PROF.versions = []; PROF.decorateMs = 0; }
   let best = null;
+  let bestA = -1;                // 入选版号（缓存复访时用它锁定同一版）
   let stale = 0;                 // 连续多少版没有改善
   let used = 0;                  // 实际跑了几版（诊断用）
+  const evals = [];               // 逐版违规数（确定性工作量观测，不含墙钟）
   const staleStop = Math.max(1, plan.staleStop ?? 3);
-  for (let a = 0; a < tries; a++) {
-    used = a + 1;
+  const vStart = lockVersion >= 0 ? lockVersion : 0;
+  const vEnd = lockVersion >= 0 ? lockVersion + 1 : tries;
+  for (let a = vStart; a < vEnd; a++) {
+    used = a - vStart + 1;
     let lv;
     if (PROF.on) {
       const g0 = performance.now();
@@ -1139,16 +1152,21 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
     } else {
       lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
     }
-    if (!best || lv.violations < best.violations) { best = lv; stale = 0; } else stale++;
-    if (best.violations === 0) break;
+    evals.push({ version: a, violations: lv.violations });
+    if (!best || lv.violations < best.violations) { best = lv; bestA = a; stale = 0; } else stale++;
+    if (lockVersion < 0 && best.violations === 0) break;
     // 长曲（312 拍 / 450+ 次碰撞）单版就要 1s 以上，而且 violations 常常停在同一个数上再也不降：
-    // 连续 3 版没有改善、或超时预算就收手，避免白跑 20 多版（线上实测 24 版 29s × 6 次 = 128s 卡在「正在搭建 3D 舞台」）
-    if (stale >= staleStop) break;
-    if (deadlineMs && Date.now() - benchT0 > deadlineMs) break;
+    // 连续 3 版没有改善就收手，避免白跑 20 多版（线上实测 24 版 29s × 6 次 = 128s 卡在「正在搭建 3D 舞台」）
+    if (lockVersion < 0 && stale >= staleStop) break;
   }
   const lv = best;
-  // 诊断：实际跑了几版、预算多少、单版耗时（线上 `__dropTiming` 与巡检靠这几个数判断「建台慢」是版数问题还是引擎问题）
-  lv.build = { tries, used, deadlineMs, ms: Date.now() - benchT0, prof: PROF.on ? { versions: PROF.versions, decorateMs: +PROF.decorateMs.toFixed(2) } : null };
+  // 诊断：实际跑了几版、预算多少、入选版号、是否锁定版、旧 deadlineMs 是否被忽略、逐版违规数
+  // （线上 `__dropTiming` 与巡检靠这几个数判断「建台慢」是版数问题还是引擎问题）
+  lv.build = {
+    tries, used, evals, locked: lockVersion >= 0, version: bestA, versionCap: tries,
+    deadlineIgnored, ms: Date.now() - benchT0,
+    prof: PROF.on ? { versions: PROF.versions, decorateMs: +PROF.decorateMs.toFixed(2) } : null,
+  };
   const ss = plan.sections;
   lv.camSx = plan.camera?.lazy;
   lv.secs = ss.map((s, k) => {

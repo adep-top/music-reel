@@ -17,7 +17,7 @@ import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
 } from '../render/mdPlan.js'
-import { pickBestSeed } from '../render/dropPick.js'
+import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -321,6 +321,62 @@ function writeSeedCache(key, sd, camShift) {
   try { localStorage.setItem(key, JSON.stringify({ seed: sd, camShift: Math.round(camShift * 100) / 100 })) } catch { /* 忽略 */ }
 }
 
+// P2-49 布局缓存（跨会话复用，第二收益；确定性是第一收益，不靠缓存兜底）：
+// 键同时含「作品 id（无 id 退歌词/时长指纹）+ 句数 + 段数 + 拍数 + 时长 + LEVEL_VERSION + 配置哈希」。
+// 命中时跳过候选 seed 多版比选，把缓存的入选版号经 plan.lockVersion 传给 buildLevel（只跑那一版，
+// generate 的 seed/方向与全量搜索完全一致），保证像素级同布局。换歌词/换作品/改段落/引擎改版立刻失效。
+const LAYOUT_CACHE_PREFIX = 'mr-drop-layout:'
+
+function layoutFingerprint(lines, beatN) {
+  const lineText = lines.map((l) => l.text).join('|')
+  const shifts = (cfg.lineShifts || []).map((v) => (v ? Math.round(v) : 0)).join(',')
+  const edits = (cfg.sections || [])
+    .map((e) => (e && e.startSec !== undefined ? `${Math.round(e.startSec)}:${e.wall || ''}:${e.prop || ''}:${e.fx || ''}` : ''))
+    .join('|')
+  const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
+  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits, align }
+}
+
+function fpIdent(fp) {
+  return props.id || song.value?.id || `fp:${fp.lineCount}:${fp.lineText.length}:${fp.durMs}`
+}
+
+function simpleHash(s) {
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+
+function layoutCacheKey(fp, levelVer) {
+  const cfgHash = simpleHash(`${fp.shifts}|${fp.edits}|${fp.align}|${fp.lineText}`)
+  return `${LAYOUT_CACHE_PREFIX}${fpIdent(fp)}:v${levelVer}:${fp.lineCount}:${fp.secCount}:${fp.beatN}:${fp.durMs}:${cfgHash}`
+}
+
+function readLayoutCache(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const e = JSON.parse(raw)
+    return Number.isInteger(e.seed) && Number.isInteger(e.version) ? e : null
+  } catch { return null }
+}
+
+// 失效原因区分：engine-version（同作品旧引擎版条目）/ song-mismatch（同引擎、歌词或配置变了）/ none（无条目）
+function layoutMissReason(ident, levelVer) {
+  let sawOtherEngine = false
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i)
+    if (!k || !k.startsWith(`${LAYOUT_CACHE_PREFIX}${ident}:`)) continue
+    if (k.includes(`:v${levelVer}:`)) return 'song-mismatch'
+    sawOtherEngine = true
+  }
+  return sawOtherEngine ? 'engine-version' : 'none'
+}
+
+function writeLayoutCache(key, seed, version) {
+  try { localStorage.setItem(key, JSON.stringify({ seed, version, at: Date.now() })) } catch { /* 忽略 */ }
+}
+
 async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
   const buildT0 = performance.now()
   loadingText.value = '正在搭建 3D 舞台…'
@@ -328,13 +384,25 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   const rhythm = rhythmCache
   if (!picLib) picLib = await loadPicManifest()
   const manifest = await loadStickerManifest()
-  // 缓存键带上「歌词句数 + 段落数」：改歌词/重切段落会换布局，旧的 seed 结论不能直接套用
-  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
-  const cached = useCache && variants > 1 ? readSeedCache(cacheKey) : 0
-  const startSeed = cached || nextSeed
   // 长曲（312 拍）一版关卡就上秒，候选 seed 从 5 收到 2–3（v3.39，见 mdPlan.dropVariants）
   const beatN = rhythm?.beats?.length || 0
-  const count = cached ? 1 : dropVariants(beatN, Math.max(1, Math.min(variants, 5)))
+  // P2-49 布局缓存：先取引擎版本号与指纹键；命中则复用 seed + 入选版号，跳过比选
+  const levelVer = await getLevelVersion()
+  if (disposed) return
+  const fp = layoutFingerprint(lines, beatN)
+  const layoutKey = layoutCacheKey(fp, levelVer)
+  // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
+  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
+  let layoutEntry = null
+  let layoutSource = 'build'
+  let layoutMiss = 'none'
+  if (useCache && variants > 1) {
+    layoutEntry = readLayoutCache(layoutKey)
+    if (!layoutEntry) layoutMiss = layoutMissReason(fpIdent(fp), levelVer)
+  }
+  const cached = !layoutEntry && useCache && variants > 1 ? readSeedCache(cacheKey) : 0
+  const startSeed = layoutEntry ? layoutEntry.seed : cached || nextSeed
+  const count = layoutEntry || cached ? 1 : dropVariants(beatN, Math.max(1, Math.min(variants, 5)))
   const cands = Array.from({ length: count }, (_, i) => ((startSeed - 1 + i) % 5) + 1)
   const makeData = (sd) => buildDropData({
     title: title.value,
@@ -356,6 +424,11 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     if (disposed) return
   }
   const data = picked?.data || makeData(picked?.seed || cands[0])
+  // 布局缓存命中：锁定缓存的入选版号（generate  seed/方向与全量搜索一致），只跑那一版
+  if (layoutEntry) {
+    data.plan.lockVersion = layoutEntry.version
+    layoutSource = 'cache'
+  }
   loadingText.value = '正在搭建 3D 舞台…'
   await destroyStage()
   const stageClock = performance.now()
@@ -372,6 +445,11 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   const best = s
   const bestData = data
   if (count > 1) writeSeedCache(cacheKey, bestData.plan.seed, best.camShift)
+  // 首建（非命中）把 seed + 入选版号写入布局缓存；命中条目不回写（避免覆盖已锁定结论）
+  const layoutVersion = best.levelBuild?.version ?? null
+  if (layoutSource === 'build' && Number.isInteger(layoutVersion)) {
+    writeLayoutCache(layoutKey, bestData.plan.seed, layoutVersion)
+  }
   stage = best
   if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
@@ -436,6 +514,10 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       // 贴纸两级解码诊断（v3.50）：awaitedDecodes/deferred/firstFrameMs/allMs
       stickers: best.stickersTiming || null,
       seedFromCache: !!cached,
+      // P2-49 布局缓存诊断：命中来源 / 键 / 缓存版号 / 未命中原因（engine-version|song-mismatch|none）
+      layoutSource, layoutCacheKey: layoutSource === 'cache' ? layoutKey : null,
+      layoutVersion, layoutUsed: layoutSource === 'cache' ? 'hit' : layoutMiss,
+      layoutMissReason: layoutMiss,
       pick: picked?.all || null,
       // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台
       rhythmSource: rhythmFrom.value,

@@ -26,11 +26,11 @@
 - 贴纸主题可预测性、字体中片命中率的离线统计基于 250 关程序合成句（`scripts/build/sticker-hit-stats.mjs` / `font-mid-hit-stats.mjs` / `theme-predict-stats.mjs`），**不代表真实歌词分布**；线上 `__dropTiming.prefetch` 的 `wastedThemes / missedThemes` 是后续真实偏差兜底观测。
 - 字体中片「不再切档」的结论受限于真实用户语料缺失：离线 100% 命中中片系合成偏倚，不能作为再切 / 不切字库的充分依据。
 
-## 3. 长曲 deadlineMs 依赖机器速度（P2-48 / v3.69）
+## 3. 长曲停止判据依赖机器速度（P2-48 / v3.69 遗留，**P2-49 / v3.70 已解决**）
 
-- `level.js` `buildLevel` 的 `plan.deadlineMs` 是 wall-clock 硬时间预算：慢机可能提前停在更少的版本，落到 violations 更高的一版。实测 #243（312 拍）：带预算在 4/6 与 5/6 之间漂移（violations 5↔4，decal x 移动 36px）；跑满 6 版才是基线排布。
-- 这是 v3.42「速度 / 质量取舍」的既有行为，**本轮未改预算**。离线 H17 门禁已把时间预算排除（`deadlineMs=0`，见 `snapshot-250.md` §2），但线上长曲在慢机 / 高负载下仍有掉排布风险。
-- 遗留候选 **P2-49**：是否给长曲加「最少版数下限」、或跨会话复用已建好的关卡布局；等拍板，本轮不自行放宽 violations 门槛、不减候选 seed、不砍 240Hz 子步与 ≤2px 穿透约束。
+- **原问题**：`level.js` `buildLevel` 的 `plan.deadlineMs` 是 wall-clock 硬时间预算：慢机可能提前停在更少的版本，落到 violations 更高的一版。实测 #243（312 拍）：带预算在 4/6 与 5/6 之间漂移（violations 5↔4，decal x 移动 36px）；跑满 6 版才是基线排布。
+- **已解决（v3.70 / P2-49）**：停止判据去墙钟——继续/停止只由 `tries`（按拍数版数上限）+ 连续 `staleStop`(3) + `violations===0` 提前收决定；旧 `deadlineMs` 字段被引擎忽略并记 `deadlineIgnored=true`，不再参与选版。同一输入在空闲 / CPU 压满负载下 `hits/secs/stickers/decals` 逐字段一致，压满状态 `marble:snapshot` sha 仍 `211b99a2…bec922`（详见 `docs/research/deterministic-build.md`）。
+- **残余边界（如实写明）**：①缓存命中前首次建台仍走全量比选（或按 `tries` 跑满版数），慢机 / 高负载下首次 `levelBuild.ms` 墙钟会更长（墙钟只影响观测 ms，不影响选版结果）；②去墙钟后长曲在极慢机上跑满版数的绝对时长风险，离线最大关 5551ms、生产预算模式最大 6897ms，仍受 `wav-repack-e2e` 长曲 `levelBuild.ms ≤8s` 断言守护；③跨会话布局缓存只复用同一作品 + 同一引擎版本 + 同一配置哈希的布局，换歌词 / 换段 / 改吸附 / 引擎改版立刻失效。
 
 ## 4. 验收脚本不承诺 15KB/s 弱网（P2-48 / v3.69 第三轮）
 
@@ -47,3 +47,4 @@
 | --- | --- | --- |
 | v3.64 | 2026-12-23 | 新建本文件，收拢 P2-44 语料口径与离线度量偏倚；P2-45 对外物料轮次回写 |
 | v3.69 | 2026-12-23 | 新增 §3：长曲 deadlineMs 机器速度依赖与 P2-49 遗留候选；第三轮新增 §4：验收脚本 15KB/s 承诺门槛 |
+| v3.70 | 2026-12-23 | §3 标记已解决（P2-49 停止判据去墙钟 + 布局缓存），补残余边界：首建墙钟时长、8s 断言守护、缓存失效口径 |

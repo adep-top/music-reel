@@ -1,0 +1,115 @@
+# 建台确定性收口报告（P2-49 / v3.70）
+
+> 口径：停止判据不得依赖墙钟；同一输入必须恒产同一版；跨会话复用是第二收益、不替代确定性。方案＝**确定性预算**（不做「最少版数下限」）。基线 HEAD `2b0fa38`；快照基线 sha256 `211b99a28b0d0726a01bd54a3b4e81f10f9199c3ae0100f1e59178a968bec922`。
+
+## 1. 改法
+
+### 1.1 停止判据去墙钟（`public/marble-drop/js/level.js`）
+
+- 导出 `LEVEL_VERSION = 1`（改排布/选点/选版语义就递增；布局缓存键含该版本标识）。
+- `buildLevel` 的继续/停止只允许由：
+  1. `tries`（按拍数的版数上限，来自 `mdPlan.dropTries`）；
+  2. 连续 `staleStop`（3）版无改善；
+  3. `violations === 0` 提前收；
+  决定。**禁止任何 `Date.now()` / `performance.now()` 参与继续/停止判断**；墙钟只进 `lv.build.ms` 观测字段。
+- 旧调用方（旧视频 config / 旧 localStorage）仍可能带 `plan.deadlineMs`：引擎忽略，并在 `lv.build.deadlineIgnored = true`（值 >0 才标 true），不改选版结果。
+- 新增 `plan.lockVersion`（整数 ∈ [0, tries)）：命中布局缓存时只跑那一版；`generate(plan, ev, beats, seed0 + a*1000, dir, items)` 的 seed / 方向与全量搜索完全一致，保证像素级同布局。
+- `lv.build` 字段：`tries / used / evals:[{version, violations}] / locked / version（入选版号 bestA）/ versionCap / deadlineIgnored / ms / prof`。
+
+### 1.2 预算口径（`web/src/render/mdPlan.js` / `web/src/render/dropPick.js`）
+
+- `dropTries` 去掉所有 `deadlineMs`：≤120 拍 24 版 / 120–240 拍 8 版 / >240 拍 6 版；选 seed 档 >120 拍 `{tries:2}`（不再靠 1200ms 超时收手）。
+- `dropPick.js` 注释与 budget 类型同步去掉 deadlineMs；导出 `loadLevelModule()` 与 `getLevelVersion()`（取不到退 0）。
+
+### 1.3 跨会话布局缓存（`web/src/pages/Drop.vue`）
+
+- 前缀 `mr-drop-layout:`；键＝
+  `mr-drop-layout:<作品 id 或 fp:句数:字数:时长>:v<LEVEL_VERSION>:<句数>:<段数>:<拍数>:<时长ms>:<配置哈希>`
+  配置哈希覆盖逐句微调（lineShifts）、分段手动覆盖（Wall/prop/fx）、吸附开关与起音表条数、歌词全文。换歌词 / 换作品 / 改段落 / 改吸附 / 引擎改版立刻失效，不把旧 `camShift` 结论套到新歌词（沿用 v3.32 键口径教训）。
+- 命中时跳过 `pickBestSeed` 多版比选，`data.plan.lockVersion = 缓存版号`；首建后写 `{seed, version, at}`；命中条目不回写。旧 `mr-drop-seed:` 缓存保留兜底。
+- `__dropTiming` 可观测：`layoutSource: 'cache' | 'build'`、`layoutCacheKey`、`layoutVersion`、`layoutUsed`（`hit` 或失效原因）、`layoutMissReason`（`engine-version` / `song-mismatch` / `none`）。
+
+### 1.4 确定性离线探针（`scripts/verify/verify-determinism.mjs`，`bun run verify:determinism`）
+
+挂进 `verify:all` 非浏览器段。三档断言 × 两档夹具（52 拍/30s、312 拍/180s）：
+
+1. **假时钟**：`Date.now` / `performance.now` 替换为每次调用 +10^9，再 `buildLevel`，与正常时钟逐字段一致；
+2. **锁版复现**：全量搜索入选版号经 `lockVersion` 锁定只跑那一版，布局逐字段一致；
+3. **旧字段忽略**：`plan.deadlineMs = 5000` 被忽略，`deadlineIgnored=true`，且选版结果不变。
+另断言 `LEVEL_VERSION` 已导出且 ≥1。
+
+## 2. 实证结果
+
+### 2.1 不同负载同一输入同结果（双负载）
+
+312 拍 / 180s 合成关，空闲 vs 8×`yes` CPU 压满各跑一次：
+
+| 负载 | hits | secs | stickers | decals | used | version | violations | levelBuild ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 空闲 | 81 | 3 | 21 | 6 | 4 | 0 | 1 | 2134.2 |
+| 8×`yes` 压满 | 81 | 3 | 21 | 6 | 4 | 0 | 1 | 4682.7 |
+
+逐字段一致；墙钟只影响观测 ms，不影响选版。
+
+### 2.2 压满状态复跑快照
+
+| 运行 | 耗时 | skipped | 基线 sha | 复算 sha | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 空闲复算 | 166694ms | 0 | `211b99a2…bec922` | `211b99a2…bec922` | 逐字段一致 |
+| 8×`yes` 压满复算 | 286689ms | 0 | `211b99a2…bec922` | `211b99a2…bec922` | 逐字段一致 |
+| `verify:all` 非浏览器段内复算 | 175963ms | 0 | 同上 | 同上 | 逐字段一致 |
+
+### 2.3 离线探针（`verify:determinism`）
+
+- 短曲 52 拍 / 30s：假时钟版号 0 vs 0，used 1/1；锁版 `locked=true version=0 used=1`；旧 `deadlineMs` 忽略 `deadlineIgnored=true`。
+- 长曲 312 拍 / 180s：假时钟版号 2 vs 2，used 6/6；锁版 `locked=true version=2 used=1`；旧 `deadlineMs` 忽略 `deadlineIgnored=true used=6`。
+- `LEVEL_VERSION` v1 断言通过；探针全过。
+
+### 2.4 长曲离线 A/B（H17 20% 红线口径）
+
+312 拍 80 关合成夹具，stash 基线对照（去墙钟前 vs 改后，同一批输入）：
+
+| 口径 | 基线 | 改后 | 变化 |
+| --- | --- | --- | --- |
+| levelBuild 中位 | 1127ms | 1040ms | **−7.7%** |
+| levelBuild 最大 | 4794ms | 5551ms | **+15.8%** |
+| used 分布 | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | 逐档一致 |
+
+0 关漂移基线；used 分布与基线逐档一致，无「少跑几版省时间」。中位 −7.7%、最大 +15.8%，**均 < 20% 红线**，未触发 H17 停发条件。
+
+单夹具 `ab-timing.mjs`：52 拍 44.9 → 72.5ms（used=1 两版同，噪声档）；312 拍 1531.8 → 1639.5ms（+7.0%，used 4 两版同）。
+
+### 2.5 浏览器 A/B（`drop-build-ab.mjs --fixture=312 --runs=2`）
+
+| 变体 | levelBuild 中位 | 基线（线上 long 中位） | 判定 |
+| --- | --- | --- | --- |
+| A（默认） | 2411ms | 2558ms | 正常（×0.94） |
+| B（`stickerAll=1`） | 2393ms | 2558ms | 正常（×0.94） |
+
+### 2.6 缓存命中收益（同会话真实 reload）
+
+52 拍示例作品，首建 → `page.reload()` 二次访问：
+
+| 访问 | layoutSource | locked | levelBuild ms | stageMs | buildMs | hits | secs | stickers | decals |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 首建 | build | false | 14 | 288 | 483 | 81 | 3 | 21 | 6 |
+| reload | cache | true | 9 | 218 | 237 | 81 | 3 | 21 | 6 |
+
+`hits/secs/stickers/decals` 两版逐字段一致；命中跳过 `pickBestSeed` 比选，只跑缓存版号。
+
+### 2.7 生产预算模式观测（`--production-budget`）
+
+236/250 关 used < tries；0 关漂移基线；buildMs 中位 181ms、最大 6897ms（< `wav-repack-e2e` 长曲 `levelBuild.ms ≤8s` 门槛）。
+
+## 3. 时间影响与结论
+
+- **确定性是主目标**：墙钟退出停止判据后，同一输入在空闲 / 压满 / 假时钟下产出逐字段一致的布局；慢机只拉长 `levelBuild.ms` 观测值，不再把选版结果拉低。
+- **性能未触红线**：长曲中位 −7.7%、最大 +15.8%，浏览器 312 夹具中位 2393–2411ms 对照线上基线 2558ms 正常；缓存命中二次访问 `levelBuild` / `stageMs` / `buildMs` 均下降。
+- **残余边界**：①缓存命中前首次建台仍走完整比选，慢机 / 高负载下首次墙钟更长（只影响观测，不影响选版）；②长曲跑满版数的绝对时长风险由 e2e 长曲 `levelBuild.ms ≤8s` / `buildMs ≤30s` 断言守护；③缓存只在同作品 + 同引擎版本 + 同配置哈希命中。
+- **未改动的硬约束**：240Hz 子步 / ≤2px 穿透 / violations 门槛 / 容量守卫 / `verify:fast-song-guard` 一致性；快照基线未重建（改后结果与旧基线逐字段一致）。
+
+## 4. 待线上复核项
+
+- 线上 `patrol:prod:quick` + 一次纸墙冷启动实测：`layoutSource` / `used` / `levelBuild.ms`；
+- 若线上长曲 levelBuild 抬升 ≥20%：不发布，交回数字与「抬阈值 / 接受 / 别的方案」选项；
+- `wav-repack-e2e` 长曲断言（`levelBuild.ms ≤8s` / `buildMs ≤30s`）未被改动，线上复跑确认。

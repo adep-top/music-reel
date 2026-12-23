@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// 250 关离线排布一致性快照（H17 / v3.69 / P2-48）。
+// 250 关离线排布一致性快照（H17 / v3.70 / P2-49；脚本由 P2-48 正式化入库）。
 //
 // 口径（与历史 output/bench/snapshot.mjs 同一支，正式化入库）：
 //   - 250 关全部为「程序合成句」：40 条主题词 × 3 档节拍（52 拍/30s/90 例、120 拍/70s/80 例、
@@ -10,20 +10,19 @@
 //   - 基线文件 `output/bench/snapshot-baseline.json`（output/ 已 gitignore，随产物不入库）；
 //     整文件 sha256 记录在基线旁，脚本默认只读校验，不一致时逐字段打印差异，不静默覆盖。
 //
-// 确定性口径（P2-48 返工修正）：
-//   - `buildLevel` 的 `plan.deadlineMs` 是 wall-clock 硬时间预算：慢一拍就可能提前停在更少的版本，
-//     同一曲子在不同机器 / 不同负载下 `used` 会漂移。实测 #243（312 拍）：带预算在 4/6 与 5/6
-//     之间漂移（violations 5↔4，decal x 移动 36px）；基线 `-35.997` 是「跑满 tries」的结果。
-//     所以 H17 门禁默认把时间预算排除（`data.plan.deadlineMs = 0`），只钉排布搜索结果，保留
-//     `tries` / `staleStop` 语义；wall-clock 快慢不再影响快照内容。
-//   - `--production-budget` 是信息模式（退出 0、不参与断言）：保留 mdPlan 真实预算，逐关记录
-//     `used/tries/buildMs/violations`，汇总「`used < tries` 的关数 / 关号 / 其中与基线不同的关号」，
-//     作为产品侧「长曲 deadline 会不会掉排布」的观测口。
+// 确定性口径（P2-49 起引擎已去墙钟）：
+//   - `buildLevel` 的停止判据只由 `tries`（版数上限）+ 连续 `staleStop` 无改善 + `violations===0`
+//     提前收决定；`Date.now/performance.now` 只进 `lv.build.ms` 观测字段，不参与选版。旧 `plan.deadlineMs`
+//     被忽略并记 `build.deadlineIgnored=true`。同一输入恒产同一版，快照内容与机器快慢/负载无关。
+//   - 历史背景（P2-48）：旧 `deadlineMs` 是 wall-clock 硬时间预算，#243（312 拍）曾在 4/6 与 5/6 版间
+//     漂移（violations 5↔4，decal x 移动 36px）；该问题已随去墙钟收口。
+//   - `--production-budget` 是信息模式（退出 0、不参与断言）：逐关记录 `used/tries/buildMs/violations`，
+//     汇总「`used < tries` 的关数 / 关号 / 其中与基线不同的关号」，作为长曲版数利用观测口。
 //
 // 用法：
-//   bun run marble:snapshot                    # 确定性只读校验：复算 250 关（deadlineMs=0），sha256 + 逐字段比对基线
+//   bun run marble:snapshot                    # 确定性只读校验：复算 250 关，sha256 + 逐字段比对基线
 //   bun run marble:snapshot --write            # 显式更新基线（写前打印 当前 sha / 新 sha / 差异关数）
-//   bun run marble:snapshot --production-budget# 信息模式：保留真实预算，汇总 used<tries 与基线漂移，退出 0
+//   bun run marble:snapshot --production-budget# 信息模式：汇总 used<tries 与基线漂移，退出 0
 //   bun run marble:snapshot --baseline <path> [--out <path>]
 import { writeFile, readFile } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
@@ -86,8 +85,9 @@ function snapshotLevel(lv, beats) {
   }
 }
 
-// productionBudget=false（默认 H17 门禁）：剔除 wall-clock 预算，快照只钉排布搜索结果；
-// productionBudget=true（信息模式）：保留 mdPlan 真实 deadlineMs，记录 build 预算使用情况。
+// 停止判据已去墙钟（v3.70 / P2-49）：两种口径都不再有 wall-clock 预算；
+// productionBudget=false（默认 H17 门禁）快照只钉排布搜索结果；productionBudget=true（信息模式）
+// 额外记录逐关 used/tries/buildMs 与 violations 供预算使用情况观测。
 async function buildSnapshot(productionBudget) {
   const snap = []
   const stats = []
@@ -112,7 +112,6 @@ async function buildSnapshot(productionBudget) {
       try {
         data = buildDropData({ title: '统计样本', lines, rhythm, durationMs: cfg.durMs, seed: 1 })
         for (const sec of data.plan.sections) if (typeof sec.prop === 'string' && sec.prop.startsWith('pic:')) sec.prop = 'note'
-        if (!productionBudget) data.plan.deadlineMs = 0 // 确定性口径：时间预算出局（见文件头注释）
         lv = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
       } catch (e) {
         skipped++
@@ -187,7 +186,7 @@ try {
 }
 
 const freshSha = sha256Of({ skipped: fresh.skipped, snap: fresh.snap })
-console.log(`复算完成：${fresh.snap.length} 关，skipped ${fresh.skipped}，耗时 ${freshMs}ms${productionBudget ? '（--production-budget 信息模式，保留真实 deadline 预算）' : '（确定性口径：deadlineMs=0）'}`)
+console.log(`复算完成：${fresh.snap.length} 关，skipped ${fresh.skipped}，耗时 ${freshMs}ms（确定性口径：停止判据不依赖墙钟）`)
 
 if (!baseline) {
   console.error(`✗ 基线不存在：${baselinePath}`)

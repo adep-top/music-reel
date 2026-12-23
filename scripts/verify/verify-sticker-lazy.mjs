@@ -33,12 +33,22 @@ const waitReady = (page) => page.waitForFunction(
   () => { const t = window.__dropTiming; return !!(t && t.buildSeq >= 1 && t.hits > 0 && t.rhythmResolvedAt) },
   null, { timeout: 180000 },
 )
+// 引擎就绪谓词同时要求 __host.ready 与 stickerStats 方法存在：避免舞台重建换帧后读到旧 contentWindow
+// （P2-49 竞态收口：B 侧曾在 ensureStickers 后读 __host.stickerStats 拿到 undefined）。
 const waitHost = (page) => page.waitForFunction(
-  () => { const h = document.querySelector('iframe')?.contentWindow.__host; return !!(h && h.ready) },
+  () => { const h = document.querySelector('iframe')?.contentWindow.__host; return !!(h && h.ready && typeof h.stickerStats === 'function') },
   null, { timeout: 180000 },
 )
-const ensure = (page) => page.evaluate(() => document.querySelector('iframe').contentWindow.__host.ensureStickers())
-const readStats = (page) => page.evaluate(() => document.querySelector('iframe').contentWindow.__host.stickerStats())
+const ensure = (page) => page.evaluate(() => {
+  const h = document.querySelector('iframe').contentWindow.__host
+  if (!h || typeof h.ensureStickers !== 'function') throw new Error('host/ensureStickers 未就绪')
+  return h.ensureStickers()
+})
+const readStats = (page) => page.evaluate(() => {
+  const h = document.querySelector('iframe').contentWindow.__host
+  if (!h || typeof h.stickerStats !== 'function') throw new Error('host/stickerStats 未就绪')
+  return h.stickerStats()
+})
 const readTiming = (page) => page.evaluate(() => ({ ...(window.__dropTiming?.stickers || {}) }))
 
 async function decodePng(page, dataUrl) {
@@ -107,8 +117,9 @@ ok(typeof timingA.firstFrameMs === 'number' && timingA.firstFrameMs < timingA.al
 // 断言 4：ensureStickers 解析后没有任何 visible=false（重读一次，避开快照时机）
 await ensure(pageA)
 const hiddenNow = await pageA.evaluate(() => {
-  const st = document.querySelector('iframe').contentWindow.__host.stickerStats()
-  return st.hidden
+  const h = document.querySelector('iframe').contentWindow.__host
+  if (!h || typeof h.stickerStats !== 'function') throw new Error('host/stickerStats 未就绪')
+  return h.stickerStats().hidden
 })
 ok(hiddenNow === 0, '导出前全解：无残留 visible=false 贴纸组', `hidden=${hiddenNow}`)
 
@@ -116,6 +127,8 @@ const A = { 8: await capture(pageA, 8), 16: await capture(pageA, 16) }
 
 // ---------- B：?stickerAll=1 全解旧行为（A/B 像素对照） ----------
 const pageB = await ctx.newPage()
+const errorsB = []
+pageB.on('pageerror', (e) => errorsB.push(e.message))
 await pageB.goto(`${DEV_URL}/#/drop/${VIDEO_ID}?stickerAll=1`, { waitUntil: 'domcontentloaded' })
 await waitReady(pageB)
 await waitHost(pageB)
@@ -123,6 +136,7 @@ await ensure(pageB)
 const timingB = await readTiming(pageB)
 const statsB = await readStats(pageB)
 console.log('B 侧诊断：', JSON.stringify({ timing: timingB, stats: statsB }))
+ok(errorsB.length === 0, 'B 侧慢字体竞态下无 pageerror', errorsB[0] || '')
 const B = { 8: await capture(pageB, 8), 16: await capture(pageB, 16) }
 
 // 断言 3：A/B 逐像素差异 <1%
