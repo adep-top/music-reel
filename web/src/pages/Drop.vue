@@ -18,6 +18,7 @@ import {
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
 } from '../render/mdPlan.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
+import { manifestSignature, layoutConfigHash } from '../render/layoutCache.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -323,32 +324,29 @@ function writeSeedCache(key, sd, camShift) {
 
 // P2-49 布局缓存（跨会话复用，第二收益；确定性是第一收益，不靠缓存兜底）：
 // 键同时含「作品 id（无 id 退歌词/时长指纹）+ 句数 + 段数 + 拍数 + 时长 + LEVEL_VERSION + 配置哈希」。
+// 配置哈希并入贴纸/立牌清单签名（见 layoutCache.js）：改图只递增 CACHE_VERSION 而 LEVEL_VERSION
+// 不变时，清单签名变化会让旧缓存自动失效，不会把旧版号套到新几何上。
 // 命中时跳过候选 seed 多版比选，把缓存的入选版号经 plan.lockVersion 传给 buildLevel（只跑那一版，
 // generate 的 seed/方向与全量搜索完全一致），保证像素级同布局。换歌词/换作品/改段落/引擎改版立刻失效。
 const LAYOUT_CACHE_PREFIX = 'mr-drop-layout:'
 
-function layoutFingerprint(lines, beatN) {
+function layoutFingerprint(lines, beatN, manifest, pics) {
   const lineText = lines.map((l) => l.text).join('|')
   const shifts = (cfg.lineShifts || []).map((v) => (v ? Math.round(v) : 0)).join(',')
   const edits = (cfg.sections || [])
     .map((e) => (e && e.startSec !== undefined ? `${Math.round(e.startSec)}:${e.wall || ''}:${e.prop || ''}:${e.fx || ''}` : ''))
     .join('|')
   const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
-  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits, align }
+  const sig = manifestSignature(manifest, pics)
+  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits, align, sig }
 }
 
 function fpIdent(fp) {
   return props.id || song.value?.id || `fp:${fp.lineCount}:${fp.lineText.length}:${fp.durMs}`
 }
 
-function simpleHash(s) {
-  let h = 5381
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
-  return (h >>> 0).toString(36)
-}
-
 function layoutCacheKey(fp, levelVer) {
-  const cfgHash = simpleHash(`${fp.shifts}|${fp.edits}|${fp.align}|${fp.lineText}`)
+  const cfgHash = layoutConfigHash(fp, fp.sig)
   return `${LAYOUT_CACHE_PREFIX}${fpIdent(fp)}:v${levelVer}:${fp.lineCount}:${fp.secCount}:${fp.beatN}:${fp.durMs}:${cfgHash}`
 }
 
@@ -389,7 +387,7 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   // P2-49 布局缓存：先取引擎版本号与指纹键；命中则复用 seed + 入选版号，跳过比选
   const levelVer = await getLevelVersion()
   if (disposed) return
-  const fp = layoutFingerprint(lines, beatN)
+  const fp = layoutFingerprint(lines, beatN, manifest, picLib)
   const layoutKey = layoutCacheKey(fp, levelVer)
   // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
   const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`

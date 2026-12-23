@@ -10,8 +10,10 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const levelMod = await import(join(ROOT, 'public/marble-drop/js/level.js'))
 const mdPlan = await import(join(ROOT, 'web/src/render/mdPlan.js'))
+const layoutCache = await import(join(ROOT, 'web/src/render/layoutCache.js'))
 const { buildLevel, LEVEL_VERSION } = levelMod
 const { buildDropData } = mdPlan
+const { manifestSignature, layoutConfigHash } = layoutCache
 
 const index = JSON.parse(await import('node:fs/promises').then((fs) => fs.readFile(join(ROOT, 'public/marble-drop/icons/index.json'), 'utf8')))
 const manifest = {}
@@ -81,6 +83,20 @@ for (const [name, beats, durMs, linesText] of cases) {
 }
 
 ok(Number.isInteger(LEVEL_VERSION) && LEVEL_VERSION >= 1, 'LEVEL_VERSION 已导出且 ≥1', `v${LEVEL_VERSION}`)
+
+// 4) 清单签名入键：换贴纸 manifest / 立牌 pics 必须换签名与配置哈希；同一份清单多次调用结果稳定。
+const manifestA = { music: [{ file: 'icons/music/guitar.webp', w: 359, h: 396 }], night: [{ file: 'icons/night/moon.webp', w: 200, h: 200 }] }
+const manifestB = { music: [{ file: 'icons/music/guitar.webp', w: 380, h: 420 }], night: [{ file: 'icons/night/moon.webp', w: 200, h: 200 }] }
+const picsA = { 'pic:pets/cat': { file: 'props/pets/cat.webp', fx: 'spark', w: 396, h: 350 } }
+const picsB = { 'pic:pets/cat': { file: 'props/pets/cat.webp', fx: 'spark', w: 400, h: 350 } }
+const sigA = manifestSignature(manifestA, picsA)
+const sigB = manifestSignature(manifestB, picsB)
+const fpBase = { lineText: '歌词', shifts: '', edits: '', align: '' }
+ok(sigA !== sigB && manifestSignature(manifestA, picsA) === sigA, '换贴纸/立牌清单签名必须变化且同清单稳定', `sigA=${sigA.slice(0, 24)}… sigB=${sigB.slice(0, 24)}…`)
+ok(layoutConfigHash(fpBase, sigA) !== layoutConfigHash(fpBase, sigB), '清单签名变化必须反映到配置哈希（缓存键自动失效）')
+// 对象枚举顺序打乱时签名仍一致（排序固定）
+const shuffledManifest = { night: manifestA.night, music: manifestA.music }
+ok(manifestSignature(shuffledManifest, picsA) === sigA, '清单签名与对象枚举顺序无关')
 
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 建台确定性探针全部通过'}`)
 process.exit(fails.length ? 1 : 0)

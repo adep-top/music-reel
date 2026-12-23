@@ -69,15 +69,17 @@
 
 312 拍 80 关合成夹具，stash 基线对照（去墙钟前 vs 改后，同一批输入）：
 
-| 口径 | 基线 | 改后 | 变化 |
+| 口径 | 基线 | 改后 | 说明 |
 | --- | --- | --- | --- |
-| levelBuild 中位 | 1127ms | 1040ms | **−7.7%** |
-| levelBuild 最大 | 4794ms | 5551ms | **+15.8%** |
-| used 分布 | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | 逐档一致 |
+| levelBuild 中位 | 1127ms | 1040ms | **used 分布两版逐档完全一致** → 单关工作量没变，中位差异物理上只能是测量时的机器负载噪声（±10% 量级），**不能归因成「去时间化后更快」** |
+| levelBuild 最大 | 4794ms | 5551ms | **真实代价体现在尾部**：最大关 +15.8%，仍 < 20% 红线 |
+| used 分布 | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | `{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}` | 逐档一致，无「少跑几版省时间」 |
 
-0 关漂移基线；used 分布与基线逐档一致，无「少跑几版省时间」。中位 −7.7%、最大 +15.8%，**均 < 20% 红线**，未触发 H17 停发条件。
+0 关漂移基线；尾部最大关 +15.8% < 20%，未触发 H17 停发条件。
 
-单夹具 `ab-timing.mjs`：52 拍 44.9 → 72.5ms（used=1 两版同，噪声档）；312 拍 1531.8 → 1639.5ms（+7.0%，used 4 两版同）。
+**长曲真实样本本地实测**（`wav-repack-e2e --file=output/review-r7/long-180s-24bit.wav`，312 拍 / 457 hits / 10 段）：`levelBuild={tries:6, used:4, version:0, ms:3384, deadlineIgnored:false}`（第 4 版因 `staleStop` 收手），`pickMs 3720`、`stageMs 3854`、`buildMs 7595`，`rhythmSource=cache`，导出 41.75MB / 72.8s，errors `[]`——长曲 `levelBuild ≤8s`、`buildMs ≤30s` 两条门槛都有实测支撑。
+
+单夹具 `ab-timing.mjs`：52 拍 44.9 → 72.5ms（used=1 两版同，噪声档）；312 拍 1531.8 → 1639.5ms（+7.0%，used 4 两版同，同样含负载噪声）。
 
 ### 2.5 浏览器 A/B（`drop-build-ab.mjs --fixture=312 --runs=2`）
 
@@ -116,7 +118,7 @@ stage 子段判定：正常（levelBuild 中位 13ms / 基线 20ms）。缓存�
 ## 3. 时间影响与结论
 
 - **确定性是主目标**：墙钟退出停止判据后，同一输入在空闲 / 压满 / 假时钟下产出逐字段一致的布局；慢机只拉长 `levelBuild.ms` 观测值，不再把选版结果拉低。
-- **性能未触红线**：长曲中位 −7.7%、最大 +15.8%，浏览器 312 夹具中位 2393–2411ms 对照线上基线 2558ms 正常；缓存命中二次访问 `levelBuild` / `stageMs` / `buildMs` 均下降。
+- **性能未触红线**：长曲离线 80 关 used 分布两版逐档一致，中位 1127→1040ms 的差异属测量负载噪声（±10% 量级，非去时间化带来的提速）；真实代价在尾部，最大关 4794→5551ms（**+15.8%**），仍 < 20%。浏览器 312 夹具中位 2393–2411ms 对照线上基线 2558ms 正常；长曲真实样本本地实测 levelBuild 3384ms / buildMs 7595ms，在 ≤8s / ≤30s 门槛内。缓存命中二次访问 `levelBuild` / `stageMs` / `buildMs` 均下降。
 - **残余边界**：①缓存命中前首次建台仍走完整比选，慢机 / 高负载下首次墙钟更长（只影响观测，不影响选版）；②长曲跑满版数的绝对时长风险由 e2e 长曲 `levelBuild.ms ≤8s` / `buildMs ≤30s` 断言守护；③缓存只在同作品 + 同引擎版本 + 同配置哈希命中。
 - **未改动的硬约束**：240Hz 子步 / ≤2px 穿透 / violations 门槛 / 容量守卫 / `verify:fast-song-guard` 一致性；快照基线未重建（改后结果与旧基线逐字段一致）。
 
@@ -125,3 +127,16 @@ stage 子段判定：正常（levelBuild 中位 13ms / 基线 20ms）。缓存�
 - 线上巡检：`functional` 35/0、`prod-e2e export` ok=true（24.28MiB / 39.9s，direct-single，stage 正常）；`capture` 出现 1 条 `three.module.min.js net::ERR_ABORTED`（同历史字体/图片 abort 同类：快速导航中止在途请求，资源本体 200 691648B 完好，非代码回归）。第二轮巡检线上带宽受限（three 9.3s / 73KB/s），按 H20 标 `skipped-by-env`，0 退出不计 PASS。
 - 线上冷启动缓存命中已验证（§2.8）：首建 `build/none` → reload `cache/hit`，排布逐字段一致，levelBuild 14→11/13ms。
 - **残余项**：长曲（312 拍）线上 `wav-repack-e2e` big-case 本轮因线上链路受限（three 9.5–22.9s）未复跑；离线最大关 levelBuild 5551ms、生产预算模式最大 6897ms，仍 < 8s 门槛。带宽恢复后应复跑 big-case 确认 `levelBuild.ms ≤8s` / `buildMs ≤30s`；若线上长曲 levelBuild 抬升 ≥20%，交回数字与「抬阈值 / 接受 / 别的方案」选项。
+
+### 4.1 v3.72 收尾补丁后的线上复核（2026-12-23）
+
+- **缓存键清单签名已上线**：线上 `Drop-*.js` 含 `icons##props` 签名拼接；`sw.js` 仍 `md-v12`（本轮只碰 `web/src`，未改 `public/marble-drop/*`，不升版）。
+- **二次访问缓存命中（首轮巡检报告 `patrol-e2e-export-report.json`）**：首建 `layoutSource=build / layoutUsed=none`，`buildMs 2229ms`、`levelBuild 23ms`、hits 81；两次独立导航（navId 互不相同）`layoutSource=cache / layoutUsed=hit / layoutVersion=0`，`buildMs 357 / 313ms`、levelBuild 中位 19ms——命中跳过 seed 比选并锁版，排布逐字段一致。
+- **首轮巡检（发布后平台 502 抖动）**：`functional` 34 PASS / 1 FAIL（A1 桌面路由滚动回顶 `scrollY=190`，0 console error；同轮 B1 移动端 `scrollY=0` 通过；A1 未触及的代码路径本轮未改）；`capture` 62 条错误全部为 API/资源 `http 502`（`/api/videos` `/api/repo` `/api/points` `/api/auth/me` 及在途 chunk）；`prod-e2e` 在导出上传阶段 `fatal: Failed to fetch`（502 抖动）。事后复测上述端点与 chunk 全部 `200`，判定为发布后平台网关瞬时抖动，非本轮代码回归。
+- **第二轮巡检（环境受限）**：three 691,648B / 11.203s ≈ **60.3 KB/s**（复测 vendor three 49s ≈ 14.1KB/s），按 H20 标 `skipped-by-env`，functional/capture/e2e 全部跳过、0 退出、不计 PASS；带宽恢复后需补跑一轮全绿。
+
+## 5. 发布范围（如实记录，避免追责无据）
+
+- 本轮发布产物 = 主线两笔 `268677d`（P2-49 主体）+ `fadcdf5`（观测收口）**叠加两笔并行线提交**：`2814fbf`（`feat(points): 游客付费后登录引导与资产保存提示`，`PointsCenter.vue` / `PointsPage.vue`）与 `50ad438`（`feat(points): 支付渠道改由 adep 平台统一启停`，`functions/_shared/payments.ts` / `functions/points.ts` / `PointsCenter.vue`）。发布时工作树已含这两笔，线上 `assets/index-*.js` 确实含 `guest-paid-login-cta`；`--only frontend` 只上传静态站点，并行线的 functions 后端变更不在本次前端发布范围。
+- 这两笔 points 改动**都不是本轮 P2-49 改的**，但由本轮发布带上线；本轮未碰其功能代码，只如实记录归属。其回归 `verify:points-page` 与 `verify:points-mp` 已跑通（复跑全绿）。
+- 本轮前端未碰积分/发票功能逻辑；`public/marble-drop/*` 本轮仅 `level.js` 语义变更，`CACHE_VERSION md-v11 → md-v12`；v3.72 收尾补丁只碰 `web/src`，未再改 `public/marble-drop/*`，版本维持 `md-v12`。

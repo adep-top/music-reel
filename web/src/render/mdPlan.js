@@ -87,7 +87,7 @@ export async function loadPicManifest() {
     const { themes = {} } = await propsIndexP
     const out = {}
     for (const [name, t] of Object.entries(themes)) {
-      for (const i of t.icons || []) out[`pic:${name}/${i.name}`] = { file: `props/${i.file}`, fx: t.fx || 'spark' }
+      for (const i of t.icons || []) out[`pic:${name}/${i.name}`] = { file: `props/${i.file}`, fx: t.fx || 'spark', w: i.w, h: i.h }
     }
     return out
   } catch { return {} }

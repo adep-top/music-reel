@@ -230,14 +230,14 @@
 **做法**：
 - **去时间化（`public/marble-drop/js/level.js`）**：导出 `LEVEL_VERSION=1`；`buildLevel` 删掉 `Date.now()-benchT0 > deadlineMs` 停止分支，继续/停止只由 `tries` + 连续 `staleStop`(3) + `violations===0` 提前收决定；`Date.now/performance.now` 只进 `lv.build.ms` 观测字段。旧 `plan.deadlineMs` 被忽略并记 `lv.build.deadlineIgnored=true`（值 >0 才标 true）。新增 `plan.lockVersion`（∈[0,tries)）：只跑指定版号，`generate` 的 seed/方向与全量搜索完全一致。`lv.build` 新字段 `locked/version/versionCap/evals/deadlineIgnored`。
 - **预算口径（`web/src/render/mdPlan.js`）**：`dropTries` 去掉所有 `deadlineMs`：≤120 拍 24 版 / 120–240 拍 8 版 / >240 拍 6 版；pick 档 >120 拍 `{tries:2}`（不再靠 1200ms 超时）。`dropPick.js` 去注释/budget 里的 deadlineMs，导出 `loadLevelModule()` + `getLevelVersion()`。
-- **布局缓存（`web/src/pages/Drop.vue`）**：前缀 `mr-drop-layout:`；键＝`mr-drop-layout:<作品 id 或 fp:句数:字数:时长>:v<LEVEL_VERSION>:<句数>:<段数>:<拍数>:<时长ms>:<配置哈希>`，配置哈希覆盖逐句微调 / 分段手动覆盖 / 吸附开关与起音表条数 / 歌词全文。命中跳过 `pickBestSeed` 多版比选，`data.plan.lockVersion = 缓存版号`；失效原因分 `engine-version`（同作品旧引擎条目）/ `song-mismatch`（歌词或配置变了）/ `none`（无条目）。首建后写 `{seed, version, at}`；命中条目不回写；旧 `mr-drop-seed:` 缓存保留兜底。`__dropTiming` 增 `layoutSource('build'|'cache')`、`layoutCacheKey`、`layoutVersion`、`layoutUsed`、`layoutMissReason`。
-- **确定性离线探针（`scripts/verify/verify-determinism.mjs`，`bun run verify:determinism`，挂 `verify:all` 非浏览器段）**：假时钟（`Date.now`/`performance.now` 每次 +10^9）vs 正常时钟 `buildLevel` 逐字段一致；`lockVersion` 复现一致；旧 `deadlineMs=5000` 被忽略且不改选版；52/312 两档 + `LEVEL_VERSION` 断言。
+- **布局缓存（`web/src/pages/Drop.vue` + `web/src/render/layoutCache.js`）**：前缀 `mr-drop-layout:`；键＝`mr-drop-layout:<作品 id 或 fp:句数:字数:时长>:v<LEVEL_VERSION>:<句数>:<段数>:<拍数>:<时长ms>:<配置哈希>`，配置哈希覆盖逐句微调 / 分段手动覆盖 / 吸附开关与起音表条数 / 歌词全文 / **贴纸 manifest（主题+逐张 `file@wxh`）与立牌 pics（key+`file@wxh`）清单签名**；只改贴纸/props 图（只递增 `CACHE_VERSION`、`LEVEL_VERSION` 不变）时签名变化使旧缓存自动失效。命中跳过 `pickBestSeed` 多版比选，`data.plan.lockVersion = 缓存版号`；失效原因分 `engine-version`（同作品旧引擎条目）/ `song-mismatch`（歌词或配置变了）/ `none`（无条目）。首建后写 `{seed, version, at}`；命中条目不回写；旧 `mr-drop-seed:` 缓存保留兜底。`__dropTiming` 增 `layoutSource('build'|'cache')`、`layoutCacheKey`、`layoutVersion`、`layoutUsed`、`layoutMissReason`。
+- **确定性离线探针（`scripts/verify/verify-determinism.mjs`，`bun run verify:determinism`，挂 `verify:all` 非浏览器段）**：假时钟（`Date.now`/`performance.now` 每次 +10^9）vs 正常时钟 `buildLevel` 逐字段一致；`lockVersion` 复现一致；旧 `deadlineMs=5000` 被忽略且不改选版；52/312 两档 + `LEVEL_VERSION` 断言；另断言换 manifest/pics 必换签名与配置哈希、同清单结果与对象枚举顺序无关。
 - **`verify:stickers` B 侧竞态硬化（`scripts/verify/verify-sticker-lazy.mjs`）**：`waitHost` 同时要求 `__host.ready` 与 `typeof stickerStats==='function'`；`ensure`/`readStats` 缺失显式抛 `host/...未就绪`（不读不到就算过）；A 侧 `hiddenNow` 同样查方法存在性；B 侧补 `pageerror` 监听与「无 pageerror」断言。基线 4 次复跑未复现原崩溃，按根因可能性硬化，断言只许更严。
 
 **实证（详见 `docs/research/deterministic-build.md`）**：
 - 双负载 312 拍合成关：空闲 vs 8×`yes` 压满，hits/secs/stickers/decals/版号逐字段一致（used 4 / version 0 / violations 1）；ms 2134.2 → 4682.7（墙钟只影响观测）。
 - 压满状态复跑 `marble:snapshot` 286689ms，sha 仍 `211b99a2…bec922`、逐字段一致。
-- 长曲 80 关离线 A/B：基线中位 1127ms / 最大 4794ms → 改后中位 1040ms（**−7.7%**）/ 最大 5551ms（**+15.8%**）；used 分布两版逐档一致，0 关漂移基线；未触发 H17 20% 红线。
+- 长曲 80 关离线 A/B：used 分布两版逐档完全一致（`{1:27, 2:12, 3:3, 4:19, 5:9, 6:10}`），单关工作量没变，中位 1127→1040ms 属测量负载噪声（±10% 量级，**不归因去时间化提速**）；真实代价在尾部，最大关 4794→5551ms（**+15.8%**）；0 关漂移基线；未触发 H17 20% 红线。长曲真实样本本地实测 levelBuild 3384ms / buildMs 7595ms，在 ≤8s / ≤30s 门槛内。
 - 浏览器 312 夹具 A/B：levelBuild 中位 2411（A）/2393（B）ms，对照线上基线 2558ms，判定正常。
 - 缓存命中真实 reload：首建 `layoutSource=build` levelMs 14 / stageMs 288 / buildMs 483；reload `layoutSource=cache`、`locked=true`、levelMs 9 / stageMs 218 / buildMs 237；hits 81 / secs 3 / stickers 21 / decals 6 两版逐字段一致。
 - `--production-budget`：236/250 关 used<tries，0 关漂移基线；buildMs 中位 181ms、最大 6897ms（< e2e 8s 长曲门槛）。
@@ -248,7 +248,7 @@
 
 **取舍与限制**：
 - 未做「最少版数下限」：确定性由版数预算 + 早停保证，不靠墙钟兜底；长曲跑满当前版数预算，禁止少跑几版省时间。
-- 缓存是第二收益：首建仍走完整比选；缓存只在同作品 + 同引擎版本 + 同配置哈希命中，换歌词/段落/吸附/引擎改版即失效。
+- 缓存是第二收益：首建仍走完整比选；缓存只在同作品 + 同引擎版本 + 同配置哈希命中，换歌词/段落/吸附/引擎改版/贴纸或立牌清单变更即失效。
 - 慢机首次建台的绝对墙钟时长风险由 `wav-repack-e2e` 长曲 `levelBuild.ms ≤8s` / `buildMs ≤30s` 断言守护；本轮未改该门槛。
 - 长曲（312 拍）线上 big-case 本轮因链路受限未复跑：离线最大关 levelBuild 5551ms、生产预算模式最大 6897ms，仍 < 8s；带宽恢复后复跑确认。若线上长曲 levelBuild 抬升 ≥20%，交回数字与「抬阈值 / 接受 / 别的方案」选项。
 
