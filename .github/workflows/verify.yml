@@ -1,12 +1,20 @@
 name: verify
 
+# 无浏览器门槛（本地硬门槛，CI 每 push/PR 跑）：
+#   verify:all --no-browser 里的 250 关排布快照基线在 output/ 下不入库，CI 无基线时 verify:all 自动跳过
+#   （不再 6 分钟复算后 exit 2）；本地有基线时照旧强制跑。详见 scripts/verify/verify-all.mjs。
 on:
   push:
   pull_request:
 
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

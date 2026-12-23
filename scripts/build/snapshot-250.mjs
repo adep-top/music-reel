@@ -190,6 +190,7 @@ console.log(`复算完成：${fresh.snap.length} 关，skipped ${fresh.skipped}�
 
 if (!baseline) {
   console.error(`✗ 基线不存在：${baselinePath}`)
+  console.error('  （基线放 output/ 下不入库：CI/新克隆没有基线时 verify:all 会自动跳过；本地先运行 `bun run marble:snapshot --write` 生成基线）')
   process.exit(2)
 }
 const baselineSha = sha256Of({ skipped: baseline.skipped, snap: baseline.snap || [] })

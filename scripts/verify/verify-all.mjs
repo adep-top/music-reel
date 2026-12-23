@@ -1,8 +1,14 @@
 // T9 一键验收：先跑无浏览器门槛（布局/物理/时序、无 TTS 念白、自动歌词、真实歌曲节拍、构建），
 // dev server 在线时再追加浏览器抽帧与端到端导出；离线 CI 用 --fast 或 --no-browser 跳过浏览器段。
-// 用法：bun run verify:all [-- --fast | --no-browser]
+// 250 关排布快照的基线 output/bench/snapshot-baseline.json 在 output/ 下不入库：基线缺失时自动跳过
+// （CI/新克隆不再 6 分钟白跑后必红），本地有基线照旧强制跑；--with-snapshot 可强制跑。
+// 用法：bun run verify:all [-- --fast | --no-browser | --with-snapshot]
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2)
 const noBrowser = args.includes('--no-browser') || args.includes('--fast')
 const DEV_URL = process.env.DEV_URL || 'http://127.0.0.1:5173'
@@ -43,8 +49,17 @@ steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scrip
 // P2-49 建台确定性离线探针：假时钟/锁版复现/旧 deadlineMs 忽略（不联网）
 steps.push(['建台确定性（假时钟/锁版/旧 deadlineMs 忽略）', 'bun', ['scripts/verify/verify-determinism.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
-// 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s，挂非浏览器段默认跑）
-steps.push(['250 关排布一致性快照（marble:snapshot）', 'bun', ['scripts/build/snapshot-250.mjs']])
+// 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s）。
+// 基线在 output/ 下不入库（.gitignore）：CI/新克隆没有基线时跳过，本地有基线照旧强制跑；
+// --with-snapshot 可强制跑（无基线会 exit 2，属预期）。
+const snapshotBaseline = process.env.MARBLE_SNAPSHOT_BASELINE || join(ROOT, 'output/bench/snapshot-baseline.json')
+const snapshotArgs = ['scripts/build/snapshot-250.mjs']
+if (process.env.MARBLE_SNAPSHOT_BASELINE) snapshotArgs.push('--baseline', snapshotBaseline)
+if (existsSync(snapshotBaseline) || args.includes('--with-snapshot')) {
+  steps.push(['250 关排布一致性快照（marble:snapshot）', 'bun', snapshotArgs])
+} else {
+  steps.push(['250 关排布一致性快照（marble:snapshot）', null, [`（未找到快照基线 ${snapshotBaseline}：output/ 不入库，CI/新克隆跳过 marble:snapshot；本地要跑先 bun run marble:snapshot --write 生成基线，或加 --with-snapshot 强制）`]])
+}
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
 steps.push(['快歌长句拦截可读提示 + 一键拆句', 'bun', ['scripts/verify/verify-fast-song-guard.mjs']])
 steps.push(['小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）', 'bun', ['scripts/verify/align.mjs']])
@@ -55,7 +70,14 @@ if (spawnSync('ffmpeg', ['-version']).status === 0) {
 }
 steps.push(['生产构建', 'bunx', ['--bun', 'vite', 'build']])
 
-for (const [label, cmd, argv] of steps) run(label, cmd, argv)
+for (const [label, cmd, argv] of steps) {
+  if (cmd === null) {
+    // 缺基线时的跳过提示：按步骤顺序打印，不当作失败、不占退出码
+    process.stdout.write(`\n━━━ ${label} ━━━\n${argv[0]}\n`)
+    continue
+  }
+  run(label, cmd, argv)
+}
 
 if (noBrowser) {
   console.log('\n✓ verify:all（--no-browser）通过：已跑完无浏览器门槛')

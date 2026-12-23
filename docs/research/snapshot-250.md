@@ -70,5 +70,5 @@ bun run marble:snapshot --baseline <path> [--out <path>]   # 路径按 cwd 解�
 ## 5. 已知缺口
 
 - 样本是程序合成句，不覆盖真实歌词分布；真实排布质量由线上 `wastedThemes/missedThemes` 与 `prod-e2e` 观测兜底。
-- 仓内快照基线本身不入库（`output/` gitignore）；新环境首次需要先在已知一致的版本上 `--write` 落基线，或从发布物料取回基线件。
+- 仓内快照基线本身不入库（`output/` gitignore）；新环境首次需要先在已知一致的版本上 `--write` 落基线，或从发布物料取回基线件。**CI 行为（v3.73）**：`verify:all` 在基线缺失时自动跳过 `marble:snapshot` 并打印提示（CI 无基线，不再复算 ~348s 后 exit 2），本地有基线时照旧强制跑；`--with-snapshot` 可强制；`MARBLE_SNAPSHOT_BASELINE` 可覆盖基线路径。
 - 长曲 `deadlineMs` 在慢机可能落到更低 tries 版本（violations 上升）；本轮未改预算，遗留候选 P2-49（是否加「最少版数下限」/ 跨会话复用），等拍板。

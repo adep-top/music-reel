@@ -223,6 +223,18 @@
 
 **遗留候选 P2-49（等拍板，本轮不动预算）**：长曲 `deadlineMs` 在慢机可能落到更低 tries 版本（violations 上升，实测 #243 violations 4↔5）。评估方向：最少版数下限 / 跨会话复用关卡布局；禁止降 violations 门槛换速度、减候选 seed、砍 240Hz 子步与 ≤2px 穿透约束。另：`verify:stickers` B 侧 `__host.stickerStats` 读取失败为 HEAD 既有竞态（stash 基线复现同错），本轮未引入，待后续单独修；dev 15KB/s 下导航 60s 未就位属环境噪声，兜底靠 patrol 前置探测 `envLimited` 跳过，不在脚本内吞错。
 
+## CI 修复（v3.73）verify 工作流必红：快照基线不入库 ✅（2026-12-23）
+
+**背景**：P2-48 把 `marble:snapshot` 挂进 `verify:all` 非浏览器段，但基线 `output/bench/snapshot-baseline.json` 在 `output/` 下不入库。CI 的 `verify.yml` 与 `patrol.yml` 每次都复算 250 关（~348s）后 exit 2「基线不存在」，自 run `51335332341` 起连续 5 个 run 必红（截图 run `51353607019`）。
+
+**做法**：
+- `scripts/verify/verify-all.mjs`：快照步骤改为条件入列——基线存在（默认 `output/bench/snapshot-baseline.json`，`MARBLE_SNAPSHOT_BASELINE` 可覆盖）或传 `--with-snapshot` 时照旧强制跑（本地 H17 口径不变）；缺失时按步骤顺序打印「跳过 marble:snapshot」提示并继续，不占退出码（CI/新克隆不再 6 分钟必红）。
+- `scripts/build/snapshot-250.mjs`：缺基线 exit 2 的报错补「基线在 output/ 不入库；本地先 `bun run marble:snapshot --write`」提示（直接调用仍严格失败，不静默）。
+- `.github/workflows/verify.yml`：补 `concurrency`（同 ref 新 push 取消旧 run）与 `timeout-minutes: 20`。
+- 复核其余 22 项无浏览器步骤：均对应线上已上线功能（线上 `GET /api/points` 返回 `channels:["wechatpay"]` / `redeemEnabled:true` / `siteConfigured:true`；PAY-08 支付宝无自动化用例），单步 0.1–8.5s，全部保留；不删真实断言。
+
+**验收**：`MARBLE_SNAPSHOT_BASELINE=/tmp/no-such.json bun run verify:all -- --no-browser` exit 0（跳过提示 + 其余 22 步全过）；本地基线存在时 `bun run marble:snapshot` 250 关逐字段一致、sha `211b99a2…bec922`；`verify.yml` 预计耗时由 ~6.5min 降回 ~1min。
+
 ## P2-49（v3.70 / 第 76 轮）建台确定性收口：停止判据去墙钟 + 跨会话布局缓存 ✅（2026-12-23）
 
 **背景**：P2-48 遗留 #243 双跑不一致——`deadlineMs` wall-clock 预算让慢机/高负载落到更低 tries 版本，violations 与 decals 随负载漂移。拍板方案＝**确定性预算**（不做「最少版数下限」）：停止判据不得依赖墙钟；同一输入恒产同一版；跨会话复用是第二收益、不替代确定性。
