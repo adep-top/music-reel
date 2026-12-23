@@ -123,6 +123,9 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     const r = await probeChunk(`${base}/assets/${dropJs}`, timeoutMs)
     chunkProbes.push({ name: dropJs, kind: 'drop', ...r })
     note('chunk-drop', `/assets/${dropJs}`, r.bodyBytes, r.method, r.status)
+  } else {
+    // 不许悄悄跳过 drop 标记：平台清单与 index 体两条路都解析不到 Drop 名时显式报错。
+    addError('CHUNK_MISSING', 'Drop 懒加载 chunk 名无法解析（平台清单缺失且首页/index 体未引用 Drop-*.js）。下一步：核对线上产物是否完整发布；drop 三条 present 标记因此无法判定，不计通过。')
   }
   for (const c of chunkProbes) {
     if (!c.ok) addError('CHUNK_MISSING', `chunk 缺产物：${c.name}（${c.method} ${c.status}${c.error ? `，${c.error}` : ''}）。下一步：核对线上 assets 目录是否完整发布；404 通常意味着 chunk 未上传或被并行线覆盖。`)
