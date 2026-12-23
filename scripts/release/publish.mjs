@@ -161,7 +161,7 @@ async function main() {
         root, base: args.base, builtDir, ledger,
         simulateMissingMarker: args.simulateMissingMarker,
         simulateStaleOnlineChunk: args.simulateStaleOnlineChunk,
-        assertChunkMatch: true,
+        assertChunkMatch: !args.dryRun,
       })
       if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
 
