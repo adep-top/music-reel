@@ -61,7 +61,7 @@
 
 ## 6. 实测与反证（证据 `output/p250/`，不入库）
 
-**真发布（2026-12-23，sha `b9535b5d1d33`，HEAD 干净树，不带 `--sha`，前端）**：`bun run release` 跑通 exit 0；身份表 `output/release/2026-12-23T16-49-05-209Z/meta.json`，账本 `output/release/ledger.json` 最新条目即该 sha。
+**真发布（2026-12-23，sha `43e45c6a02d6`，HEAD 干净树，不带 `--sha`，前端）**：`bun run release` 跑通 exit 0；身份表 `output/release/2026-12-23T17-00-05-796Z/meta.json`，账本 `output/release/ledger.json` 最新条目即该 sha。
 - 本地/线上身份：`index-DTGUuMU6.js` / `Drop-_BBuxRJx.js` / `sw md-v12` / `level LEVEL_VERSION=1`；`chunkCheck={indexMatch:true, dropMatch:true}`，`verificationComplete:true`，8 条标记全 hit、4 条缓存头全 ok，复核 1 轮通过。
 - 通道判据（`adep site deploy <dir> --spa`）：未知路径 `/p2-50-spa-check` 返回 200 + `index.html`（SPA 回退在位）；`/assets/*` immutable、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/js/level.js` `max-age=600` 均保留。
 - `verify:prod-markers` 带账本比对 exit 0，输出「chunk 身份：index=✓ 相等 drop=✓ 相等」。

@@ -275,7 +275,7 @@
 - **只读巡检 `bun run verify:prod-markers`**（`scripts/verify/verify-prod-markers.mjs`）：判定与发布入口共用 `scripts/release/identity.mjs`；标记清单 `scripts/release/markers.json`（版本比对 + 存在性）；缺失/版本/chunk 身份/缓存头不符硬红退出 1、下载失败 unknown 退出 0；有账本时比对线上 vs 最近本机发布，`--adopt` 认领，无账本跳过说明。
 - **接入巡检**：`patrol.mjs` envLimited 提前退出前先跑 `prod-markers` step，结果进 `patrol-summary.prodMarkers`；硬红仍让巡检非零退出；`patrol:prod:quick` 与 CI 自动带上。
 
-**验收**：真发布 `bun run release`（HEAD，不带 `--sha`）exit 0，sha `b9535b5d1d33`，线上 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，`chunkCheck={indexMatch:true,dropMatch:true}`、`verificationComplete:true`；SPA 回退 200 + index.html；线上 8 标记全 hit + 4 缓存头全 ok + level `max-age=600` exit 0；反证：模拟标记缺失 / 陈旧 chunk exit 1 可读红，`--adopt` 认领 exit 0，活锁拒绝 / stale 抢占，构建失败后锁与 worktree 均清理，`--simulate-verify-unreachable` 全部 unknown 门禁 exit 非零、不记账本。`verify:determinism` 10/10、`verify:all -- --no-browser` exit 0、`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s）、`verify:stickers` 基线 3/3 全绿。证据 `output/p250/`（不入库），口径详见 `docs/research/release-pipeline.md`。
+**验收**：真发布 `bun run release`（HEAD，不带 `--sha`）exit 0，sha `43e45c6a02d6`，线上 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，`chunkCheck={indexMatch:true,dropMatch:true}`、`verificationComplete:true`；SPA 回退 200 + index.html；线上 8 标记全 hit + 4 缓存头全 ok + level `max-age=600` exit 0；反证：模拟标记缺失 / 陈旧 chunk exit 1 可读红，`--adopt` 认领 exit 0，活锁拒绝 / stale 抢占，构建失败后锁与 worktree 均清理，`--simulate-verify-unreachable` 全部 unknown 门禁 exit 非零、不记账本。`verify:determinism` 10/10、`verify:all -- --no-browser` exit 0、`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s）、`verify:stickers` 基线 3/3 全绿。证据 `output/p250/`（不入库），口径详见 `docs/research/release-pipeline.md`。
 
 **取舍与限制**：
 - 平台不回版本号/sha，身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info size/updatedAt 辅助观测。
