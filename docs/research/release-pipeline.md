@@ -61,11 +61,11 @@
 
 ## 6. 实测与反证（证据 `output/p250/`，不入库）
 
-**真发布（2026-12-23，sha `efc4f28`，前端）**：`bun run release` 干净树跑通 exit 0；身份表 `output/release/2026-12-23T16-05-11-288Z/meta.json`，账本 `output/release/ledger.json`。
-- 本地/线上身份：`index-DTGUuMU6.js` / `Drop-_BBuxRJx.js` / `sw md-v12` / `level LEVEL_VERSION=1`，chunk 身份 index/drop 均相等。
+**真发布（2026-12-23，sha `b9535b5d1d33`，HEAD 干净树，不带 `--sha`，前端）**：`bun run release` 跑通 exit 0；身份表 `output/release/2026-12-23T16-49-05-209Z/meta.json`，账本 `output/release/ledger.json` 最新条目即该 sha。
+- 本地/线上身份：`index-DTGUuMU6.js` / `Drop-_BBuxRJx.js` / `sw md-v12` / `level LEVEL_VERSION=1`；`chunkCheck={indexMatch:true, dropMatch:true}`，`verificationComplete:true`，8 条标记全 hit、4 条缓存头全 ok，复核 1 轮通过。
 - 通道判据（`adep site deploy <dir> --spa`）：未知路径 `/p2-50-spa-check` 返回 200 + `index.html`（SPA 回退在位）；`/assets/*` immutable、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/js/level.js` `max-age=600` 均保留。
-- 8 条标记全绿；`verify:prod-markers` 带账本比对 exit 0，输出「chunk 身份：index=✓ 相等 drop=✓ 相等」。
-- 平台 RPC 在慢网下偶发 `502 HOSTING_UPLOAD_FAILED` / `SERVER_UNREACHABLE`，重试后成功；非代码红。
+- `verify:prod-markers` 带账本比对 exit 0，输出「chunk 身份：index=✓ 相等 drop=✓ 相等」。
+- 平台 RPC 在慢网下偶发 `502 HOSTING_UPLOAD_FAILED` / `SERVER_UNREACHABLE`；第三轮复核曾撞上「发布后即刻复查全部 502、8 标记 + 4 头全 unknown，脚本却 exit 0 报完成」的假绿，已由门禁重试 + `verificationComplete` 判定堵上（见 §3 步骤 8、§4）。
 
 **反证**：
 - ① 标记缺失：`--simulate-missing-marker=drop-signature-template` 强制判缺失 → exit 1，可读红指明 chunk、标记、正则与下一步；不落生产脏改动、不重复真发布。
@@ -74,6 +74,7 @@
 - ④a 活锁：持锁存活时第二条 `release` 被拒，打印 pid / sha / 起始时间 / 主机名。
 - ④b stale 锁：死 PID + 1h 前时间戳 → 判定 stale（age=3600s）警告后抢占。
 - ⑤ 构建失败收尾：`--simulate-build-fail` 在锁已持、worktree 已建后抛错 → exit 1，`finally` 确认锁文件与 worktree 目录均已清理（无残留 worktree、锁目录为空）。
+- ⑥ 平台不可达（门禁失败路径，第三轮新增）：`--simulate-verify-unreachable` 模拟发布后复查全部 unknown → 跳过真实二次部署，门禁最多 3 轮（5s/10s）退避后仍 12 项未决，exit 非零，可读红列出去向与下一步；meta 落 `verificationComplete:false` + `unknownItems:[12 项]` + `verifyAttempts:[3 轮]`，`chunkCheck=null`，**不记账本**。证据 `output/p250/unreachable.log`。
 
 **回归**：`verify:determinism` 10/10；`verify:all -- --no-browser` exit 0；`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s，报告 ok，resultUrl 落库）；`verify:stickers` 基线 3/3 全绿（见 §8）。
 
