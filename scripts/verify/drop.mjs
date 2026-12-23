@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
 import { ensureDemoVideo } from './fixture-video.mjs'
+import { dropTries } from '../../web/src/render/mdPlan.js'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const outDir = join(ROOT, 'output')
@@ -31,6 +32,16 @@ page.on('pageerror', (e) => fails.push(`pageerror: ${e.message}`))
 await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
 const t0 = Date.now()
+// P2-53 复核：构建期间持续采样遮罩文本（ready 后遮罩已卸载，事后再读 body 是空断言）
+await page.evaluate(() => {
+  window.__p253mask = []
+  const seen = new Set()
+  setInterval(() => {
+    const m = document.querySelector('.stage-mask')
+    const t = m ? (m.innerText || '').replace(/\s+/g, ' ').trim() : ''
+    if (t && !seen.has(t)) { seen.add(t); window.__p253mask.push(t) }
+  }, 20)
+})
 await page.goto(`${DEV_URL}/#/drop/${VIDEO_ID}`, { waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => {
   const b = document.querySelector('.drop-actions button.btn.primary')
@@ -45,21 +56,31 @@ ok(timing && timing.hits >= 8, '碰撞数足够（≥8）', `hits=${timing?.hits
 ok(timing && timing.hits / Math.max(1, timing.T1 - timing.T0) >= 1, '碰撞密度 ≥ 1 次/秒', `${(timing?.hits / (timing?.T1 - timing?.T0)).toFixed(2)}/s`)
 ok(timing && timing.sections >= 2, '分段方案 ≥ 2 段', `sections=${timing?.sections}`)
 
-// P2-53：真实进度——版次单调不减、预算 N 取 dropTries 真值、全程 UI 无 NaN/undefined/Infinity/负秒
+// P2-53：真实进度——版次单调不减、预算 N 取 dropTries 真值、构建期间采样的每条遮罩文本无脏值
 const prog = await page.evaluate(() => (window.__dropProgress && window.__dropProgress()) || null)
 ok(!!prog, '进度序列已生成（__dropProgress）')
+const maskTexts = await page.evaluate(() => window.__p253mask || [])
+const dirty = maskTexts.filter((t) => /NaN|undefined|Infinity|-\s?\d+\s*秒/.test(t))
+ok(dirty.length === 0, '构建期间遮罩文本无 NaN/undefined/Infinity/负秒', dirty.slice(0, 3).join(' | '))
 if (prog && timing) {
   const done = prog.log.filter((x) => x.phase === 'done')
   const versions = done.map((x) => x.version + 1)
   const mono = versions.every((v, i) => i === 0 || v >= versions[i - 1])
   ok(mono, '进度版次单调不减', `versions=${versions.join(',')}`)
-  const expectTries = timing.beats <= 120 ? 24 : timing.beats <= 240 ? 8 : 6
+  const expectTries = dropTries(timing.beats).tries
   ok(prog.tries === expectTries, `预算 N 取 dropTries 真值（N=${prog.tries}，期望 ${expectTries}）`)
   ok(prog.version <= prog.tries, '最终版次不超过预算', `version=${prog.version} tries=${prog.tries}`)
   ok(done.every((x) => Number.isFinite(x.ms) && x.ms >= 0), '单版耗时为有限非负秒级数值')
+  // 遮罩序列里至少出现一条「第 n / N 版」，且 N == dropTries(拍数) 真值
+  const stageRe = /第\s*(\d+)\s*\/\s*(\d+)\s*版/g
+  const stageN = []
+  for (const t of maskTexts) { let m; while ((m = stageRe.exec(t))) stageN.push([Number(m[1]), Number(m[2])]) }
+  ok(stageN.length > 0, '遮罩序列出现过「第 n / N 版」', stageN.map(([n, N]) => `${n}/${N}`).join(','))
+  const nVals = stageN.map(([n]) => n)
+  const monoMask = nVals.every((v, i) => i === 0 || v >= nVals[i - 1])
+  ok(monoMask, '遮罩序列版次单调不减', nVals.join(','))
+  if (stageN.length) ok(stageN.every(([, N]) => N === expectTries), `遮罩 N 与 dropTries 一致（期望 ${expectTries}）`, stageN.map(([, N]) => `${N}`).join(','))
 }
-const badText = await page.evaluate(() => /NaN|undefined|Infinity|-\s?\d+\s*秒/.test(document.body.textContent || ''))
-ok(!badText, '全程 UI 文本无 NaN/undefined/Infinity/负秒')
 
 // 空墙守卫：按秒扫一遍碰撞，任何 2.6s 内没有任何碰撞都算空墙
 const emptyRun = await page.evaluate(() => {

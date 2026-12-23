@@ -37,9 +37,9 @@
     ready: false,
     error: '',
     info: null,
-    // P2-53 逐版进度：iframe 内 → 父页面 postMessage（同源、type 前缀），失败静默降级
+    // P2-53 逐版进度：iframe 内 → 父页面 postMessage（同源、type 前缀），失败静默降级；只发同源 origin，不广播
     postProgress(payload) {
-      try { parent.postMessage({ type: 'marble-drop:progress', ...payload }, '*') } catch { /* 进度通道异常静默 */ }
+      try { parent.postMessage({ type: 'marble-drop:progress', ...payload }, location.origin) } catch { /* 进度通道异常静默 */ }
     },
     async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false, profile = false }) {
       try {

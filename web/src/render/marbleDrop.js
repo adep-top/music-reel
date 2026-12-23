@@ -121,14 +121,22 @@ export class DropStage {
       try { nav = win.performance.getEntriesByType('navigation')[0] || null } catch { nav = null }
       const bs = performance.now()
       // 带可读超时的建台：host.build 挂住不再无限等，超时抛 BUILD_TIMEOUT（Drop.vue 归因为建台超时）
-      await Promise.race([
-        host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile }),
-        new Promise((_, reject) => setTimeout(() => {
+      let timer = 0
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
           const e = new Error('3D 引擎建台超时')
           e.code = 'BUILD_TIMEOUT'
           reject(e)
-        }, BUILD_TIMEOUT_MS)),
-      ])
+        }, BUILD_TIMEOUT_MS)
+      })
+      try {
+        await Promise.race([
+          host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile }),
+          timeoutPromise,
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
       const be = performance.now()
       if (!host.ready) throw new Error(host.error || '小球坠落引擎初始化失败')
       const stage = buildStageSegment({ info: host.info, t0, readyAtParent, readyAtIframe, bs, be, nav })

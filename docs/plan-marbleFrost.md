@@ -299,6 +299,8 @@
 
 **取舍与限制**：逐版进度在同步块内经 postMessage 排队送达，首帧前版次可能成批出现（不影响单调性与真值）；失败面板不提供绕过 WebGL 的降级画面；本轮改 `public/marble-drop/*` → `CACHE_VERSION md-v12 → md-v13`。
 
+**评审打回修正（第二轮，2026-12-24）**：① `progressLine` 未拿到 `version>=1`/`locked` 时返回 `''` 回落 `loadingText`，比选/重建/换道具等阶段性文案不再被进度行吞掉；② ETA 估算 `<1s` 不显示，禁「约还需 0 秒」；③ `verify:drop` 改构建期间 20ms 实采样遮罩文本到 `window.__p253mask`，逐条断言无脏值、含 n/N 且 N==`dropTries`、版次单调；负对照 NaN 可推翻断言；④ 新增引擎级 `buildLevel` 抛错反证（route fulfil 改写 level.js），撤路由后重试救回；⑤ 窄屏③改测失败面板：不溢出 + 三按钮可见 + 诊断折叠后复测，折叠/展开两截图；⑥ 小修：race 后 `clearTimeout`、postMessage 用 `location.origin`、测试直连 `dropTries`。回归：`verify:drop` 25 绿、`verify:auto:e2e` 21/0、`verify:all --no-browser` 通过、`verify:determinism` 全等、`marble:snapshot` 250 关 0 diff。
+
 ## P2-52（v3.77 / 第 79 轮）发布产物清单化 release-manifest ✅（2026-12-23）
 
 **背景**：P2-51 遗留缺陷——lite 靠 `adep site info`（platformSiteInfo）取 Drop 名，取不到就下 index 体（273KB）；有 adep 174,628B、无 adep 447,659B（余量仅 ≈52KB）。同一站点同一产物，结论依赖跑脚本的机器有没有 adep，违反「同一输入同一结论」。

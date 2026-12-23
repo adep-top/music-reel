@@ -231,8 +231,9 @@ const progressLine = computed(() => {
   if (!progress.active) return ''
   if (progress.locked) return '正在搭建 3D 舞台 · 第 1 / 1 版（复用上次排布）'
   const n = progress.version, N = progress.tries
-  if (Number.isFinite(n) && n > 0 && Number.isFinite(N) && N > 0) return `正在搭建 3D 舞台 · 第 ${n} / ${N} 版`
-  return '正在搭建 3D 舞台…'
+  // 拿到真实版次前不接管：回落 loadingText（比选/重建/换道具等阶段性文案），不许被进度行吞掉
+  if (!(Number.isFinite(n) && n > 0) || !(Number.isFinite(N) && N > 0)) return ''
+  return `正在搭建 3D 舞台 · 第 ${n} / ${N} 版`
 })
 const etaLine = computed(() => {
   if (!progress.active) return ''
@@ -241,8 +242,10 @@ const etaLine = computed(() => {
   const avg = progress.versionMs.reduce((a, b) => a + b, 0) / done
   const remaining = Math.max(0, progress.tries - progress.version)
   if (remaining <= 0) return ''
-  const etaSec = Math.round((avg * remaining) / 1000)
-  if (!Number.isFinite(etaSec) || etaSec < 0) return ''
+  const raw = (avg * remaining) / 1000
+  if (!Number.isFinite(raw) || raw < 1) return '' // 不足 1 秒不显示 ETA，禁止「约还需 0 秒」
+  const etaSec = Math.round(raw)
+  if (!Number.isFinite(etaSec) || etaSec < 1) return ''
   return `约还需 ${etaSec} 秒`
 })
 const elapsedLine = computed(() => {
