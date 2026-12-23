@@ -65,7 +65,7 @@ bun run verify:drop                        # 3D 纸墙版（#/drop/:id）端到�
 bun run verify:align                       # 3D 纸墙对位纯函数单测（75 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附与置信度 / 相位估计 / 关卡 offset·lineShifts·分段覆盖（时间锚点）/ 起音缓存载荷校验 / 成片自检报告判定与文件名
 bun run verify:drop:calib                   # 3D 纸墙校准台端到端（32 项，需 dev server）：相位不重建且同帧等价 / 吸附统计 / 拖句 / 分段 auto:false 且段落重切不串段 / 一键自动对位 + A/B / 安全区 / 预检 / 氛围底 / 歌词导入 / 刷新后配置仍在且起音命中缓存（不下载音频）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/旁字/多频段节拍 硬门槛
-bun run marble:snapshot                     # 250 关离线排布一致性快照（无浏览器 ~160–183s，H17：必须复算对基线，不能只用零 diff 佐证；--write 覆盖基线；串进 verify:all 非浏览器段）
+bun run marble:snapshot                     # 250 关离线排布一致性快照（无浏览器 ~172–296s，确定性口径 deadlineMs=0；H17：必须复算对基线，不能只用零 diff 佐证；--production-budget 观测真实预算；--write 覆盖基线；串进 verify:all 非浏览器段）
 bun run verify:auto                        # 无歌词自动氛围歌词（38 项：校验通过 + buildRunNodes 完整排片 + 确定性）
 bun run verify:fast-song-guard             # 快歌长句拦截可读提示 + 一键拆句（不联网：可读提示含数字与入口 / 技术码不进主文案 / 拆句守恒与口径一致 / 拆后一字一片必撞 ≤40ms）
 bun scripts/research/fast-song-gate.mjs     # 快段长句门限（MARBLE_LIMITS.fastMinGapMs=800）下探评估（离线）：10/11/12 字 × 700–800ms 每格 5 组扫参 + 只读 .adep/data/project.sqlite 病例统计；当前结论维持 ≥0.8s（报告 docs/research/fast-song-domain.md P2-44 节）

@@ -219,17 +219,36 @@ H20/H21 收口后，`scripts/` 内仍有 18 处脚本自带 `page.goto(..., { wa
 - `ROUTE.gallery` 用 selector + 文本双条件（h1 文本 ==「作品库」），避免命中残留 Composer h1「音乐台」。
 - 坏链接路径注意：`.editor-error` 存在时 `.legacy-bar/.studio-bar` 不渲染；走坏链接的脚本需先等 hash + 任一就绪标记，再断言错误面板，避免 `gotoReady` 60s 兜底超时。本轮无脚本走该路径。
 
-### 6.4 反证（限速 / 正常 / 注入失败）
+### 6.4 导航兜底超时 bug 修正（返工）
 
-- **限速 15KB/s**（CDP `Network.emulateNetworkConditions`，复用 nav `applyThrottle`；探针 `output/p2-48-throttle-probe.mjs`，不入库）：composer / home 两导航点在 dev 限速下 `goto(domcontentloaded)` 命中 30s 导航超时——dev module 脚本延迟执行阻塞 DCL（DOMContentLoaded 等 deferred/module 脚本完成）；localhost 吞吐 cap 偏松（H20 已记录）。限速假红的兜底仍是 patrol 前置资源探测 `envLimited` 标注跳过，不在脚本内吞错。
-- **正常带宽**：composer 1115ms 就绪，`hash=#/composer`、composer 标记在位；`auto:e2e` 21/0、`drop` 22、`drop:calib` 32 全绿。
-- **真红反证**：指向不存在的路由标记（`#/nonexistent` + `.does-not-exist-p248`），`gotoReady` 如期 4000ms 超时失败，门槛不会静默返回。
+`nav.mjs` 旧实现 `page.goto(url, { waitUntil: 'domcontentloaded' })` / `page.reload(...)` **没传 `timeout`** → 走 Playwright 默认 30s，而 `NAV_READY_TIMEOUT_MS=60000` 只作用于后面的 `waitForFunction`；60s 兜底在导航这一步根本没生效。现 `gotoReady` / `reloadReady` 把 `timeout` 显式传给 `page.goto` / `page.reload`。
 
-### 6.5 验收数字
+### 6.5 waitUntil：DCL vs commit 实测对照（返工评估，未采纳 commit）
+
+探针 `output/p248-probe/nav-throttle.mjs`（不入库），CDP `Network.emulateNetworkConditions` 15KB/s；两档站点各跑一次 `commit` / `domcontentloaded`：
+
+| 站点 | waitUntil | home | composer |
+| --- | --- | --- | --- |
+| 静态 8787（打包产物，同线上形态） | commit | ok 70ms | ok 241ms |
+| 静态 8787 | domcontentloaded | ok 64ms | ok 239ms |
+| dev 5173 | commit | ✗ 选择器 60s 超时 | ✗ 选择器 60s 超时 |
+| dev 5173 | domcontentloaded | ok 54.9s | ✗ 选择器 60s 超时 |
+
+**结论：保留 `domcontentloaded` 默认，未采纳 commit。** commit 只等导航提交，60s 选择器预算被耗在等模块下载上；dev 限速下 home 选择器 60s 未就位，而 DCL 等脚本解析完再开始轮询。静态站点（prod 形态）两档均通过，差异不构成改门槛理由。localhost 吞吐 cap 偏松（H20 已记录），dev 限速结果属环境噪声，不据此判代码红。
+
+### 6.6 静态站点真实脚本 + 真红反证
+
+- **静态站点（`bun run build && bun run serve`，8787，与线上同形态打包产物）正常带宽**：
+  - `verify-ai-config-ui.mjs`：36 ✓ / exit 0（首页/音乐台入口、配置持久化、生成→编排台、未配置弹窗、移动端 36/36 片就位、控制台 0 报错）。
+  - `export-webm.mjs`：节拍 52 拍落库（`sourceUrl=true`），导出 14s（门槛 ≤45s），webm 19.1MB，errors none / exit 0。
+  - 导航门槛由 §6.5 限速探针覆盖；脚本重资产步骤（19MB 导出下载）不在 15KB/s 下跑，如实标注。
+- **真红注入反证（脚本级，非合成探针）**：在 `verify-ai-config-ui.mjs` 临时注入 `ok(false, 'P2-48 注入失败反证')`，运行如期 **exit 1** 并打印 `✗ P2-48 注入失败反证（临时，验完撤回）`；验完撤回，`git diff` 干净。
+
+### 6.7 验收数字
 
 `verify:all -- --no-browser` 通过；`verify:wait-predicates` 4/4；`verify:drop` 22、`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:no-tts` 14、`verify:fast-song-guard` 通过；本地 patrol functional 35/0、capture 21 图 / 0 溢出 / errors 0；线上 `patrol:prod:quick` 全绿（functional 35/0、capture 21、prod-e2e `ok=true` direct-single、`levelBuild` 中位 11ms / 基线 20ms、`envLimited=false`，three 3500KB/s、index 14748KB/s）。
 
-### 6.6 遗留
+### 6.8 遗留
 
 - `verify:stickers` B 侧 `__host.stickerStats` 读取失败为 HEAD 既有竞态（`git stash` 后基线复现同错），本轮未引入，待后续单独修。
-- 15KB/s dev 限速下 `goto(domcontentloaded)` 仍可能被 module 脚本阻塞超时；是否把导航主门槛从 `domcontentloaded` 进一步降到 `commit`（再靠 expect/选择器等待）留待后续评估，本轮按 H20 既有口径执行。
+- dev 15KB/s 下导航 60s 未就位属环境噪声；限速假红兜底仍由 patrol 前置资源探测 `envLimited` 标注跳过，不在脚本内吞错。

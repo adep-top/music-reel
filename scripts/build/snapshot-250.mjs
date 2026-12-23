@@ -10,9 +10,20 @@
 //   - 基线文件 `output/bench/snapshot-baseline.json`（output/ 已 gitignore，随产物不入库）；
 //     整文件 sha256 记录在基线旁，脚本默认只读校验，不一致时逐字段打印差异，不静默覆盖。
 //
+// 确定性口径（P2-48 返工修正）：
+//   - `buildLevel` 的 `plan.deadlineMs` 是 wall-clock 硬时间预算：慢一拍就可能提前停在更少的版本，
+//     同一曲子在不同机器 / 不同负载下 `used` 会漂移。实测 #243（312 拍）：带预算在 4/6 与 5/6
+//     之间漂移（violations 5↔4，decal x 移动 36px）；基线 `-35.997` 是「跑满 tries」的结果。
+//     所以 H17 门禁默认把时间预算排除（`data.plan.deadlineMs = 0`），只钉排布搜索结果，保留
+//     `tries` / `staleStop` 语义；wall-clock 快慢不再影响快照内容。
+//   - `--production-budget` 是信息模式（退出 0、不参与断言）：保留 mdPlan 真实预算，逐关记录
+//     `used/tries/buildMs/violations`，汇总「`used < tries` 的关数 / 关号 / 其中与基线不同的关号」，
+//     作为产品侧「长曲 deadline 会不会掉排布」的观测口。
+//
 // 用法：
-//   bun run marble:snapshot              # 只读校验：复算 250 关，sha256 + 逐字段比对基线；不一致非零退出
-//   bun run marble:snapshot --write      # 显式更新基线（写前打印 当前 sha / 新 sha / 差异关数）
+//   bun run marble:snapshot                    # 确定性只读校验：复算 250 关（deadlineMs=0），sha256 + 逐字段比对基线
+//   bun run marble:snapshot --write            # 显式更新基线（写前打印 当前 sha / 新 sha / 差异关数）
+//   bun run marble:snapshot --production-budget# 信息模式：保留真实预算，汇总 used<tries 与基线漂移，退出 0
 //   bun run marble:snapshot --baseline <path> [--out <path>]
 import { writeFile, readFile } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
@@ -75,20 +86,25 @@ function snapshotLevel(lv, beats) {
   }
 }
 
-async function buildSnapshot() {
+// productionBudget=false（默认 H17 门禁）：剔除 wall-clock 预算，快照只钉排布搜索结果；
+// productionBudget=true（信息模式）：保留 mdPlan 真实 deadlineMs，记录 build 预算使用情况。
+async function buildSnapshot(productionBudget) {
   const snap = []
+  const stats = []
   let skipped = 0
+  let idx = -1
   for (const cfg of BEAT_CONFIG) {
     for (let k = 0; k < cfg.samples; k++) {
+      idx++
       const seed = k + 1
       const nLines = 4 + (k % 4)
       const lines = []
       const usedIdx = new Set()
       for (let li = 0; li < nLines; li++) {
-        let idx = (k * 3 + li * 7) % POOL.length
-        while (usedIdx.has(idx)) idx = (idx + 1) % POOL.length
-        usedIdx.add(idx)
-        const [, text] = POOL[idx]
+        let i2 = (k * 3 + li * 7) % POOL.length
+        while (usedIdx.has(i2)) i2 = (i2 + 1) % POOL.length
+        usedIdx.add(i2)
+        const [, text] = POOL[i2]
         lines.push({ startMs: Math.round((cfg.durMs / nLines) * li), text })
       }
       const rhythm = synthRhythm(cfg.beats, cfg.durMs)
@@ -96,15 +112,24 @@ async function buildSnapshot() {
       try {
         data = buildDropData({ title: '统计样本', lines, rhythm, durationMs: cfg.durMs, seed: 1 })
         for (const sec of data.plan.sections) if (typeof sec.prop === 'string' && sec.prop.startsWith('pic:')) sec.prop = 'note'
+        if (!productionBudget) data.plan.deadlineMs = 0 // 确定性口径：时间预算出局（见文件头注释）
         lv = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
       } catch (e) {
         skipped++
         continue
       }
       snap.push(snapshotLevel(lv, cfg.beats))
+      if (productionBudget) {
+        const b = lv.build || {}
+        stats.push({
+          idx, beats: cfg.beats,
+          used: b.used ?? null, tries: b.tries ?? null,
+          buildMs: b.ms ?? null, violations: lv.violations ?? null,
+        })
+      }
     }
   }
-  return { skipped, snap }
+  return { skipped, snap, stats }
 }
 
 // 逐字段比对：返回差异条目列表（level 序号、字段、旧值、新值；hits/secs/stickers/decals 定位到第几条）。
@@ -139,6 +164,7 @@ function sha256Of(obj) {
 
 const argv = process.argv.slice(2)
 const writeBaseline = argv.includes('--write')
+const productionBudget = argv.includes('--production-budget')
 // 路径参数按当前工作目录解析（绝对路径原样；相对路径 resolve(process.cwd(), ...)），
 // 不沿用旧脚本「相对仓库根」解析导致 /tmp/x 被拼成 <repo>/tmp/x 的坑。
 const opt = (flag, fallback) => {
@@ -150,7 +176,7 @@ const baselinePath = opt('--baseline', join(ROOT, 'output/bench/snapshot-baselin
 const outPath = opt('--out', baselinePath)
 
 const t0 = Date.now()
-const fresh = await buildSnapshot()
+const fresh = await buildSnapshot(productionBudget)
 const freshMs = Date.now() - t0
 
 let baseline = null
@@ -160,16 +186,38 @@ try {
   baseline = null
 }
 
-const freshSha = sha256Of(fresh)
-console.log(`复算完成：${fresh.snap.length} 关，skipped ${fresh.skipped}，耗时 ${freshMs}ms`)
+const freshSha = sha256Of({ skipped: fresh.skipped, snap: fresh.snap })
+console.log(`复算完成：${fresh.snap.length} 关，skipped ${fresh.skipped}，耗时 ${freshMs}ms${productionBudget ? '（--production-budget 信息模式，保留真实 deadline 预算）' : '（确定性口径：deadlineMs=0）'}`)
 
 if (!baseline) {
   console.error(`✗ 基线不存在：${baselinePath}`)
   process.exit(2)
 }
-const baselineSha = sha256Of(baseline)
+const baselineSha = sha256Of({ skipped: baseline.skipped, snap: baseline.snap || [] })
 console.log(`基线 sha256：${baselineSha}`)
 console.log(`复算 sha256：${freshSha}`)
+
+// 生产预算信息模式：只观测、不参与断言、退出 0。
+if (productionBudget) {
+  const oldSnap = baseline.snap || []
+  const stoppedEarly = fresh.stats.filter((s) => s.used != null && s.tries != null && s.used < s.tries)
+  const drifted = []
+  for (const s of stoppedEarly) {
+    const diffs = diffLevels(oldSnap[s.idx], fresh.snap[s.idx])
+    if (diffs.length) drifted.push({ ...s, diffs: diffs.length })
+  }
+  const ms = fresh.stats.map((s) => s.buildMs ?? 0).sort((a, b) => a - b)
+  const medMs = ms.length ? ms[Math.floor(ms.length / 2)] : 0
+  console.log(`\n━━━ 生产预算观测（--production-budget，信息模式不报错）━━━`)
+  console.log(`used < tries 的关数：${stoppedEarly.length} / ${fresh.stats.length}（关号 ${stoppedEarly.map((s) => s.idx).join(', ') || '无'}）`)
+  console.log(`其中与基线排布不同的关数：${drifted.length}（关号 ${drifted.map((s) => s.idx).join(', ') || '无'}）`)
+  for (const s of stoppedEarly) {
+    const diffs = diffLevels(oldSnap[s.idx], fresh.snap[s.idx]).length
+    console.log(`  - 关 #${s.idx}（${s.beats} 拍）：used=${s.used}/${s.tries} buildMs=${s.buildMs} violations=${s.violations} 与基线差异=${diffs} 字段`)
+  }
+  console.log(`buildMs：中位 ${medMs}ms，最大 ${ms[ms.length - 1] ?? 0}ms`)
+  process.exit(0)
+}
 
 if (baselineSha === freshSha && baseline.skipped === fresh.skipped) {
   console.log(`✓ 快照与基线逐字段一致（${fresh.snap.length} 关，skipped ${fresh.skipped}）`)
@@ -209,7 +257,7 @@ console.log(`差异字段计数：${diffFieldCount}`)
 
 if (writeBaseline) {
   console.log(`\n将覆盖基线：当前 sha ${baselineSha} / 新 sha ${freshSha} / 差异关数 ${diffLevelsList.length}`)
-  await writeFile(outPath, JSON.stringify(fresh))
+  await writeFile(outPath, JSON.stringify({ skipped: fresh.skipped, snap: fresh.snap }))
   console.log(`✓ 已写入基线：${outPath}`)
 } else {
   console.error(`\n✗ 快照与基线不一致（未带 --write，未覆盖基线；确认排布变化后再 bun run marble:snapshot --write）`)

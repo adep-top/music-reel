@@ -46,13 +46,16 @@ async function waitRouteExpect(page, expect, timeout) {
 
 // 导航到就绪：domcontentloaded → 路由 hash 命中 → 显式选择器/waitForFunction 就绪；networkidle 降级为可选短等待，超时忽略。
 // 不删断言：原本后续步骤里的 waitForURL / waitForFunction / locator.waitFor 全部保留，本函数只替换导航门槛。
-// opts：`route`（ROUTE 条目）或显式 `selector` / `text` / `expect` / `readyFn`；`route` 优先于显式 selector/expect。
+// opts：`route`（ROUTE 条目）或显式 `selector` / `text` / `expect` / `readyFn`；`route` 优先于显式 selector/expect；
+//       `waitUntil` 默认 'domcontentloaded'（等脚本解析完再开始选择器轮询，避免 commit 把 60s 选择器预算
+//       耗在等模块下载上；实测对照见 docs/research/patrol-wait-predicates.md §6.5）。goto/reload 必须显式传
+//       `timeout`，否则走 Playwright 默认 30s，60s 兜底在导航这一步不生效。
 export async function gotoReady(page, url, opts = {}) {
-  const { route, selector: selOpt, text: textOpt, expect: expOpt, readyFn, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const { route, selector: selOpt, text: textOpt, expect: expOpt, readyFn, timeout = NAV_READY_TIMEOUT_MS, waitUntil = 'domcontentloaded', idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
   const selector = route ? route.selector : selOpt
   const text = route ? route.text : textOpt
   const expect = route ? route.expect : expOpt
-  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await page.goto(url, { waitUntil, timeout })
   await waitRouteExpect(page, expect, timeout)
   if (selector) {
     await waitRouteReady(page, { selector, text }, timeout)
@@ -64,11 +67,11 @@ export async function gotoReady(page, url, opts = {}) {
 
 // reload 到就绪（替代原来的 page.reload({ waitUntil: 'networkidle' })）。
 export async function reloadReady(page, opts = {}) {
-  const { route, selector: selOpt, text: textOpt, expect: expOpt, timeout = NAV_READY_TIMEOUT_MS, idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
+  const { route, selector: selOpt, text: textOpt, expect: expOpt, timeout = NAV_READY_TIMEOUT_MS, waitUntil = 'domcontentloaded', idle = true, idleTimeout = IDLE_TIMEOUT_MS } = opts
   const selector = route ? route.selector : selOpt
   const text = route ? route.text : textOpt
   const expect = route ? route.expect : expOpt
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.reload({ waitUntil, timeout })
   await waitRouteExpect(page, expect, timeout)
   if (selector) await waitRouteReady(page, { selector, text }, timeout)
   if (idle) await page.waitForLoadState('networkidle', { timeout: idleTimeout }).catch(() => {})

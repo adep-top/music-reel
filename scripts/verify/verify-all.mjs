@@ -41,7 +41,7 @@ steps.push(['PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警
 steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['scripts/verify/verify-ux.mjs']])
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
-// 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；纯 CPU ~160s，挂非浏览器段默认跑）
+// 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；确定性口径 deadlineMs=0，纯 CPU ~162–296s，挂非浏览器段默认跑）
 steps.push(['250 关排布一致性快照（marble:snapshot）', 'bun', ['scripts/build/snapshot-250.mjs']])
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
 steps.push(['快歌长句拦截可读提示 + 一键拆句', 'bun', ['scripts/verify/verify-fast-song-guard.mjs']])

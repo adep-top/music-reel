@@ -193,7 +193,7 @@ bun run verify:drop      # 3D 纸墙版端到端（22 项，需先 bun run dev�
 bun run verify:align     # 对位纯函数单测（75 项，不联网）：LRC/SRT/VTT/纯文本解析 / lrclib 检索（注入 mock）/ 合成谐波起音误差 ≤25ms / 噪声下仍抓全 / 逐字吸附与超窗不吸 / 相位估计 / 关卡 offset·lineShifts·分段覆盖 / 成片自检报告判定与文件名清洗
 bun run verify:drop:calib # 校准台端到端（32 项，需先 bun run dev）：相位不重建且「偏移 +N 一帧 == 提前 N 播放一帧」/ 起音与吸附统计 / 拖竖线改句 / 分段改墙色标 auto:false 且段落重切不串段 / 一键自动对位报告与 A/B / 安全区两层 / 预检 7 帧 / 氛围底持续渲染 / LRC 导入与恢复 / lrclib 结果 / 刷新后配置仍在且起音命中缓存（不下载音频）
 bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
-bun run marble:snapshot   # 250 关离线排布一致性快照（无浏览器，纯 CPU ~160–183s）：复算 hits/secs/stickers/decals 对 output/bench/snapshot-baseline.json，逐字段比对，不一致非零退出；--write 显式覆盖基线；已串进 verify:all 非浏览器段
+bun run marble:snapshot   # 250 关离线排布一致性快照（无浏览器，纯 CPU ~172–296s，确定性口径 deadlineMs=0）：复算 hits/secs/stickers/decals 对 output/bench/snapshot-baseline.json，逐字段比对，不一致非零退出；--production-budget 观测真实预算（退出 0）；--write 显式覆盖基线；已串进 verify:all 非浏览器段
 bun run verify:probe     # 布局探针：打印五句样式、逐字坐标与回退原因
 bun run verify:sweep     # 容量扫描：球 80–260 × 重力 300–1400 网格（去 clamp 后 1064 组/场景），5 个核心场景（约 5–6 分钟；可 -- --only=demo 单跑）
 bun run verify:long      # P1-3 长时间轴：180s / 150 字冷布局、物理全程、抽帧与相机跟随、JS 堆、真实导出 180s（≤270s；-- --export=0 跳过录制；-- --audio=/assets/audio/long-180s.m4a 用真实编码 m4a 测解码内存）
