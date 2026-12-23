@@ -1,10 +1,12 @@
 // P2-46 / H21 / v3.67 常驻回归：跨页残留 DOM 导致就绪判据误命中。
 // 背景：旧 A9 谓词用整页正文正则扫「没有/未找到/暂无/空」，从上一页（旧编排台 `<kbd>空格</kbd> 播放 / 暂停`）
 // 切到作品库时，上一页 DOM 尚未卸载，谓词被残留文字提前命中、读到 0 卡假红；纯冷启动复现不出，必须走跨页序列。
-// 三条断言：
+// 四条断言：
 //   ① 反例旧判据在「editor-legacy → gallery + 列表接口延迟 3s」下 <300ms 内命中且 cards=0（证明陷阱真实存在）；
 //   ② 新判据先等列表响应体、再等卡片数 == 响应条数，cards 与响应一致（绿）；
-//   ③ 响应 0 条时走明确失败分支，给出可读红（不留 total=0 哑红）。
+//   ③ 响应 0 条时走明确失败分支，给出可读红（不留 total=0 哑红）；
+//   ④ P2-47 / v3.68：音乐台真实点击顶栏「作品库」必须真跳转（hash 命中 gallery + h1「作品库」挂载），
+//      不能被静默拦住、也不能靠宽选择器把残留上一页 DOM 当就绪。
 // 用法：先 bun run dev，再 bun run verify:wait-predicates
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -159,10 +161,46 @@ async function scenarioEmptyReadableRed() {
   return pass
 }
 
+// ④ 真实点击路径：音乐台点顶栏「作品库」→ 真跳转（hash 命中 gallery + 唯一标记 h1「作品库」挂载）
+async function scenarioClickNav() {
+  const { ctx, page } = await freshContext()
+  const dialogs = []
+  page.on('dialog', async (d) => { dialogs.push(d.message()); await d.dismiss().catch(() => {}) })
+  await page.goto(`${DEV_URL}/#/composer`, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('#ai-prompt', { timeout: 10000 })
+  await sleep(700)
+
+  await page.locator('.topbar a[href="#/gallery"]').click()
+  const t0 = Date.now()
+  // 等 hash 命中 gallery（路由先切）
+  await page.waitForFunction(() => location.hash === '#/gallery', null, { timeout: 5000 })
+  const hashMs = Date.now() - t0
+  // 再等路由唯一且与数据无关的标记：h1 文本 ==「作品库」（残留 Composer h1「音乐台」不算）
+  await page.waitForFunction(() => {
+    const heads = [...document.querySelectorAll('.page-head h1')].map((e) => e.textContent.trim())
+    return heads.includes('作品库')
+  }, null, { timeout: 5000 })
+  const headMs = Date.now() - t0
+  await sleep(400)
+  const cards = await page.locator('.g-card').count()
+  const endHash = await page.evaluate(() => location.hash)
+  const endH1 = await page.evaluate(() => [...document.querySelectorAll('.page-head h1')].map((e) => e.textContent.trim()))
+  await ctx.close()
+
+  const pass = endHash === '#/gallery' && endH1.includes('作品库') && dialogs.length === 0
+  results.push({
+    scenario: '④ 音乐台点作品库真跳转', hashMs, headMs, cards, endHash, endH1,
+    dialogs, pass,
+  })
+  console.log(`④ 点作品库：hash=${hashMs}ms · 作品库挂载=${headMs}ms · cards=${cards} · 弹窗=${dialogs.length} · ${pass ? '✓ 真跳转' : '✗ 被拦/未挂载'}`)
+  return pass
+}
+
 let ok = true
 ok = await scenarioTrap() && ok
 ok = await scenarioNewPredicate() && ok
 ok = await scenarioEmptyReadableRed() && ok
+ok = await scenarioClickNav() && ok
 
 // 清理本地夹具
 for (const v of fixtureVisitors) {

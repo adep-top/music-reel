@@ -59,7 +59,8 @@
     "verify:export-pay": "bun scripts/verify/verify-export-pay.mjs",
     "verify:points-page": "bun scripts/verify/verify-points-page.mjs",
     "verify:points-ops": "bun scripts/verify/verify-points-ops.mjs",
-    "verify:wait-predicates": "bun scripts/verify/verify-wait-predicates.mjs"
+    "verify:wait-predicates": "bun scripts/verify/verify-wait-predicates.mjs",
+    "verify:ai-ui": "bun scripts/verify/verify-ai-config-ui.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",

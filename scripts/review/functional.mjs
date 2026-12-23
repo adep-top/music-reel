@@ -78,7 +78,8 @@ async function newPage(ctx, scope, opts = {}) {
 async function bridgeLegacy(p) {
   const m = /#\/drop\/([^/?#]+)/.exec(p.url())
   if (!m) return
-  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+  // H21：走统一导航门槛（先等 hash 命中 legacy，再等 Editor 专属标记），不再裸 goto 绕过路由就绪判据
+  await gotoReady(p, BASE + '/#/editor-legacy/' + m[1], { route: ROUTE.legacy })
 }
 
 async function waitEditorReady(p, timeout = 60000) {
@@ -567,9 +568,13 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
       let txt = ''
       for (let i = 0; i < 30; i++) {
         await sleep(500)
-        txt = await dp.locator('body').innerText().catch(() => '')
-        bEditorShowsNotFound = /不存在|已删除|未找到|无法打开|404/.test(txt) && !/36\s*\/\s*36/.test(txt)
-        if (bEditorShowsNotFound) break
+        // H21 / v3.68：只认 Editor 专用错误面板 `.editor-error`，不再扫整页 body 正文（避免全局静态文案/残留 DOM 误命中）
+        const errPanel = dp.locator('.editor-error')
+        if (await errPanel.count()) {
+          txt = await errPanel.innerText().catch(() => '')
+          bEditorShowsNotFound = /不存在|已删除|未找到|无法打开|404/.test(txt) && !/36\s*\/\s*36/.test(txt)
+          if (bEditorShowsNotFound) break
+        }
       }
       await dp.screenshot({ path: join(OUT, `${TAG}-visitor-b-open-a-url.png`) })
     }

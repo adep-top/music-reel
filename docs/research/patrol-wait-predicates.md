@@ -38,6 +38,21 @@
 
 失败轮 `output/patrol/20261223-010021/patrol-functional.json` 明细 `{total:0, filtered:0, emptyHint:["没有匹配的作品"]}`——hint 是「没有匹配的作品」（过滤后无结果），不是「还没有作品」（真 0 条）；现场截图 `patrol-gallery-empty.png` 计数 tab 显示「全部 3 / 草稿 3」，证明响应实际返回了 3 条，只是测量时刻旧页残留尚未卸载、卡片尚未渲染。与 §1.3 的跨页假红路径一致。
 
+### 1.5 P2-47 复核：composer → gallery 导航取证（v3.68 / 第 74 轮）
+
+**待查问题**：P2-46 后观测到「音乐台切作品库 8ms 早返回」，并有一条「画廊 60s 没挂载」的历史记录。本轮先运行时取证，再决定是否改产品。
+
+**取证方法**（脚本 `output/p2-47/probe.mjs`，证据 `output/p2-47/evidence.json`，均不入库）：切页后每 15ms 采样 `{t, hash, h1 文本数组, hero, legacyBar, dropPage, upTitle, cards, toolbar, dialogs}`，采样 1.5s；覆盖 hash 直改 ×3、真实点击顶栏「作品库」×3、上传在途、草稿未生成、非空作品库共 5 类场景。
+
+**运行时结论：判定 (b) —— 仅 harness / 门槛选择器问题，非产品 bug。**
+
+1. **真实点击在所有被测状态下都真跳转**：音乐台点顶栏「作品库」后，hash 命中 `#/gallery` 与 h1「作品库」挂载的实测时序（3 次点击）：hash 79/95/93ms，作品库挂载 287/302/303ms；上传在途（状态「上传中…」）点击后 hash 45ms、挂载 271ms；草稿未生成 hash 75ms、挂载 302ms；非空库 hash 76ms、挂载 286ms、cards 1（与 API 条数一致）。全程 `dialogs=0`，无确认弹窗、无静默拦截。
+2. **仓内无路由守卫**：`router.js` 仅 `afterEach`（清 toast / 滚顶），无 `beforeEach/beforeResolve`；Composer/Editor 无 `beforeRouteLeave`；运行时未捕获到 `dialog` 事件。
+3. **「60s 没挂载」是探针用错标记**：`.search-box` 在工具栏内（`Gallery.vue:177`），工具栏 `v-if="videos.length"`（183 行），空作品库时永不渲染；空库访客下用 `.search-box` 当「页面已挂载」判据必然 60s 超时。实测空库 h1「作品库」在 230–300ms 即挂载，与卡片数无关。
+4. **8ms 早返回真因**：宽选择器 `.page-head h1` 在 Composer（`Composer.vue:461` h1「音乐台」）与 Gallery（`Gallery.vue:160` h1「作品库」）都存在；跨页瞬间上一页 DOM 未卸载，残留 Composer h1 在 15–20ms 即被命中，而唯一文本匹配「作品库」要 213–303ms。逐帧序列（点击 run 1）：t79 hash 已 `#/gallery` 但 h1 仍「音乐台」（残留窗口 ~190ms），t287 才换成「作品库」。
+
+**处置**：就绪标记收紧为「路由唯一且与数据无关」——`ROUTE.gallery` 选 `.page-head h1` + 文本「作品库」双条件；不用 `.search-box`（数据相关）；`ROUTE.legacy` 去掉 Editor/Drop 共享的 `.stage-col`。
+
 ## 2. 普查口径与分类
 
 - **A 类（必须改）**：拿空态 / 加载态文案或宽泛正则当「数据到了」的就绪门槛，或导航门槛选择器取全局节点 → 改为「先确认路由已切换（hash / URL 正则）+ 接口响应 / 明确的数据就绪字段（`__dropTiming.*`、`__dropAuto` 等真实信号）+ 目标元素就绪」。
@@ -129,35 +144,37 @@ v1 `oldPredicate()` 返回对象而非布尔：Playwright `waitForFunction` 对�
 
 ## 4. 常驻回归 `verify:wait-predicates`
 
-新增 `scripts/verify/verify-wait-predicates.mjs`（`bun run verify:wait-predicates`，已入 `verify:all` 浏览器段），dev 上跑「editor-legacy → gallery + 列表接口延迟 3s」，三条断言：
+新增 `scripts/verify/verify-wait-predicates.mjs`（`bun run verify:wait-predicates`，已入 `verify:all` 浏览器段），dev 上跑「editor-legacy → gallery + 列表接口延迟 3s」，四条断言：
 
 1. **反例旧判据陷阱复现**：旧谓词（原样反例副本，脚本注释标注「被 H21 否决的写法，不许挪到巡检脚本里」）在 <300ms 内命中且 `cards=0`，命中词 / owner 记录在案；
 2. **新判据等到响应**：先收 `GET /api/videos` 响应体，再等卡片数 == 响应条数（`respCount>0`）；
-3. **0 条可读红**：响应 0 条时走明确失败分支，给出可读原因（不留 `total=0` 哑红）。
+3. **0 条可读红**：响应 0 条时走明确失败分支，给出可读原因（不留 `total=0` 哑红）；
+4. **音乐台点作品库真跳转（v3.68 / P2-47）**：真实点击顶栏链接，先等 hash 命中 `#/gallery`，再等唯一标记 h1「作品库」挂载；断言无确认弹窗、无静默拦截。
 
 实测（`output/verify-wait-predicates.json`）：
 
 | 断言 | 实测 | 通过 |
 | --- | --- | --- |
-| ① 反例旧判据跨页残留命中 | `hitMs=15`（两次复跑 15–24ms 区间），`cards=0`，`detail=[{word:空, text:空格, owner:kbd}]` | ✓ 陷阱复现 |
+| ① 反例旧判据跨页残留命中 | `hitMs=16`（15–24ms 区间），`cards=0`，`detail=[{word:空, text:空格, owner:kbd}]` | ✓ 陷阱复现 |
 | ② 新判据等到响应 | `respCount=1`，`cards=1`，一致 | ✓ |
 | ③ 0 条可读红 | `respCount=0`，红：「作品库列表返回 0 条：前置数据没建成或访客上下文不对（GET /api/videos → videos=[]），total=0」 | ✓ |
+| ④ 音乐台点作品库真跳转 | `hashMs=3`，`作品库挂载=211ms`，`cards=0`（空库），`dialogs=0` | ✓ 真跳转 |
 
 ## 5. 回归与边界
 
-### 5.1 本地巡检（dev 5173，`output/patrol/20261223-055603/`）
+### 5.1 本地巡检（dev 5173，P2-47 `output/patrol/local-p247/`）
 
-- **functional 35 PASS / 0 FAIL · errors 0**（110.2s，清理 9 访客 7 videos / 7 songs）；A9 新判据实测 `total:3, filtered:0, respCount:3, respConsistent:true, emptyHint:["没有匹配的作品"]`。
-- **capture 21 图 · errors 0 · overflow 0**（35.2s，清理 2 访客 2/2）。
-- 本地 prod-e2e export：`ok=false`（`chunked-parts`，本地无真实上传存储）；`levelBuild` 中位 **10ms / 基线 20ms**，stage 子段判定正常。本地环境口径不计入线上验收。
-- `verify:no-tts` 14/0 通过；`verify:all -- --no-browser` 通过；`verify:marble` 离线门通过。
+- **functional 35 PASS / 0 FAIL · errors 0**；A9 新判据实测 `total:2, filtered:0, respCount:2, respConsistent:true`（本地夹具条数）。
+- **capture 21 图 · errors 0 · overflow 0**；3 项检查（drop wall 关卡/节拍/分段、editor 36/36、export formats）全过。
+- 本地 prod-e2e export：本地无真实上传存储，不计入线上验收；`levelBuild` 中位 **10ms / 基线 20ms**。
+- 回归：`verify:wait-predicates` 四断言通过；`verify:auto:e2e` 21/0；`verify:no-tts` 14/0；`verify:drop` 22 项、`verify:drop:calib` 32 项全过；`verify:all -- --no-browser` 通过；`verify:marble` 离线门通过；`verify:fast-song-guard` 通过。
 
-### 5.2 线上巡检 `patrol:prod:quick`（`output/patrol/20261223-060300/`，总耗时 306.5s）
+### 5.2 线上巡检 `patrol:prod:quick`（`output/patrol/20261223-064419/`，总耗时 316.5s）
 
-- **functional 35 PASS / 0 FAIL · errors 0**（清理 8 访客 7 videos / 7 songs）；A9 新判据线上实测 `total:3, filtered:0, respCount:3, respConsistent:true, emptyHint:["没有匹配的作品"]`。
-- **capture 21 图 · errors 0 · overflow 0**（40.1s，清理 2 访客 2/2）。
-- **prod-e2e export `ok=true` · errors 0**（115.2s：导出 33.6s / 上传 24.3s `direct-single` / 悬停 0.1s / 下载 65.1s；24.28MiB；`levelBuild` 中位 **10ms / 基线 20ms**，stage 子段判定正常；清理 1 访客 1/1）。
-- `envLimited=false`；环境探测 three 691,648B / 2539 KB/s、index 271,840B / 29497 KB/s。
+- **functional 35 PASS / 0 FAIL · errors 0**（138.3s，清理 8 访客 7 videos / 7 songs）；A9 线上实测 `total:3, filtered:0, respCount:3, respConsistent:true, emptyHint:["没有匹配的作品"]`。
+- **capture 21 图 · errors 0 · overflow 0**（48.4s，清理 2 访客 2/2）。
+- **prod-e2e export `ok=true` · errors 0**（124s：导出 32.7s / 上传 23.5s `direct-single` / 悬停 0.1s / 下载 66.3s；24.28MiB；`levelBuild` 中位 **10ms / 基线 20ms**，stage 子段判定正常；清理 1 访客 1/1）。
+- `envLimited=false`；环境探测 three 691,648B / 790 KB/s（771.9 KB/s 口径）、index 271,840B / 22.6 MB/s。
 
 ### 5.3 快照与边界
 
@@ -167,6 +184,6 @@ v1 `oldPredicate()` 返回对象而非布尔：Playwright `waitForFunction` 对�
 
 ### 5.4 遗留
 
-1. `verify-ai-config-ui.mjs` 三处收窄谓词未在本地浏览器全流程实跑（依赖已打包站点与示例作品流程，不在 `verify:all` 默认）；选择器已对照 `Editor.vue:1246-1253` 真实 DOM 核对，下一轮本地浏览器回归顺带复核。
-2. C7（`functional.mjs:562`）隔离拒绝态仍扫 body 文本，下一轮可收窄到 `.editor-error` 面板（本轮按结论断言保留，未放宽）。
-3. 本地第一轮巡检出现一次 `ERR_NETWORK_CHANGED` + 动态 chunk 60s 超时（跨页残留无关，属瞬态网络 / chunk 拉取失败）；第二轮本地巡检 functional 35/0、errors 0 复跑消除。
+1. `verify-ai-config-ui.mjs` 已本地全流程实跑（`bun run build` + 静态 serve，`verify:ai-ui` 入口已补）：35 项断言 34 过、1 项环境相关失败——场景 2「尚未配置」状态条在本机站点级 env 已配置时不成立（状态条显示「站点统一 AI 音乐服务已启用」）；三处 `.stage-status` 收窄谓词（场景 1/4/5）均实跑通过 36/36 就位。场景 4 已用 mock 兜底未配置路径。跑完已清理本轮产生的 8 个本地访客（8 videos / 8 songs）。
+2. 本地第一轮巡检出现一次 `ERR_NETWORK_CHANGED` + 动态 chunk 60s 超时（跨页残留无关，属瞬态网络 / chunk 拉取失败）；复跑消除。
+3. 仓内无 250 关快照重算脚本（grep `snapshot` 仅命中 `verify-points-mp.mjs`）；本轮未动 `web/src`/`public`，快照基线沿用 `output/bench/snapshot-baseline.json`，哈希如上。

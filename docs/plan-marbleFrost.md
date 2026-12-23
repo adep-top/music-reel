@@ -186,6 +186,27 @@
 
 **遗留**：C7 隔离拒绝态仍扫 body 文本（见主条目遗留），下一轮可收窄到 `.editor-error` 面板。
 
+## P2-47（v3.68 / 第 74 轮）收 P2-46 尾巴：导航取证 + 就绪标记路由唯一/与数据无关 ✅（2026-12-23）
+
+**背景**：P2-46 后遗留三条待查：①`composer → gallery` 历史观测到「8ms 早返回 / 疑似 60s 没挂载」；②C7 拒绝态仍扫 body；③`capture/functional` 的 `bridgeLegacy` 裸 goto 绕过 H21 导航门槛。本轮先取证再动手。
+
+**取证结论（判定 (b)：harness / 门槛选择器问题，非产品 bug）**：
+- 逐帧采样（15ms 间隔 × 1.5s，≥3 次）+ 真实点击顶栏「作品库」+ 三变体（上传在途 / 草稿未生成 / 非空作品库）：所有被测状态下点击都真跳转，2s 内 hash `#/gallery` 且 h1「作品库」挂载，无确认弹窗、无静默拦截。
+- 仓内无路由守卫：`router.js` 仅 `afterEach`，Composer/Editor 无 `beforeRouteLeave`；运行时无 `dialog` 事件。
+- 「60s 没挂载」是探针用错标记：`.search-box` 在工具栏内、`v-if="videos.length"`，空库永不渲染；实测空库 h1「作品库」230–300ms 即挂载。
+- 8ms 早返回真因：宽 `.page-head h1` 命中残留 Composer h1「音乐台」（15–20ms），唯一文本匹配「作品库」在 213–303ms。
+
+**做法（只改 `scripts/**` + 文档，不动 `web/src/*` / `public/marble-drop/*`）**：
+- `nav.mjs`：`ROUTE.gallery` 选 `.page-head h1` + 文本「作品库」双条件；`ROUTE.legacy` 去跨页共享 `.stage-col`（Editor/Drop 都有）；就绪谓词仍真实函数 + arg、返回布尔。
+- `functional.mjs`：C7 扫 body 收窄到 `.editor-error` 专用面板；`bridgeLegacy` 改 `gotoReady(ROUTE.legacy)`。
+- `capture.mjs`：`bridgeLegacy` 同走统一导航。
+- `verify-wait-predicates`：加常驻断言「音乐台点作品库 → 真跳转」（hash 命中 + 唯一标记挂载 + 无弹窗）；`package.json` 补 `verify:ai-ui` 入口。
+- 取证证据落 `output/p2-47/`（`evidence.json` + `probe.mjs`，不入库）。
+
+**验收**：本地 functional 35/0、capture 21 图 / overflow 0 / errors 0；`verify:wait-predicates` 四断言通过；`auto:e2e` 21/0、`no-tts` 14/0、`drop` 22、`drop:calib` 32、`verify:all --no-browser` 通过；线上 `patrol:prod:quick` 全绿；快照 sha256 `211b99a2…` 一致；`CACHE_VERSION=md-v11`；未发布。
+
+**遗留**：`verify-ai-config-ui.mjs` 场景 2「尚未配置」断言在本机站点级 env 已配置的环境下不成立（状态条显示「站点统一 AI 音乐服务已启用」），属环境相关断言；脚本场景 4 已用 mock 兜底未配置路径。
+
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 
 **① 修过度抓取（真问题，已改）**：v3.53 预测端按 `plan.sections[].stickers` 全集预测，落在采样窗口外的尾奏段 / 被落位判据刷掉的主题会被白抓。

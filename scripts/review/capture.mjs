@@ -21,7 +21,8 @@ const BASE = args.base || 'http://127.0.0.1:5173'
 async function bridgeLegacy(p) {
   const m = /#\/drop\/([^/?#]+)/.exec(p.url())
   if (!m) return
-  await p.goto(BASE + '/#/editor-legacy/' + m[1], { waitUntil: 'domcontentloaded' }).catch(() => {})
+  // H21：走统一导航门槛（先等 hash 命中 legacy，再等 Editor 专属标记），不再裸 goto 绕过路由就绪判据
+  await gotoReady(p, BASE + '/#/editor-legacy/' + m[1], { route: ROUTE.legacy })
 }
 const OUT = resolve(args.out || 'output/review-shots')
 const TAG = args.tag || 'local'
