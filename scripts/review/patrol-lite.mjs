@@ -45,14 +45,16 @@ async function httpGet(url, timeoutMs) {
   } finally { clearTimeout(timer) }
 }
 
-/** HEAD 只读响应头；405/不支持或失败回落 Range: bytes=0-0（只取首字节）。 */
-async function probeHead(url, timeoutMs) {
+/** HEAD 只读响应头；405/不支持或失败回落 Range: bytes=0-0（只取首字节）。
+ *  reachabilityOnly=true 时只判可达（200），不要求 Content-Length（HTML/引擎文件常不带 CL）。 */
+async function probeHead(url, timeoutMs, reachabilityOnly = false) {
   const head = await httpHead(url, timeoutMs)
   const len = Number(head.headers['content-length'] || 0)
-  if (head.ok && len > 0) return { ok: true, status: head.status, headers: head.headers, method: 'HEAD', bodyBytes: 0, error: null }
+  const headOk = head.ok && (reachabilityOnly || len > 0)
+  if (headOk) return { ok: true, status: head.status, headers: head.headers, method: 'HEAD', bodyBytes: 0, error: null }
   if (head.status === 405 || !head.ok) {
     const range = await httpGet(url, timeoutMs)
-    if (range.ok && (range.status === 206 || range.status === 200) && Number(range.headers['content-length'] || 0) > 0) {
+    if (range.ok && (range.status === 206 || range.status === 200) && (reachabilityOnly || Number(range.headers['content-length'] || 0) > 0)) {
       return { ok: true, status: range.status, headers: range.headers, method: 'Range', bodyBytes: range.bytes, error: null }
     }
     return { ok: false, status: range.status || head.status, headers: range.headers, method: 'Range', bodyBytes: range.bytes, error: range.error || head.error || 'chunk 不可达' }
@@ -64,7 +66,8 @@ async function httpHead(url, timeoutMs) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' })
+    // 显式 identity：平台按 gzip 压缩响应时 Content-Length 会是压缩后体积，与清单原始字节无法比对。
+    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow', headers: { 'Accept-Encoding': 'identity' } })
     return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), error: null }
   } catch (e) {
     return { ok: false, status: 0, headers: {}, error: String(e?.message || e) }
@@ -161,9 +164,9 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     }
   }
 
-  // 引擎文件只探可达（不下载体）：level.js / host.html
+  // 引擎文件只探可达（不下载体、不比对体积）：level.js / host.html
   for (const [label, url] of [['level.js', `${base}/marble-drop/js/level.js`], ['host.html', `${base}/marble-drop/host.html`]]) {
-    const r = await probeHead(url, timeoutMs)
+    const r = await probeHead(url, timeoutMs, true)
     note(label, url.replace(base, ''), r.bodyBytes, r.method, r.status)
     if (!r.ok) addError('CHUNK_MISSING', `${label} 不可达：${url}（${r.method} ${r.status}${r.error ? `，${r.error}` : ''}）。`)
   }

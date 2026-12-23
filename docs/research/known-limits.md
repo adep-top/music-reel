@@ -63,7 +63,7 @@
 ## 7. 弱网监控兜底口径（P2-51 / v3.76）
 
 - **原遗留口径已修正**：弱网（H20 envLimited）时 full 三个 step（functional/capture/prod-e2e）记 `skipped-by-env` 不跑；此前相当于弱网期间无监控。P2-51 起有 **lite 兜底**：`bun run patrol:lite` / `patrol:prod:quick` 里的 lite step 是纯 HTTP 最小判活。
-- **P2-52（v3.77）已消除「预算随 adep 有无而变」**：lite v2 改以产物自带 `release-manifest.json` 为唯一身份依据，**不再调用 adep / platformSiteInfo，不再下载 index/level/host/Drop 体**；清单给全 chunk 名、字节、md5 与标记命中结论。有 adep 与无 adep 两次跑的下载字节完全一致（实测数字见 P2-52 发布回报），预算重定标 **50,000B**，其余 chunk 全 HEAD 探活。
+- **P2-52（v3.77）已消除「预算随 adep 有无而变」**：lite v2 改以产物自带 `release-manifest.json` 为唯一身份依据，**不再调用 adep / platformSiteInfo，不再下载 index/level/host/Drop 体**；清单给全 chunk 名、字节、md5 与标记命中结论。有 adep 与无 adep 两次跑的下载字节完全一致（实测均 **8186B**，markers 8/8、headers 5/5），预算重定标 **50,000B**，其余 chunk 全 HEAD 探活。
 - **残余边界（如实写明）**：lite 只验静态身份与可达性，**不验交互、不验渲染、不验导出**；弱网下 full step 的交互/渲染/导出仍不验证。lite 面向已部署站，对 vite dev（无打包 chunk 名）会按静态站点口径判红，不作本地绿判。
 - H20 语义不变：受限档不记 full PASS；但 lite 硬红让巡检非零退出——「不限速时的红不算代码红」不等于「受限就免检」。
 - **lite 判红的两处已知噪声（不算误判，但读报告要看主因）**：①版本不符可能同时带一条 version 类标记未命中（同根因双报）；②本地静态夹具无 `public/_headers` 时必带 `HEADER_BAD`。线上真站不出现这两条。

@@ -108,7 +108,7 @@ async function httpHead(url, timeoutMs = 15000) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' })
+    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow', headers: { 'Accept-Encoding': 'identity' } })
     return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), error: null }
   } catch (e) {
     return { ok: false, status: 0, headers: {}, error: String(e?.message || e) }
