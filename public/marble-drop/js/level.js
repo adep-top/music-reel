@@ -12,9 +12,17 @@ export const ZB = 1.0;    // 小球运动平面离墙的距离
 const GR = G * 5 / 7;     // 实心球沿轨道滚动的等效重力
 const ENTRY = [3.2, -6.5]; // 落到轨道入口时的速度（方向 = 轨道入口切线）
 
-// 让出一次事件循环（宏任务）：浏览器建台期间让主线程有机会重绘、处理已排队的进度消息；
-// 不碰任何排布/选版输入，Node 离线构建同样 await，结果一字节不变。
-const yieldTask = () => new Promise((resolve) => setTimeout(resolve, 0))
+// 让出一次真实绘制：rAF 对齐帧边界（让浏览器有机会在同帧重绘）+ setTimeout 超时兜底。
+// 页面/iframe 不可见时 rAF 可能永不回调，50ms 超时兜底回落，绝不能把建台挂住；
+// Node 离线环境无 rAF，直接走 setTimeout。不碰任何排布/选版输入，结果一字节不变。
+const yieldTask = () => new Promise((resolve) => {
+  let done = false
+  const finish = () => { if (!done) { done = true; resolve() } }
+  if (typeof requestAnimationFrame !== 'function') { setTimeout(finish, 0); return }
+  const rafDone = new Promise((res) => requestAnimationFrame(() => res()))
+  const fallback = new Promise((res) => setTimeout(res, 50))
+  Promise.race([rafDone, fallback]).then(finish)
+})
 const D2 = 0.46;          // 离开轨道到第一次碰撞的飞行时间
 const VUP = 9.0;          // 碰撞后向上的速度上限（= 最多弹起约 1.45 个单位）
 

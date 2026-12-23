@@ -8,8 +8,16 @@
 
 let modP = null
 
-// 让出一次事件循环（宏任务）：比选每个候选 seed 之间让主线程重绘，不改变任何选版输入。
-const yieldTask = () => new Promise((resolve) => setTimeout(resolve, 0))
+// 让出一次真实绘制：rAF 对齐帧边界 + 50ms 超时兜底（页面不可见 rAF 不回调时回落，绝不挂住）；
+// Node 无 rAF 走 setTimeout。不改变任何选版输入。
+const yieldTask = () => new Promise((resolve) => {
+  let done = false
+  const finish = () => { if (!done) { done = true; resolve() } }
+  if (typeof requestAnimationFrame !== 'function') { setTimeout(finish, 0); return }
+  const rafDone = new Promise((res) => requestAnimationFrame(() => res()))
+  const fallback = new Promise((res) => setTimeout(res, 50))
+  Promise.race([rafDone, fallback]).then(finish)
+})
 
 /**
  * 懒加载关卡模块：和 iframe 里的引擎是同一份文件（public/marble-drop/js/level.js），

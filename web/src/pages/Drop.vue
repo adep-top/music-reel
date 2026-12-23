@@ -505,7 +505,35 @@ function writeLayoutCache(key, seed, version) {
   try { localStorage.setItem(key, JSON.stringify({ seed, version, at: Date.now() })) } catch { /* 忽略 */ }
 }
 
-async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
+// P2-53 串行闸：建台（含异步比选/引擎）禁止并发交错——两次 build 交错会出现 stage A + level B 错配。
+// 前一次未结束时，后来的意图只记为 pending（取最新一次参数），结束后补跑一次；不丢最后一次重建意图；
+// 闸内异常照样在 finally 里释放，不会把后续建台卡死。
+let _building = false
+let _pendingBuild = false
+let _pendingArgs = null
+
+async function buildStage(...args) {
+  if (_building) {
+    _pendingBuild = true
+    _pendingArgs = args
+    while (_building) await new Promise((r) => setTimeout(r, 0))
+    if (_pendingBuild) {
+      _pendingBuild = false
+      const pendingArgs = _pendingArgs
+      _pendingArgs = null
+      return buildStage(...pendingArgs)
+    }
+    return
+  }
+  _building = true
+  try {
+    return await buildStageImpl(...args)
+  } finally {
+    _building = false
+  }
+}
+
+async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
   const buildT0 = performance.now()
   const __dropPhase = (window.__dropPhase = [])
   const mark = (label) => __dropPhase.push({ label, at: Math.round(performance.now() - buildT0) })
@@ -684,6 +712,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       prefetch: { record: preRecordStatus, predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0, predictedDurationMs: preRec?.predictedDurationMs || 0 },
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
+    // DEV 探针钩子：并发反证用，直接走串行闸（生产产物里此分支按 DEV 裁剪）
+    if (import.meta.env.DEV) window.__dropBuildStage = (...a) => buildStage(...a)
     // P2-53 进度序列（verify:drop 核对版次单调不减 / N 真值 / 无 NaN）
     window.__dropProgress = () => ({ log: progressLog.map(x => ({ ...x })), tries: progress.tries, version: progress.version, locked: progress.locked })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({

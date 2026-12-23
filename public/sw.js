@@ -6,7 +6,7 @@
 //   - /assets/ 是 vite 带 hash 的产物，文件名变了自然是新 URL，不会读到旧的；
 //   - index.html 不在范围内，所以换版本时新 HTML 会指向新 hash 的资源，不会卡住页面。
 // 不碰 /api、不碰 /uploads：业务数据必须实时。
-const CACHE_VERSION = 'md-v15'
+const CACHE_VERSION = 'md-v16'
 const SCOPE = /^\/(marble-drop|assets)\//
 const MAX_ENTRIES = 120      // 每次发版会换一批 hash 文件，做个上限，超出删最早的（Cache.keys 保持插入顺序）
 
