@@ -64,3 +64,5 @@
 - **原遗留口径已修正**：弱网（H20 envLimited）时 full 三个 step（functional/capture/prod-e2e）记 `skipped-by-env` 不跑；此前相当于弱网期间无监控。P2-51 起有 **lite 兜底**：`bun run patrol:lite` / `patrol:prod:quick` 里的 lite step 是纯 HTTP 最小判活，总下载 < 500KB，验静态产物身份（sw/level 版本、8 条标记、chunk 存在性、缓存头）。
 - **残余边界（如实写明）**：lite 只验静态身份与可达性，**不验交互、不验渲染、不验导出**；弱网下 full step 的交互/渲染/导出仍不验证。lite 面向已部署站，对 vite dev（无打包 chunk 名）会按静态站点口径判红，不作本地绿判。
 - H20 语义不变：受限档不记 full PASS；但 lite 硬红让巡检非零退出——「不限速时的红不算代码红」不等于「受限就免检」。
+- **lite 下载预算的两条实测路径（评审复核实测）**：装 `adep` 清单时走平台清单免下载，实测 **174,628B**（余量 325KB）；无 `adep`（CI/新机）时回落下载 index 体解析 Drop 名，实测 **447,659B**（余量仅 ≈52KB）。index chunk 再涨 >52KB 时无 adep 环境会 `BUDGET` 红——那是预算口径生效不是站点故障，届时改跑 `verify:prod-markers` 或提高 `--budget=`。
+- **lite 判红的两处已知噪声（不算误判，但读报告要看主因）**：①版本不符同时会带一条 `MARKER_MISSING [sw-cache-version]`（version 类标记与版本比对同根因，双报）；②本地静态夹具无 `public/_headers` 时必带 `HEADER_BAD`。线上真站不出现这两条。
