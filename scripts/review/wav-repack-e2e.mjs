@@ -157,6 +157,9 @@ try {
     buildMs: timing.buildMs, seed: timing.seed, hits: timing.hits, sections: timing.sections, beats: timing.beats,
     pickMs: timing.pickMs ?? null, stageMs: timing.stageMs ?? null,
     levelBuild: timing.levelBuild || null, violations: timing.violations ?? null,
+    // v3.77 / P2-52 观测补口：布局缓存与锁版字段（prod-e2e 同口径），只记不判
+    layoutSource: timing.layoutSource ?? null, layoutUsed: timing.layoutUsed ?? null,
+    layoutVersion: timing.layoutVersion ?? null, levelBuildUsed: timing.levelBuild?.used ?? null,
   }
   step('drop-ready', report.measurements.dropTiming)
   report.measurements.beatReadySec = Math.round((Date.now() - tEd2) / 100) / 10
@@ -274,6 +277,28 @@ try {
   step('gallery-hover', report.measurements.gallery)
   if (IS_PROD && (hoverReadySec === null || hoverReadySec > 5)) fail(`作品库悬停首播就绪非秒级：${hoverReadySec}s`)
   await page.screenshot({ path: join(OUT, `${TAG}-gallery-playing.png`) })
+  // v3.77 / P2-52 观测补口：同会话二次进入同一作品的纸墙，读布局缓存命中（layoutSource=cache）与锁版。
+  // 只记观测、不参与判定：任何异常只写进 measurements.dropTimingSecondLoad.error，不改 ok。
+  if (videoId) {
+    try {
+      await gotoReady(page, BASE + `/#/drop/${videoId}`, { route: ROUTE.drop })
+      await page.waitForFunction(() => {
+        const t = window.__dropTiming
+        return !!t && t.hits > 0 && !document.querySelector('.stage-mask')
+      }, null, { timeout: 240000 })
+      const t2 = await page.evaluate(() => window.__dropTiming || {})
+      report.measurements.dropTimingSecondLoad = {
+        layoutSource: t2.layoutSource ?? null, layoutUsed: t2.layoutUsed ?? null,
+        layoutVersion: t2.layoutVersion ?? null, levelBuildMs: t2.levelBuild?.ms ?? null,
+        levelBuildUsed: t2.levelBuild?.used ?? null, hits: t2.hits ?? null, violations: t2.violations ?? null,
+        buildMs: t2.buildMs ?? null, rhythmSource: t2.rhythmSource ?? null,
+      }
+      step('drop-second-load', report.measurements.dropTimingSecondLoad)
+    } catch (e) {
+      report.measurements.dropTimingSecondLoad = { error: String(e?.message || e).slice(0, 300) }
+      step('drop-second-load-error', report.measurements.dropTimingSecondLoad)
+    }
+  }
   report.measurements.totalSec = Math.round((Date.now() - tAll) / 100) / 10
 } catch (e) {
   fail('fatal: ' + (e.stack || e.message))
