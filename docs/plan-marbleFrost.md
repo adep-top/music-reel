@@ -271,17 +271,17 @@
 **做法**：
 - **统一发布入口 `bun run release`**（`scripts/release/publish.mjs`）：主工作树已跟踪改动干净 → 仓库外 detached worktree（`node_modules` 软链、`.env` 只读复制不落日志/meta）→ worktree 构建 → 跟踪文件改动检测 → 本地标记预检 → 上传（前端 `adep site deploy <worktree>/site --spa`；functions `--only functions`）→ 发布后 site info 复核产物存在 + 标记/版本/缓存头通过 → 账本 + 身份表；`finally` 清理。`deploy`/`site:deploy`/`frontend:deploy` 别名全部收编，禁止裸 `adep publish`。
 - **外部发布锁**：临时目录锁记 `pid/sha/startedAt/hostname/cwd`；存活 <20min 拒绝第二条并打印持锁者；死 PID / >20min stale 警告抢占。
-- **平台侧身份**：`adep site info --json` 清单作发布前基线（`baselineSource:'platform-site-info'`）与发布后复核；commit sha 区间取不到记 `unknown` + 可见 `--since`。chunk 名跨构建不稳定，不作相等断言，仅以 site info size/updatedAt 辅助观测。
-- **只读巡检 `bun run verify:prod-markers`**（`scripts/verify/verify-prod-markers.mjs`）：判定与发布入口共用 `scripts/release/identity.mjs`；标记清单 `scripts/release/markers.json`（版本比对 + 存在性）；缺失硬红退出 1、下载失败 unknown 退出 0；账本仅作审计记录，不比对 chunk 名。
+- **平台侧身份**：`adep site info --json` 清单作发布前基线（`baselineSource:'platform-site-info'`，同名遗留 chunk 按 updatedAt 取最新）与发布后复核；commit sha 区间取不到记 `unknown` + 可见 `--since`。chunk 名是确定性产物（两棵独立干净 worktree 同 commit 逐字节一致），发布后硬断言线上名 == 本次构建名。
+- **只读巡检 `bun run verify:prod-markers`**（`scripts/verify/verify-prod-markers.mjs`）：判定与发布入口共用 `scripts/release/identity.mjs`；标记清单 `scripts/release/markers.json`（版本比对 + 存在性）；缺失/版本/chunk 身份/缓存头不符硬红退出 1、下载失败 unknown 退出 0；有账本时比对线上 vs 最近本机发布，`--adopt` 认领，无账本跳过说明。
 - **接入巡检**：`patrol.mjs` envLimited 提前退出前先跑 `prod-markers` step，结果进 `patrol-summary.prodMarkers`；硬红仍让巡检非零退出；`patrol:prod:quick` 与 CI 自动带上。
 
-**验收**：线上 8 标记 + 4 缓存头全绿 exit 0；反证①模拟标记缺失 exit 1 可读红；②活锁拒绝 / stale 抢占；`verify:determinism` 10/10、`verify:all -- --no-browser` exit 0、`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s）、`verify:stickers` 2/2。证据 `output/p250/evidence.json`（不入库），口径详见 `docs/research/release-pipeline.md`。
+**验收**：真发布 `bun run release` exit 0，sha `efc4f28`，线上 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js` 且 chunk 身份相等；SPA 回退 200 + index.html；线上 8 标记 + 4 缓存头 + level `max-age=600` 全绿 exit 0；反证：模拟标记缺失 / 陈旧 chunk exit 1 可读红，`--adopt` 认领 exit 0，活锁拒绝 / stale 抢占，构建失败后锁与 worktree 均清理。`verify:determinism` 10/10、`verify:all -- --no-browser` exit 0、`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s）、`verify:stickers` 基线 3/3 全绿。证据 `output/p250/`（不入库），口径详见 `docs/research/release-pipeline.md`。
 
 **取舍与限制**：
-- 平台不回版本号/sha，身份核对靠源码标记 + 版本号 + 缓存头；chunk 名跨构建不稳定、不作相等断言，仅以 site info size/updatedAt 辅助观测。
+- 平台不回版本号/sha，身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info size/updatedAt 辅助观测。
 - `site/.DS_Store` 等 macOS 垃圾文件只在 meta `junkFiles` 观测，发布流程不加删除逻辑（平台侧操作风险大于收益）。
-- 账本本机 gitignored，换机/清 `output/` 后基线丢失，verify 跳过该项；site info 是主判据。
-- 锁只覆盖本机单 host 并发；跨主机同时发布本仓库的情形靠发布后复核 + 巡检标记发现覆盖。
+- 账本盲区：本机 gitignored，换机/清 `output/` 后基线丢失跳过；他人正常发布需 `--adopt` 认领；跨主机锁不覆盖，靠复核 + 巡检发现覆盖。
+- 锁只覆盖本机单 host 并发。
 - 本轮不改前端产物 / 引擎 / 云函数，未升 `CACHE_VERSION`。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）

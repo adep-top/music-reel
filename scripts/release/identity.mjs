@@ -228,12 +228,13 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   // 纯线上巡检模式：有本机账本时，线上名必须等于账本最近一次本机发布记录；无账本跳过该项。
   const slotErr = (slot, expected, actual, where) =>
     `chunk 身份不符 [${slot}]：${where}期望 ${expected}，线上 ${actual}。下一步：在干净 worktree 跑 bun run release 重新发布；若线上仍是旧名，核对是否被并行 agent / 其它机器覆盖。`
+  const matchKey = (slot) => (slot === 'indexJs' ? 'indexMatch' : 'dropMatch')
   if (builtDir && assertChunkMatch) {
     for (const slot of ['indexJs', 'dropJs']) {
       const a = report.local[slot], b = report.online[slot]
       if (a && b) {
         const match = a === b
-        report.chunkCheck[slot] = match
+        report.chunkCheck[matchKey(slot)] = match
         if (!match) report.errors.push(slotErr(slot, a, b, '本次构建产物 '))
       }
     }
@@ -242,7 +243,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
       const exp = ledger.latest[slot], act = report.online[slot]
       if (exp && act) {
         const match = exp === act
-        report.chunkCheck[slot] = match
+        report.chunkCheck[matchKey(slot)] = match
         if (!match) report.errors.push(`线上产物不是本机账本记录的那次发布：账本 ${exp}，线上 ${act}（可能被并行线/其它机器覆盖）。下一步：正常发布走 bun run release；确认是他人正常发布则 bun run verify:prod-markers --adopt 认领并写账本。`)
       }
     }

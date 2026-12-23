@@ -23,10 +23,10 @@
 }
 ```
 
-- **发布前**读一次取基线身份（index/Drop chunk 名 + size + 最新 `updatedAt`），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）退为可选审计。
+- **发布前**读一次取基线身份（index/Drop chunk 名 + size + 最新 `updatedAt`；同名遗留 chunk 按 `updatedAt` 取最新），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）记录最近本机发布身份，供巡检比对。
 - **发布后**再读一次，核验平台清单里 index/Drop 产物存在；size/updatedAt 落身份表观测。commit 区间拿不到 sha 时记 `unknown` + 可见的 `--since`，不编造版本号。
 
-> **chunk 名不作相等断言（实测结论）**：同 sha 两次构建产出的 chunk 名不稳定（打包产物含上游打包顺序噪声，连续两次构建可复现一致、间隔构建则变名）。因此「线上 chunk 名 == 本地构建名」不能当断言；线上身份以「源码标记命中 + sw/level 版本一致 + 缓存头正确」为准，site info 的 size/updatedAt 与 chunk 名仅作辅助观测。
+> **chunk 名是确定性产物，可作相等断言（实测结论）**：同一 commit + 同一 committed 输入，在两棵独立干净 worktree 各自 `bun run build`，文件名集合 `diff` 为空、`index.html` 完全一致，`index-DTGUuMU6.js` md5 `b3eb33adc8cd8c90f9e83c8d9964fbda`、`Drop-_BBuxRJx.js` md5 `5521fb4255dc62f9a4b13920bd3fb24a` 两棵一致。早期一度把「线上 chunk ≠ 本地构建 chunk」误判成「构建不稳定 / 打包顺序噪声」——真相是线上那份来自并行线在**脏工作树**上构建发布的产物（即 §1 事故本身），不是打包噪声。因此发布后硬断言「线上 index/Drop 名 == 本次 worktree 构建名」；site info 的 size/updatedAt 仅作辅助观测。
 
 ## 3. 统一发布入口 `bun run release`
 
@@ -37,11 +37,11 @@
 3. **基线 site info**（§2）。
 4. **仓库外 detached worktree**：`git worktree add --detach`，`node_modules` 软链主工作区（不复制 587MB），`.env` 只读复制（内容不进日志 / meta / 文档）。
 5. **worktree 内 `bun run build`**；构建后 `git status --porcelain` 检测跟踪文件改动（贴纸包 / 字体重生成若动了跟踪文件属异常，拒绝发布）。
-6. **本地预检**：标记必须在本地产物命中；chunk 名解析落账。
-7. **上传**：默认前端 `adep site deploy <worktree>/site --spa`（预构建直传，避免 CLI 按 npm 探测 manager 的二次构建）；functions 需 `--only functions` 显式开关，走 `adep publish --only functions`。
-8. **发布后复核**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，且平台清单含线上 index 与 Drop 产物；不通过即中止并出可读红。chunk 名跨构建不稳定，不作相等断言（§2）。
-9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、逐条标记、缓存头、垃圾文件观测、commit 区间）。
-10. `finally` 清理 worktree、删 `.env` 副本、释放锁。
+6. **本地预检**：标记必须在本地产物命中；此阶段线上仍是旧产物，不参与 chunk 名比对。
+7. **上传**：默认前端 `adep site deploy <worktree>/site --spa`（预构建直传，避免 CLI 按 npm 探测 manager 的二次构建；实测该通道保留 `public/_headers` 缓存头与 SPA 回退，见 §6）；functions 需 `--only functions` 显式开关，走 `adep publish --only functions`，且跳过前端身份断言。
+8. **发布后复核**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，平台清单含线上 index 与 Drop 产物，**且线上 index/Drop 名 == 本次 worktree 构建名**；任一不符即中止并出可读红（期望 vs 实际 + 下一步）。
+9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、逐条标记、缓存头、chunk 比对结果、垃圾文件观测、commit 区间）。
+10. `finally` 清理 worktree、删 `.env` 副本、释放锁。中止走 `throw ReleaseError` + 顶层 catch 收尾退出，**保证 finally 一定执行**（不再用 `process.exit(1)` 跳过收尾）。
 
 `package.json` 别名：`deploy` / `site:deploy` / `frontend:deploy` 全部收编到 `bun run release`（functions / frontend 对应 `--only`），不再保留裸 `adep publish` 入口。
 
@@ -49,26 +49,55 @@
 
 - 与发布入口共用 `scripts/release/identity.mjs` 同一套判定，不写两份逻辑。
 - 标记清单 `scripts/release/markers.json`：sw `CACHE_VERSION`、level `LEVEL_VERSION` 为版本比对（正则捕获值 vs 仓库源码解析值）；其余为存在性标记（`deadlineIgnored` / `lockVersion` / `staleStop` / `mr-drop-layout` / `layoutSource` / 签名模板 `` `${c}##${u}` ``）。
-- 判定分级：chunk 完整下到、标记缺失 = 硬红（退出 1）；下载失败 / 超时 = 环境不可达，记 `unknown`（退出 0，不记 PASS）。
-- 账本仅作审计记录：`output/release/ledger.json` 记历史发布身份，不参与线上 chunk 名比对（chunk 名不稳定，见 §2）；无账本时明确说明跳过，不静默算通过。
-- 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache。
+- 判定分级：chunk 完整下到、标记缺失 / 版本不符 / chunk 身份不符 / 缓存头不符 = 硬红（退出 1）；下载失败 / 超时 = 环境不可达，记 `unknown`（退出 0，不记 PASS）。
+- **账本比对**：有本机账本时，线上 index/Drop 名必须等于账本最近一次本机发布记录；不一致出可读红（「线上产物不是本机账本记录的那次发布，可能被并行线/其它机器覆盖」+ 下一步：正常发布走 `bun run release`；确认是他人正常发布则 `bun run verify:prod-markers --adopt` 认领并写账本）。无账本时明确说明跳过该项，不静默算通过；不一致**不降为 warn**。
+- **破缓存**：`level.js`（`/marble-drop/*` 仅 `max-age=600`）、`/index.html`、`/` 等非 immutable 抓取带 `?v=<运行戳>`，避免 CDN/本地缓存返回 10 分钟内旧副本误判；`/assets/*` 按 immutable-by-name、`/sw.js` 按 no-cache 不加破缓存（代码注释写明理由）。
+- 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/*` `max-age=600`。
 
 ## 5. 接入巡检
 
 `scripts/review/patrol.mjs` 在 envLimited 提前退出**之前**先跑 `prod-markers` step（纯 HTTP，不依赖浏览器与带宽探测），结果进 `patrol-summary.prodMarkers`；环境受限跳过其余 step 时，prod-markers 的硬红仍让巡检非零退出。`patrol:prod:quick`（含 CI `patrol.yml`）自动带上。
 
-## 6. 实测与反证（证据 `output/p250/evidence.json`，不入库）
+## 6. 实测与反证（证据 `output/p250/`，不入库）
 
-- 线上基线：`index-EPlJ28wY.js` / `Drop-DcsJN5T7.js` / `sw md-v12` / `level LEVEL_VERSION=1`；8 条标记 + 4 组缓存头全绿，exit 0。
-- 反证①（标记缺失）：`--simulate-missing-marker=drop-signature-template` 强制判缺失 → exit 1，可读红指明 chunk、标记、正则与下一步；不落生产脏改动、不重复真发布。
-- 反证②a（活锁）：持锁存活时第二条 `release` 被拒，打印 pid / sha / 起始时间 / 主机名。
-- 反证②b（stale 锁）：死 PID + 1h 前时间戳 → 判定 stale（age=3600s）警告后抢占。
-- 回归：`verify:determinism` 10/10；`verify:all -- --no-browser` exit 0；`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s，报告 ok，resultUrl 落库）；`verify:stickers` 2/2（diff 0%、hidden=0、无 pageerror）。
+**真发布（2026-12-23，sha `efc4f28`，前端）**：`bun run release` 干净树跑通 exit 0；身份表 `output/release/2026-12-23T16-05-11-288Z/meta.json`，账本 `output/release/ledger.json`。
+- 本地/线上身份：`index-DTGUuMU6.js` / `Drop-_BBuxRJx.js` / `sw md-v12` / `level LEVEL_VERSION=1`，chunk 身份 index/drop 均相等。
+- 通道判据（`adep site deploy <dir> --spa`）：未知路径 `/p2-50-spa-check` 返回 200 + `index.html`（SPA 回退在位）；`/assets/*` immutable、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/js/level.js` `max-age=600` 均保留。
+- 8 条标记全绿；`verify:prod-markers` 带账本比对 exit 0，输出「chunk 身份：index=✓ 相等 drop=✓ 相等」。
+- 平台 RPC 在慢网下偶发 `502 HOSTING_UPLOAD_FAILED` / `SERVER_UNREACHABLE`，重试后成功；非代码红。
+
+**反证**：
+- ① 标记缺失：`--simulate-missing-marker=drop-signature-template` 强制判缺失 → exit 1，可读红指明 chunk、标记、正则与下一步；不落生产脏改动、不重复真发布。
+- ② 陈旧 chunk：`--simulate-stale-online-chunk` 强制 chunk 身份不符 → exit 1，可读红含期望/实际；带账本与不带账本两种模式均验证。
+- ③ 认领：`--adopt` 跳过账本比对并把当前线上身份落账，exit 0，账本最新记录身份不变。
+- ④a 活锁：持锁存活时第二条 `release` 被拒，打印 pid / sha / 起始时间 / 主机名。
+- ④b stale 锁：死 PID + 1h 前时间戳 → 判定 stale（age=3600s）警告后抢占。
+- ⑤ 构建失败收尾：`--simulate-build-fail` 在锁已持、worktree 已建后抛错 → exit 1，`finally` 确认锁文件与 worktree 目录均已清理（无残留 worktree、锁目录为空）。
+
+**回归**：`verify:determinism` 10/10；`verify:all -- --no-browser` exit 0；`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s，报告 ok，resultUrl 落库）；`verify:stickers` 基线 3/3 全绿（见 §8）。
+
+**⑥ 长曲线上 e2e（带宽受限，skipped-by-env）**：本轮 `wav-repack-e2e --case=big --expectBeats=312` 未跑。实测关键资源 `three.module.min.js` 691,648B 下载 37.9s ≈ **18.2 KB/s**（受限线 8s），51.8MB 长曲样本上传/回放不可行；记 `skipped-by-env`，**不记 PASS**。带宽恢复后补跑 `layoutSource`（首建 build / 后续 cache）与 `levelBuild.ms`。
 
 ## 7. 残余边界（如实写明）
 
-- **平台不回版本号 / sha**：身份核对只能比对源码标记 + 版本号 + 缓存头；chunk 名已实测跨构建不稳定（见 §2），不作相等断言，仅以 site info 的 size/updatedAt 辅助观测。
+- **平台不回版本号 / sha**：身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。
+- **账本比对的盲区**：①账本只在本机、gitignored，换机 / 清 `output/` 后基线丢失，verify 明确跳过该项；②账本被覆盖/清空后同样跳过；③他人在另一台机器正常发布后，本机账本与线上会不符，需 `--adopt` 认领（不是错误）；④跨主机同时发布本仓库，锁不覆盖，靠发布后复核 + 巡检发现覆盖。
 - **macOS 垃圾文件随发布上传**：线上清单存在 `site/.DS_Store`（6148B，2026-12-20）。发布流程只在 meta 记 `junkFiles` 观测项，**不在发布流程里加删除逻辑**（平台侧操作，风险大于收益）。
-- **账本是本机 gitignored 文件**：换机器 / 清 `output/` 后账本基线丢失，verify 跳过该项；平台侧 site info 仍是主判据。
-- **functions 发布不写前端账本**：`--only functions` 不覆盖前端 chunk 身份记录。
-- 并发发布的根因（同树并行 build/publish）由发布锁在本机单 host 兜底；跨主机同时发布本仓库的情形，锁不覆盖，靠发布后 site info 复核 + 巡检标记发现覆盖。
+- **functions 发布不写前端账本**：`--only functions` 跳过前端身份断言、不覆盖前端 chunk 身份记录。
+- 并发发布的根因（同树并行 build/publish）由发布锁在本机单 host 兜底。
+
+## 8. 贴纸按需解码基线（`verify:stickers`，3/3 全绿）
+
+慢字体竞态（woff2 延迟 2500ms）下连跑 3 次，日志在 `output/p250/stickers/run-1..3.log`：
+
+| 轮次 | A 侧 awaited/deferred | firstFrame/allMs | A hidden | B hidden | A/B 像素差 t=8/16s | pageerror |
+|---|---|---|---|---|---|---|
+| 1 | 6 / 14 | 30 / 132 | 0/25 | 0/25 | 0% / 0% | 0 |
+| 2 | 6 / 14 | 24 / 116 | 0/25 | 0/25 | 0% / 0% | 0 |
+| 3 | 6 / 14 | 26 / 115 | 0/25 | 0/25 | 0% / 0% | 0 |
+
+断言比旧版更严（不是把「读不到」放宽成通过）：
+- `waitHost` 双条件：`__host.ready` **且** `typeof stickerStats === 'function'`，避免舞台重建换帧后读到旧 `contentWindow`（P2-49 竞态收口：B 侧曾在 `ensureStickers` 后读 `stickerStats` 拿到 `undefined`）。
+- `ensure` / `readStats` 缺方法时**显式抛错**（`host/ensureStickers 未就绪` / `host/stickerStats 未就绪`），不返回静默空值。
+- B 侧（`?stickerAll=1` 全解对照）同样挂 `pageerror` 监听并断言 0 错误；A/B t=8s / t=16s 逐像素差异 <1%（实测 0%）。
+- `ensureStickers` 后重读一次 stats，断言无残留 `visible=false`。
