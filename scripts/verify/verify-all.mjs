@@ -68,7 +68,9 @@ if (spawnSync('ffmpeg', ['-version']).status === 0) {
 } else {
   console.log('（本机无 ffmpeg，跳过 T3 真实歌曲节拍回归）')
 }
-steps.push(['生产构建', 'bunx', ['--bun', 'vite', 'build']])
+// 生产构建走 npm `build` 脚本（pack-stickers + `vite build`，vite 由 node 执行），与 `bun run release` 的构建命令同一条：
+// 同源同 runtime 才会得到同一份 chunk 名（`bunx --bun vite build` 是 bun runtime 的 minifier 输出，chunk 名不同，属另一套产物）。
+steps.push(['生产构建', 'bun', ['run', 'build']])
 
 for (const [label, cmd, argv] of steps) {
   if (cmd === null) {

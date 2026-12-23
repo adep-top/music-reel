@@ -26,7 +26,11 @@
 - **发布前**读一次取基线身份（index/Drop chunk 名 + size + 最新 `updatedAt`；同名遗留 chunk 按 `updatedAt` 取最新），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）记录最近本机发布身份，供巡检比对。
 - **发布后**再读一次，核验平台清单里 index/Drop 产物存在；size/updatedAt 落身份表观测。commit 区间拿不到 sha 时记 `unknown` + 可见的 `--since`，不编造版本号。
 
-> **chunk 名是确定性产物，可作相等断言（实测结论）**：同一 commit + 同一 committed 输入，在两棵独立干净 worktree 各自 `bun run build`，文件名集合 `diff` 为空、`index.html` 完全一致，`index-DTGUuMU6.js` md5 `b3eb33adc8cd8c90f9e83c8d9964fbda`、`Drop-_BBuxRJx.js` md5 `5521fb4255dc62f9a4b13920bd3fb24a` 两棵一致；同 commit 的**主工作树直接构建 == 隔离 worktree 构建 == 线上产物**（同名 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，已在 `2bafa7a` 复核）。早期一度把「线上 chunk ≠ 本地构建 chunk」误判成「构建不稳定 / 打包顺序噪声」——真相是线上那份来自并行线在**脏工作树**上构建发布的产物（即 §1 事故本身）；主树 `site/` 里曾出现的 `index-EPlJ28wY.js` 也是脏树残留产物，不是「主树与 worktree 构建不同」。不存在「构建不稳定 / 主树与 worktree 产物名不同」这回事。因此发布后硬断言「线上 index/Drop 名 == 本次 worktree 构建名」；site info 的 size/updatedAt 仅作辅助观测。
+> **chunk 名是确定性产物，但确定性只在「同一构建命令 + 同一 runtime」内成立（实测结论，含一次错误归因修正）**：同一 commit + 同一 committed 输入，在两棵独立干净 worktree 各自 `bun run build`，文件名集合 `diff` 为空、`index.html` 完全一致，`index-DTGUuMU6.js` md5 `b3eb33adc8cd8c90f9e83c8d9964fbda`、`Drop-_BBuxRJx.js` md5 `5521fb4255dc62f9a4b13920bd3fb24a` 两棵一致；同 commit 的**主工作树 `bun run build` == 隔离 worktree 构建 == 线上产物**（同名 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，已在 `2bafa7a` 复核）。
+>
+> **但 `bunx --bun vite build`（bun runtime 跑 vite）在同一个干净工作树上会稳定产出另一套 chunk 名**：`index-EPlJ28wY.js`（md5 `f87c15bce6421f8abc37092bc9c8f8b8`）/ `Drop-DcsJN5T7.js`，与 node runtime 版语义等价但 minifier 变量重命名不同（体积 273,027B vs 273,031B），两套各自连跑两次逐字节一致 —— 即「同内容、不同 runtime，两个稳定产物」。
+>
+> 因此 §1 事故里线上那份 `index-EPlJ28wY.js` 的**根因是构建 runtime/命令不一致**（`verify:all` 那时用 `bunx --bun vite build` 直接写主树 `site/`，随后被 `adep publish` 发上线），**不是**「脏树残留」、**也不是**「构建不稳定 / 打包顺序噪声」（后两条都已被实测推翻，请在文档与汇报里不要再复用）。对应收口：`verify:all` 的构建步骤已改为 `bun run build`（与 `release` 同一条命令，主树 `site/` 不再出现第二套 chunk 名）。发布后仍硬断言「线上 index/Drop 名 == 本次 worktree 构建名」，这条断言正好能拦住「用另一套 runtime 产物发布」；site info 的 size/updatedAt 仅作辅助观测。
 
 ## 3. 统一发布入口 `bun run release`
 

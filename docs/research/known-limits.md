@@ -49,10 +49,11 @@
 | v3.69 | 2026-12-23 | 新增 §3：长曲 deadlineMs 机器速度依赖与 P2-49 遗留候选；第三轮新增 §4：验收脚本 15KB/s 承诺门槛 |
 | v3.70 | 2026-12-23 | §3 标记已解决（P2-49 停止判据去墙钟 + 布局缓存），补残余边界：首建墙钟时长、8s 断言守护、缓存失效口径 |
 | v3.74 | 2026-12-23 | 新增 §6：发布收口残余边界（平台不回版本号 / 本机账本可丢 / 跨主机并发锁不覆盖），详见 `release-pipeline.md` |
+| v3.75 | 2026-12-23 | §6 补一条：chunk 名确定性限同一构建命令/runtime（`bun run build`）；`bunx --bun vite build` 是另一套稳定产物，事故归因由「脏树残留」改为「runtime 不一致」 |
 
 ## 6. 发布收口残余边界（P2-50 / v3.74）
 
-- 平台 `adep` 不返回线上版本号 / commit sha：身份核对 = chunk 名相等断言（确定性打包，同 commit 两棵干净 worktree 逐字节一致）+ 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。
+- 平台 `adep` 不返回线上版本号 / commit sha：身份核对 = chunk 名相等断言（确定性打包，同 commit 两棵干净 worktree 在同一条构建命令下逐字节一致；**跨 runtime 不成立**——`bunx --bun vite build` 会产出另一套稳定 chunk 名，v3.75 实测）+ 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。
 - `output/release/ledger.json` 是本机 gitignored 账本：有账本时巡检比对线上 vs 最近一次本机发布，不一致可读红；换机 / 清 `output/` 后丢失，verify 明确说明跳过；他人在另一台机器正常发布后需 `--adopt` 认领落账，不是错误。
 - 发布锁只在本机单 host 兜底跨进程并发；跨主机同时发布本仓库的情形锁不覆盖，靠发布后复核 + 巡检标记发现覆盖。
 - 线上 `site/.DS_Store` 等 macOS 垃圾文件只在 meta 观测记录，发布流程不做平台侧删除。

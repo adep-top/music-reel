@@ -278,6 +278,7 @@
 **验收**：真发布 `bun run release`（HEAD，不带 `--sha`）exit 0，sha `43e45c6a02d6`，线上 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，`chunkCheck={indexMatch:true,dropMatch:true}`、`verificationComplete:true`；SPA 回退 200 + index.html；线上 8 标记全 hit + 4 缓存头全 ok + level `max-age=600` exit 0；反证：模拟标记缺失 / 陈旧 chunk exit 1 可读红，`--adopt` 认领 exit 0，活锁拒绝 / stale 抢占，构建失败后锁与 worktree 均清理，`--simulate-verify-unreachable` 全部 unknown 门禁 exit 非零、不记账本。`verify:determinism` 10/10、`verify:all -- --no-browser` exit 0、`verify:drop` 22/0（1005 帧 / 24.34MiB / 8.4s）、`verify:stickers` 基线 3/3 全绿。证据 `output/p250/`（不入库），口径详见 `docs/research/release-pipeline.md`。
 
 **取舍与限制**：
+- **chunk 名确定性只限同一构建命令/runtime（v3.75 复核补口）**：`bun run build`（vite 由 node 执行）= 线上那套（`index-DTGUuMU6.js` md5 `b3eb33ad…`）；`bunx --bun vite build`（bun runtime）= 另一套稳定产物（`index-EPlJ28wY.js` md5 `f87c15bc…`，273,027B vs 273,031B），两套各自连跑两次逐字节一致。事故里线上那份 `index-EPlJ28wY.js` 的根因是**构建 runtime/命令不一致**（`verify:all` 当时用 `bunx --bun vite build` 写主树 `site/` 后被 publish），**不是脏树残留、不是构建不稳定**——此前归因已作废。收口：`verify:all` 构建步骤改 `bun run build`（与 release 同一条命令）；release 的「线上 chunk 名 == 本次 worktree 构建名」断言即拦这类错产物。
 - 平台不回版本号/sha，身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info size/updatedAt 辅助观测。
 - `site/.DS_Store` 等 macOS 垃圾文件只在 meta `junkFiles` 观测，发布流程不加删除逻辑（平台侧操作风险大于收益）。
 - 账本盲区：本机 gitignored，换机/清 `output/` 后基线丢失跳过；他人正常发布需 `--adopt` 认领；跨主机锁不覆盖，靠复核 + 巡检发现覆盖。
