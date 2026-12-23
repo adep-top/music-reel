@@ -72,6 +72,7 @@ bun run verify:auto:e2e                    # 一键生成 MV 端到端 21 项（
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
 bun run verify:stickers                    # 贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解，需 dev server）
+bun run verify:wait-predicates             # 等待谓词跨页残留陷阱回归（H21：legacy→gallery + 列表接口延迟 3s，旧反例 <300ms 命中 cards=0、新判据条数一致、0 条可读红，需 dev server）
 bun run stickers:check                     # 贴纸整包逐块字节比对（20 主题）
 bun run font:check                        # 手写体三片并集/互斥/字形/逐字宽度一致性
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
