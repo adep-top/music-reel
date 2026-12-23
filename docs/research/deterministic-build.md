@@ -134,6 +134,11 @@ stage 子段判定：正常（levelBuild 中位 13ms / 基线 20ms）。缓存�
 - **二次访问缓存命中（首轮巡检报告 `patrol-e2e-export-report.json`）**：首建 `layoutSource=build / layoutUsed=none`，`buildMs 2229ms`、`levelBuild 23ms`、hits 81；两次独立导航（navId 互不相同）`layoutSource=cache / layoutUsed=hit / layoutVersion=0`，`buildMs 357 / 313ms`、levelBuild 中位 19ms——命中跳过 seed 比选并锁版，排布逐字段一致。
 - **首轮巡检（发布后平台 502 抖动）**：`functional` 34 PASS / 1 FAIL（A1 桌面路由滚动回顶 `scrollY=190`，0 console error；同轮 B1 移动端 `scrollY=0` 通过；A1 未触及的代码路径本轮未改）；`capture` 62 条错误全部为 API/资源 `http 502`（`/api/videos` `/api/repo` `/api/points` `/api/auth/me` 及在途 chunk）；`prod-e2e` 在导出上传阶段 `fatal: Failed to fetch`（502 抖动）。事后复测上述端点与 chunk 全部 `200`，判定为发布后平台网关瞬时抖动，非本轮代码回归。
 - **第二轮巡检（环境受限）**：three 691,648B / 11.203s ≈ **60.3 KB/s**（复测 vendor three 49s ≈ 14.1KB/s），按 H20 标 `skipped-by-env`，functional/capture/e2e 全部跳过、0 退出、不计 PASS；带宽恢复后需补跑一轮全绿。
+- **独立复核（评审侧，同日第三批，链路仍受限 three 691,648B/21.17s ≈ 32 KB/s）**：
+  - 发布链核对发现线上 `Drop-*.js` 一度回退到不含清单签名的旧构建（另有并行线在同一工作树构建/发布），已从 `348914a` 重新 `adep publish --only frontend`；当前线上 `Drop-DcsJN5T7.js` 含签名拼接 `${c}##${u}` 与 `mr-drop-layout`，`sw.js` `md-v12`、`marble-drop/js/level.js` 含 `LEVEL_VERSION = 1`。
+  - `functional.mjs --base=https://music-reel.adep.top --cleanup`：**35/35 PASS、errors 空**，A1 桌面路由滚动回顶 `scrollY=0`（首轮 502 时段的 A1 失败不复现）。
+  - `prod-e2e --case=export`：ok=true、`errors` 空、`rhythmSource=cache`、`resultUrl` 到位、导出 35.1s / 上传 24.4s；`__dropTiming` 三次独立导航（navId 互不相同）：首建 `build/none` `buildMs 88947ms`（其中 `setLevelDetail.stickerWaitMs 69974ms`，即受限链路拉贴纸整包，`levelBuild` 仅 21ms）→ 两次 reload `cache/hit` `buildMs 622 / 350ms`、`levelBuild` 中位 18ms，hits 81 三次一致；stage 判定「正常（levelBuild 中位 18ms / 基线 20ms）」。
+  - 结论：确定性收口与布局缓存在线上生效；受限链路下首建墙钟不作为回归判据（H18/H20），可比指标 `levelBuild` 正常。
 
 ## 5. 发布范围（如实记录，避免追责无据）
 
