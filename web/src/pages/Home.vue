@@ -48,7 +48,7 @@ onMounted(async () => {
     <div class="hero-copy">
       <span class="eyebrow"><i class="pulse-dot"></i>全新模板 <b>弹珠落片 · 霜玻风铃</b> 已上线</span>
       <h1>把音乐，变成一支<br /><em>有情绪的</em>卡片 MV</h1>
-      <p>上传一首歌，让弹珠逐字撞响墙上的玻璃拨片——每个字都被撞到，每一下都念出声音。或者用提示词生成音乐，再编排成竖屏成片。</p>
+      <p>上传一首歌，让弹珠逐字撞响墙上的玻璃拨片——每个字都被撞到，原声之外只有瓷片叮当。或者用提示词生成音乐，再编排成竖屏成片。</p>
       <div class="hero-cta">
         <button type="button" class="btn primary" :disabled="demoBusy" @click="tryDemo">
           <Icon :name="demoBusy ? 'loader' : 'play'" :size="17" :class="{ spin: demoBusy }" />{{ demoBusy ? '正在准备示例…' : '一键体验示例作品' }}

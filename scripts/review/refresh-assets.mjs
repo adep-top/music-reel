@@ -88,12 +88,35 @@ async function readGuard(page) {
   })
 }
 
+// 稳定态判定（D2/D3 返工）：舞台遮罩已消失、无残留 toast、字体加载完成、正文无任何加载态文案。
+// 对外物料不许出现「正在搭建 / 节拍解析中 / 正在重建」之类转圈文案，也不许压着瞬时 toast 截图。
+async function waitStable(page, { timeout = 90000 } = {}) {
+  await page.waitForFunction(() => {
+    if (document.querySelector('.stage-mask')) return false
+    if (document.querySelectorAll('.toast-pill').length) return false
+    if (document.fonts.status !== 'loaded') return false
+    if (/正在搭建|节拍解析中|正在对齐|正在换一套|正在按新的对位|正在比选|正在读取作品|正在重建/.test(document.body.innerText || '')) return false
+    return true
+  }, null, { timeout })
+}
+
+// 守卫态下导出按钮的视觉与可点性核查（H19：超域禁导出；只记录结论，不改行为）。
+async function readGuardExportBtn(page) {
+  return page.evaluate(() => {
+    const b = document.querySelector('.export-btn')
+    if (!b) return null
+    const cs = getComputedStyle(b)
+    return { disabled: b.disabled, opacity: cs.opacity, cursor: cs.cursor, text: b.textContent.trim() }
+  })
+}
+
 // 缺陷扫描：可见文案里不许出现 undefined / 裸露技术码（技术码只允许进折叠「诊断详情」）。
 async function scanVisibleDefects(page, label) {
   const found = await page.evaluate(() => {
     const body = document.body.innerText || ''
     const bad = []
     if (/undefined|NaN/.test(body)) bad.push('body 含 undefined/NaN')
+    if (/P241/.test(body)) bad.push('body 含内部夹具代号 P241')
     const codes = [...body.matchAll(/E_[A-Z_]+/g)].map((m) => m[0])
     const visibleCodes = codes.filter((c) => {
       // 技术码只允许出现在 <details> 折叠内
@@ -163,21 +186,24 @@ try {
   await scanVisibleDefects(page, 'composer')
 
   // 3) 线上造守卫夹具：A 档救不了（375ms ≈160BPM，4×11）；B 档拆句能救（700ms ≈86BPM，3×11）
+  //    标题用中性真实作品名（不出现 P241 内部夹具代号；墙面标题贴纸与页头标题同源，见 level.js plan.title）。
   const A = buildFixture(375, 4, 11)
-  const a = await createFixture(page, { title: 'P241-A 快歌救不了', lines: A.lines, rhythm: A.rhythm, durMs: A.durMs })
+  const a = await createFixture(page, { title: '夜色温柔', lines: A.lines, rhythm: A.rhythm, durMs: A.durMs })
   console.log('FIXTURE A', a.videoId)
   const B = buildFixture(700, 3, 11)
-  const b = await createFixture(page, { title: 'P241-B 拆句可救', lines: B.lines, rhythm: B.rhythm, durMs: B.durMs })
+  const b = await createFixture(page, { title: '旧窗台的夏天', lines: B.lines, rhythm: B.rhythm, durMs: B.durMs })
   console.log('FIXTURE B', b.videoId)
   fixtureIds.add(a.videoId); fixtureIds.add(b.videoId)
 
   // 4) drop-guard：A 档不可救守卫卡（含 BPM / 字间隔数字 + 切纯音乐模式按钮；技术码只在折叠详情）
+  //    必须等舞台遮罩 / toast / 解析中文案全部消失再截（D2：不许留加载态转圈）。
   await gotoReady(page, BASE + '/#/drop/' + a.videoId, { selector: '.drop-page, #app' })
   await page.waitForSelector('.frost-guard', { timeout: 60000 })
-  await sleep(800)
+  await waitStable(page)
   const guardA = await readGuard(page)
   report.guardA = guardA
-  console.log('GUARD A', JSON.stringify(guardA))
+  report.guardExportBtn = await readGuardExportBtn(page)
+  console.log('GUARD A', JSON.stringify(guardA), 'EXPORT BTN', JSON.stringify(report.guardExportBtn))
   await shot('drop-guard.png')
   await scanVisibleDefects(page, 'drop-guard')
 
@@ -190,16 +216,15 @@ try {
   const splitBtn = page.locator('.frost-guard .guard-actions button', { hasText: '拆' })
   if (await splitBtn.count()) {
     await splitBtn.first().click()
-    await sleep(1500)
   } else {
     fail('B 档未出现「自动拆成短句」按钮')
   }
-  // 等建台：__dropTiming.hits > 0（排片命中）
+  // 等建台：__dropTiming.hits > 0（排片命中），并等遮罩 / 拆句 toast / 解析文案全部消失（D3：不压 toast 截图）
   await page.waitForFunction(() => {
     const t = window.__dropTiming
     return !!t && t.hits > 0
   }, null, { timeout: 120000 })
-  await sleep(1200)
+  await waitStable(page)
   const timingB = await page.evaluate(() => window.__dropTiming || null)
   report.stageB = { hits: timingB?.hits, beats: timingB?.beats, buildMs: timingB?.buildMs }
   await shot('drop-stage.png')
@@ -212,7 +237,7 @@ try {
     const t = window.__dropTiming
     return !!t && t.hits > 0
   }, null, { timeout: 60000 })
-  await sleep(1200)
+  await waitStable(page)
   const playBtn = page.locator('.btn.primary.wide', { hasText: /播放|暂停/ }).first()
   if (await playBtn.count()) { await playBtn.click(); await sleep(800) }
   else fail('预览未找到播放按钮')
