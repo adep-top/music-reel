@@ -92,6 +92,7 @@ async function main() {
   // 3) 发布锁
   acquireLock(sha)
   let wtDir = null
+  let envCopied = false
   try {
     // 4) 基线身份（平台侧权威清单）
     const baseline = { source: 'platform-site-info', files: [] }
@@ -109,7 +110,6 @@ async function main() {
     const nm = join(wtDir, 'node_modules')
     if (!existsSync(nm)) symlinkSync(join(root, 'node_modules'), nm, 'dir')
     // .env 只读复制（构建非必需；内容绝不进日志/meta）
-    let envCopied = false
     if (existsSync(join(root, '.env'))) { copyFileSync(join(root, '.env'), join(wtDir, '.env')); envCopied = true }
 
     // 6) 构建（functions 发布不需要前端产物）
