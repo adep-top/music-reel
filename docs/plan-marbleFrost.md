@@ -130,6 +130,24 @@
 
 **结论：❌ 不改门限，维持快段长句 ≥0.8s（数据否决）**。依据：①无真实病例，下探无可验证收益；②离线余量不干净，11 字 @750ms 净空逼近门槛；③放宽需校验层与守卫同源阈值、`autoRepairLines` 建议阈值、UI 数字一起改并补边界回归，风险高于收益。未改 `MARBLE_LIMITS`、≤40ms / 240Hz / ≤2px / `violations` / 密度极限档引导纯音乐；快照 sha256 `211b99a2…` 逐字段一致；未改 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v11；未发布上线。报告 `docs/research/fast-song-domain.md` P2-44 节 + `docs/research/fast-song-gate.json`；复算 `bun scripts/research/fast-song-gate.mjs`。
 
+## P2-45（v3.64 / 第 70 轮）对外物料与说明一次性补齐 ✅（2026-12-23）
+
+**目标**：内部 v3.49–v3.63 这批用户可感知变化（默认 3D 纸墙、超域可读提示 + 一键拆句、纯音乐模式、更快建台 / 更小首屏）对外发成 semver **0.3.0**；物料、说明、开源面、一致性核对与回归一次收口。边界：只改 `scripts/review/refresh-assets.mjs`（+共用 nav）、文档、物料、`package.json` 版本号；不动 `web/src/*` / `public/marble-drop/*`，`CACHE_VERSION` 维持 `md-v11`，不造假数据 / 不改线上数据 / 不 P 图。
+
+**实现**：
+- `scripts/review/refresh-assets.mjs`：去 `bridgeLegacy`，走默认 `#/drop/:id` + `nav.mjs` `gotoReady`；夹具 A（375ms / ≈160BPM / 4×11，纯音乐）/ B（700ms / ≈86BPM / 3×11，自动拆句）经真实 API 造数；可见缺陷扫描（`undefined`/`NaN`/折叠外 `E_*`）+ `repoLink`/`footerOpenSource`/`starTip` 断言落 `report.checks`；preview 采 `.stage-canvas`，cwebp 逐帧 + webpmux 合成无限循环动画；夹具在途 404 单列 `fixture404`。
+- 物料：6 张 1440×900（home / composer / gallery / drop-guard / drop-stage / star-hover）、`preview.webp` 640×1136（95 帧 / 13.1s / 2.77MiB）、`docs/social-preview.png` 1280×640；旧 `editor-marbleFrost-*.png` 去引用后删除。
+- 说明：`CHANGELOG.md` v3.49–v3.63 ↔ 0.3.0 三类用户向汇总；`docs/releases/v0.3.0.md`；README 特性 / 截图引用 / 命令清单同步；AGENTS 补 `verify:stickers` / `stickers:check` / `font:check`。
+- 开源面：GitHub description 去「单字念白」、topics 调整、`v0.3.0` Release。
+- 已知限制：`docs/research/known-limits.md`（本地语料「真实病例 0」不外推真实分布；离线合成偏倚；不编造夹具）。
+
+**验收**：
+- `verify:all -- --no-browser` 通过；`verify:drop` 22、`verify:drop:calib` 32、`verify:auto:e2e` 21、`verify:stickers` 通过、`verify:align` 75、`verify:no-tts` 14、`verify:fast-song-guard` 通过、`verify:marble` 通过、`verify:ai` 通过；`stickers:check` 20 主题、`font:check` 三片全绿；`patrol:prod:quick` 结果落 `output/patrol/`（不入库）。
+- 门限数字对齐 `MARBLE_LIMITS`：快段长句 0.8s、快段短句 0.45s、密度极限 <0.45s、慢段 0.5s、慢段长句 0.7s；命令清单逐条比对 `package.json` scripts。
+- 快照 sha256 `211b99a2…` 逐字段一致；`CACHE_VERSION=md-v11`。
+
+**遗留（web/src 边界内，未自行改）**：`Home.vue` Hero 残留 TTS 措辞「每一下都念出声音」，待拍板。
+
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

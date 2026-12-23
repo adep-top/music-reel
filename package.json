@@ -1,6 +1,6 @@
 {
   "name": "music-reel",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Music Reel · 音乐情绪卡片 MV 生成器（ADEP：云函数 + 项目库 + 存储 + 静态托管；前端 Vue 3 + Vite）",

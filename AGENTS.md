@@ -70,6 +70,9 @@ bun scripts/research/fast-song-gate.mjs     # 快段长句门限（MARBLE_LIMITS
 bun run verify:auto:e2e                    # 一键生成 MV 端到端 21 项（需 dev server：loading 遮罩 → 纯音乐默认保留球/拨片 → 自动导出；再开自动歌词拨片就位）
 bun run verify:ai                        # AI 音乐前端配置 + 云函数解析单测（字段元数据/校验/env 优先级/密钥隔离/生成链路，不联网）
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
+bun run verify:stickers                    # 贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解，需 dev server）
+bun run stickers:check                     # 贴纸整包逐块字节比对（20 主题）
+bun run font:check                        # 手写体三片并集/互斥/字形/逐字宽度一致性
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
 bun run verify:render                      # 需先 bun run dev（127.0.0.1:5173）；WebGL + 2D 回退 + night 抽帧
 bun run verify:export                      # 端到端导出 WebM（需 dev server，≤45s）

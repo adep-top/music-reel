@@ -5,7 +5,7 @@
 [![Stars](https://img.shields.io/github/stars/adep-top/music-reel?style=flat)](https://github.com/adep-top/music-reel/stargazers)
 [![Runtime](https://img.shields.io/badge/runtime-Bun%20%2B%20Vue%203%20%2B%20Vite-6bd4ff)](https://github.com/adep-top/music-reel)
 
-![Music Reel 弹珠落片 · 霜玻风铃](docs/screenshots/editor-marbleFrost-hit.png)
+![Music Reel 3D 纸墙 · 弹珠落片](docs/screenshots/drop-stage.png)
 
 把一段音乐（**AI 按提示词生成**，或**自己上传**）自动编排成一支带歌词卡片的竖屏音乐短片：雾感磨砂背景、飘落落叶 / 光斑 / 气泡，每句歌词一张错落旋转的半透明毛玻璃卡片，随音乐逐句浮现；也可以切换到「弹珠落片」模板，让一颗虹彩弹珠在真实 2D 刚体物理（planck.js / Box2D）下受重力飞行、逐片命中绕枢轴铰接的玻璃瓷拨片，边落边弹出清脆的叮当声。最后代码合成导出 1080×1920 成片（默认 WebM VP9，浏览器支持时可直出 MP4 H.264/AAC）。
 
@@ -25,6 +25,7 @@
 2. **3D 纸墙（默认方案，v3.29 起）**（`#/drop/:id`）：**新作品从上传、一键生成、首页示例作品、作品库进来默认就是这一套**（`/editor/:id` 旧链接自动跳到这里）；内置 [GordenSun/marble-drop-mv](https://github.com/GordenSun/marble-drop-mv)（MIT）的 3D 纸墙引擎——米/紫纸墙上手写歌名 + 黄马克笔划线，一颗玻璃弹珠沿金属轨道滚进画面，在墙上的 3D 小道具（小鼓、镲片、云朵、雨伞、星星、行星…）之间一路弹跳下落，歌词一句句浮现在墙上，墙上的白描边贴纸、雨丝/花瓣/星星氛围随歌词关键词切换，最后球落回开头的轨道口、首尾帧相接。道具/墙色/氛围/贴纸按歌词关键词自动搭配（照搬参考项目 `auto_plan.py` 的分段与配色规则）；页面上可预览、拖动定位、点「换一套」换 seed 重排，导出复用 WebCodecs 精确帧通道。
    - **对位校准台（v3.23）**：时间轴上方是整曲波形（峰值 + 人声起音刻度 + 段落分界线 + 逐句竖线 + 播放头）——拖竖线改该句、点空白跳转；右侧「相位」滑杆 −300…+300ms 调全局音画偏移（**只改渲染时刻、不重建关卡，拖动零延迟**），旁边「按人声建议」用人声起音自动估一个偏移、「撤销逐句微调」一键归零、「逐字吸附」开关把每个字在 ±80ms 内吸到最近的元音起音（中置声道 + 1–4kHz 能量判定，不下载任何模型）；面板显示「吸附 N/M 字 · 平均 x ms · 最大 y ms」。所有编辑项自动保存到作品配置，刷新后仍在。
    - **歌词与分段**：歌词面板可直接搜 lrclib（免 key，按歌名/歌手/时长匹配，列出同步与纯文本结果）、粘贴 LRC / SRT / VTT（自动识别格式）或选文件导入，也能一键「恢复歌曲歌词」；分段表里每句可改墙色、道具、节奏密度，改过的段标「手动」并 `auto:false`（不再被自动方案覆盖），点 `↺` 恢复自动。
+   - **排不下时的提示与出路（v3.60）**：歌词过长 / 过快排不下时，提示卡给中文可读归因与具体数字（句长、字间隔、对应 BPM，如「0.41s < 0.8s」），不再只给灰按钮或裸技术码；技术码只收在折叠的「诊断详情」里。可救的长句可一键「自动拆成短句」（按拍点拆 6–9 字，守字序、不丢字、不改文字，拆完重跑校验直接可用）；单字密度到极限（字间隔 <0.45s）拆句也缓解不了时，引导切纯音乐模式或换歌词，不产出破片成片。承诺域：快段长句 ≥0.8s、快段短句 ≥0.45s、慢段 ≥0.5s、慢段长句 ≥0.7s。
    - **自检报告（v3.27）**：导出成功后页面出现「自检报告」卡，可下载同名 `.md` / `.json`——记录相位、吸附字数与低置信字、起音来源、分段手调与失效、预检空白帧与首尾差、真实帧数/体积/编码通道与版本号；结论分「告警（warn，影响交付判断）」与「提示（info，知道就行）」，想批量复盘或贴进工单直接复制正文即可。样片脚本 `bun scripts/review/drop-calib-sample.mjs --auto` 会把报告与成片一起落到 `output/`。
    - **打开速度（v3.32）**：进编排台先「算」再「建」——用引擎自带的纯 JS 关卡模块预算 5 个候选 seed 的片头镜头横移（`camShift`），挑最小的一版只建 1 个舞台（原来要真建 3 个）；选中的 seed 记住，复访直接跳过比选。引擎资源（`/marble-drop/`）与带 hash 的打包产物（`/assets/`）由 Service Worker 缓存，手写体按频次三片按需加载（热片 129KB 永远下，中片/扩片按 `unicode-range` 按需）。进站空闲时还会预热引擎自己的静态资源（`web/src/enginePrefetch.js`，three/手写体/关卡模块 1078KB），线上冷启动 16.3s → 1.7–2.5s。另有 `public/_headers` 下发缓存头（`/assets/*` immutable、HTML 与 `/sw.js` no-cache、`/marble-drop/*` 10 分钟），二次进入 20.9s → **0.43s**。改引擎文件时记得递增 `public/sw.js` 的 `CACHE_VERSION`。
    - **导出条（v3.30）**：页面右上是「氛围底 / 格式 / 下载 / 导出并保存」一条胶囊——氛围底是只铺页面的背景（不进成片），格式选 MP4/WEBM，导出后出现薄荷色「下载」，导出中按钮内直接显示进度百分比。
@@ -40,7 +41,7 @@
    - **首屏分包（v3.36）**：路由除首页外全部改成按需加载（`web/src/router.js`），首屏包 1233.9KB → 224.0KB（gzip 87.8KB），three（约 600KB，只有旧版编排台用）不再随首屏下载；新增 `web/src/idle.js` 统一「空闲 + 省流/2G 跳过」闸门，`routeWarmup.js` 在空闲时预热默认落点（纸墙）的 chunk。上传成片的分片请求带单请求超时（45s/片、合片 120s），卡住的连接会被中断重试，不再让「上传成片」永久停在一个百分比。
 - **对位可靠性（v3.25）**：①「一键自动对位」把歌词检索 → 人声起音 → 相位估计 → 逐字吸附 → 抽帧预检串成一次点击，跑完给报告（相位/吸附/低置信字数/空白帧/首尾差/来源/耗时），并可「A/B 试听」同一句（先原相位、再对齐后）用人耳判断；② 吸附给每个字打置信度，弱起音或贴着 ±80ms 窗口边缘的（`conf < 0.35`）在波形上用琥珀点标出来、不静默算「已对齐」；③ 分段的手动设置按「该段起点时间」记着，拖竖线 / 换歌词导致段落重切时仍跟着原来那段走，段被并掉则原地失效并提示「N 段设置已失效」；④ 人声起音表（含量化波形缩略）首次分析后随歌入库（`POST /api/songs/onsets`），再打开作品直接命中——不下载整段音频、不跑 FFT，波形照常画。
    - **预检 / 安全区 / 循环**：导出前自动抽 7 帧做预检（亮度 σ 判空白墙 + 首尾帧差判能否无缝循环），不通过会拦下（可勾「忽略预检」强行导出）；预览可叠加短视频平台安全区（上 8% / 下 20%，只做提示不进成片）；「首尾无缝循环」开启后成片末尾 0.5s 会把片头帧按平方曲线叠回，循环播放不跳帧；页面级「氛围底」用 butterchurn 铺一层随音乐起伏的着色器背景（只做页面背景，不进成片）。
-3. **旧版 2D 编排台（已停用，v3.29 归档）**（`#/editor-legacy/:id`，仅保留历史链接排查与回归测试，页面顶部有「已停用」横幅可一键跳到纸墙）：左侧按句编辑歌词与时间戳（当前播放句高亮 + 节拍条动画，点时间芯片把该句起点卡到当前进度，可增删句子）；中间实时预览竖屏成片，带调色盘辉光与沉浸预览（`F`），下方是带节拍刻度的可拖动时间轴；快捷键 `空格` 播放/暂停、`R` 重播、`Esc` 退出沉浸。右侧检查器分「风格 / 画面 / 物理 / 声音」四个标签：7 套模板卡片（主推 `marbleFrost` 整行推荐 + 6 套卡面模板，各带一句中文说明）、4 套配色（「换一换」随机）、背景/粒子/卡片/文字、气泡球与弹珠物理（球径 / 重力 / 恢复推荐值）、单字念白开关/音量/多音字纠正、节拍分析状态与「重新分析」；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
+3. **旧版 2D 编排台（已停用，v3.29 归档）**（`#/editor-legacy/:id`，仅保留历史链接排查与回归测试，页面顶部有「已停用」横幅可一键跳到纸墙）：左侧按句编辑歌词与时间戳（当前播放句高亮 + 节拍条动画，点时间芯片把该句起点卡到当前进度，可增删句子）；中间实时预览竖屏成片，带调色盘辉光与沉浸预览（`F`），下方是带节拍刻度的可拖动时间轴；快捷键 `空格` 播放/暂停、`R` 重播、`Esc` 退出沉浸。右侧检查器分「风格 / 画面 / 物理 / 声音」四个标签：7 套模板卡片（主推 `marbleFrost` 整行推荐 + 6 套卡面模板，各带一句中文说明）、4 套配色（「换一换」随机）、背景/粒子/卡片/文字、气泡球与弹珠物理（球径 / 重力 / 恢复推荐值）、节拍分析状态与「重新分析」；草稿自动保存。预览循环播放，改参数自动从头重播，进入页面即尝试自动播放。
 4. **导出**：Canvas 逐帧绘制 + 代码合成视频（默认 WebM VP9/VP8；`exporter.exportFormats()` 检测到 H.264/AAC 支持时编辑器可选 MP4，Chromium 159 实测直出 `video/mp4;codecs=avc1.42e01e,mp4a.40.2`；30fps）。**第 40 轮 R9 导出通道升级为「WebCodecs 精确帧优先 + MediaRecorder 回退」**：新增 `web/src/render/preciseExport.js`（Mediabunny）按帧序号 `add(i/fps, 1/fps)` 编码，时间戳不取真实时钟，故帧数恒等于 时长×fps、成片 PTS 严格等间隔、播放器可精确 seek；WebM 走 VP9+Opus、MP4 走 H.264+AAC 且 `fastStart:'in-memory'`（`moov` 前置秒开）；同机 30s/900 帧实测精确通道 **900/900 帧、14.0s**，回退录制通道 **668/900 帧、31.1s**（真实时钟抓帧丢帧）；WebCodecs 缺失 / 编码报错 / 离线混音失败自动回退旧链路（按钮文案区分「编码中」与「渲染中」，`window.__FORCE_RECORDER__=true` 可强制回退便于巡检）；`bun run verify:export:precise`（`FORMAT=mp4` 出 MP4、`LEGACY=1` 验回退）断言帧数、音轨编码与 `moov` 位置。画布捕获优先 `captureStream(0)` + 导出循环每帧显式 `requestFrame()`（不支持 `requestFrame` 的内核回退 `captureStream(fps)` 自动捕获），导出循环用 `done` 标志 + `cancelAnimationFrame`/`clearInterval` 在 `finally` 中彻底停机并停止捕获轨，避免结束后残留 rAF 循环把画布重绘成终帧、污染同页后续导出的成片；弹珠模板会在导出前预跑整条物理时间轴，用 `OfflineAudioContext` 把原曲与全部命中叮当声离线混成一条音轨录进成片；成片与封面帧存入项目存储。导出按钮按阶段显示文案：**渲染中 x% → 上传成片 x%（直传进度，≤49MiB）/ 保存中…（登记，网络波动重试 i/2）→ 上传成片 i/n（>49MiB 或直传失败回退分片，单片失败自动重试）**；导出完成会撒礼花、弹出「下载成片」按钮（不遮挡再导出），作品库可筛选/搜索/悬停预览 / 下载 / 删除 / 继续编辑。**第 5 轮接入平台 ST-125 直传直取**：≤49MiB 的歌曲/成片由云函数签发公开可见上传直传 URL（`getUploadUrl(..., { visibility: 'public' })`），浏览器 XHR `PUT` 直传到存储（按钮/进度条显示「上传中 x%」「上传成片 x%」，失败自动回退单次 / 分片上传）；**第 6 轮（R6-01~R6-04）**：直传 PUT 对 `NETWORK_ERROR`/`TIMEOUT`/HTTP 5xx 最多重试 2 次（退避 1s/2s，每次重试都重新 `POST upload-url` 换新凭证；4xx 不重试直接回退；`ABORTED` 不重试不回退），重试期间进度不归零并显示「上传中/上传成片 44% · 网络波动重试 1/2」，回退分片前提示「改用分片上传 1/n」；导出码率按曲长自适应（`pickVideoBitrate`：目标单文件 ≤42MiB，30s 仍封顶 6Mbps、180s ≈1.83Mbps），180s 成片 ≈33–35MiB 也能走直传单文件；删除作品/歌曲时 best-effort 清理存储对象（单文件/封面/全部分片）与关联 `uploads` 行，`upload-url` 签发前顺带惰性清扫过期凭证（未消费 >24h 先删对象再删行；已消费 >7 天只删行；每次最多 20 行）；成片落库为单文件公开直链（无 `resultParts`），作品库 `<video src=直链>` 悬停即播（秒开，不再拼 Blob），下载 `fetch(直链)`→Blob 并显示百分比进度；>49MiB 或直传失败回退分片（>49MiB 的 `.wav` 先尝试客户端 16-bit 重打包）；旧分片记录与 `/api/audio` 128KB Range 代理保留兼容。作品库对分片成片**懒加载**：打开列表不预取成片字节（封面 poster 直接显示），悬停卡片才按需组装并显示「正在加载成片…」轻量提示，点下载时按钮显示百分比进度；全站错误提示统一经 `friendlyError` 转为中文（网络异常 →「网络开小差了，请检查网络后重试」，5xx →「服务暂时不可用，请稍后重试」，中文业务提示原样保留，英文原文只进 console.warn）。 **第 7 轮（R7-01~R7-05）**：直传登记（`songs/upload-complete`、`videos/:id/result`）对 `NETWORK_ERROR`/`TIMEOUT`/5xx 最多重试 2 次（退避 1s/2s，只重发同一 uploadId 的登记 POST、不重传文件本体；UI 显示「保存中… · 网络波动重试 i/2」），首次登记实际成功但响应丢失（409 `UPLOAD_USED`）时按 uploadId/path 回读恢复已建记录（`{via:'direct', already:true}`），服务端 `claimDirectUpload` 幂等（产物在库则不插行/不覆盖/不写 parts，产物不存在允许重新登记，不同访客仍 403/404）；`xhrPut` 去掉固定 180s 总超时改为 45s 进度看门狗（持续有进度永不超时，停滞 45s 才 abort 走重签重试），直传阈值 45MiB → **49MiB**；封面 PUT 复用同一 URL 最多重试 2 次（500/1000ms，4xx 直接跳过）；**超大无损 WAV 客户端 16-bit 重打包**（`web/src/audioRepack.js`）：>49MiB 的 `.wav`（如 48kHz/24bit 立体声 180s ≈51.8MB）在浏览器解码后重打包为 16-bit PCM WAV（保持原采样率/声道/时长，180s 48kHz 立体声 ≈33MB）→ 走直传单文件，UI 显示「转换中…」→「无损大文件已转为 16-bit WAV 直传（xx MB）」，重打包后仍超限/解码失败/非 WAV 则原样分片并提示「大文件改用分片上传」；`request()` 对 GET/PUT/DELETE 遇 `NETWORK_ERROR`/502/503/504 自动重试 1 次（600ms），POST 不重试。
 
 ## 界面截图
@@ -49,15 +50,15 @@
 | --- | --- |
 | ![首页](docs/screenshots/home.png) | ![音乐台](docs/screenshots/composer.png) |
 
-| 编排台 · 弹珠落片（风格检查器） | 编排台 · 声音设置（原声 + 瓷片叮当说明 + 节拍分析） |
+| 快歌超域守卫卡（句长 / 字间隔 / BPM + 拆句 / 纯音乐入口） | 自动拆句后正常进纸墙的成品画面 |
 | --- | --- |
-| ![编排台·风格](docs/screenshots/editor-marbleFrost-hit.png) | ![编排台·声音](docs/screenshots/editor-marbleFrost-late.png) |
+| ![守卫卡](docs/screenshots/drop-guard.png) | ![纸墙成品](docs/screenshots/drop-stage.png) |
 
 | 作品库 | 顶栏「开源 + Star」悬停 |
 | --- | --- |
 | ![作品库](docs/screenshots/gallery.png) | ![开源入口](docs/screenshots/star-hover.png) |
 
-> 以上 6 张截图为 v0.2.0 按线上「Aurora Glass」新界面重截（1440×900，`scripts/review/refresh-assets.mjs`；含首页顶栏「开源 + Star」与页脚「源码已开源」）。弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP，v0.2.0 重录：87 帧 / 13.15s / 3.52MiB，按实时帧间隔编码）。社交预览图 `docs/social-preview.png`（1280×640）同步按新 UI 重制。
+> 以上 6 张截图为 v0.3.0 按线上 3D 纸墙真实页面重截（1440×900，`scripts/review/refresh-assets.mjs`；含首页顶栏「开源 + Star」与页脚「源码已开源」）。弹珠落片动态预览见仓库根 `preview.webp`（640×1136 动画 WebP，v0.3.0 从纸墙重录：95 帧 / 13.1s / 2.77MiB，按实时帧间隔编码）。社交预览图 `docs/social-preview.png`（1280×640）同步按新 UI 重制。
 
 ## 特性
 
@@ -206,7 +207,10 @@ bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --file=public/assets/audio/long-180s.m4a --title="长曲直传实测 180s" --out=docs/reviews/round-6/shots --tag=prod6fix   # 线上 180s 长曲（R6-04）：成片应 ≤45MiB 且直传单文件（出现「改用分片上传」即失败）
 bun scripts/review/wav-repack-e2e.mjs --base=https://music-reel.adep.top --file=output/review-r7/long-180s-24bit.wav --out=docs/reviews/round-7/shots --tag=prod7wav   # 线上 51.8MB 24bit 48kHz 立体声 180s WAV（R7-04）：Composer 重打包 16-bit（「转换中…」→「无损大文件已转为 16-bit WAV 直传（xx MB）」）→ 直传单 PUT（无分片）→ 直链试听 → 节拍 → 导出成片 ≤45MiB 直传单文件 → 作品库悬停秒播；生成 51.8MB 样本：ffmpeg -i public/assets/audio/long-180s.m4a -c:a pcm_s24le -ar 48000 -ac 2 output/review-r7/long-180s-24bit.wav
 bun scripts/review/capture.mjs --out=output/review-r2 --tag=r2      # 评审全页截图（桌面 + 移动 + 溢出/报错报告；ERR_NETWORK_CHANGED 等设备网络切换瞬态单独记入 transient，不算应用错误）
-bun scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top   # 按线上新 UI 刷新发布物料：重截 docs/screenshots/ 6 张（1440×900）+ 重录 preview.webp（640×1136 / 87 帧 / 13.15s）+ 重制 docs/social-preview.png（1280×640）；结束清理走查访客数据
+bun run verify:stickers   # 贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解，需先 bun run dev）
+bun run stickers:check    # 贴纸整包逐块字节比对（20 主题）
+bun run font:check        # 手写体三片并集/互斥/字形/逐字宽度一致性
+bun scripts/review/refresh-assets.mjs --base=https://music-reel.adep.top   # 按线上 3D 纸墙刷新发布物料：重截 docs/screenshots/ 6 张（1440×900）+ 重录 preview.webp（640×1136 / 95 帧 / 13.1s）+ 重制 docs/social-preview.png（1280×640）；结束清理走查访客数据
 bun scripts/review/patrol.mjs --base=https://music-reel.adep.top --quick  # 巡检入口（等价 bun run patrol:prod:quick；--out= 指定报告目录，默认 output/patrol/<时间戳>）
 ```
 
