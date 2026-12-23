@@ -51,33 +51,34 @@ const cases = [
 const realDateNow = Date.now
 const realPerfNow = performance.now.bind(performance)
 
-function withFakeClock(fn) {
+async function withFakeClock(fn) {
   let t = 1e12
   Date.now = () => (t += 1e9)
   performance.now = () => (t += 1e9)
-  try { return fn() } finally { Date.now = realDateNow; performance.now = realPerfNow }
+  try { return await fn() } finally { Date.now = realDateNow; performance.now = realPerfNow }
 }
 
+async function main() {
 for (const [name, beats, durMs, linesText] of cases) {
   const data = fixture(beats, durMs, linesText)
 
   // 1) 假时钟 vs 正常时钟
-  const lvReal = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
-  const lvFake = withFakeClock(() => buildLevel(data.plan, data.beats, manifest, data.lyrics, null))
+  const lvReal = await buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
+  const lvFake = await withFakeClock(() => buildLevel(data.plan, data.beats, manifest, data.lyrics, null))
   const sameClock = JSON.stringify(snap(lvReal)) === JSON.stringify(snap(lvFake))
   ok(sameClock, `${name} 假时钟布局逐字段一致`, `版号 ${lvReal.build.version} vs ${lvFake.build.version}  used ${lvReal.build.used}/${lvFake.build.used}`)
 
   // 2) 锁版复现：用全量搜索的入选版号锁定，必须逐字段一致
   const lockedPlan = JSON.parse(JSON.stringify(data.plan))
   lockedPlan.lockVersion = lvReal.build.version
-  const lvLocked = buildLevel(lockedPlan, data.beats, manifest, data.lyrics, null)
+  const lvLocked = await buildLevel(lockedPlan, data.beats, manifest, data.lyrics, null)
   const sameLock = JSON.stringify(snap(lvReal)) === JSON.stringify(snap(lvLocked))
   ok(sameLock, `${name} lockVersion 复现逐字段一致`, `locked=${lvLocked.build.locked} version=${lvLocked.build.version} used=${lvLocked.build.used}`)
 
   // 3) 旧 deadlineMs 被忽略：结果不变，deadlineIgnored=true
   const oldPlan = JSON.parse(JSON.stringify(data.plan))
   oldPlan.deadlineMs = 5000
-  const lvOld = buildLevel(oldPlan, data.beats, manifest, data.lyrics, null)
+  const lvOld = await buildLevel(oldPlan, data.beats, manifest, data.lyrics, null)
   const sameOld = JSON.stringify(snap(lvReal)) === JSON.stringify(snap(lvOld))
   ok(sameOld && lvOld.build.deadlineIgnored === true, `${name} 旧 deadlineMs 被忽略且不改选版`, `deadlineIgnored=${lvOld.build.deadlineIgnored} used=${lvOld.build.used}`)
 }
@@ -97,6 +98,9 @@ ok(layoutConfigHash(fpBase, sigA) !== layoutConfigHash(fpBase, sigB), '清单签
 // 对象枚举顺序打乱时签名仍一致（排序固定）
 const shuffledManifest = { night: manifestA.night, music: manifestA.music }
 ok(manifestSignature(shuffledManifest, picsA) === sigA, '清单签名与对象枚举顺序无关')
+}
 
-console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 建台确定性探针全部通过'}`)
-process.exit(fails.length ? 1 : 0)
+main().then(() => {
+  console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 建台确定性探针全部通过'}`)
+  process.exit(fails.length ? 1 : 0)
+}).catch((e) => { console.error('✗ 建台确定性探针异常：', e); process.exit(1) })

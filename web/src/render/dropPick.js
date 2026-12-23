@@ -8,6 +8,9 @@
 
 let modP = null
 
+// 让出一次事件循环（宏任务）：比选每个候选 seed 之间让主线程重绘，不改变任何选版输入。
+const yieldTask = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 /**
  * 懒加载关卡模块：和 iframe 里的引擎是同一份文件（public/marble-drop/js/level.js），
  * 走 fetch + Blob URL 取，避免 Vite 把 public 目录的 JS 当源码转译（dev 下会 500）。
@@ -49,12 +52,14 @@ export async function pickBestSeed({ makeData, seeds, manifest, budget = null })
       try {
         const data = makeData(sd)
         const plan = budget ? { ...data.plan, ...budget } : data.plan
-        const lv = attach(buildLevel(plan, data.beats, manifest, data.lyrics, data.pics))
+        const lv = attach(await buildLevel(plan, data.beats, manifest, data.lyrics, data.pics))
         const shift = Math.abs(lv.camAt(0)[0] - lv.camAt(lv.T0)[0])
         all.push({ seed: sd, camShift: Math.round(shift * 100) / 100 })
         // 0.05 的容差：几乎打平时留先算出来的那版，避免为了 0.01 换掉已经定下来的构图
         if (!best || shift < best.camShift - 0.05) best = { seed: sd, camShift: shift, data }
       } catch { /* 这一版算不出来就跳过 */ }
+      // 当前候选比选完后让出事件循环，再算下一个 seed
+      await yieldTask()
     }
     return best ? { ...best, all } : null
   } catch { return null }

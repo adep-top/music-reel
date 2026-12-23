@@ -43,7 +43,7 @@ const waitReady = (page) => page.waitForFunction(() => {
 async function levelSourceWithThrow() {
   const res = await fetch(new URL('marble-drop/js/level.js', DEV_URL).href)
   const src = await res.text()
-  const re = /export function buildLevel\([^)]*\)\s*\{/
+  const re = /export\s+async\s+function buildLevel\([^)]*\)\s*\{/
   if (!re.test(src)) throw new Error('未在 level.js 找到 buildLevel 签名，反证改写失败')
   const out = src.replace(re, (m) => `${m}\n  throw new Error('模拟关卡排布失败（引擎级反证）')`)
   return out

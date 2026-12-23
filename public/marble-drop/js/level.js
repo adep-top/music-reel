@@ -11,6 +11,10 @@ export const ZB = 1.0;    // 小球运动平面离墙的距离
 
 const GR = G * 5 / 7;     // 实心球沿轨道滚动的等效重力
 const ENTRY = [3.2, -6.5]; // 落到轨道入口时的速度（方向 = 轨道入口切线）
+
+// 让出一次事件循环（宏任务）：浏览器建台期间让主线程有机会重绘、处理已排队的进度消息；
+// 不碰任何排布/选版输入，Node 离线构建同样 await，结果一字节不变。
+const yieldTask = () => new Promise((resolve) => setTimeout(resolve, 0))
 const D2 = 0.46;          // 离开轨道到第一次碰撞的飞行时间
 const VUP = 9.0;          // 碰撞后向上的速度上限（= 最多弹起约 1.45 个单位）
 
@@ -1100,7 +1104,7 @@ function ctaItems(plan, lyrics, ev) {
 
 // ---------------------------------------------------------------- 入口
 
-export function buildLevel(plan, beats, manifest, lyrics, pics, director = null, onProgress = null) {
+export async function buildLevel(plan, beats, manifest, lyrics, pics, director = null, onProgress = null) {
   registerPics(pics);
   let ev = selectHits(plan, beats, lyrics);
   if (ev.length < 2) throw new Error('可用的拍点太少，检查 plan.sections 的时间和 beats.json');
@@ -1168,6 +1172,8 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null,
     // 长曲（312 拍 / 450+ 次碰撞）单版就要 1s 以上，而且 violations 常常停在同一个数上再也不降：
     // 连续 3 版没有改善就收手，避免白跑 20 多版（线上实测 24 版 29s × 6 次 = 128s 卡在「正在搭建 3D 舞台」）
     if (lockVersion < 0 && stale >= staleStop) break;
+    // 本版收尾后让出事件循环：父页/iframe 主线程先重绘、再处理下一条进度，逐版版次才画得出来
+    await yieldTask()
   }
   const lv = best;
   // 诊断：实际跑了几版、预算多少、入选版号、是否锁定版、旧 deadlineMs 是否被忽略、逐版违规数
@@ -1191,6 +1197,8 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null,
   // 带轨道的段落从球落上轨道那一刻算起（墙色、氛围跟着换）
   for (const r of lv.rails) if (r.sec > 0) lv.secs[r.sec].t0 = r.t0;
   lv.pics = Object.fromEntries(Object.entries(pics || {}).filter(([n]) => lv.hits.some(h => h.prop === n)));
+  // 全版跑完、进入贴花/装饰前再让出一次，避免装饰段把最后一条进度消息压在建完之后
+  await yieldTask()
   attach(lv);
   const d0 = PROF.on ? performance.now() : 0;
   decorate(lv, plan, manifest);

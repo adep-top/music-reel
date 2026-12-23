@@ -62,6 +62,11 @@ ok(!!prog, '进度序列已生成（__dropProgress）')
 const maskTexts = await page.evaluate(() => window.__p253mask || [])
 const dirty = maskTexts.filter((t) => /NaN|undefined|Infinity|-\s?\d+\s*秒/.test(t))
 ok(dirty.length === 0, '构建期间遮罩文本无 NaN/undefined/Infinity/负秒', dirty.slice(0, 3).join(' | '))
+// ETA 阈值：任何「约还需 X 秒」都必须 X≥1；X=0 就是假 ETA（0 秒比不显更糟）
+const etaRe = /约还需\s*(\d+)\s*秒/g
+const etaBad = []
+for (const t of maskTexts) { let m; while ((m = etaRe.exec(t))) { if (Number(m[1]) < 1) etaBad.push(t) } }
+ok(etaBad.length === 0, '遮罩 ETA 只在 ≥1 秒时出现（禁止「约还需 0 秒」）', etaBad.slice(0, 3).join(' | '))
 if (prog && timing) {
   const done = prog.log.filter((x) => x.phase === 'done')
   const versions = done.map((x) => x.version + 1)

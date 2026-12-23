@@ -112,7 +112,7 @@ async function buildSnapshot(productionBudget) {
       try {
         data = buildDropData({ title: '统计样本', lines, rhythm, durationMs: cfg.durMs, seed: 1 })
         for (const sec of data.plan.sections) if (typeof sec.prop === 'string' && sec.prop.startsWith('pic:')) sec.prop = 'note'
-        lv = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
+        lv = await buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
       } catch (e) {
         skipped++
         continue

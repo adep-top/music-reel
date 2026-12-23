@@ -91,6 +91,7 @@ function firstFrame(lv) {
 }
 
 // ---------- 跑样本 ----------
+async function main() {
 const freq = {}           // theme → Map(file → 次数)
 for (const t of Object.keys(manifest)) freq[t] = new Map()
 const perLevel = []       // { beats, distinct, nVisible, visibleCore, visibleMiss, bytesVisible, themes }
@@ -118,7 +119,7 @@ for (const cfg of BEAT_CONFIG) {
       data = buildDropData({ title: '统计样本', lines, rhythm, durationMs: cfg.durMs, seed })
       // 离线无立牌图库：pic:* 道具回退成普通 note，避免 PROPS 查表失败（不影响贴纸取样）
       for (const sec of data.plan.sections) if (typeof sec.prop === 'string' && sec.prop.startsWith('pic:')) sec.prop = 'note'
-      lv = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
+      lv = await buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
     } catch (e) {
       skipped++
       const k = e.message.split('\n')[0].slice(0, 60)
@@ -290,3 +291,6 @@ ${Object.entries(summary.themes).map(([t, th]) => `### ${t}（pack ${th.pack}B /
   await writeFile(join(ROOT, 'docs/research/sticker-hit-stats.md'), md)
   console.log('\n已写 docs/research/sticker-hit-stats.md / .json')
 }
+}
+
+main().catch((e) => { console.error('✗ 贴纸统计脚本异常：', e); process.exit(1) })

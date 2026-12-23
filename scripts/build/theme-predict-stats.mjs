@@ -83,6 +83,7 @@ function synthRhythm(beats, durMs) {
 }
 
 // ---------- 跑样本 ----------
+async function main() {
 const perLevel = []
 const levelInputs = []   // 留存原始输入供 durationMs 敏感性扫描复用
 let skipped = 0
@@ -110,7 +111,7 @@ for (const cfg of BEAT_CONFIG) {
       data = buildDropData({ title: '统计样本', lines, rhythm, durationMs: cfg.durMs, seed: 1 })
       // 离线无立牌图库：pic:* 道具回退普通 note，避免 PROPS 查表失败（不影响主题归属）
       for (const sec of data.plan.sections) if (typeof sec.prop === 'string' && sec.prop.startsWith('pic:')) sec.prop = 'note'
-      lv = buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
+      lv = await buildLevel(data.plan, data.beats, manifest, data.lyrics, null)
     } catch (e) {
       skipped++
       const k2 = e.message.split('\n')[0].slice(0, 60)
@@ -345,3 +346,6 @@ ${s.durationSensitivity.factors.map((f) => `| ×${f.factor} | ${f.levels} | ${f.
   await writeFile(join(ROOT, 'docs/research/theme-predict-stats.md'), md)
   console.log('\n已写 docs/research/theme-predict-stats.md / .json')
 }
+}
+
+main().catch((e) => { console.error('✗ 主题预测统计脚本异常：', e); process.exit(1) })

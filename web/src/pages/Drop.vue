@@ -237,6 +237,9 @@ const progressLine = computed(() => {
 })
 const etaLine = computed(() => {
   if (!progress.active) return ''
+  // 布局缓存命中（locked）：只跑 1 版，剩余版数按 0 算，不显示 ETA；
+  // 否则按 tries 全量扣剩余会得出「还要 4 秒」而实际 0.7s 建完的假 ETA。
+  if (progress.locked) return ''
   const done = progress.versionMs.length
   if (done < 1) return '' // 样本不足：只显已用秒，不假 ETA
   const avg = progress.versionMs.reduce((a, b) => a + b, 0) / done
@@ -504,6 +507,9 @@ function writeLayoutCache(key, seed, version) {
 
 async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
   const buildT0 = performance.now()
+  const __dropPhase = (window.__dropPhase = [])
+  const mark = (label) => __dropPhase.push({ label, at: Math.round(performance.now() - buildT0) })
+  mark('start')
   loadingText.value = '正在搭建 3D 舞台…'
   // P2-53 进度状态复位（版次单调不减由 applyProgress 守）
   progress.active = true
@@ -561,8 +567,10 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   if (count > 1) {
     loadingText.value = '正在比选镜头最稳的一版…'
     const pickT0 = performance.now()
+    mark('pick-start')
     picked = await pickBestSeed({ makeData, seeds: cands, manifest, budget: dropTries(beatN, { pick: true }) })
     pickMs = Math.round(performance.now() - pickT0)
+    mark('pick-done')
     if (disposed) return
   }
   const data = picked?.data || makeData(picked?.seed || cands[0])
@@ -574,6 +582,7 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
   loadingText.value = '正在搭建 3D 舞台…'
   await destroyStage()
   const stageClock = performance.now()
+  mark('stage-start')
   const s = await DropStage.create({
     plan: data.plan, beats: data.beats, lyrics: data.lyrics, manifest, pics: data.pics,
     w: size.w, h: size.h, shadowSize: size.shadow,
@@ -585,6 +594,7 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     onProgress: applyProgress,
   })
   const stageMs = Math.round(performance.now() - stageClock)
+  mark('stage-done')
   if (disposed) { s.dispose(); return }
   const best = s
   const bestData = data

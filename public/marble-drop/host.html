@@ -47,7 +47,7 @@
         // v3.58：ctor / setLevel 计时默认就记（performance.now() 差值，无高频采样、无阻塞请求）；
         // 逐版明细仍只在 ?profile=1 下进 info.profile。
         const b0 = performance.now();
-        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director, this.postProgress));
+        level = attach(await buildLevel(plan, beats, manifest, lyrics, pics, director, this.postProgress));
         const b1 = performance.now();
         const s0 = performance.now();
         stage = new Stage(canvas, { capture: true, shadowSize });
