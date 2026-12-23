@@ -53,7 +53,7 @@ plan 预算：tries=6 deadlineMs=5000
 
 - `used < tries`：**236 / 250** 关；其中**与基线排布不同：0 关**。
 - 312 拍档：多数 `used=3–5/6`，buildMs 中位 81ms、最大 3553ms；#243 本机 `used=6/6`，未漂移。
-- 说明：236 关早停里绝大多数是 52 拍档 `staleStop`（连续 3 版无改善）触发，不是 deadline；长曲档的 deadline 早停才是慢机掉排布的风险点（见 `known-limits.md` §4）。
+- 说明：236 关早停里绝大多数是 52 拍档 `staleStop`（连续 3 版无改善）触发，不是 deadline；长曲档的 deadline 早停才是慢机掉排布的风险点（见 `known-limits.md` §3）。
 
 ## 4. 用法
 

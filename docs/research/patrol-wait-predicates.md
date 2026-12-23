@@ -236,17 +236,29 @@ H20/H21 收口后，`scripts/` 内仍有 18 处脚本自带 `page.goto(..., { wa
 
 **结论：保留 `domcontentloaded` 默认，未采纳 commit。** commit 只等导航提交，60s 选择器预算被耗在等模块下载上；dev 限速下 home 选择器 60s 未就位，而 DCL 等脚本解析完再开始轮询。静态站点（prod 形态）两档均通过，差异不构成改门槛理由。localhost 吞吐 cap 偏松（H20 已记录），dev 限速结果属环境噪声，不据此判代码红。
 
-### 6.6 静态站点真实脚本 + 真红反证
+### 6.6 静态站点真实脚本 + 脚本级 15KB/s 反证
 
-- **静态站点（`bun run build && bun run serve`，8787，与线上同形态打包产物）正常带宽**：
-  - `verify-ai-config-ui.mjs`：36 ✓ / exit 0（首页/音乐台入口、配置持久化、生成→编排台、未配置弹窗、移动端 36/36 片就位、控制台 0 报错）。
-  - `export-webm.mjs`：节拍 52 拍落库（`sourceUrl=true`），导出 14s（门槛 ≤45s），webm 19.1MB，errors none / exit 0。
-  - 导航门槛由 §6.5 限速探针覆盖；脚本重资产步骤（19MB 导出下载）不在 15KB/s 下跑，如实标注。
+#### 6.6.1 正常带宽基线（对照档，`bun run build && bun run serve`，8787，与线上同形态打包产物）
+
+- `verify-ai-config-ui.mjs`：**36 ✓ / 0 ✗ / exit 0**（首页/音乐台入口、配置持久化、生成→编排台、未配置弹窗、移动端 36/36 片就位、控制台 0 报错）。
+- `export-webm.mjs`：节拍 52 拍落库（`sourceUrl=true`），导出 **20.9s**（门槛 ≤45s），webm **19.1MB**（19,096,782B），errors none / exit 0。
+
+#### 6.6.2 脚本级 15KB/s（不是导航探针）
+
+限速注入在 `scripts/verify/browser.mjs`：`THROTTLE_KBPS`（>0 时给每个新页面挂 CDP `Network.emulateNetworkConditions`，download/upload throughput = kbps×1024、latency 20ms）+ 可选 `THROTTLE_STATS_FILE`（浏览器关闭时写实测字节数 / 资源数 / 速率）。**未设 env 时钩子完全不生效**：不挂 CDP、不监听事件，`launchBrowser()` 路径与本轮之前一致。实测在静态站点 8787 上跑两个真实迁移脚本，数字如下（断言不放宽、不 catch 吞错；失败项按 H20 记环境受限并给速率）：
+
+| 脚本 | 通过 / 失败项 | 总耗时 | 超时类型 | 实测吞吐（CDP 采集） | 卡点与承诺门槛 |
+| --- | --- | --- | --- | --- | --- |
+| `export-webm.mjs` | 前置 5 步通过：home 导航、夹具歌曲/作品落库、legacy 导航、canvas 就位、节拍 52 拍（`sourceUrl=true`）；**失败 1 项**：`waitForSelector('a[download="reel.webm"]', 180000)` 180s 未就绪（链接 hidden，360 次轮询均未显） | 213s（180s 等待 + 33s 前置） | 选择器竞态超时（非导航超时） | 9,475,984B / 212.5s ≈ **43.6KB/s**（localhost cap 偏松，未达 15KB/s 严格值，H20 已记录） | **不承诺 15KB/s**。卡点：19.1MB 成片分片**上传**在限速上传下 180s 内传不完（成片 blob 读回走 `blob:` URL，不经网络下载，19MB 下载不构成阻塞）；按 19.1MB / 160s 估算上传需 **≥约 120KB/s**（该档未实测，为估算门槛） |
+| `verify-ai-config-ui.mjs` | 两次限速运行均 **exit 1**、**0 ✗**；通过项随排队波动：运行 A **28 ✓**（场景 1–3 过，卡在场景 4「载入示例作品进编排台」）、运行 B **2 ✓**（卡在场景 1「一键体验示例作品」）；硬超时均为 `waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, 15000)` 15s 未命中 | A 148.4s / B 45.3s | 导航 URL 等待超时（非选择器） | A 7,783,393B / 148.4s ≈ **52.5KB/s**；B 614,869B / 45.3s ≈ **13.3KB/s**（localhost cap 波动大） | **不承诺 15KB/s**。追踪探针（`output/p248-probe/aiui-trace.mjs`）：示例作品创建 API（`GET /api/videos`）排在引擎预取资产（three 691KB + level/scene/props/fx + 热片字体 + icons/props json ≈1.8MB）之后排队，15s 门限内未排空；另一追踪轮次 API 180–573ms 即响应（localhost 限速额度波动，非稳定复现）。按引擎预取 ~1.8MB / 15s 估算判绿需 **≥约 120KB/s**（未实测该档） |
+
+- **`render-frames.mjs` 在打包产物上不适用**：脚本体内 `import('/web/src/render/engine.js')` 是 dev 路径，静态站点 404；按预案第二脚本改用 `verify-ai-config-ui.mjs`。
+- 两条失败均**不得**记为「代码红」：产品链路在 15KB/s 下排不进脚本既有门限，属带宽受限；线上巡检由 patrol 前置资源探测 `envLimited` 标注跳过，不在脚本内吞错。反之带宽正常但真失败仍非零退出。
 - **真红注入反证（脚本级，非合成探针）**：在 `verify-ai-config-ui.mjs` 临时注入 `ok(false, 'P2-48 注入失败反证')`，运行如期 **exit 1** 并打印 `✗ P2-48 注入失败反证（临时，验完撤回）`；验完撤回，`git diff` 干净。
 
 ### 6.7 验收数字
 
-`verify:all -- --no-browser` 通过；`verify:wait-predicates` 4/4；`verify:drop` 22、`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:no-tts` 14、`verify:fast-song-guard` 通过；本地 patrol functional 35/0、capture 21 图 / 0 溢出 / errors 0；线上 `patrol:prod:quick` 全绿（functional 35/0、capture 21、prod-e2e `ok=true` direct-single、`levelBuild` 中位 11ms / 基线 20ms、`envLimited=false`，three 3500KB/s、index 14748KB/s）。
+`verify:all -- --no-browser` 通过（快照 250 关 / skipped 0 / sha 一致，181.4s）；`verify:wait-predicates` 4/4；`verify:drop` 22、`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:no-tts` 14、`verify:fast-song-guard` 通过；本地 patrol functional 35/0、capture 21 图 / 0 溢出 / errors 0（本地 prod-e2e 直链断言为 sim 存储已知差异）；线上 `patrol:prod:quick` 复跑全绿（functional 35/0、capture 21 errors 0、prod-e2e `ok=true` direct-single，导出 32.4s / upload 23.2s、`levelBuild` 中位 10ms / 基线 20ms、`envLimited=false`，three 2193KB/s、index 12066.8KB/s）；首跑 `ERR_NETWORK_CHANGED` 瞬时抖动致 capture 字体/bg `ERR_ABORTED`、prod-e2e 节拍挂起，复跑消除。
 
 ### 6.8 遗留
 
