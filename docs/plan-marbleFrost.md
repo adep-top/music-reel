@@ -205,7 +205,9 @@
 
 **验收**：本地 functional 35/0、capture 21 图 / overflow 0 / errors 0；`verify:wait-predicates` 四断言通过；`auto:e2e` 21/0、`no-tts` 14/0、`drop` 22、`drop:calib` 32、`verify:all --no-browser` 通过；线上 `patrol:prod:quick` 全绿；快照 sha256 `211b99a2…` 一致；`CACHE_VERSION=md-v11`；未发布。
 
-**遗留**：`verify-ai-config-ui.mjs` 场景 2「尚未配置」断言在本机站点级 env 已配置的环境下不成立（状态条显示「站点统一 AI 音乐服务已启用」），属环境相关断言；脚本场景 4 已用 mock 兜底未配置路径。
+**收尾（同日补丁）**：`verify-ai-config-ui.mjs` 场景 2 状态条断言改为按站点真实状态分支——同源读 `GET /api/points` 的 `pricing.siteConfigured`：未配置断言「尚未配置 AI 音乐服务」+「配置 AI 服务」入口；已配置断言「站点统一 AI 音乐服务已启用」+「使用自带 Key」入口与弹窗可用；`FORCE_SITE_UNCONFIGURED=1` 路由兜底未配置态。两种环境各跑一轮均全绿（已配置 36 ✓、未配置 36 ✓）。
+
+**遗留**：仓内无 250 关快照重算脚本（见研究报告 §5.4）；`verify:ai-ui` 未纳入 `verify:all` 浏览器段（需先 `bun run build` + `bun run serve`），命令清单已写明前置。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

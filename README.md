@@ -202,7 +202,7 @@ bun run verify:render    # 浏览器按需：抽帧到 output/verify-frames/，�
 bun run verify:export    # 浏览器按需：为当前访客现建样板作品（scripts/verify/fixture-video.mjs）后走完整导出（门槛 ≤1.5×曲长）
 bun run verify:export2   # 浏览器按需：同页连续导出两次（WebM→MP4），ffmpeg 抽帧断言片中没有终帧副本穿插、PTS 不回退（防「残留 rAF 循环污染画布」回归；需 ffmpeg/ffprobe）
 bun run verify:export:precise            # R9：精确帧通道断言（帧数=时长×fps、VP9+Opus、耗时≤曲长）；FORMAT=mp4 验 H.264+AAC+moov 前置；LEGACY=1 强制回退录制通道对照
-bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（33 项，需先 build + serve；BASE_URL 可指线上/本地）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
+bun scripts/verify/verify-ai-config-ui.mjs   # 浏览器端到端（36 项，需先 build + serve；BASE_URL 可指线上/本地；状态条断言按站点是否已配置 AI 分支，FORCE_SITE_UNCONFIGURED=1 兜底未配置态）：AI 配置弹窗/帮助悬浮与点按/申请链接/测试连接/保存持久化/用自备 mock 桥接跑通生成→编排台/一键示例作品桌面与移动端；截图 output/verify-ai/
 bun scripts/review/functional.mjs --base=http://127.0.0.1:5173   # 评审走查（35 项：桌面 A1–A10 + 移动 B1–B3 + 第 1 轮修复复核 C1–C8 + 第 3 轮 UI 回归 D1–D4 + 第 4 轮优化回归 E1–E5 + 第 5 轮直传回归 F1–F4：直链成片 <video src=adep.top> 且打开无 /api/audio 预取 / 悬停即播 / fetch 直链下载字节一致 / 歌曲优先直传（本地真实跨域预检 204+PUT 201、线上 route 拦截校验 XHR PUT 与不落旧 multipart））
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=export --out=docs/reviews/round-5/shots --tag=prod5   # 线上真实端到端：示例导出（「渲染中 x%」→「上传成片 x%」直传进度）→ 单文件直链登记 → 下载 ffprobe → 作品库打开无 /api/audio 预取 → <video> 直链悬停即播 → fetch(直链) 下载校验（含 512KB Range 网络采样）
 bun scripts/review/prod-e2e.mjs --base=https://music-reel.adep.top --case=big --file=output/review-r3/big-60s.wav --out=docs/reviews/round-5/shots --tag=prod5   # 线上 10MB 音频：直传单 PUT（「上传中 x%」）→ 直链试听 → 节拍分析（直链 fetch，0 次 /api/audio）→ 导出 → 作品库 + 下载校验

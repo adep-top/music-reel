@@ -122,9 +122,34 @@ try {
     page.on('console', (m) => { if (m.type() === 'error') errors.push('[desktop-cfg] ' + m.text()) })
     page.on('pageerror', (e) => errors.push('[desktop-cfg] PAGEERROR ' + e.message))
 
+    // FORCE_SITE_UNCONFIGURED=1：路由兜底把站点 pricing.siteConfigured 置 false（不改站点 env / 生产），
+    // 用于在「站点未配置」环境下回归未配置分支。
+    if (process.env.FORCE_SITE_UNCONFIGURED) {
+      await page.route('**/api/points', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, balance: 0, packages: [], orders: [], channels: [], pricing: { aiMusicCost: 5, siteConfigured: false, exportHdCost: 10 } }),
+      }))
+    }
     await page.goto(BASE_URL + '/#/composer', { waitUntil: 'networkidle' })
-    ok((await page.locator('.ai-status-bar').innerText()).includes('尚未配置 AI 音乐服务'), '音乐台 AI 模式显示「尚未配置」状态条')
-    await page.getByRole('button', { name: /配置 AI 服务/ }).first().click()
+    // 读站点真实状态（与前端同源：GET /api/points → pricing.siteConfigured），按状态分支断言，不放宽成任意文案
+    const siteConfigured = await page.evaluate(async () => {
+      const headers = { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
+      const res = await fetch('/api/points', { headers }).then((r) => r.json()).catch(() => ({}))
+      return !!res?.pricing?.siteConfigured
+    })
+    const statusText = await page.locator('.ai-status-bar').innerText()
+    if (siteConfigured) {
+      ok(statusText.includes('站点统一 AI 音乐服务已启用'), '站点已配置：状态条显示「站点统一 AI 音乐服务已启用」')
+      // 站点已配置仍必须保留前端自带 Key 入口 / 弹窗可用（不能因站点统一配置跳过 BYOK 能力）
+      const byokBtn = page.locator('.ai-status-bar button:has-text("使用自带 Key")')
+      ok(await byokBtn.count() === 1, '站点已配置仍提供「使用自带 Key」入口')
+      await byokBtn.first().click()
+    } else {
+      ok(statusText.includes('尚未配置 AI 音乐服务'), '站点未配置：状态条显示「尚未配置 AI 音乐服务」')
+      ok(await page.locator('.ai-status-bar button:has-text("配置 AI 服务")').count() === 1, '未配置显示「配置 AI 服务」入口')
+      await page.getByRole('button', { name: /配置 AI 服务/ }).first().click()
+    }
     await page.waitForSelector('.ai-dialog', { timeout: 5000 })
     const dialog = page.locator('.ai-dialog')
     ok(await dialog.isVisible(), '点击后弹出 AI 配置弹窗')
