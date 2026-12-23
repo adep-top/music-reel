@@ -68,6 +68,14 @@ function readJson(file) {
   try { return JSON.parse(readFileSync(join(OUT, file), 'utf8')) } catch { return null }
 }
 
+// 0a) 线上身份标记校验（P2-50）：纯 HTTP 只读，不依赖浏览器/带宽探测；envLimited 提前退出前先跑。
+//     下载失败脚本记 unknown 退出 0；硬红（标记缺失/版本不符/账本不符/缓存头不符）退出 1。
+{
+  const step = runStep('prod-markers', 'scripts/verify/verify-prod-markers.mjs', [`--base=${BASE}`], 5 * 60 * 1000)
+  step.ok = step.exitCode === 0
+  summary.reports.prodMarkers = { exitCode: step.exitCode, sec: step.sec }
+}
+
 // 0) 关键资源速率前置探测（v3.61）：环境受限直接出受限结论、0 退出，不把限速噪声跑成代码红。
 {
   const browser = await launchBrowser()
@@ -91,8 +99,9 @@ if (summary.envLimited) {
   summary.finishedAt = new Date().toISOString()
   summary.totalSec = +((new Date(summary.finishedAt) - new Date(summary.startedAt)) / 1000).toFixed(1)
   writeFileSync(join(OUT, 'patrol-summary.json'), JSON.stringify(summary, null, 2))
+  const hardFail = summary.steps.some((s) => s.ok === false)
   console.log(`\n[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env，不计 PASS）· 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
-  process.exit(0)
+  process.exit(hardFail ? 1 : 0)
 }
 
 // 1) functional（prod）

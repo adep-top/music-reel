@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "comment": "线上身份校验标记清单。每条：target=取值目标（sw=sw.js / level=引擎 level.js / drop=Drop 懒加载 chunk）；kind=version 时正则捕获组与仓库文件解析值比对，kind=present 时只要求命中；pattern 为 JS RegExp 源码。每条标记都必须先在本地产物里实测命中过再保留（见 scripts/release/identity.mjs 的本地校验）。",
+  "markers": [
+    {
+      "id": "sw-cache-version",
+      "target": "sw",
+      "kind": "version",
+      "repoFile": "public/sw.js",
+      "pattern": "CACHE_VERSION\\s*=\\s*'([^']+)'",
+      "required": true,
+      "desc": "sw.js 清单版本必须与仓库当前值一致"
+    },
+    {
+      "id": "level-version",
+      "target": "level",
+      "kind": "version",
+      "repoFile": "public/marble-drop/js/level.js",
+      "pattern": "LEVEL_VERSION\\s*=\\s*(\\d+)",
+      "required": true,
+      "desc": "引擎 LEVEL_VERSION 必须与仓库当前值一致"
+    },
+    {
+      "id": "level-deadline-ignored",
+      "target": "level",
+      "kind": "present",
+      "pattern": "deadlineIgnored",
+      "required": true,
+      "desc": "旧 deadlineMs 被忽略并记 deadlineIgnored 的逻辑在位"
+    },
+    {
+      "id": "level-lock-version",
+      "target": "level",
+      "kind": "present",
+      "pattern": "lockVersion",
+      "required": true,
+      "desc": "布局缓存锁版复现参数 lockVersion 在位"
+    },
+    {
+      "id": "level-stale-stop",
+      "target": "level",
+      "kind": "present",
+      "pattern": "staleStop",
+      "required": true,
+      "desc": "连续 staleStop 版无改善早停在位"
+    },
+    {
+      "id": "drop-layout-cache-key",
+      "target": "drop",
+      "kind": "present",
+      "pattern": "mr-drop-layout",
+      "required": true,
+      "desc": "布局缓存键前缀 mr-drop-layout 在位"
+    },
+    {
+      "id": "drop-layout-source",
+      "target": "drop",
+      "kind": "present",
+      "pattern": "layoutSource",
+      "required": true,
+      "desc": "布局来源观测字段 layoutSource 在位"
+    },
+    {
+      "id": "drop-signature-template",
+      "target": "drop",
+      "kind": "present",
+      "pattern": "\\$\\{c\\}##\\$\\{u\\}",
+      "required": true,
+      "desc": "贴纸/立牌清单签名拼接模板 `${c}##${u}` 在位（缺失即线上回退到不含清单签名的旧构建）"
+    }
+  ]
+}
