@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import {
   repoRoot, git, readRepoExpectations, platformSiteInfo, extractAssets,
-  evaluateIdentity, readLedger, appendLedger,
+  evaluateIdentity, readLedger, appendLedger, pickSiteIdentity,
 } from './identity.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
