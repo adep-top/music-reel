@@ -24,7 +24,7 @@ const initialInvoice = computed(() => q('invoice'))
         <template v-if="accountState.loggedIn">
           已登录：{{ accountState.account?.displayName || '平台账号' }} · 积分与订单已绑定账号
         </template>
-        <template v-else>当前为游客资产 · 仅本浏览器可见</template>
+        <template v-else>当前为游客资产 · 仅本浏览器保存 · 登录后自动归并</template>
       </div>
       <nav class="points-quick-nav" aria-label="积分中心快捷入口">
         <RouterLink to="/points?tab=recharge" data-testid="points-nav-recharge">购买积分</RouterLink>

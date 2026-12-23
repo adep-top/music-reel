@@ -39,6 +39,7 @@ const payChannel = ref(readSavedChannel())
 const creatingId = ref('')
 const errorText = ref('')
 const notice = ref('')
+const guestPaidCta = ref(false)
 const pay = ref(null)
 const syncing = ref(false)
 const payStatusText = ref('')
@@ -247,6 +248,13 @@ async function reload() {
   }
 }
 
+function markGuestPaidCta() {
+  if (!accountState.loggedIn) guestPaidCta.value = true
+}
+watch(() => accountState.loggedIn, (loggedIn) => {
+  if (loggedIn) guestPaidCta.value = false
+})
+
 function startPay(order) {
   if (!order?.payUrl) {
     errorText.value = '订单缺少收银台地址，请刷新订单状态后重试'
@@ -254,6 +262,7 @@ function startPay(order) {
   }
   errorText.value = ''
   notice.value = ''
+  guestPaidCta.value = false
   payStatusText.value = '等待支付…'
   pay.value = { id: order.id, payUrl: order.payUrl, points: order.points, channel: order.channel || activeChannel.value, expiresAt: order.expiresAt ?? null }
   pollCount = 0
@@ -284,6 +293,7 @@ async function onPaid(res) {
   payStatusText.value = ''
   errorText.value = ''
   notice.value = `支付成功，已到账 ${pts} 积分`
+  markGuestPaidCta()
   await reload()
   if (ordersState.loaded) await loadOrders(true)
 }
@@ -664,6 +674,7 @@ async function refreshOrder(order) {
     const res = await api.points.syncOrder(order.id)
     if (res?.paid) {
       notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
+      markGuestPaidCta()
       await reload()
       if (ordersState.loaded) await loadOrders(true)
       if (detailOrder.value?.id === order.id && res?.order) detailOrder.value = res.order
@@ -699,6 +710,7 @@ async function closeOrder(order) {
     const res = await api.points.closeOrder(order.id)
     if (res?.paid) {
       notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
+      markGuestPaidCta()
     } else if (res?.closed) {
       notice.value = '订单已关闭'
     }
@@ -1316,12 +1328,22 @@ onBeforeUnmount(() => {
           <button type="button" class="account-bar-btn" @click="logoutAndReset">退出登录</button>
         </template>
         <template v-else>
-          <p class="account-bar-hint" data-testid="account-ownership-hint">资产归属：当前游客（仅本浏览器可见）。登录后积分 / 订单 / 发票跨设备同步；游客先充值 / 开票再登录会自动归并到账号。</p>
+          <p class="account-bar-hint" data-testid="account-ownership-hint">资产归属：当前游客（仅本浏览器保存）。清除浏览器数据或更换设备将无法找回；登录后积分 / 订单 / 发票跨设备同步，游客先充值 / 开票再登录会自动归并到账号。</p>
           <button type="button" class="account-bar-btn" @click="loginWithAdep">登录账号</button>
         </template>
       </div>
 
       <p v-if="notice" class="points-notice" data-testid="points-notice">{{ notice }}</p>
+      <div v-if="guestPaidCta && !accountState.loggedIn" class="guest-paid-cta" data-testid="guest-paid-login-cta">
+        <div class="guest-paid-copy">
+          <b>请登录账号保存本次积分</b>
+          <span>当前积分仅保存在本浏览器，清除浏览器数据或更换设备将无法找回；登录后自动归并到账号并跨设备同步。</span>
+        </div>
+        <div class="guest-paid-actions">
+          <button type="button" class="btn-mini guest-paid-login-btn" data-testid="guest-paid-login-btn" @click="loginWithAdep">登录账号保存积分</button>
+          <button type="button" class="btn-ghost" data-testid="guest-paid-dismiss" @click="guestPaidCta = false">暂不登录</button>
+        </div>
+      </div>
       <p v-if="errorText" class="points-error" data-testid="points-error">{{ errorText }}</p>
 
       <!-- 支付浮层：div 内嵌 adep.top 托管收银台 iframe，外层接收 postMessage -->
@@ -2069,6 +2091,20 @@ onBeforeUnmount(() => {
 .points-notice, .points-error { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; }
 .points-notice { background: rgba(139, 232, 192, 0.12); border: 1px solid rgba(139, 232, 192, 0.32); color: #a9f0d0; }
 .points-error { background: rgba(255, 120, 140, 0.12); border: 1px solid rgba(255, 120, 140, 0.32); color: #ffb3c0; }
+.guest-paid-cta {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 12px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255, 215, 138, 0.1); border: 1px solid rgba(255, 215, 138, 0.38);
+}
+.guest-paid-copy { display: flex; flex-direction: column; gap: 4px; flex: 1 1 280px; min-width: 0; }
+.guest-paid-copy b { font-size: 13px; color: #ffe1a3; }
+.guest-paid-copy span { font-size: 12.5px; line-height: 1.6; color: var(--text-2, #c3c8e6); }
+.guest-paid-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.guest-paid-login-btn {
+  color: #1b1608; font-weight: 700; border-color: rgba(255, 215, 138, 0.7);
+  background: linear-gradient(135deg, #ffe0a0, #ffd078);
+}
+.guest-paid-login-btn:hover { filter: brightness(1.05); background: linear-gradient(135deg, #ffe7b3, #ffd98c); }
 
 /* ---------- 页签 ---------- */
 .points-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }

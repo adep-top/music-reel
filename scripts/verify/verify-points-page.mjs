@@ -75,6 +75,16 @@ ok(center.includes('开票申请已提交${app.applyNo') && center.includes('hig
 ok(center.includes('已退款订单不可开票') && center.includes('已退款订单不可申请开票'), '已退款订单不可开票提示（可开票列表 + 订单详情）')
 ok(!center.includes('eligibleError.value'), '提交校验/错误写入响应式字段（不再误用 eligibleError.value）')
 
+console.log('\n== 4e. 游客付费后强登录引导（对齐 image-text-edit 2026-12-23 优化） ==')
+ok(center.includes('const guestPaidCta = ref(false)') && center.includes('function markGuestPaidCta()'), '游客付费引导状态与标记函数存在')
+ok((center.match(/markGuestPaidCta\(\)/g) || []).length >= 4, '支付成功回调 / 订单刷新 / 关单核验均已触发游客登录引导')
+ok(center.includes('if (res?.paid) {\n      notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`\n      markGuestPaidCta()'), '订单刷新支付成功时展示引导')
+ok(center.includes('watch(() => accountState.loggedIn') && center.includes('guestPaidCta.value = false'), '登录后自动隐藏游客引导')
+ok(center.includes('guestPaidCta.value = false') && center.includes('function startPay') , '重新发起支付时清除旧引导')
+ok(center.includes('data-testid="guest-paid-login-cta"') && center.includes('data-testid="guest-paid-login-btn"') && center.includes('@click="loginWithAdep"'), '引导卡片提供登录按钮触发平台账号登录')
+ok(center.includes('清除浏览器数据或更换设备将无法找回') && center.includes('登录账号保存积分'), '游客资产提示明确本机保存风险与登录保存收益')
+ok(page.includes('当前为游客资产 · 仅本浏览器保存 · 登录后自动归并'), '独立页头部同步游客保存提示')
+
 console.log('\n== 5. 移动端布局与构建 ==')
 ok(center.includes('.points-page-wrap .points-panel.embedded') && center.includes('@media (max-width: 640px)'), '独立页嵌入样式 + 移动端媒体查询')
 ok(page.includes('@media (max-width: 640px)'), '独立页头部移动端适配')

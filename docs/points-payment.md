@@ -603,3 +603,20 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - **云函数**：`bun run deploy` 发布 12 函数（`points v22` 含 `mp-*` 路由、`invoices v12`、`songs v39`、`assets v29`、`audio v30`、`auth v10`、`lyrics v29`、`points-ops v6`、`points-pay-notify v20`、`points-reconcile v9`、`repo v26`、`videos v31`）；env 写入后复跑发布无变更（平台 env 动态生效）。
 - **前端**：从干净 HEAD `50bce2e` 临时 worktree 构建并 `site deploy site --spa`（构建 `2026-12-22T09:54:13.834Z`，线上 `index-BRMA9tu9.js / index-B4-lLFan.css`，首屏包不含 `WebGLRenderer`）。
 - **线上冒烟**：`smoke:points` 37/37；`POST /api/points/mp-status` 未登录 401 `LOGIN_REQUIRED`；`GET /api/invoices/eligible-orders` 200；`verify:points-mp` 53 项、`verify:invoices` 74 项本地回归通过。真实公众号关注/签到需登录账号后扫码完成（本轮未执行真实扫码）。
+
+## 游客付费后登录引导与资产保存提示（2026-12-23，PAY-17，参照 image-text-edit）
+
+### 背景与取舍
+- image-text-edit 2026-12-23 的游客积分优化包含：游客令牌 7 天到期文案、付费成功登录强引导、游客配额限流降级文案、平台归并失败兜底测试。
+- music-reel 的游客身份是浏览器本地持久 visitor id（非 `ite_guest` 7 天 KV 令牌），**没有服务端到期时间**，因此不照搬到期倒计时与配额降级文案；后端归并已由 PAY-09 覆盖（含平台 merge 失败不落绑定/不发 token），**无需改后端**。
+- 本次只迁适用且必要的两点：游客付费成功后的强登录引导、游客资产仅本机保存的风险提示。
+
+### 前端改动
+- `web/src/components/PointsCenter.vue`：新增 `guestPaidCta` 状态与 `markGuestPaidCta()`（`onPaid`、`refreshOrder` 返回 paid、`closeOrder` 核验 paid 三处触发；`startPay` 清空；`watch(accountState.loggedIn)` 登录后隐藏）。未登录时在到账提示下方显示 `data-testid="guest-paid-login-cta"` 卡片：「请登录账号保存本次积分」+「当前积分仅保存在本浏览器，清除浏览器数据或更换设备将无法找回；登录后自动归并到账号并跨设备同步」，按钮 `guest-paid-login-btn` 调 `loginWithAdep`，另有「暂不登录」关闭。
+- 游客账号栏文案改为「资产归属：当前游客（仅本浏览器保存）。清除浏览器数据或更换设备将无法找回；登录后积分 / 订单 / 发票跨设备同步，游客先充值 / 开票再登录会自动归并到账号。」
+- `web/src/pages/PointsPage.vue` 页头游客身份改为「当前为游客资产 · 仅本浏览器保存 · 登录后自动归并」。
+
+### 验证
+- `scripts/verify/verify-points-page.mjs` 新增 4e 节 8 项断言（状态/触发点/登录后隐藏/重新支付清理/登录按钮/风险文案/页头提示）。
+- 通过：`bun scripts/verify/verify-points-page.mjs`、`bun run verify:points`、`bun run verify:account`、`bun run verify:points-mp`、`bunx --bun vite build`（`index-Ds-ZfJIJ.js` / `index-B-jKu-wU.css`）。
+- 未改云函数、数据库与环境变量，无需迁移或发布 functions；前端可按常规 `site:deploy` 发布。
