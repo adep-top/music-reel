@@ -52,7 +52,7 @@
 - 判定分级：chunk 完整下到、标记缺失 / 版本不符 / chunk 身份不符 / 缓存头不符 = 硬红（退出 1）；下载失败 / 超时 = 环境不可达，记 `unknown`（退出 0，不记 PASS）。
 - **账本比对**：有本机账本时，线上 index/Drop 名必须等于账本最近一次本机发布记录；不一致出可读红（「线上产物不是本机账本记录的那次发布，可能被并行线/其它机器覆盖」+ 下一步：正常发布走 `bun run release`；确认是他人正常发布则 `bun run verify:prod-markers --adopt` 认领并写账本）。无账本时明确说明跳过该项，不静默算通过；不一致**不降为 warn**。
 - **破缓存**：`level.js`（`/marble-drop/*` 仅 `max-age=600`）、`/index.html`、`/` 等非 immutable 抓取带 `?v=<运行戳>`，避免 CDN/本地缓存返回 10 分钟内旧副本误判；`/assets/*` 按 immutable-by-name、`/sw.js` 按 no-cache 不加破缓存（代码注释写明理由）。
-- 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/*` `max-age=600`。
+- 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache、`/marble-drop/*` `max-age=600`。大体积 assets index 的头检测走 **HEAD** 只读响应头（弱网不拉 273KB body；HEAD 不支持/405 或失败再回落 GET）；`/index.html`、`/`、`/sw.js` 体小保持 GET。实测 HEAD 0B / 0.45s，GET 273,031B / 13.74s。
 
 ## 5. 接入巡检
 
