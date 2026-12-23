@@ -207,7 +207,21 @@
 
 **收尾（同日补丁）**：`verify-ai-config-ui.mjs` 场景 2 状态条断言改为按站点真实状态分支——同源读 `GET /api/points` 的 `pricing.siteConfigured`：未配置断言「尚未配置 AI 音乐服务」+「配置 AI 服务」入口；已配置断言「站点统一 AI 音乐服务已启用」+「使用自带 Key」入口与弹窗可用；`FORCE_SITE_UNCONFIGURED=1` 路由兜底未配置态。两种环境各跑一轮均全绿（已配置 36 ✓、未配置 36 ✓）。
 
-**遗留**：仓内无 250 关快照重算脚本（见研究报告 §5.4）；`verify:ai-ui` 未纳入 `verify:all` 浏览器段（需先 `bun run build` + `bun run serve`），命令清单已写明前置。
+**遗留**：`verify:ai-ui` 未纳入 `verify:all` 浏览器段（需先 `bun run build` + `bun run serve`），命令清单已写明前置。（250 关快照重算脚本已于 P2-48 入库，见下节。）
+
+## P2-48（v3.69 / 第 75 轮）250 关快照正式化 + 残余 networkidle 收口 ✅（2026-12-23）
+
+**背景**：两条真缺口——①250 关快照历史只有 untracked 临时脚本 `output/bench/snapshot.mjs`，仓内无重算入口，H17 排布一致性无法在仓内复算佐证；②H20/H21 收口后仍有 18 处脚本内 `networkidle` 残留。
+
+**做法（只改 `scripts/**` + 文档 + `package.json`，不动 `web/src/*` / `public/marble-drop/*`）**：
+- 新增 `scripts/build/snapshot-250.mjs` + npm `marble:snapshot`：250 关程序合成句复用 `level.js`/`mdPlan.js`；默认只读校验，整文件 sha256 对基线，不一致逐关逐字段打印差异（定位到 hits/secs/stickers/decals 第几条）+ 差异关数/字段计数汇总；`--write` 显式覆盖并先打印当前/新 sha 与差异关数；路径参数按 cwd 解析（不沿用旧脚本相对仓库根的坑）。串进 `verify:all` 非浏览器段默认跑（~160–183s，不塞进 2s 级 `verify:marble`）。
+- 18 处 `networkidle` 全部改走 `nav.mjs` `gotoReady`/`reloadReady`（expect 路由正则 + 路由唯一选择器；数据/渲染就绪由后续显式等待顶上，断言不删不放宽、不 catch 吞掉）。对照表见 `docs/research/patrol-wait-predicates.md`。
+
+**自证**：干净复算 sha `211b99a2…`、skipped 0；故意改 `G` 28→29 重跑报 250 关 / 65311 处字段差异，还原后 `public/` diff 空、`CACHE_VERSION=md-v11`；真红反证：不存在的标记如期超时失败。
+
+**验收**：`verify:all -- --no-browser` 通过；`wait-predicates` 4/4、`drop` 22、`auto:e2e` 21/0、`drop:calib` 32、`no-tts` 14、`fast-song-guard` 通过；本地 functional 35/0、capture 21；线上 `patrol:prod:quick` 全绿（levelBuild 中位 11ms/基线 20ms、envLimited=false）。未发布。
+
+**遗留**：`verify:stickers` B 侧 `__host.stickerStats` 读取失败为 HEAD 既有竞态（stash 基线复现同错），本轮未引入，待后续单独修；15KB/s dev 限速下 `goto(domcontentloaded)` 仍可能被 module 脚本阻塞超时（DCL 等 deferred/module 脚本），兜底靠 patrol 前置探测 `envLimited` 跳过，不在脚本内吞错。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 

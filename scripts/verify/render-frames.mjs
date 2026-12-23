@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEMO_RHYTHM, DEMO_LINES, DEMO_TOTAL_MS, DEMO_BALL_SIZE, DEMO_PHYSICS } from './fixtures/demo.mjs'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { gotoReady, ROUTE } from '../review/nav.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const outDir = join(ROOT, 'output', 'verify-frames')
@@ -16,7 +17,7 @@ const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
 const logs = []
 page.on('console', (m) => { if (m.type() !== 'debug') logs.push(`[${m.type()}] ${m.text()}`) })
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`))
-await page.goto(DEV_URL + '/', { waitUntil: 'networkidle' })
+await gotoReady(page, DEV_URL + '/', { route: ROUTE.home })
 const times = (process.env.TIMES || '410,1250,2010,17900,18300,18700,19600,20500,21450,22800,23600,26000').split(',').map(Number)
 const frames = await page.evaluate(async ({ rhythm, lines, totalMs, ballSize, physics, times }) => {
   const { ReelEngine } = await import('/web/src/render/engine.js')

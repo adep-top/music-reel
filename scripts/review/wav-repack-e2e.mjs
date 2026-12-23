@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { findChrome } from '../verify/browser.mjs'
 import { cleanupVisitor } from './cleanup.mjs'
+import { gotoReady, ROUTE } from './nav.mjs'
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -70,7 +71,7 @@ const api = (path, init = {}) => page.evaluate(async ({ path, init }) => {
 try {
   const tAll = Date.now()
   // 1) 上传：Composer → 上传音乐 → 选文件 → 上传并继续
-  await page.goto(BASE + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+  await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
   await sleep(700)
   await page.setInputFiles('input[type=file]', FILE)
   await sleep(1500)
@@ -256,7 +257,7 @@ try {
   }
 
   // 5) 作品库悬停首播
-  await page.goto(BASE + '/#/gallery', { waitUntil: 'networkidle' })
+  await gotoReady(page, BASE + '/#/gallery', { route: ROUTE.gallery })
   await sleep(800)
   const card = page.locator('.g-card', { hasText: TITLE }).first()
   await card.waitFor({ state: 'visible', timeout: 20000 })

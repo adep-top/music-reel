@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
 import { ensureDemoVideo, currentVisitorId } from './fixture-video.mjs'
+import { gotoReady, ROUTE } from '../review/nav.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const outDir = join(ROOT, 'output')
@@ -22,9 +23,9 @@ const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } })
 const errors = []
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(`[${m.type()}] ${m.text()}`) })
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
-await page.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
+await gotoReady(page, `${DEV_URL}/#/`, { route: ROUTE.home })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
-await page.goto(`${DEV_URL}/#/editor-legacy/${VIDEO_ID}`, { waitUntil: 'networkidle' })
+await gotoReady(page, `${DEV_URL}/#/editor-legacy/${VIDEO_ID}`, { route: ROUTE.legacy })
 await page.waitForSelector('canvas', { timeout: 15000 })
 let rhythmInfo = null
 for (let k = 0; k < 80; k++) {

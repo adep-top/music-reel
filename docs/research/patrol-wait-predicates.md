@@ -187,3 +187,49 @@ v1 `oldPredicate()` 返回对象而非布尔：Playwright `waitForFunction` 对�
 1. `verify-ai-config-ui.mjs` 已本地全流程实跑（`bun run build` + 静态 serve，`verify:ai-ui` 入口已补）：35 项断言 34 过、1 项环境相关失败——场景 2「尚未配置」状态条在本机站点级 env 已配置时不成立（状态条显示「站点统一 AI 音乐服务已启用」）；三处 `.stage-status` 收窄谓词（场景 1/4/5）均实跑通过 36/36 就位。场景 4 已用 mock 兜底未配置路径。跑完已清理本轮产生的 8 个本地访客（8 videos / 8 songs）。
 2. 本地第一轮巡检出现一次 `ERR_NETWORK_CHANGED` + 动态 chunk 60s 超时（跨页残留无关，属瞬态网络 / chunk 拉取失败）；复跑消除。
 3. 仓内无 250 关快照重算脚本（grep `snapshot` 仅命中 `verify-points-mp.mjs`）；本轮未动 `web/src`/`public`，快照基线沿用 `output/bench/snapshot-baseline.json`，哈希如上。
+
+## 6. P2-48（v3.69 / 第 75 轮）：残余 `networkidle` 收口到统一导航
+
+### 6.1 背景
+
+H20/H21 收口后，`scripts/` 内仍有 18 处脚本自带 `page.goto(..., { waitUntil: 'networkidle' })`（`nav.mjs` 公共层除外；`refresh-assets.mjs:168` 仅为注释）。本轮全部改走 `scripts/review/nav.mjs` 的 `gotoReady` / `reloadReady`：`domcontentloaded` + `expect` 路由 hash 正则 + 路由唯一选择器；原靠 networkidle 隐式保证的数据/渲染就绪，由后续显式 `waitForSelector` / `waitForFunction` / `waitForURL` / `a[download]` 竞态断言顶上，断言不删、不放宽、不 catch 吞掉。
+
+### 6.2 对照表
+
+| 脚本 | 原 networkidle 位置 | 新导航判据（`expect` 路由正则 + 选择器） | 显式数据/渲染等待（原隐式就绪由谁顶上） |
+| --- | --- | --- | --- |
+| `verify-ai-config-ui.mjs` | L92 首页 `/#/` | `gotoReady` `ROUTE.home`：`/#\/?$`，`.hero-visual, .entry-card` | 后续 `heroDemo` 按钮可见断言 + `waitForURL(#/(drop|editor|editor-legacy)/id_)` + `waitForSelector('canvas')` |
+| `verify-ai-config-ui.mjs` | L134 音乐台 `/#/composer` | `gotoReady` `ROUTE.composer`：`/#\/composer`，`.composer-layout, #up-title` | `.ai-status-bar` 文本断言；弹窗 `waitForSelector('.ai-dialog')` |
+| `verify-ai-config-ui.mjs` | L193 reload | `reloadReady` `ROUTE.composer` | 刷新后 `.ai-status-bar` 仍为「AI 服务已配置」断言 |
+| `verify-ai-config-ui.mjs` | L226 音乐台（场景 4） | `gotoReady` `ROUTE.composer` | `.ai-dialog` 自动弹出断言 + `.ai-demo-btn` 兜底入口 |
+| `verify-ai-config-ui.mjs` | L262 音乐台（移动端） | `gotoReady` `ROUTE.composer` | `.ai-cfg-btn` 可见断言 + 弹窗宽度不溢出 |
+| `verify-ai-config-ui.mjs` | L279 首页（移动端示例作品） | `gotoReady` `ROUTE.home` | `waitForURL` 落编排台 + `waitForSelector('canvas')` + 状态芯片 36/36 谓词 |
+| `export-webm.mjs` | L21 首页；L23 旧编排台 `editor-legacy/:id` | home：`ROUTE.home`；legacy：`ROUTE.legacy`（`/#\/editor-legacy/`，`.legacy-bar, .studio-bar`，去掉跨页共享 `.stage-col`） | `waitForSelector('canvas')` + 节拍表轮询（`rhythm.sourceUrl`）+ `a[download=reel.webm]` 可见竞态 |
+| `export-precise.mjs` | L30 首页；L32 legacy | 同 `export-webm`（home + legacy） | canvas + 节拍轮询 + `a[download=reel.<fmt>]` 可见 |
+| `export-twice.mjs` | L25 首页；L27 legacy | 同 `export-webm`（home + legacy） | canvas + 节拍轮询；两次导出 href 变化竞态谓词 |
+| `render-frames.mjs` | L19 首页 `/` | `gotoReady` `ROUTE.home` | 页面内 `engine` 动态导入； frostBg 等待由 evaluate 内 `for k<60` 轮询自等 |
+| `verify-long.mjs` | L30 首页 `/` | `gotoReady` `ROUTE.home` | evaluate 内引擎构建/模拟/导出；导出 `a[download]` 竞态 |
+| `verify-sticker-lazy.mjs` | L84 首页 `/#/` | `gotoReady` `ROUTE.home` | `ensureDemoVideo` 建夹具；drop 页 `waitReady`/`waitHost`/`ensure` 谓词（L86 起未动） |
+| `auto-mv-e2e.mjs` | L28 上传音乐台 `/#/composer?mode=upload` | `gotoReady` `ROUTE.composer` | `.dz-file-name` 等待 + `one-click-mv` 可见断言 + 落编排台 hash 谓词 |
+| `wav-repack-e2e.mjs` | L73 上传音乐台；L259 作品库 `/#/gallery` | composer：`ROUTE.composer`；gallery：`ROUTE.gallery`（`/#\/gallery`，`.page-head h1` 文本 ==「作品库」双条件，不用空库不渲染的 `.search-box`） | composer：上传/标题/歌词填写序列；gallery：`.g-card`（标题匹配）`waitFor visible` + 悬停 `readyState≥2` 谓词 |
+
+### 6.3 选择器口径（H21 / v3.68 延续）
+
+- 不用 `.page-root` / `#app` / `.topbar` 等全局节点；不用数据相关标记（`.search-box` 空库不渲染）。
+- `ROUTE.gallery` 用 selector + 文本双条件（h1 文本 ==「作品库」），避免命中残留 Composer h1「音乐台」。
+- 坏链接路径注意：`.editor-error` 存在时 `.legacy-bar/.studio-bar` 不渲染；走坏链接的脚本需先等 hash + 任一就绪标记，再断言错误面板，避免 `gotoReady` 60s 兜底超时。本轮无脚本走该路径。
+
+### 6.4 反证（限速 / 正常 / 注入失败）
+
+- **限速 15KB/s**（CDP `Network.emulateNetworkConditions`，复用 nav `applyThrottle`；探针 `output/p2-48-throttle-probe.mjs`，不入库）：composer / home 两导航点在 dev 限速下 `goto(domcontentloaded)` 命中 30s 导航超时——dev module 脚本延迟执行阻塞 DCL（DOMContentLoaded 等 deferred/module 脚本完成）；localhost 吞吐 cap 偏松（H20 已记录）。限速假红的兜底仍是 patrol 前置资源探测 `envLimited` 标注跳过，不在脚本内吞错。
+- **正常带宽**：composer 1115ms 就绪，`hash=#/composer`、composer 标记在位；`auto:e2e` 21/0、`drop` 22、`drop:calib` 32 全绿。
+- **真红反证**：指向不存在的路由标记（`#/nonexistent` + `.does-not-exist-p248`），`gotoReady` 如期 4000ms 超时失败，门槛不会静默返回。
+
+### 6.5 验收数字
+
+`verify:all -- --no-browser` 通过；`verify:wait-predicates` 4/4；`verify:drop` 22、`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:no-tts` 14、`verify:fast-song-guard` 通过；本地 patrol functional 35/0、capture 21 图 / 0 溢出 / errors 0；线上 `patrol:prod:quick` 全绿（functional 35/0、capture 21、prod-e2e `ok=true` direct-single、`levelBuild` 中位 11ms / 基线 20ms、`envLimited=false`，three 3500KB/s、index 14748KB/s）。
+
+### 6.6 遗留
+
+- `verify:stickers` B 侧 `__host.stickerStats` 读取失败为 HEAD 既有竞态（`git stash` 后基线复现同错），本轮未引入，待后续单独修。
+- 15KB/s dev 限速下 `goto(domcontentloaded)` 仍可能被 module 脚本阻塞超时；是否把导航主门槛从 `domcontentloaded` 进一步降到 `commit`（再靠 expect/选择器等待）留待后续评估，本轮按 H20 既有口径执行。

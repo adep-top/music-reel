@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
 import { ensureDemoVideo } from './fixture-video.mjs'
+import { gotoReady, ROUTE } from '../review/nav.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const fails = []
@@ -81,7 +82,7 @@ function compare(a, b) {
 const pageA = await ctx.newPage()
 const pageErrors = []
 pageA.on('pageerror', (e) => pageErrors.push(e.message))
-await pageA.goto(`${DEV_URL}/#/`, { waitUntil: 'networkidle' })
+await gotoReady(pageA, `${DEV_URL}/#/`, { route: ROUTE.home })
 const VIDEO_ID = await ensureDemoVideo(pageA)
 await pageA.goto(`${DEV_URL}/#/drop/${VIDEO_ID}`, { waitUntil: 'domcontentloaded' })
 await waitReady(pageA)

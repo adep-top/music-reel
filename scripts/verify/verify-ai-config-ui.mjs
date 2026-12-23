@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser } from './browser.mjs'
+import { gotoReady, reloadReady, ROUTE } from '../review/nav.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8787'
 const OUT_DIR = process.env.OUT_DIR || 'output/verify-ai'
@@ -18,7 +19,7 @@ let fails = 0
 async function toLegacy(page) {
   const m = /#\/drop\/([^/?#]+)/.exec(page.url())
   if (!m) return
-  await page.goto(`${BASE_URL}/#/editor-legacy/${m[1]}`, { waitUntil: 'domcontentloaded' })
+  await gotoReady(page, `${BASE_URL}/#/editor-legacy/${m[1]}`, { route: ROUTE.legacy })
 }
 function ok(cond, msg) {
   if (cond) console.log('  ✓', msg)
@@ -89,7 +90,7 @@ try {
     page.on('console', (m) => { if (m.type() === 'error') errors.push('[desktop] ' + m.text()) })
     page.on('pageerror', (e) => errors.push('[desktop] PAGEERROR ' + e.message))
 
-    await page.goto(BASE_URL + '/#/', { waitUntil: 'networkidle' })
+    await gotoReady(page, BASE_URL + '/#/', { route: ROUTE.home })
     const heroDemo = page.getByRole('button', { name: /一键体验示例作品/ })
     ok(await heroDemo.count() === 1, '首页有「一键体验示例作品」主按钮')
     ok(await page.locator('.ai-cfg-btn').count() === 1, '顶栏有「AI 配置」入口按钮')
@@ -131,7 +132,7 @@ try {
         body: JSON.stringify({ ok: true, balance: 0, packages: [], orders: [], channels: [], pricing: { aiMusicCost: 5, siteConfigured: false, exportHdCost: 10 } }),
       }))
     }
-    await page.goto(BASE_URL + '/#/composer', { waitUntil: 'networkidle' })
+    await gotoReady(page, BASE_URL + '/#/composer', { route: ROUTE.composer })
     // 读站点真实状态（与前端同源：GET /api/points → pricing.siteConfigured），按状态分支断言，不放宽成任意文案
     const siteConfigured = await page.evaluate(async () => {
       const headers = { 'x-visitor-id': localStorage.getItem('music-reel-visitor-id') || '' }
@@ -190,7 +191,7 @@ try {
     ok(stored && stored.base === mockBase && stored.key === 'test-key' && stored.model === 'mock-model', '配置保存到本机 localStorage')
     ok((await page.locator('.ai-status-bar').innerText()).includes('AI 服务已配置'), '保存后状态条变为「AI 服务已配置」')
 
-    await page.reload({ waitUntil: 'networkidle' })
+    await reloadReady(page, { route: ROUTE.composer })
     ok((await page.locator('.ai-status-bar').innerText()).includes('AI 服务已配置'), '刷新页面后配置仍生效')
     await page.locator('.ai-status-bar').getByRole('button', { name: /修改配置/ }).click()
     await page.waitForSelector('.ai-dialog', { timeout: 5000 })
@@ -223,7 +224,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const page = await ctx.newPage()
     page.on('pageerror', (e) => errors.push('[desktop-empty] PAGEERROR ' + e.message))
-    await page.goto(BASE_URL + '/#/composer', { waitUntil: 'networkidle' })
+    await gotoReady(page, BASE_URL + '/#/composer', { route: ROUTE.composer })
     // 本地 .env 可能预置了站点级 MUSIC_PROVIDER；这里固定返回「站点未配置」以验证前端兜底交互
     // （真实未配置站点上的同一路径在部署后用 verify-ai-config-prod.mjs 复验）
     await page.route('**/api/songs/generate', (route) => route.fulfill({
@@ -259,7 +260,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
     const page = await ctx.newPage()
     page.on('pageerror', (e) => errors.push('[mobile] PAGEERROR ' + e.message))
-    await page.goto(BASE_URL + '/#/composer', { waitUntil: 'networkidle' })
+    await gotoReady(page, BASE_URL + '/#/composer', { route: ROUTE.composer })
     ok(await page.locator('.ai-cfg-btn').isVisible(), '移动端顶栏 AI 配置按钮可见')
     await page.locator('.ai-cfg-btn').tap()
     await page.waitForSelector('.ai-dialog', { timeout: 5000 })
@@ -276,7 +277,7 @@ try {
     await page.waitForSelector('.ai-dialog', { state: 'hidden', timeout: 5000 })
 
     // 移动端一键体验示例作品
-    await page.goto(BASE_URL + '/#/', { waitUntil: 'networkidle' })
+    await gotoReady(page, BASE_URL + '/#/', { route: ROUTE.home })
     await page.getByRole('button', { name: /一键体验示例作品/ }).tap()
     await page.waitForURL(/#\/(?:drop|editor|editor-legacy)\/id_/, { timeout: 15000 })
     await toLegacy(page)

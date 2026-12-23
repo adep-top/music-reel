@@ -8,6 +8,7 @@
 // 生成 180s 真实 m4a 样本：ffmpeg -y -stream_loop 6 -i public/assets/audio/piano-slow-fast.m4a -t 180 -c:a aac -b:a 128k -ar 44100 public/assets/audio/long-180s.m4a
 import { compactSparse150 } from './lib.mjs'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { gotoReady, ROUTE } from '../review/nav.mjs'
 
 const args = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => {
   const [k, v = '1'] = a.replace(/^--/, '').split('=')
@@ -27,7 +28,7 @@ page.on('console', (m) => {
   else if (m.type() === 'info' && m.text().includes('[export]')) infoLogs.push(m.text())
 })
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
-await page.goto(DEV_URL + '/', { waitUntil: 'networkidle' })
+await gotoReady(page, DEV_URL + '/', { route: ROUTE.home })
 
 const res = await page.evaluate(async ({ lines, rhythm, totalMs, doExport, realAudioUrl }) => {
   const { ReelEngine } = await import('/web/src/render/engine.js')

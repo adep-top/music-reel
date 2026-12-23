@@ -4,6 +4,7 @@
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
+import { gotoReady, ROUTE } from '../review/nav.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const AUDIO = join(ROOT, 'public/assets/audio/piano-slow-fast.m4a')
@@ -25,7 +26,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
 
 console.log('\n== 一键生成 MV 端到端回归（无歌词上传） ==')
-await page.goto(DEV_URL + '/#/composer?mode=upload', { waitUntil: 'networkidle' })
+await gotoReady(page, DEV_URL + '/#/composer?mode=upload', { route: ROUTE.composer })
 await page.setInputFiles('input[type=file]', AUDIO)
 await page.waitForSelector('.dz-file-name', { timeout: 10000 })
 ok(await page.getByTestId('one-click-mv').isVisible(), '上传页提供「一键生成 MV 视频」按钮')

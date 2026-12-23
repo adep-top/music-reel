@@ -20,6 +20,7 @@
     "frontend:deploy": "adep publish --only frontend",
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",
+    "marble:snapshot": "bun scripts/build/snapshot-250.mjs",
     "verify:probe": "bun scripts/verify/probe-layout.mjs",
     "verify:render": "bun scripts/verify/render-frames.mjs",
     "verify:export": "bun scripts/verify/export-webm.mjs",
