@@ -7,6 +7,9 @@
 
 const HOST_SRC = '/marble-drop/host.html'
 const DEFAULTS = { w: 1080, h: 1920, shadowSize: 2048 }
+// P2-53：引擎建台（buildLevel + Stage 构造 + setLevel）无响应超时。今天 host.build 没有超时可无限挂，
+// 这里给一道可读超时；120s 覆盖长曲 312 拍首建（实测 ~9s）与慢机余量，超时归因「3D 引擎建台超时」。
+const BUILD_TIMEOUT_MS = 120000
 
 function waitFor(check, { timeout = 60000, interval = 60 } = {}) {
   const t0 = performance.now()
@@ -80,8 +83,9 @@ export class DropStage {
     this.stage = stage || null
   }
 
-  /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧） */
-  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false, profile = false }) {
+  /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧）；
+   *  onProgress 接收引擎逐版进度（{phase,version,tries,used,violations,ms,locked}），异常静默。 */
+  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false, profile = false, onProgress = null }) {
     const iframe = document.createElement('iframe')
     iframe.src = HOST_SRC
     iframe.setAttribute('aria-hidden', 'true')
@@ -93,17 +97,38 @@ export class DropStage {
       opacity: '0', pointerEvents: 'none',
     })
     document.body.appendChild(iframe)
+    let detachProgress = null
     try {
       const t0 = performance.now()
       const host = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__host)
       const readyAtParent = performance.now()
       const win = iframe.contentWindow
+      // P2-53 进度通道：iframe 同源 postMessage → onProgress；只认本 iframe 的 source，异常静默
+      if (typeof onProgress === 'function') {
+        const onMsg = (e) => {
+          try {
+            if (e.source !== win) return
+            const d = e.data
+            if (d && d.type === 'marble-drop:progress') onProgress(d)
+          } catch { /* 进度通道异常静默，不影响建台 */ }
+        }
+        window.addEventListener('message', onMsg)
+        detachProgress = () => window.removeEventListener('message', onMsg)
+      }
       let readyAtIframe = null
       try { readyAtIframe = win.performance.now() } catch { readyAtIframe = null }
       let nav = null
       try { nav = win.performance.getEntriesByType('navigation')[0] || null } catch { nav = null }
       const bs = performance.now()
-      await host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile })
+      // 带可读超时的建台：host.build 挂住不再无限等，超时抛 BUILD_TIMEOUT（Drop.vue 归因为建台超时）
+      await Promise.race([
+        host.build({ plan, beats, lyrics, manifest, pics, w, h, shadowSize, stickerAll, profile }),
+        new Promise((_, reject) => setTimeout(() => {
+          const e = new Error('3D 引擎建台超时')
+          e.code = 'BUILD_TIMEOUT'
+          reject(e)
+        }, BUILD_TIMEOUT_MS)),
+      ])
       const be = performance.now()
       if (!host.ready) throw new Error(host.error || '小球坠落引擎初始化失败')
       const stage = buildStageSegment({ info: host.info, t0, readyAtParent, readyAtIframe, bs, be, nav })
@@ -111,6 +136,8 @@ export class DropStage {
     } catch (err) {
       iframe.remove()
       throw err
+    } finally {
+      detachProgress?.()
     }
   }
 

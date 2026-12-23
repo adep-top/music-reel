@@ -64,7 +64,7 @@
       "id": "drop-signature-template",
       "target": "drop",
       "kind": "present",
-      "pattern": "\\$\\{c\\}##\\$\\{u\\}",
+      "pattern": "\\$\\{[A-Za-z_$][\\w$]*\\}##\\$\\{[A-Za-z_$][\\w$]*\\}",
       "required": true,
       "desc": "贴纸/立牌清单签名拼接模板 `${c}##${u}` 在位（缺失即线上回退到不含清单签名的旧构建）"
     }

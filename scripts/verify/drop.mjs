@@ -45,6 +45,22 @@ ok(timing && timing.hits >= 8, '碰撞数足够（≥8）', `hits=${timing?.hits
 ok(timing && timing.hits / Math.max(1, timing.T1 - timing.T0) >= 1, '碰撞密度 ≥ 1 次/秒', `${(timing?.hits / (timing?.T1 - timing?.T0)).toFixed(2)}/s`)
 ok(timing && timing.sections >= 2, '分段方案 ≥ 2 段', `sections=${timing?.sections}`)
 
+// P2-53：真实进度——版次单调不减、预算 N 取 dropTries 真值、全程 UI 无 NaN/undefined/Infinity/负秒
+const prog = await page.evaluate(() => (window.__dropProgress && window.__dropProgress()) || null)
+ok(!!prog, '进度序列已生成（__dropProgress）')
+if (prog && timing) {
+  const done = prog.log.filter((x) => x.phase === 'done')
+  const versions = done.map((x) => x.version + 1)
+  const mono = versions.every((v, i) => i === 0 || v >= versions[i - 1])
+  ok(mono, '进度版次单调不减', `versions=${versions.join(',')}`)
+  const expectTries = timing.beats <= 120 ? 24 : timing.beats <= 240 ? 8 : 6
+  ok(prog.tries === expectTries, `预算 N 取 dropTries 真值（N=${prog.tries}，期望 ${expectTries}）`)
+  ok(prog.version <= prog.tries, '最终版次不超过预算', `version=${prog.version} tries=${prog.tries}`)
+  ok(done.every((x) => Number.isFinite(x.ms) && x.ms >= 0), '单版耗时为有限非负秒级数值')
+}
+const badText = await page.evaluate(() => /NaN|undefined|Infinity|-\s?\d+\s*秒/.test(document.body.textContent || ''))
+ok(!badText, '全程 UI 文本无 NaN/undefined/Infinity/负秒')
+
 // 空墙守卫：按秒扫一遍碰撞，任何 2.6s 内没有任何碰撞都算空墙
 const emptyRun = await page.evaluate(() => {
   const lv = document.querySelector('iframe').contentWindow.__debugLevel

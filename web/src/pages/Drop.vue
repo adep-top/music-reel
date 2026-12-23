@@ -49,6 +49,14 @@ const title = ref('')
 const loading = ref(true)
 const loadingText = ref('正在读取作品…')
 const errorText = ref('')
+// P2-53 真实建台进度（版次/预算/单版耗时来自引擎逐版上报，N 取 plan.tries 真值，禁硬编码）
+const progress = reactive({ active: false, version: 0, tries: 0, used: 0, locked: false, versionMs: [], startedAt: 0 })
+const progressLog = []
+const elapsedTick = ref(0)
+// P2-53 建台失败可恢复：可读归因 + 重试建台 + 换纯音乐 + 折叠诊断
+const stageError = reactive({ visible: false, title: '', reason: '', detail: '', kind: '', canRetry: true, pureMusicNote: '', elapsedSec: 0, version: 0, tries: 0 })
+let elapsedTimer = 0
+const webglOk = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')) } catch { return false } })()
 const stageT0 = ref(0)
 const stageT1 = ref(1)
 const sections = ref([])
@@ -201,6 +209,122 @@ function toPureMusicDrop() {
   readOriginLines()
   toast('已切到纯音乐模式（不渲染歌词 / 拨片）', 'success')
   scheduleRebuild(0)
+}
+
+// ── P2-53 建台进度（真实值，不依赖 ?profile=1）──────────────────────────
+function applyProgress(p) {
+  if (!p || typeof p !== 'object') return
+  try {
+    if (Number.isFinite(p.tries) && p.tries > progress.tries) progress.tries = p.tries
+    if (p.locked) progress.locked = true
+    // 引擎版号是 0-based，UI 显示 1-based；版次单调不减，晚到的旧消息不回退
+    const v1 = Number.isFinite(p.version) ? p.version + 1 : 0
+    if (v1 > progress.version) progress.version = v1
+    if (p.phase === 'done') {
+      if (Number.isFinite(p.used)) progress.used = p.used
+      if (Number.isFinite(p.ms) && p.ms >= 0) progress.versionMs.push(p.ms)
+    }
+    progressLog.push({ ...p, at: Date.now() })
+  } catch { /* 进度状态异常静默 */ }
+}
+const progressLine = computed(() => {
+  if (!progress.active) return ''
+  if (progress.locked) return '正在搭建 3D 舞台 · 第 1 / 1 版（复用上次排布）'
+  const n = progress.version, N = progress.tries
+  if (Number.isFinite(n) && n > 0 && Number.isFinite(N) && N > 0) return `正在搭建 3D 舞台 · 第 ${n} / ${N} 版`
+  return '正在搭建 3D 舞台…'
+})
+const etaLine = computed(() => {
+  if (!progress.active) return ''
+  const done = progress.versionMs.length
+  if (done < 1) return '' // 样本不足：只显已用秒，不假 ETA
+  const avg = progress.versionMs.reduce((a, b) => a + b, 0) / done
+  const remaining = Math.max(0, progress.tries - progress.version)
+  if (remaining <= 0) return ''
+  const etaSec = Math.round((avg * remaining) / 1000)
+  if (!Number.isFinite(etaSec) || etaSec < 0) return ''
+  return `约还需 ${etaSec} 秒`
+})
+const elapsedLine = computed(() => {
+  if (!progress.active || !progress.startedAt) return ''
+  void elapsedTick.value
+  const ms = performance.now() - progress.startedAt
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  return `已用 ${Math.floor(ms / 1000)} 秒`
+})
+function startElapsedTimer() { stopElapsedTimer(); elapsedTimer = setInterval(() => { elapsedTick.value = performance.now() }, 1000) }
+function stopElapsedTimer() { if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = 0 } }
+
+// ── P2-53 失败归因与可恢复动作 ──────────────────────────────────────
+function classifyStageError(err, ctx) {
+  const raw = String(err?.message || err || '')
+  const code = String(err?.code || err?.name || '')
+  const tail = ctx.version && ctx.tries ? `（第 ${ctx.version}/${ctx.tries} 版，已用 ${ctx.elapsedSec} 秒）` : ''
+  if (code === 'BUILD_TIMEOUT' || /建台超时/.test(raw)) {
+    return { kind: 'build-timeout', title: '3D 引擎建台超时', canRetry: true,
+      reason: `建台等待超过 120 秒仍未完成${tail}。网络较慢时首次打开可能需要多等一会。`,
+      pureMusicNote: '纯音乐版同样要跑 3D 引擎，换纯音乐不能绕过超时。' }
+  }
+  if (/加载超时|引擎加载/.test(raw)) {
+    return { kind: 'loader-timeout', title: '3D 引擎加载超时', canRetry: true,
+      reason: '引擎页面或脚本在 60 秒内没有就绪（网络较慢，或引擎资源被浏览器/网络拦截）。',
+      pureMusicNote: '纯音乐版同样需要 3D 引擎能力，换纯音乐不能绕过加载问题。' }
+  }
+  if (/webgl|gl context|drawing buffer|web gl/i.test(raw)) {
+    return { kind: 'webgl', title: '当前设备无法启用 3D 渲染', canRetry: true,
+      reason: '浏览器没有可用的 WebGL 图形环境，3D 舞台起不来。',
+      pureMusicNote: '纯音乐版同样要跑 3D 引擎，不能绕过；建议换用支持 WebGL 的浏览器（最新 Chrome / Edge / Safari）或另一台设备后重试。' }
+  }
+  if (/404|403|405|failed to fetch|network|fetch failed|load failed|timed out|timeout/i.test(raw)) {
+    return { kind: 'resource', title: '引擎资源加载失败', canRetry: true,
+      reason: '3D 引擎脚本没有下载成功（可能是网络中断，或引擎资源缺失）。',
+      pureMusicNote: '纯音乐版同样需要 3D 引擎能力。' }
+  }
+  return { kind: 'build', title: '3D 舞台搭建失败', canRetry: true, reason: friendlyError(err), pureMusicNote: '' }
+}
+function failStage(err, ctx = {}) {
+  const c = classifyStageError(err, ctx)
+  stageError.visible = true
+  stageError.title = c.title
+  stageError.reason = c.reason
+  stageError.kind = c.kind
+  stageError.canRetry = c.canRetry
+  stageError.pureMusicNote = c.pureMusicNote
+  stageError.elapsedSec = Number.isFinite(ctx.elapsedSec) ? ctx.elapsedSec : 0
+  stageError.version = Number.isFinite(ctx.version) ? ctx.version : 0
+  stageError.tries = Number.isFinite(ctx.tries) ? ctx.tries : 0
+  stageError.detail = String(err?.stack || err?.message || err || '')
+  errorText.value = ''
+  loading.value = false
+  progress.active = false
+  stopElapsedTimer()
+}
+function failContext() {
+  return {
+    elapsedSec: Math.floor((performance.now() - progress.startedAt) / 1000),
+    version: progress.version, tries: progress.tries,
+  }
+}
+async function retryStage() {
+  // 清掉一次性反证开关，避免重试时再次触发模拟失败
+  try {
+    const clean = window.location.hash.replace(/[?&]__dropFailOnce=1/, '')
+    window.history.replaceState(null, '', `${window.location.pathname}${clean}`)
+  } catch { /* 忽略 */ }
+  stageError.visible = false
+  errorText.value = ''
+  loading.value = true
+  try {
+    await buildStage(PREVIEW, seed.value, { useCache: true, variants: 5 })
+    loading.value = false
+  } catch (err) {
+    failStage(err, failContext())
+  }
+}
+function retryAsPureMusic() {
+  stageError.visible = false
+  errorText.value = ''
+  toPureMusicDrop()
 }
 const vocalLabel = computed(() => ({
   idle: '未分析人声',
@@ -378,6 +502,23 @@ function writeLayoutCache(key, seed, version) {
 async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
   const buildT0 = performance.now()
   loadingText.value = '正在搭建 3D 舞台…'
+  // P2-53 进度状态复位（版次单调不减由 applyProgress 守）
+  progress.active = true
+  progress.version = 0
+  progress.tries = 0
+  progress.used = 0
+  progress.locked = false
+  progress.versionMs = []
+  progress.startedAt = performance.now()
+  progressLog.length = 0
+  startElapsedTimer()
+  // 反证开关（默认关闭、零开销）：`?__dropFailOnce=1` 时下一次建台抛一次模拟失败；
+  // 仅用于 verify 反证①（失败可恢复 + 重试救回），不进生产路径。
+  if (/[?&]__dropFailOnce=1/.test(window.location.search + window.location.hash)) {
+    const e = new Error('模拟建台失败（反证开关）')
+    e.code = 'MOCK_BUILD_FAIL'
+    throw e
+  }
   const lines = readOriginLines()
   const rhythm = rhythmCache
   if (!picLib) picLib = await loadPicManifest()
@@ -437,6 +578,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     stickerAll: /[?&]stickerAll=1(?:&|$)/.test(window.location.hash),
     // P2-39 剖析：?profile=1 打开引擎内分段计时（默认关闭）
     profile: /[?&]profile=1(?:&|$)/.test(window.location.search + window.location.hash),
+    // P2-53 逐版进度回调（引擎真值；通道异常静默降级）
+    onProgress: applyProgress,
   })
   const stageMs = Math.round(performance.now() - stageClock)
   if (disposed) { s.dispose(); return }
@@ -449,6 +592,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
     writeLayoutCache(layoutKey, bestData.plan.seed, layoutVersion)
   }
   stage = best
+  progress.active = false
+  stopElapsedTimer()
   if (adoptSeed) seed.value = bestData.plan.seed
   sections.value = summarizeSections(bestData.plan)
   beatsCount.value = bestData.beats?.beats?.length || 0
@@ -526,6 +671,8 @@ async function buildStage(size = PREVIEW, nextSeed = seed.value, { variants = 3,
       prefetch: { record: preRecordStatus, predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0, predictedDurationMs: preRec?.predictedDurationMs || 0 },
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
+    // P2-53 进度序列（verify:drop 核对版次单调不减 / N 真值 / 无 NaN）
+    window.__dropProgress = () => ({ log: progressLog.map(x => ({ ...x })), tries: progress.tries, version: progress.version, locked: progress.locked })
     window.__dropReport = () => (exportReport.value ? JSON.parse(JSON.stringify({
       verdict: exportReport.value.verdict, issues: exportReport.value.issues,
       json: exportReport.value.json, markdown: exportReport.value.markdown,
@@ -555,6 +702,8 @@ async function rebuildLevel() {
     await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false })
     precheck.at = 0
   } catch (err) {
+    progress.active = false
+    stopElapsedTimer()
     toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
     loading.value = false
@@ -1142,10 +1291,13 @@ async function init() {
     // 一键生成 MV（上传页 ?autoExport=1）：进来就自动导出，不用再点一次
     maybeAutoExport()
   } catch (err) {
-    loading.value = false
-    errorText.value = err?.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err?.message || ''))
-      ? '作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。'
-      : `加载作品失败：${friendlyError(err)}`
+    const notFound = err?.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err?.message || ''))
+    if (notFound) {
+      loading.value = false
+      errorText.value = '作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。'
+      return
+    }
+    failStage(err, failContext())
   }
 }
 
@@ -1180,6 +1332,8 @@ async function rebuild() {
     await buildStage(PREVIEW, (seed.value % 5) + 1, { variants: 1 })
     precheck.at = 0
   } catch (err) {
+    progress.active = false
+    stopElapsedTimer()
     toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
     loading.value = false
@@ -1417,6 +1571,7 @@ onBeforeUnmount(() => {
   }
   disposed = true
   pause()
+  stopElapsedTimer()
   if (rebuildTimer) clearTimeout(rebuildTimer)
   if (saveTimer) clearTimeout(saveTimer)
   saveCfg()
@@ -1488,14 +1643,35 @@ onBeforeUnmount(() => {
             <div class="safe top"><span>上 8% 安全区（平台状态栏/标题）</span></div>
             <div class="safe bottom"><span>下 20% 安全区（平台按钮/文案）</span></div>
           </template>
-          <div v-if="loading || errorText" class="stage-mask">
-            <template v-if="errorText">
+          <div v-if="loading || stageError.visible || errorText" class="stage-mask">
+            <template v-if="stageError.visible">
+              <p class="err-title">{{ stageError.title }}</p>
+              <p class="err">{{ stageError.reason }}</p>
+              <p v-if="stageError.pureMusicNote" class="err-note">{{ stageError.pureMusicNote }}</p>
+              <div class="err-actions">
+                <button v-if="stageError.canRetry" type="button" class="btn primary" @click="retryStage">
+                  <Icon name="loader" :size="14" />重试建台
+                </button>
+                <button type="button" class="btn ghost" @click="retryAsPureMusic">换成纯音乐</button>
+                <RouterLink class="btn ghost" to="/gallery">回作品库</RouterLink>
+              </div>
+              <details class="err-detail">
+                <summary>诊断详情</summary>
+                <span>阶段：{{ stageError.kind }}</span>
+                <span v-if="stageError.tries">版次：第 {{ stageError.version }} / {{ stageError.tries }} 版 · 已用 {{ stageError.elapsedSec }} 秒</span>
+                <span>WebGL：{{ webglOk ? '可用' : '不可用' }}</span>
+                <code>{{ stageError.detail }}</code>
+              </details>
+            </template>
+            <template v-else-if="errorText">
               <p class="err">{{ errorText }}</p>
               <RouterLink class="btn ghost" to="/gallery">回作品库</RouterLink>
             </template>
             <template v-else>
               <span class="spin-ring"></span>
-              <p>{{ loadingText }}</p>
+              <p>{{ progressLine || loadingText }}</p>
+              <p v-if="etaLine" class="err-note">{{ etaLine }}</p>
+              <p v-if="elapsedLine" class="err-note">{{ elapsedLine }}</p>
             </template>
           </div>
           <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportPct}%` }"></i></div>
@@ -1799,6 +1975,13 @@ onBeforeUnmount(() => {
 .safe.bottom { bottom: 0; height: 20%; align-items: flex-end; padding-bottom: 6px; }
 .stage-mask { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(12,10,20,.72); backdrop-filter: blur(6px); text-align: center; padding: 24px; font-size: 13px; }
 .stage-mask .err { color: #ffb3b3; line-height: 1.6; }
+.stage-mask .err-title { color: #fff; font-weight: 700; font-size: 15px; line-height: 1.5; }
+.stage-mask .err-note { color: rgba(255,255,255,.62); font-size: 12px; line-height: 1.5; }
+.stage-mask .err-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.stage-mask .err-detail { font-size: 12px; color: rgba(255,255,255,.7); max-width: 100%; }
+.stage-mask .err-detail summary { cursor: pointer; color: #b9a6ff; }
+.stage-mask .err-detail span { display: block; margin-top: 6px; line-height: 1.5; word-break: break-all; }
+.stage-mask .err-detail code { display: block; margin-top: 6px; padding: 8px; border-radius: 8px; background: rgba(255,255,255,.06); color: rgba(255,255,255,.75); white-space: pre-wrap; word-break: break-all; max-height: 96px; overflow: auto; }
 .spin-ring { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: #b79aff; animation: spin 900ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .report-card {

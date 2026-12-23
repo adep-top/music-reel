@@ -1100,7 +1100,7 @@ function ctaItems(plan, lyrics, ev) {
 
 // ---------------------------------------------------------------- 入口
 
-export function buildLevel(plan, beats, manifest, lyrics, pics, director = null) {
+export function buildLevel(plan, beats, manifest, lyrics, pics, director = null, onProgress = null) {
   registerPics(pics);
   let ev = selectHits(plan, beats, lyrics);
   if (ev.length < 2) throw new Error('可用的拍点太少，检查 plan.sections 的时间和 beats.json');
@@ -1142,9 +1142,17 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
   const staleStop = Math.max(1, plan.staleStop ?? 3);
   const vStart = lockVersion >= 0 ? lockVersion : 0;
   const vEnd = lockVersion >= 0 ? lockVersion + 1 : tries;
+  // P2-53 逐版进度回调：onProgress 只做观测上报（phase open/done、version/tries/used/ms/violations），
+  // 不参与继续/停止判断，不改排布与选版结果；回调异常一律静默，缺省调用方不传即为空。
+  const reportProgress = (payload) => {
+    if (typeof onProgress !== 'function') return
+    try { onProgress(payload) } catch { /* 进度通道异常不得影响建台 */ }
+  }
   for (let a = vStart; a < vEnd; a++) {
     used = a - vStart + 1;
     let lv;
+    const v0 = PROF.on ? performance.now() : Date.now();
+    reportProgress({ phase: 'open', version: a, tries, used, locked: lockVersion >= 0 })
     if (PROF.on) {
       const g0 = performance.now();
       lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
@@ -1152,7 +1160,9 @@ export function buildLevel(plan, beats, manifest, lyrics, pics, director = null)
     } else {
       lv = generate(plan, ev, beats, seed0 + a * 1000, (seed0 + a) % 2 ? 1 : -1, items.map(it => ({ ...it })));
     }
+    const vMs = Math.round((PROF.on ? performance.now() : Date.now()) - v0)
     evals.push({ version: a, violations: lv.violations });
+    reportProgress({ phase: 'done', version: a, tries, used, violations: lv.violations, ms: vMs, locked: lockVersion >= 0 })
     if (!best || lv.violations < best.violations) { best = lv; bestA = a; stale = 0; } else stale++;
     if (lockVersion < 0 && best.violations === 0) break;
     // 长曲（312 拍 / 450+ 次碰撞）单版就要 1s 以上，而且 violations 常常停在同一个数上再也不降：

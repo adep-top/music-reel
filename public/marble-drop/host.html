@@ -37,13 +37,17 @@
     ready: false,
     error: '',
     info: null,
+    // P2-53 逐版进度：iframe 内 → 父页面 postMessage（同源、type 前缀），失败静默降级
+    postProgress(payload) {
+      try { parent.postMessage({ type: 'marble-drop:progress', ...payload }, '*') } catch { /* 进度通道异常静默 */ }
+    },
     async build({ plan, beats, lyrics = null, manifest = {}, pics = {}, director = null, w = 1080, h = 1920, shadowSize = 2048, stickerAll = false, profile = false }) {
       try {
         if (profile) enableProfile();
         // v3.58：ctor / setLevel 计时默认就记（performance.now() 差值，无高频采样、无阻塞请求）；
         // 逐版明细仍只在 ?profile=1 下进 info.profile。
         const b0 = performance.now();
-        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director));
+        level = attach(buildLevel(plan, beats, manifest, lyrics, pics, director, this.postProgress));
         const b1 = performance.now();
         const s0 = performance.now();
         stage = new Stage(canvas, { capture: true, shadowSize });
