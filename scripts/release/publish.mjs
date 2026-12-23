@@ -1,7 +1,8 @@
 // P2-50 统一发布入口：bun run release
 // 职责：主工作树干净才放行 → 外部发布锁（防并行 agent/多条线同树裸发布互相覆盖）→ 基线身份 →
 // 仓库外 detached worktree → 本地构建 → 跟踪文件改动检测 → 标记/chunk 预检 → 上传 → 平台侧身份复核 → 账本 + 身份表。
-// 反证：--simulate-missing-marker=<id> 只在本地预检/线上复核环节把该标记判缺失，不留生产脏改动、不重复真发布。
+// 反证：--simulate-missing-marker=<id> 只在本地预检/线上复核环节把该标记判缺失；--simulate-stale-online-chunk 强制 chunk 身份不符；
+//       --simulate-build-fail 模拟构建失败，验证锁与 worktree 被 finally 清理。均不留生产脏改动、不重复真发布。
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -14,14 +15,20 @@ import {
 const LOCK_STALE_MS = 20 * 60 * 1000
 const DEFAULT_BASE = 'https://music-reel.adep.top'
 
+class ReleaseError extends Error {
+  constructor(msg, meta) { super(msg); this.meta = meta }
+}
+
 function parseArgs(argv) {
-  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, simulateMissingMarker: null, dryRun: false }
+  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, dryRun: false }
   for (const a of argv.slice(2)) {
     if (a.startsWith('--sha=')) out.sha = a.slice(7)
     else if (a.startsWith('--only=')) out.only = a.slice(7)
     else if (a.startsWith('--since=')) out.since = a.slice(8)
     else if (a.startsWith('--base=')) out.base = a.slice(7)
     else if (a.startsWith('--simulate-missing-marker=')) out.simulateMissingMarker = a.slice(26)
+    else if (a === '--simulate-stale-online-chunk') out.simulateStaleOnlineChunk = true
+    else if (a === '--simulate-build-fail') out.simulateBuildFail = true
     else if (a === '--dry-run') out.dryRun = true
   }
   if (!['frontend', 'functions'].includes(out.only)) throw new Error(`--only 只支持 frontend|functions，收到 ${out.only}`)
@@ -29,9 +36,7 @@ function parseArgs(argv) {
 }
 
 function fatal(msg, meta) {
-  console.error(`✗ 发布中止：${msg}`)
-  if (meta) console.error(JSON.stringify(meta, null, 2))
-  process.exit(1)
+  throw new ReleaseError(msg, meta)
 }
 
 function lockPath() {
@@ -116,6 +121,7 @@ async function main() {
     let builtDir = null
     let localReport = null
     if (args.only === 'frontend') {
+      if (args.simulateBuildFail) fatal('模拟构建失败（反证）：验证锁与 worktree 已被 finally 清理。')
       const build = run(process.execPath, ['run', 'build'], wtDir)
       if (build.status !== 0) fatal(`worktree 构建失败（exit ${build.status}）。`)
 
@@ -127,7 +133,7 @@ async function main() {
       builtDir = join(wtDir, 'site')
       if (!existsSync(join(builtDir, 'index.html'))) fatal('构建产物 site/index.html 缺失。')
 
-      // 8) 本地预检：标记必须在本地产物命中
+      // 8) 本地预检：标记必须在本地产物命中（此阶段线上仍是旧产物，不参与 chunk 名比对）
       localReport = await evaluateIdentity({ root, base: args.base, builtDir, simulateMissingMarker: args.simulateMissingMarker })
       const localMissing = localReport.markers.filter((m) => m.localHit === false)
       if (localMissing.length) fatal('本地标记预检未通过：本地产物里找不到标记。', { missing: localMissing.map((m) => m.id) })
@@ -145,17 +151,21 @@ async function main() {
       console.log('\n--dry-run：跳过实际上传。')
     }
 
-    // 10) 平台侧复核：线上标记/版本/缓存头通过，产物在平台清单存在
+    // 10) 平台侧复核。functions-only 不碰前端产物，跳过前端身份断言（不跑 chunk/标记/版本/缓存头比对）。
     let postFiles = []
     try { postFiles = platformSiteInfo(root) } catch (e) { fatal(`发布后读取 site info 失败：${e.message}`) }
     const postBaseline = pickSiteIdentity(postFiles)
-    const online = await evaluateIdentity({ root, base: args.base, builtDir, simulateMissingMarker: args.simulateMissingMarker })
-
-    if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
-
-    // chunk 名不作相等断言（同 sha 两次构建 chunk 名不稳定，见 identity.mjs 口径说明）；
-    // 仅核验平台清单里 index/Drop 产物存在，size/updatedAt 落身份表观测。
+    let online = null
     if (args.only === 'frontend') {
+      online = await evaluateIdentity({
+        root, base: args.base, builtDir, ledger,
+        simulateMissingMarker: args.simulateMissingMarker,
+        simulateStaleOnlineChunk: args.simulateStaleOnlineChunk,
+        assertChunkMatch: true,
+      })
+      if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
+
+      // 核验平台清单里 index/Drop 产物存在；chunk 名已在上面按确定性打包比对相等。
       if (!postBaseline.indexJs) fatal('平台清单未找到线上 index 产物。')
       if (!postBaseline.dropJs) fatal('平台清单未找到线上 Drop 产物。')
     }
@@ -175,11 +185,11 @@ async function main() {
       releasedAt: entry.at, sha, shortSha, since, commits, only: args.only, dryRun: args.dryRun,
       baseline: { ...baseline, files: undefined },
       local: { ...entry },
-      online: online.online,
-      markers: online.markers,
-      headers: online.headers,
+      online: online?.online ?? null,
+      markers: online?.markers ?? [],
+      headers: online?.headers ?? [],
       junkFiles: postBaseline.junkFiles,
-      envMissing: online.envMissing,
+      envMissing: online?.envMissing ?? [],
       config: { base: args.base },
     }
     if (!args.dryRun) writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta, null, 2))
@@ -197,4 +207,12 @@ async function main() {
   }
 }
 
-main()
+main().catch((e) => {
+  if (e instanceof ReleaseError) {
+    console.error(`✗ 发布中止：${e.message}`)
+    if (e.meta) console.error(JSON.stringify(e.meta, null, 2))
+  } else {
+    console.error(`✗ 未处理异常：${e?.message || e}`)
+  }
+  process.exit(1)
+})

@@ -1,7 +1,8 @@
 // 发布身份校验共享层（P2-50）：release 入口、verify:prod-markers、patrol:prod:quick 共用同一套判断。
 // 口径：
 // - 期望值（sw.js CACHE_VERSION、level.js LEVEL_VERSION、本地构建 chunk 名）全部从仓库/本地产物解析，不写死字符串；
-// - 线上校验分两类：「下载失败/超时」= 环境问题，记 unknown，不算红；「chunk 完整下到、标记就是没有」= 真红；
+// - 打包产物是确定性的：同一 commit + 同一 committed 输入，干净 worktree 两次 build 产出相同 chunk 文件名（已实测两棵独立 worktree 逐字节一致）；
+// - 线上校验分两类：「下载失败/超时」= 环境问题，记 unknown，不算红；「chunk 完整下到、标记就是没有 / chunk 名不符」= 真红；
 // - 所有红都给可读归因：哪个 chunk / 哪条标记 / 期望 vs 实际 / 下一步。
 import { spawnSync } from 'node:child_process'
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -9,6 +10,13 @@ import { join, resolve } from 'node:path'
 
 const ASSET_RE = /assets\/(index-[A-Za-z0-9_-]+\.js|Drop-[A-Za-z0-9_-]+\.js)/g
 const DROP_REF_RE = /assets\/(Drop-[A-Za-z0-9_-]+\.js)/
+// 单次巡检/发布的运行戳：给非 immutable 抓取加破缓存参数，避免 CDN/本地缓存返回 10 分钟内的旧副本误判。
+const RUN_STAMP = Date.now().toString(36)
+
+/** 给 URL 加一次性破缓存参数（仅用于非 immutable 抓取；见下文字段说明）。 */
+function bust(url) {
+  return url.includes('?') ? `${url}&v=${RUN_STAMP}` : `${url}?v=${RUN_STAMP}`
+}
 
 export function repoRoot() {
   const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' })
@@ -108,11 +116,15 @@ export function pickSiteIdentity(files) {
  * @param {string} opt.base 线上站址（不带尾斜杠）
  * @param {string} [opt.builtDir] 本地构建产物目录（release 流程提供；纯线上校验可缺省）
  * @param {string} [opt.simulateMissingMarker] 反证开关：强制该 id 标记判缺失（不落生产脏改动）
+ * @param {boolean} [opt.simulateStaleOnlineChunk] 反证开关：强制线上 chunk 身份判不符
+ * @param {boolean} [opt.assertChunkMatch] 发布后复核才比对 chunk 名（本地预检阶段线上还是旧产物，不参与比对）
+ * @param {boolean} [opt.adopt] 认领模式：跳过账本比对（由调用方把当前线上身份落账）
+ * @param {object} [opt.ledger] 本机发布账本（仅纯线上校验时用于比对历史身份）
  */
-export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null }) {
+export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
-  const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, markers: [], headers: [], errors: [], envMissing: [] }
+  const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, markers: [], headers: [], errors: [], envMissing: [] }
 
   // ---- 本地构建产物（release 流程） ----
   if (builtDir && existsSync(join(builtDir, 'index.html'))) {
@@ -125,7 +137,8 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   }
 
   // ---- 线上抓取 ----
-  const home = await httpGet(`${base}/`)
+  // / 入口 HTML 为 no-cache，但仍走破缓存参数，避免任何中间层返回旧副本。
+  const home = await httpGet(bust(`${base}/`))
   if (home.error || !home.ok) {
     report.envMissing.push(`首页 ${base}/ 抓取失败：${home.error || `HTTP ${home.status}`}`)
     return report
@@ -136,6 +149,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
 
   let onlineIndex = ''
   if (onlineAssets.indexJs) {
+    // /assets/* 为 immutable-by-name，文件名带内容哈希，按现状不加破缓存。
     const idx = await httpGet(`${base}/assets/${onlineAssets.indexJs}`)
     if (!idx.error && idx.ok) {
       onlineIndex = idx.text
@@ -150,9 +164,15 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     const file = markers.find((m) => m.target === target)
     if (!file) continue
     let url
-    if (target === 'sw') url = `${base}/sw.js`
-    else if (target === 'level') url = `${base}/marble-drop/js/level.js`
-    else url = `${base}/assets/${report.online.dropJs || '?'}`
+    if (target === 'sw') {
+      // sw.js 为 no-cache：SW 每次需校验更新，按现状不加破缓存（避免缓存浏览器侧 SW 取旧副本）。
+      url = `${base}/sw.js`
+    } else if (target === 'level') {
+      // /marble-drop/* 仅 max-age=600（10 分钟），CDN 可能给旧副本；必须加破缓存参数，否则 LEVEL_VERSION 可能误判。
+      url = bust(`${base}/marble-drop/js/level.js`)
+    } else {
+      url = `${base}/assets/${report.online.dropJs || '?'}`
+    }
     const res = await httpGet(url)
     if (res.error || !res.ok) {
       onlineText[target] = null
@@ -202,10 +222,35 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     report.markers.push(entry)
   }
 
-  // ---- chunk 名仅作信息记录（不作为相等断言） ----
-  // 实测同 sha 两次构建的 chunk 名不稳定（打包产物含上游打包顺序噪声），chunk 名不能跨构建等同；
-  // 线上身份以「源码标记命中 + sw/level 版本一致 + 缓存头正确」为准，site info 的 size/updatedAt 作辅助观测。
-  report.chunks = { local: { ...report.local }, online: { ...report.online } }
+  // ---- chunk 名身份比对（确定性打包：同 commit + 同 committed 输入 → 同名产物） ----
+  // release 复核模式（builtDir）：线上 index/Drop 名必须等于本次 worktree 构建产物名。
+  // 纯线上巡检模式：有本机账本时，线上名必须等于账本最近一次本机发布记录；无账本跳过该项。
+  const slotErr = (slot, expected, actual, where) =>
+    `chunk 身份不符 [${slot}]：${where}期望 ${expected}，线上 ${actual}。下一步：在干净 worktree 跑 bun run release 重新发布；若线上仍是旧名，核对是否被并行 agent / 其它机器覆盖。`
+  if (builtDir && assertChunkMatch) {
+    for (const slot of ['indexJs', 'dropJs']) {
+      const a = report.local[slot], b = report.online[slot]
+      if (a && b) {
+        const match = a === b
+        report.chunkCheck[slot] = match
+        if (!match) report.errors.push(slotErr(slot, a, b, '本次构建产物 '))
+      }
+    }
+  } else if (!adopt && ledger?.latest) {
+    for (const slot of ['indexJs', 'dropJs']) {
+      const exp = ledger.latest[slot], act = report.online[slot]
+      if (exp && act) {
+        const match = exp === act
+        report.chunkCheck[slot] = match
+        if (!match) report.errors.push(`线上产物不是本机账本记录的那次发布：账本 ${exp}，线上 ${act}（可能被并行线/其它机器覆盖）。下一步：正常发布走 bun run release；确认是他人正常发布则 bun run verify:prod-markers --adopt 认领并写账本。`)
+      }
+    }
+  }
+  if (simulateStaleOnlineChunk) {
+    const exp = report.local.indexJs || ledger?.latest?.indexJs || '?'
+    report.errors.push(`chunk 身份不符（反证模拟）：期望 ${exp}，线上 ${report.online.indexJs}。`)
+  }
+  report.chunks = { local: { ...report.local }, online: { ...report.online }, chunkCheck: report.chunkCheck }
 
   // ---- 静态缓存头实测 ----
   const headerChecks = [
@@ -215,7 +260,10 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     { path: '/sw.js', expect: (cc) => /no-cache/.test(cc), label: '/sw.js no-cache' },
   ]
   for (const chk of headerChecks) {
-    const res = await httpGet(`${base}${chk.path}`)
+    // 破缓存只用于 no-cache 的 HTML / 入口；assets 按 immutable-by-name、sw.js 按 no-cache 不加。
+    const busted = chk.label.startsWith('/assets/*') || chk.label === '/sw.js no-cache'
+    const url = busted ? `${base}${chk.path}` : bust(`${base}${chk.path}`)
+    const res = await httpGet(url)
     if (res.error || !res.ok) {
       report.headers.push({ path: chk.path, status: 'unknown', actual: null, label: chk.label, detail: res.error || `HTTP ${res.status}` })
       report.envMissing.push(`${chk.label} 抓取失败：${res.error || `HTTP ${res.status}`}`)
