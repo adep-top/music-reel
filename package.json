@@ -19,6 +19,8 @@
     "site:deploy": "bun run release --only frontend",
     "frontend:deploy": "bun run release --only frontend",
     "release": "bun scripts/release/publish.mjs",
+    "patrol:lite": "bun scripts/review/patrol-lite.mjs",
+    "dev:worktree": "bun scripts/dev/worktree.mjs",
     "verify:prod-markers": "bun scripts/verify/verify-prod-markers.mjs",
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",

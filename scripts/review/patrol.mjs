@@ -76,18 +76,41 @@ function readJson(file) {
   summary.reports.prodMarkers = { exitCode: step.exitCode, sec: step.sec }
 }
 
-// 0) 关键资源速率前置探测（v3.61）：环境受限直接出受限结论、0 退出，不把限速噪声跑成代码红。
+// 0b) P2-51 lite 最小判活：纯 HTTP、无浏览器，受限/正常两档都跑。
+//     lite 是显式判活档：任何一项拿不到确定结论都 exit 1；lite 硬红同样让巡检非零（即使 full 全 skipped）。
 {
-  const browser = await launchBrowser()
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
-  const page = await ctx.newPage()
-  const probe = await probeResources(page, BASE, { throttleKbps: THROTTLE_KBPS })
-  await browser.close()
-  summary.envProbe = { thresholdSec: probe.thresholdSec, line: probe.line, resources: probe.resources, throttleKbps: THROTTLE_KBPS }
-  summary.envLimited = probe.limited
-  console.log(`[patrol] 环境探测：${probe.line}`)
-  for (const r of probe.resources) {
-    console.log(`  · ${r.name}: ${r.bytes ?? '?'}B · ${r.durationSec ?? '?'}s · ${r.bytesPerSec != null ? Math.round(r.bytesPerSec / 1024) + ' KB/s' : '未取到'}${r.error ? ' · ' + r.error : ''}`)
+  const step = runStep('lite', 'scripts/review/patrol-lite.mjs', [`--base=${BASE}`, `--out=${join(OUT, 'lite')}`], 5 * 60 * 1000)
+  const liteRep = readJson(join('lite', 'lite-report.json'))
+  step.ok = step.exitCode === 0
+  summary.reports.lite = {
+    exitCode: step.exitCode, ok: step.ok, totalBytes: liteRep?.totalBytes ?? null, budget: liteRep?.budget ?? null,
+    markers: liteRep?.markers?.length ?? null, headers: liteRep?.headers?.length ?? null, errors: liteRep?.errors ?? [],
+  }
+  summary.liteVerdict = step.ok ? 'pass' : 'fail'
+}
+
+// 0) 关键资源速率前置探测（v3.61）：环境受限直接出受限结论、0 退出，不把限速噪声跑成代码红。
+//    探测本身失败（导航超时 / 浏览器异常）按受限处理：不能在没证明健康时放行真红判定（nav.mjs 同口径）。
+{
+  let probe = null
+  try {
+    const browser = await launchBrowser()
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+    const page = await ctx.newPage()
+    probe = await probeResources(page, BASE, { throttleKbps: THROTTLE_KBPS })
+    await browser.close()
+  } catch (e) {
+    summary.envProbe = { line: `资源探测异常：${e?.message || e}`, resources: [] }
+    summary.envLimited = true
+    console.log(`[patrol] 环境探测异常，按受限处理：${e?.message || e}`)
+  }
+  if (probe) {
+    summary.envProbe = { thresholdSec: probe.thresholdSec, line: probe.line, resources: probe.resources, throttleKbps: THROTTLE_KBPS }
+    summary.envLimited = probe.limited
+    console.log(`[patrol] 环境探测：${probe.line}`)
+    for (const r of probe.resources) {
+      console.log(`  · ${r.name}: ${r.bytes ?? '?'}B · ${r.durationSec ?? '?'}s · ${r.bytesPerSec != null ? Math.round(r.bytesPerSec / 1024) + ' KB/s' : '未取到'}${r.error ? ' · ' + r.error : ''}`)
+    }
   }
 }
 
@@ -100,7 +123,10 @@ if (summary.envLimited) {
   summary.totalSec = +((new Date(summary.finishedAt) - new Date(summary.startedAt)) / 1000).toFixed(1)
   writeFileSync(join(OUT, 'patrol-summary.json'), JSON.stringify(summary, null, 2))
   const hardFail = summary.steps.some((s) => s.ok === false && !s.skipped)
-  console.log(`\n[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env，不计 PASS）· 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
+  // 受限档两行判定：lite 判活结果独立报出；full 三个 step 记 skipped-by-env，受限档不记 PASS（H20 语义不变）。
+  console.log(`\n[patrol] lite: ${summary.liteVerdict}（bytes=${summary.reports.lite.totalBytes ?? '?'} / 预算 ${summary.reports.lite.budget ?? '?'}）`)
+  console.log(`[patrol] full: skipped-by-env（${summary.envProbe.line}）`)
+  console.log(`[patrol] 环境受限：非代码失败，受限档不记 PASS；lite 硬红仍非零退出 · 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
   process.exit(hardFail ? 1 : 0)
 }
 
