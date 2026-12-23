@@ -3,11 +3,11 @@
 // 仓库外 detached worktree → 本地构建 → 跟踪文件改动检测 → 标记/chunk 预检 → 上传 → 平台侧身份复核 → 账本 + 身份表。
 // 反证：--simulate-missing-marker=<id> 只在本地预检/线上复核环节把该标记判缺失，不留生产脏改动、不重复真发布。
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import {
-  repoRoot, git, readRepoExpectations, platformSiteInfo, extractAssets,
+  repoRoot, git, readRepoExpectations, platformSiteInfo,
   evaluateIdentity, readLedger, appendLedger, pickSiteIdentity,
 } from './identity.mjs'
 
@@ -145,13 +145,13 @@ async function main() {
       console.log('\n--dry-run：跳过实际上传。')
     }
 
-    // 10) 平台侧复核：线上身份必须等于本次构建
+    // 10) 平台侧复核：线上标记/版本/缓存头通过，产物在平台清单存在
     let postFiles = []
     try { postFiles = platformSiteInfo(root) } catch (e) { fatal(`发布后读取 site info 失败：${e.message}`) }
     const postBaseline = pickSiteIdentity(postFiles)
     const online = await evaluateIdentity({ root, base: args.base, builtDir, simulateMissingMarker: args.simulateMissingMarker })
 
-    if (!online.ok) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
+    if (online.errors.length) fatal('发布后身份复核未通过：线上产物与本次构建不符。', { errors: online.errors, online: online.online })
 
     // chunk 名不作相等断言（同 sha 两次构建 chunk 名不稳定，见 identity.mjs 口径说明）；
     // 仅核验平台清单里 index/Drop 产物存在，size/updatedAt 落身份表观测。

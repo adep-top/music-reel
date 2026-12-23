@@ -1,6 +1,6 @@
 // 只读线上身份校验：bun run verify:prod-markers
 // 与 release 入口共用 scripts/release/identity.mjs 的判定，不写第二份逻辑。
-// 退出码：0 = 全部通过 / 仅环境不可达记 unknown；1 = 硬红（标记缺失、版本不符、chunk 与账本不符、缓存头不符）。
+// 退出码：0 = 全部通过 / 仅环境不可达记 unknown；1 = 硬红（标记缺失、版本不符、缓存头不符）。
 import { repoRoot, evaluateIdentity, readLedger } from '../release/identity.mjs'
 
 function parseArgs(argv) {

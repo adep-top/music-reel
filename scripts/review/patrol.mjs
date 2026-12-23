@@ -69,7 +69,7 @@ function readJson(file) {
 }
 
 // 0a) 线上身份标记校验（P2-50）：纯 HTTP 只读，不依赖浏览器/带宽探测；envLimited 提前退出前先跑。
-//     下载失败脚本记 unknown 退出 0；硬红（标记缺失/版本不符/账本不符/缓存头不符）退出 1。
+//     下载失败脚本记 unknown 退出 0；硬红（标记缺失/版本不符/缓存头不符）退出 1。
 {
   const step = runStep('prod-markers', 'scripts/verify/verify-prod-markers.mjs', [`--base=${BASE}`], 5 * 60 * 1000)
   step.ok = step.exitCode === 0
@@ -99,7 +99,7 @@ if (summary.envLimited) {
   summary.finishedAt = new Date().toISOString()
   summary.totalSec = +((new Date(summary.finishedAt) - new Date(summary.startedAt)) / 1000).toFixed(1)
   writeFileSync(join(OUT, 'patrol-summary.json'), JSON.stringify(summary, null, 2))
-  const hardFail = summary.steps.some((s) => s.ok === false)
+  const hardFail = summary.steps.some((s) => s.ok === false && !s.skipped)
   console.log(`\n[patrol] 环境受限：非代码失败，0 退出（step 已标 skipped-by-env，不计 PASS）· 总耗时 ${summary.totalSec}s · 报告 ${join(OUT, 'patrol-summary.json')}`)
   process.exit(hardFail ? 1 : 0)
 }

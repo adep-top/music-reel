@@ -52,7 +52,7 @@
 
 ## 6. 发布收口残余边界（P2-50 / v3.74）
 
-- 平台 `adep` 不返回线上版本号 / commit sha：身份核对只能比对 chunk 名（内容哈希）+ 源码标记 + 版本号 + 缓存头；chunk 名稳定性已实测同 sha 两次构建逐字节一致。
-- `output/release/ledger.json` 是本机 gitignored 账本：换机 / 清 `output/` 后基线丢失，verify 跳过账本比对项；平台侧 `site info --json` 清单是主判据。
+- 平台 `adep` 不返回线上版本号 / commit sha：身份核对比对源码标记 + 版本号 + 缓存头；chunk 名跨构建不稳定（同 sha 两次构建可变名），不作相等断言，仅以 site info 的 size/updatedAt 辅助观测。
+- `output/release/ledger.json` 是本机 gitignored 审计账本：只记历史发布身份、不参与线上 chunk 名比对；换机 / 清 `output/` 后丢失，verify 明确说明跳过；平台侧 `site info --json` 清单是主判据。
 - 发布锁只在本机单 host 兜底跨进程并发；跨主机同时发布本仓库的情形锁不覆盖，靠发布后 site info 复核 + 巡检标记发现覆盖。
 - 线上 `site/.DS_Store` 等 macOS 垃圾文件只在 meta 观测记录，发布流程不做平台侧删除。

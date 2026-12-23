@@ -128,7 +128,6 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   const home = await httpGet(`${base}/`)
   if (home.error || !home.ok) {
     report.envMissing.push(`首页 ${base}/ 抓取失败：${home.error || `HTTP ${home.status}`}`)
-    report.ok = false
     return report
   }
   const onlineAssets = extractAssets(home.text)

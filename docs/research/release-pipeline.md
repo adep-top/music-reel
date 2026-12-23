@@ -39,7 +39,7 @@
 5. **worktree 内 `bun run build`**；构建后 `git status --porcelain` 检测跟踪文件改动（贴纸包 / 字体重生成若动了跟踪文件属异常，拒绝发布）。
 6. **本地预检**：标记必须在本地产物命中；chunk 名解析落账。
 7. **上传**：默认前端 `adep site deploy <worktree>/site --spa`（预构建直传，避免 CLI 按 npm 探测 manager 的二次构建）；functions 需 `--only functions` 显式开关，走 `adep publish --only functions`。
-8. **发布后复核**：再读 site info + 跑身份校验，线上 chunk 名必须等于本次构建；不通过即中止并出可读红。
+8. **发布后复核**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，且平台清单含线上 index 与 Drop 产物；不通过即中止并出可读红。chunk 名跨构建不稳定，不作相等断言（§2）。
 9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、逐条标记、缓存头、垃圾文件观测、commit 区间）。
 10. `finally` 清理 worktree、删 `.env` 副本、释放锁。
 
@@ -50,7 +50,7 @@
 - 与发布入口共用 `scripts/release/identity.mjs` 同一套判定，不写两份逻辑。
 - 标记清单 `scripts/release/markers.json`：sw `CACHE_VERSION`、level `LEVEL_VERSION` 为版本比对（正则捕获值 vs 仓库源码解析值）；其余为存在性标记（`deadlineIgnored` / `lockVersion` / `staleStop` / `mr-drop-layout` / `layoutSource` / 签名模板 `` `${c}##${u}` ``）。
 - 判定分级：chunk 完整下到、标记缺失 = 硬红（退出 1）；下载失败 / 超时 = 环境不可达，记 `unknown`（退出 0，不记 PASS）。
-- 账本比对：有账本时线上 chunk 名与账本基线不符 → 红（他人覆盖发布）；无账本明确跳过并说明，不静默算通过。
+- 账本仅作审计记录：`output/release/ledger.json` 记历史发布身份，不参与线上 chunk 名比对（chunk 名不稳定，见 §2）；无账本时明确说明跳过，不静默算通过。
 - 缓存头实测：`/assets/*` immutable 一年、`/index.html` `/` `/sw.js` no-cache。
 
 ## 5. 接入巡检
