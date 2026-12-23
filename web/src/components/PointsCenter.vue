@@ -83,13 +83,15 @@ const usageGuide = computed(() => {
 const hdShortfall = computed(() => Math.max(0, exportHdCost.value - (Number(pointsState.balance) || 0)))
 
 const packages = computed(() => pointsState.packages)
+// 渠道启停由 adep 平台统一控制：后端 /api/points 返回的 channels 即平台当前启用的渠道；
+// 前端不再在空列表时回落 wechatpay（平台全关 ⇒ 如实展示「在线支付暂未开放」）。
 const channelOptions = computed(() => {
-  const enabled = Array.isArray(pointsState.channels) && pointsState.channels.length ? pointsState.channels : ['wechatpay']
-  const matched = PAY_CHANNELS.filter((ch) => enabled.includes(ch.id))
-  return matched.length ? matched : [PAY_CHANNELS[0]]
+  const enabled = Array.isArray(pointsState.channels) ? pointsState.channels : []
+  return PAY_CHANNELS.filter((ch) => enabled.includes(ch.id))
 })
 const activeChannel = computed(() => {
   const options = channelOptions.value
+  if (options.length === 0) return ''
   return options.some((ch) => ch.id === payChannel.value) ? payChannel.value : options[0].id
 })
 const isAlipayRedirect = computed(() => {
@@ -349,6 +351,10 @@ function onMessage(ev) {
 }
 
 async function buy(pkg) {
+  if (!activeChannel.value) {
+    errorText.value = '在线支付暂未开放，请稍后再试'
+    return
+  }
   if (creatingId.value) return
   creatingId.value = pkg.id
   errorText.value = ''
@@ -1454,6 +1460,9 @@ onBeforeUnmount(() => {
             <p v-if="channelOptions.length > 1 && activeChannel === 'alipay'" class="channel-note" data-testid="channel-note">
               支付宝会打开平台收银台后跳转支付宝完成支付，支付结果仍会自动核验入账。
             </p>
+            <p v-if="channelOptions.length === 0" class="channel-note" data-testid="channel-none">
+              在线支付暂未开放，请稍后再试，或使用兑换码充值积分。
+            </p>
             <div class="pkg-grid">
               <article v-for="pkg in packages" :key="pkg.id" class="pkg-card" :data-testid="'pkg-' + pkg.id">
                 <span class="pkg-label">{{ pkg.label }}</span>
@@ -1463,7 +1472,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn-buy"
-                  :disabled="creatingId !== ''"
+                  :disabled="creatingId !== '' || channelOptions.length === 0"
                   :data-testid="'buy-' + pkg.id"
                   @click="buy(pkg)"
                 >

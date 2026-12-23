@@ -8,7 +8,7 @@ import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/
 import {
   POINTS_PACKAGES,
   PaymentGatewayError,
-  enabledClientPaymentChannels,
+  fetchPlatformPaymentChannels,
   normalizeClientPaymentChannel,
   packageById,
   platformCreateOrder,
@@ -127,7 +127,7 @@ export default async function points(ctx: AdepContext) {
     const balance = await getBalance(ctx, owner)
     const orders = await listOrders(ctx, owner, { limit: 20 })
     const recent = await listLedger(ctx, owner, { limit: 20 })
-    const channels = resolved.config ? enabledClientPaymentChannels(ctx, resolved.config) : []
+    const channels = resolved.config ? await fetchPlatformPaymentChannels(ctx, resolved.config) : []
     // PAY-12：pricing 同时下发站点 AI 单价与高清导出档位单价（0=免费）。
     const pricing = { ...resolveMusicPricing(ctx.env), exportHdCost: resolveExportHdCost(ctx.env) }
     const expiry = await expirySummary(ctx, owner)
@@ -360,18 +360,28 @@ export default async function points(ctx: AdepContext) {
       return json(503, { ok: false, error: 'PAYMENT_NOT_CONFIGURED', message: '在线支付尚未配置，请稍后再试' })
     }
     const baseCfg = resolved.config
-    const enabledChannels = enabledClientPaymentChannels(ctx, baseCfg)
+    // 渠道启停完全由 adep 平台控制：可选渠道以平台 payment-methods 目录为唯一真相源。
+    const enabledChannels = await fetchPlatformPaymentChannels(ctx, baseCfg)
     // 项目 env 显式配成 sandbox 时强制走沙盒，避免前端选渠道绕过联调配置。
-    if (baseCfg.channel !== 'sandbox' && requestedChannel !== null && !enabledChannels.includes(requestedChannel)) {
-      return json(400, {
-        ok: false,
-        error: 'CHANNEL_UNAVAILABLE',
-        message: requestedChannel === 'alipay' ? '支付宝暂未启用，请使用微信支付' : '该支付方式暂未启用',
-      })
+    if (!baseCfg.sandbox) {
+      if (enabledChannels.length === 0) {
+        return json(503, {
+          ok: false,
+          error: 'PAYMENT_UNAVAILABLE',
+          message: '在线支付暂未开放，请稍后再试',
+        })
+      }
+      if (requestedChannel !== null && !enabledChannels.includes(requestedChannel)) {
+        return json(400, {
+          ok: false,
+          error: 'CHANNEL_UNAVAILABLE',
+          message: '该支付方式暂未启用，请刷新页面后重试',
+        })
+      }
     }
-    const defaultChannel = enabledChannels[0] ?? normalizeClientPaymentChannel(baseCfg.channel) ?? 'wechatpay'
-    const effectiveChannel = baseCfg.channel === 'sandbox' ? 'sandbox' : requestedChannel ?? defaultChannel
-    const cfg = { ...baseCfg, channel: effectiveChannel }
+    const effectiveChannel = baseCfg.sandbox
+      ? 'sandbox'
+      : requestedChannel ?? enabledChannels[0] ?? 'wechatpay'
     const orderId = genId()
     const ts = now()
     const ttlMinutes = resolveOrderTtlMinutes(ctx)
@@ -386,7 +396,7 @@ export default async function points(ctx: AdepContext) {
       status: 'pending',
       platform_order_no: null,
       pay_url: null,
-      channel: cfg.channel,
+      channel: effectiveChannel,
       created_at: ts,
       updated_at: ts,
       paid_at: null,
@@ -394,16 +404,17 @@ export default async function points(ctx: AdepContext) {
     })
 
     try {
-      const created = await platformCreateOrder(ctx, cfg, {
+      const created = await platformCreateOrder(ctx, baseCfg, {
         outTradeNo: orderId,
         amountMinor: pkg.amountFen,
         subject: `Music Reel · ${pkg.points} 积分`,
+        channel: effectiveChannel,
         externalUserRef: owner,
-        returnUrl: `${cfg.appPublicUrl}/#/points`,
-        callbackUrl: `${cfg.appPublicUrl}/api/points-pay-notify`,
+        returnUrl: `${baseCfg.appPublicUrl}/#/points`,
+        callbackUrl: `${baseCfg.appPublicUrl}/api/points-pay-notify`,
       })
       const updatedTs = now()
-      const channel = created.order.channel || cfg.channel
+      const channel = created.order.channel || effectiveChannel
       // 支付宝当面付未签约时平台返回跳转收银台（checkoutMode=redirect + checkoutUrl）；
       // 直接保存渠道收银台地址，前端新窗口打开可少经一跳；二维码/沙盒仍走托管收银页 payUrl。
       const payUrl =

@@ -3,7 +3,8 @@
 //   ADEP_PAYMENT_BASE_URL  平台地址，缺省 https://adep.top
 //   ADEP_PAYMENT_PROJECT_ID  平台项目 ID（必填）
 //   ADEP_PAYMENT_API_KEY   项目 API Key（必填，secret）
-//   ADEP_PAYMENT_CHANNEL   wechatpay | alipay | sandbox，缺省 wechatpay（测试可显式设 sandbox）
+//   ADEP_PAYMENT_CHANNEL   仅联调开关：设为 sandbox 时强制走沙盒（测试用）；真实渠道由 adep 平台
+//                          `GET /api/v1/billing/payment-methods` 统一控制，应用侧不再做渠道启停
 //   APP_PUBLIC_URL         应用对外地址，缺省 https://music-reel.adep.top（用于回跳/回调域名校验）
 import { externalFetch, withTimeout } from './util'
 
@@ -29,8 +30,9 @@ export interface PaymentRuntimeConfig {
   baseUrl: string
   projectId: string
   apiKey: string
-  channel: string
   appPublicUrl: string
+  /** 仅联调：ADEP_PAYMENT_CHANNEL=sandbox 时强制走沙盒，真实渠道开关不由本应用控制。 */
+  sandbox: boolean
 }
 
 export interface ResolvePaymentConfigResult {
@@ -55,7 +57,7 @@ export function resolvePaymentConfig(ctx: AdepContext): ResolvePaymentConfigResu
       baseUrl: (envOf(ctx, 'ADEP_PAYMENT_BASE_URL') || 'https://adep.top').replace(/\/+$/, ''),
       projectId,
       apiKey,
-      channel: envOf(ctx, 'ADEP_PAYMENT_CHANNEL') || 'wechatpay',
+      sandbox: envOf(ctx, 'ADEP_PAYMENT_CHANNEL') === 'sandbox',
       appPublicUrl: (envOf(ctx, 'APP_PUBLIC_URL') || 'https://music-reel.adep.top').replace(/\/+$/, ''),
     },
     missing: [],
@@ -104,26 +106,38 @@ export function normalizeClientPaymentChannel(raw: unknown): ClientPaymentChanne
 }
 
 /**
- * 当前项目实际启用的前端可选渠道：由 env `ADEP_PAYMENT_CHANNELS`（逗号分隔）控制。
- * 未配置时只启用默认渠道（生产 `wechatpay`），因此支付宝默认关闭；
- * 以后资料/额度就绪，把 env 设为 `wechatpay,alipay` 即可重新开启，无需改代码。
+ * 平台当前启用的前端可选渠道：以 adep 平台公开目录 `GET /api/v1/billing/payment-methods`
+ * 为唯一真相源（渠道启停由平台管理后台开关 + 平台凭据决定，应用侧不再读任何渠道开关 env）。
+ * 平台返回空数组 ⇒ 前端无可选渠道（如实展示「在线支付暂未开放」）；
+ * 仅当平台目录暂时读不到时回落默认 wechatpay，避免整页因平台瞬断而不可用（下单仍由平台终审）。
  */
-export function enabledClientPaymentChannels(
+export async function fetchPlatformPaymentChannels(
   ctx: AdepContext,
   cfg: PaymentRuntimeConfig
-): ClientPaymentChannel[] {
-  if (cfg.channel === 'sandbox') return []
-  const raw = envOf(ctx, 'ADEP_PAYMENT_CHANNELS')
-  if (raw !== '') {
-    const parsed: ClientPaymentChannel[] = []
-    for (const part of raw.split(',')) {
-      const channel = normalizeClientPaymentChannel(part)
-      if (channel && !parsed.includes(channel)) parsed.push(channel)
+): Promise<ClientPaymentChannel[]> {
+  if (cfg.sandbox) return []
+  try {
+    const resp = await withTimeout(
+      externalFetch(ctx, `${cfg.baseUrl}/api/v1/billing/payment-methods`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+      }),
+      8000
+    )
+    if (resp.ok) {
+      const data = (await resp.json()) as { channels?: Array<{ id?: unknown }> }
+      const ids = Array.isArray(data?.channels) ? data.channels.map((c) => c?.id) : []
+      const parsed: ClientPaymentChannel[] = []
+      for (const raw of ids) {
+        const channel = normalizeClientPaymentChannel(raw)
+        if (channel && !parsed.includes(channel)) parsed.push(channel)
+      }
+      return parsed
     }
-    if (parsed.length > 0) return parsed
+  } catch {
+    // 平台目录瞬时不可达：走下方回落，不阻断页面。
   }
-  const fallback = normalizeClientPaymentChannel(cfg.channel)
-  return fallback ? [fallback] : ['wechatpay']
+  return ['wechatpay']
 }
 
 async function readError(resp: { json(): Promise<unknown> }, fallback: string): Promise<string> {
@@ -143,6 +157,7 @@ export async function platformCreateOrder(
     outTradeNo: string
     amountMinor: number
     subject: string
+    channel: string
     externalUserRef: string
     returnUrl: string
     callbackUrl: string
@@ -163,7 +178,7 @@ export async function platformCreateOrder(
           outTradeNo: input.outTradeNo,
           amountMinor: input.amountMinor,
           subject: input.subject,
-          channel: cfg.channel,
+          channel: input.channel,
           externalUserRef: input.externalUserRef,
           returnUrl: input.returnUrl,
           callbackUrl: input.callbackUrl,
