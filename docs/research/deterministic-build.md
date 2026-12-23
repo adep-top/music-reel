@@ -101,6 +101,18 @@
 
 236/250 关 used < tries；0 关漂移基线；buildMs 中位 181ms、最大 6897ms（< `wav-repack-e2e` 长曲 `levelBuild.ms ≤8s` 门槛）。
 
+### 2.8 线上冷启动实测（prod，52 拍示例作品，独立导航 ×3）
+
+`prod-e2e.mjs --case=export` 三样本（navId 互不相同，hits 81 一致）：
+
+| 样本 | layoutSource | layoutUsed | layoutVersion | used | levelBuild ms | buildMs |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 首建 | build | none | 0 | 1 | 14 | 10695（冷 GL/资源竞争） |
+| 2 reload | cache | hit | 0 | 1 | 11 | 317 |
+| 3 reload | cache | hit | 0 | 1 | 13 | 282 |
+
+stage 子段判定：正常（levelBuild 中位 13ms / 基线 20ms）。缓存命中二次访问跳过 seed 比选并锁版，`buildMs` 由 10695ms 降到 317/282ms（首建墙钟主要落在 iframe 装载 + GL 冷编译，非排布搜索）。
+
 ## 3. 时间影响与结论
 
 - **确定性是主目标**：墙钟退出停止判据后，同一输入在空闲 / 压满 / 假时钟下产出逐字段一致的布局；慢机只拉长 `levelBuild.ms` 观测值，不再把选版结果拉低。
@@ -108,8 +120,8 @@
 - **残余边界**：①缓存命中前首次建台仍走完整比选，慢机 / 高负载下首次墙钟更长（只影响观测，不影响选版）；②长曲跑满版数的绝对时长风险由 e2e 长曲 `levelBuild.ms ≤8s` / `buildMs ≤30s` 断言守护；③缓存只在同作品 + 同引擎版本 + 同配置哈希命中。
 - **未改动的硬约束**：240Hz 子步 / ≤2px 穿透 / violations 门槛 / 容量守卫 / `verify:fast-song-guard` 一致性；快照基线未重建（改后结果与旧基线逐字段一致）。
 
-## 4. 待线上复核项
+## 4. 线上复核结论与残余项
 
-- 线上 `patrol:prod:quick` + 一次纸墙冷启动实测：`layoutSource` / `used` / `levelBuild.ms`；
-- 若线上长曲 levelBuild 抬升 ≥20%：不发布，交回数字与「抬阈值 / 接受 / 别的方案」选项；
-- `wav-repack-e2e` 长曲断言（`levelBuild.ms ≤8s` / `buildMs ≤30s`）未被改动，线上复跑确认。
+- 线上巡检：`functional` 35/0、`prod-e2e export` ok=true（24.28MiB / 39.9s，direct-single，stage 正常）；`capture` 出现 1 条 `three.module.min.js net::ERR_ABORTED`（同历史字体/图片 abort 同类：快速导航中止在途请求，资源本体 200 691648B 完好，非代码回归）。第二轮巡检线上带宽受限（three 9.3s / 73KB/s），按 H20 标 `skipped-by-env`，0 退出不计 PASS。
+- 线上冷启动缓存命中已验证（§2.8）：首建 `build/none` → reload `cache/hit`，排布逐字段一致，levelBuild 14→11/13ms。
+- **残余项**：长曲（312 拍）线上 `wav-repack-e2e` big-case 本轮因线上链路受限（three 9.5–22.9s）未复跑；离线最大关 levelBuild 5551ms、生产预算模式最大 6897ms，仍 < 8s 门槛。带宽恢复后应复跑 big-case 确认 `levelBuild.ms ≤8s` / `buildMs ≤30s`；若线上长曲 levelBuild 抬升 ≥20%，交回数字与「抬阈值 / 接受 / 别的方案」选项。

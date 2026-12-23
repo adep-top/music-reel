@@ -154,6 +154,9 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
       // 纸墙口径：建台耗时 / 比选结论 / 命中 seed 缓存（旧版编排台的 engineMs 在纸墙里对应 buildMs）
       buildMs: t.buildMs ?? null, pick: t.pick || null, seed: t.seed ?? null, camShift: t.camShift ?? null,
       seedFromCache: !!t.seedFromCache, hits: t.hits ?? null, sections: t.sections ?? null,
+      // v3.70 布局缓存观测：命中来源 / 缓存版号 / 未命中原因 / 入选版号（used）
+      layoutSource: t.layoutSource ?? null, layoutUsed: t.layoutUsed ?? null,
+      layoutVersion: t.layoutVersion ?? null, levelBuildUsed: t.levelBuild?.used ?? null,
       // v3.58 stage 子段：iframeBoot/libParse/glInit/levelBuild/setLevel/other（残差落 other）
       stage: t.stage || null,
       // 文档导航标识：每次真实 reload 都会换新的 timeOrigin；用于断言三次采样来自独立建台
@@ -174,6 +177,8 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
       const t = window.__dropTiming || {}
       return {
         beats: Number(t.beats) || 0, buildMs: t.buildMs ?? null, stage: t.stage || null,
+        layoutSource: t.layoutSource ?? null, layoutUsed: t.layoutUsed ?? null,
+        layoutVersion: t.layoutVersion ?? null, levelBuildUsed: t.levelBuild?.used ?? null,
         navId: typeof performance !== 'undefined' ? performance.timeOrigin : null,
       }
     })

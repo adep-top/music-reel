@@ -242,13 +242,15 @@
 - 缓存命中真实 reload：首建 `layoutSource=build` levelMs 14 / stageMs 288 / buildMs 483；reload `layoutSource=cache`、`locked=true`、levelMs 9 / stageMs 218 / buildMs 237；hits 81 / secs 3 / stickers 21 / decals 6 两版逐字段一致。
 - `--production-budget`：236/250 关 used<tries，0 关漂移基线；buildMs 中位 181ms、最大 6897ms（< e2e 8s 长曲门槛）。
 
-**验收**：`verify:all -- --no-browser` exit 0（含快照 250 关 skipped 0 / sha 一致）；`verify:drop` 22/0；`verify:drop:calib` 47 ✓ / 0 ✗；`verify:auto:e2e` 21/0；`verify:stickers` 10/0；`verify:align` 75/75；`verify:auto` 38/0；`verify:no-tts` 14/0；`verify:fast-song-guard` 通过；`verify:determinism` 全过。`CACHE_VERSION md-v11 → md-v12`（level.js 排布/选版语义变更）。
+**验收**：`verify:all -- --no-browser` exit 0（含快照 250 关 skipped 0 / sha 一致）；`verify:drop` 22/0；`verify:drop:calib` 全部通过（0 ✗）；`verify:auto:e2e` 21/0；`verify:stickers` 10/0；`verify:align` 75/75；`verify:auto` 38/0；`verify:no-tts` 14/0；`verify:fast-song-guard` 通过；`verify:determinism` 全过；`stickers:check` 20 主题、`font:check` 三片全绿。`CACHE_VERSION md-v11 → md-v12`（level.js 排布/选版语义变更）。
+
+**线上实测（prod，52 拍示例，独立导航 ×3）**：首建 `layoutSource=build / layoutUsed=none`（levelBuild 14ms / buildMs 10695ms），两次 reload `layoutSource=cache / layoutUsed=hit`（levelBuild 11/13ms / buildMs 317/282ms），hits 81 一致，stage 判定正常（中位 13ms / 基线 20ms）。`prod-e2e` 探针补读 `layoutSource/layoutUsed/layoutVersion/levelBuildUsed` 落报告。`functional` 35/0、export ok=true；capture 1 条 three `ERR_ABORTED` 为导航中止在途请求（资源 200 完好），第二轮按 H20 标 `skipped-by-env`。
 
 **取舍与限制**：
 - 未做「最少版数下限」：确定性由版数预算 + 早停保证，不靠墙钟兜底；长曲跑满当前版数预算，禁止少跑几版省时间。
 - 缓存是第二收益：首建仍走完整比选；缓存只在同作品 + 同引擎版本 + 同配置哈希命中，换歌词/段落/吸附/引擎改版即失效。
 - 慢机首次建台的绝对墙钟时长风险由 `wav-repack-e2e` 长曲 `levelBuild.ms ≤8s` / `buildMs ≤30s` 断言守护；本轮未改该门槛。
-- 待线上复核：`patrol:prod:quick` + 一次纸墙冷启动实测（`layoutSource`/`used`/`levelBuild`）；若线上长曲 levelBuild 抬升 ≥20%，不发布，交回数字与「抬阈值 / 接受 / 别的方案」选项。
+- 长曲（312 拍）线上 big-case 本轮因链路受限未复跑：离线最大关 levelBuild 5551ms、生产预算模式最大 6897ms，仍 < 8s；带宽恢复后复跑确认。若线上长曲 levelBuild 抬升 ≥20%，交回数字与「抬阈值 / 接受 / 别的方案」选项。
 
 ## P2-38（v3.56 / 第 62 轮）贴纸预取同源取包 + 字体中片命中率度量 ✅（2026-12-22）
 
