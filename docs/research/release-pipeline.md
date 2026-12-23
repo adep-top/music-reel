@@ -26,7 +26,7 @@
 - **发布前**读一次取基线身份（index/Drop chunk 名 + size + 最新 `updatedAt`；同名遗留 chunk 按 `updatedAt` 取最新），meta 标 `baselineSource: 'platform-site-info'`；本地账本（`output/release/ledger.json`，gitignored）记录最近本机发布身份，供巡检比对。
 - **发布后**再读一次，核验平台清单里 index/Drop 产物存在；size/updatedAt 落身份表观测。commit 区间拿不到 sha 时记 `unknown` + 可见的 `--since`，不编造版本号。
 
-> **chunk 名是确定性产物，可作相等断言（实测结论）**：同一 commit + 同一 committed 输入，在两棵独立干净 worktree 各自 `bun run build`，文件名集合 `diff` 为空、`index.html` 完全一致，`index-DTGUuMU6.js` md5 `b3eb33adc8cd8c90f9e83c8d9964fbda`、`Drop-_BBuxRJx.js` md5 `5521fb4255dc62f9a4b13920bd3fb24a` 两棵一致。早期一度把「线上 chunk ≠ 本地构建 chunk」误判成「构建不稳定 / 打包顺序噪声」——真相是线上那份来自并行线在**脏工作树**上构建发布的产物（即 §1 事故本身），不是打包噪声。因此发布后硬断言「线上 index/Drop 名 == 本次 worktree 构建名」；site info 的 size/updatedAt 仅作辅助观测。
+> **chunk 名是确定性产物，可作相等断言（实测结论）**：同一 commit + 同一 committed 输入，在两棵独立干净 worktree 各自 `bun run build`，文件名集合 `diff` 为空、`index.html` 完全一致，`index-DTGUuMU6.js` md5 `b3eb33adc8cd8c90f9e83c8d9964fbda`、`Drop-_BBuxRJx.js` md5 `5521fb4255dc62f9a4b13920bd3fb24a` 两棵一致；同 commit 的**主工作树直接构建 == 隔离 worktree 构建 == 线上产物**（同名 `index-DTGUuMU6.js` / `Drop-_BBuxRJx.js`，已在 `2bafa7a` 复核）。早期一度把「线上 chunk ≠ 本地构建 chunk」误判成「构建不稳定 / 打包顺序噪声」——真相是线上那份来自并行线在**脏工作树**上构建发布的产物（即 §1 事故本身）；主树 `site/` 里曾出现的 `index-EPlJ28wY.js` 也是脏树残留产物，不是「主树与 worktree 构建不同」。不存在「构建不稳定 / 主树与 worktree 产物名不同」这回事。因此发布后硬断言「线上 index/Drop 名 == 本次 worktree 构建名」；site info 的 size/updatedAt 仅作辅助观测。
 
 ## 3. 统一发布入口 `bun run release`
 
@@ -40,7 +40,7 @@
 6. **本地预检**：标记必须在本地产物命中；此阶段线上仍是旧产物，不参与 chunk 名比对。
 7. **上传**：默认前端 `adep site deploy <worktree>/site --spa`（预构建直传，避免 CLI 按 npm 探测 manager 的二次构建；实测该通道保留 `public/_headers` 缓存头与 SPA 回退，见 §6）；functions 需 `--only functions` 显式开关，走 `adep publish --only functions`，且跳过前端身份断言。
 8. **发布后复核**：再读 site info + 跑身份校验，线上标记命中 / sw·level 版本一致 / 缓存头正确，平台清单含线上 index 与 Drop 产物，**且线上 index/Drop 名 == 本次 worktree 构建名**；任一不符即中止并出可读红（期望 vs 实际 + 下一步）。
-9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、逐条标记、缓存头、chunk 比对结果、垃圾文件观测、commit 区间）。
+9. **账本 + 身份表**：`output/release/ledger.json`（最近 50 条 `{sha, at, indexJs, dropJs, swVersion, levelVersion}`）；`output/release/<时间戳>/meta.json`（基线 / 本地 / 线上身份、`chunkCheck` 判定结果、逐条标记、缓存头、垃圾文件观测、commit 区间；`--only functions` 时 `chunkCheck=null`）。
 10. `finally` 清理 worktree、删 `.env` 副本、释放锁。中止走 `throw ReleaseError` + 顶层 catch 收尾退出，**保证 finally 一定执行**（不再用 `process.exit(1)` 跳过收尾）。
 
 `package.json` 别名：`deploy` / `site:deploy` / `frontend:deploy` 全部收编到 `bun run release`（functions / frontend 对应 `--only`），不再保留裸 `adep publish` 入口。
@@ -96,7 +96,7 @@
 | 2 | 6 / 14 | 24 / 116 | 0/25 | 0/25 | 0% / 0% | 0 |
 | 3 | 6 / 14 | 26 / 115 | 0/25 | 0/25 | 0% / 0% | 0 |
 
-断言比旧版更严（不是把「读不到」放宽成通过）：
+**竞态未复现（如实写明）**：本地 3/3 全绿，`__host.stickerStats` 未就绪的竞态**没有在本地复现**；不能写成「已修复竞态」。按根因可能性把断言改严，不是把「读不到」放宽成通过：
 - `waitHost` 双条件：`__host.ready` **且** `typeof stickerStats === 'function'`，避免舞台重建换帧后读到旧 `contentWindow`（P2-49 竞态收口：B 侧曾在 `ensureStickers` 后读 `stickerStats` 拿到 `undefined`）。
 - `ensure` / `readStats` 缺方法时**显式抛错**（`host/ensureStickers 未就绪` / `host/stickerStats 未就绪`），不返回静默空值。
 - B 侧（`?stickerAll=1` 全解对照）同样挂 `pageerror` 监听并断言 0 错误；A/B t=8s / t=16s 逐像素差异 <1%（实测 0%）。

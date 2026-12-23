@@ -76,6 +76,20 @@ async function httpGet(url, timeoutMs = 15000) {
   }
 }
 
+/** HEAD 只读响应头（不拉 body）；弱网下避免为一条 immutable 头断言下载 273KB。 */
+async function httpHead(url, timeoutMs = 15000) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' })
+    return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), error: null }
+  } catch (e) {
+    return { ok: false, status: 0, headers: {}, error: String(e?.message || e) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function markerEval(marker, text) {
   if (text == null) return { hit: false, value: null, unknown: true }
   const re = new RegExp(marker.pattern)
@@ -250,7 +264,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   }
   if (simulateStaleOnlineChunk) {
     const exp = report.local.indexJs || ledger?.latest?.indexJs || '?'
-    report.errors.push(`chunk 身份不符（反证模拟）：期望 ${exp}，线上 ${report.online.indexJs}。`)
+    report.errors.push(`chunk 身份不符（反证模拟）：期望 ${exp}，线上 ‹模拟不符，此处非真实线上 chunk›。（真实不符时右侧为线上实际 chunk 名。）`)
   }
   report.chunks = { local: { ...report.local }, online: { ...report.online }, chunkCheck: report.chunkCheck }
 
@@ -265,7 +279,15 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     // 破缓存只用于 no-cache 的 HTML / 入口；assets 按 immutable-by-name、sw.js 按 no-cache 不加。
     const busted = chk.label.startsWith('/assets/*') || chk.label === '/sw.js no-cache'
     const url = busted ? `${base}${chk.path}` : bust(`${base}${chk.path}`)
-    const res = await httpGet(url)
+    // 大体积 assets 用 HEAD 只读头（弱网不拉 273KB body）；HEAD 不支持/405 或失败再回落 GET。
+    const useHead = chk.label.startsWith('/assets/*')
+    let res
+    if (useHead) {
+      res = await httpHead(url)
+      if (!res.ok || res.status === 405) res = await httpGet(url)
+    } else {
+      res = await httpGet(url)
+    }
     if (res.error || !res.ok) {
       report.headers.push({ path: chk.path, status: 'unknown', actual: null, label: chk.label, detail: res.error || `HTTP ${res.status}` })
       report.envMissing.push(`${chk.label} 抓取失败：${res.error || `HTTP ${res.status}`}`)
@@ -273,7 +295,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     }
     const cc = res.headers['cache-control'] || ''
     const ok = chk.expect(cc)
-    report.headers.push({ path: chk.path, status: ok ? 'ok' : 'bad', actual: cc, label: chk.label })
+    report.headers.push({ path: chk.path, status: ok ? 'ok' : 'bad', actual: cc, label: chk.label, method: useHead ? 'HEAD' : 'GET' })
     if (!ok) {
       report.ok = false
       report.errors.push(`缓存头不符 [${chk.label}]：${chk.path} 实际 cache-control="${cc}"。下一步：核对 public/_headers 与平台静态托管配置。`)

@@ -22,7 +22,7 @@ class ReleaseError extends Error {
 function parseArgs(argv) {
   const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, dryRun: false }
   for (const a of argv.slice(2)) {
-    if (a.startsWith('--sha=')) out.sha = a.slice(7)
+    if (a.startsWith('--sha=')) out.sha = a.slice(6)
     else if (a.startsWith('--only=')) out.only = a.slice(7)
     else if (a.startsWith('--since=')) out.since = a.slice(8)
     else if (a.startsWith('--base=')) out.base = a.slice(7)
@@ -186,6 +186,7 @@ async function main() {
       baseline: { ...baseline, files: undefined },
       local: { ...entry },
       online: online?.online ?? null,
+      chunkCheck: online?.chunkCheck ?? null,
       markers: online?.markers ?? [],
       headers: online?.headers ?? [],
       junkFiles: postBaseline.junkFiles,
