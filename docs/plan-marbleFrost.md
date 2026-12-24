@@ -828,6 +828,7 @@
 - **缺陷**：面板下载出口只绑 `downloadUrl`（本会话 blob），历史成片有 `video.resultUrl` 却在降级态拿不到下载 → 改 `href = downloadUrl || video.resultUrl`，并补「去作品库查看」出口（`#/gallery`）。
 - **断言去弱化**：删掉恒真的 `exits >= 0`，改为路由注入 `video.resultUrl` 后断言下载出口 `href` 逐字等于注入值（旧实现必红）+ 三出口各一 + stub 态无未捕获异常；断言数 9 → 13。
 - **实测**：`verify:export-unsupported` 13/13、`verify:drop` 全绿；矩阵读数与「未真机验证」口径未改。
+- **残留观测（只记录、不删除；2026-12-24 量）**：生产项目存储 `/var/lib/docker/volumes/adep_app-data/_data/storage/0e8976ca-…` 当前 **302M**（此前 270M → 299M → 302M）。270M→299M 的 ~29M 增量经核对**不属于本线夹具**（本线 P2-59/60/61 夹具对象已全部清零，`video_shares` 全表 0 行、`shares/` 无遗留），来源未定位，按用户口径只在残留观测里记一笔、**不删任何他人对象**；`GET /api/points-ops/residue` 保持只读（`list` 只读列举、无 remove/delete/put），本轮未新增任何删除接口。
 
 **取舍与限制**：
 - 矩阵读数不改写：桌面两档实测无「无任何可用格式」案例；外部版本表只作风险参考，不能替代真机出片验证。
