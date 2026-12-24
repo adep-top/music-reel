@@ -189,6 +189,8 @@ const DEFAULT_OG_IMAGE = '/assets/bg/frost-glass.jpg'
 
 interface Meta {
   durationMs: number | null
+  /** 时长回落自歌曲快照（成片时长未记录）时为 true，页面文案标「约」。 */
+  durationApprox: boolean
   lines: number
   chars: number
   beats: number
@@ -200,8 +202,15 @@ function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string,
   const chars = lines.reduce((n, l) => n + String(l?.text ?? '').replace(/\s+/g, '').length, 0)
   const rhythm = jsonParseSafe<{ beats?: unknown[] }>(songRow?.rhythm_json, {})
   const beats = Array.isArray(rhythm.beats) ? rhythm.beats.length : 0
+  // P2-65：成片时长优先取导出时落进 config_json 的 exportDurationMs；取不到才回落歌曲 duration_ms 并标「约」。
+  const cfg = jsonParseSafe<{ exportDurationMs?: unknown }>(videoRow?.config_json, {})
+  const exportMs = Number(cfg.exportDurationMs)
+  const songMs = Number(songRow?.duration_ms)
+  const hasExport = Number.isFinite(exportMs) && exportMs > 0
+  const hasSong = Number.isFinite(songMs) && songMs > 0
   return {
-    durationMs: Number(songRow?.duration_ms) || null,
+    durationMs: hasExport ? exportMs : (hasSong ? songMs : null),
+    durationApprox: !hasExport && hasSong,
     lines: lines.length,
     chars,
     beats,
@@ -222,11 +231,11 @@ function renderSharePage(
   cacheKey: unknown,
 ): string {
   const title = esc(share.title_snapshot)
-  const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, lines: 0, chars: 0, beats: 0 })
+  const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, durationApprox: false, lines: 0, chars: 0, beats: 0 })
 
   const descParts: string[] = []
   const dur = fmtDuration(meta.durationMs)
-  if (dur) descParts.push(dur)
+  if (dur) descParts.push(meta.durationApprox ? `约 ${dur}` : dur)
   if (meta.lines > 0) descParts.push(`${meta.lines} 句`)
   if (meta.chars > 0) descParts.push(`${meta.chars} 字`)
   const description = descParts.length ? descParts.join(' · ') : '一支竖屏音乐 MV'

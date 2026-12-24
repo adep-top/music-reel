@@ -298,8 +298,10 @@ console.log('\n== 7. Schema 与前端静态约束 ==')
   const app = read('../../web/src/App.vue')
   const page = read('../../web/src/pages/OpsPage.vue')
   const apiJs = read('../../web/src/api.js')
-  ok(router.includes("const OpsPage = () => import('./pages/OpsPage.vue')") && /\{\s*path:\s*'\/ops',\s*component:\s*OpsPage\s*\}/.test(router), '路由 #/ops 挂载运营后台页')
-  ok(app.includes('data-testid="ops-entry-link"') && app.includes('to="/ops"'), '页脚提供运营后台入口（页面内仍需密钥）')
+  ok(router.includes("const OpsPage = () => import('./pages/OpsPage.vue')") && /\{\s*path:\s*'\/ops',\s*component:\s*OpsPage\s*\}/.test(router), '路由 #/ops 挂载运营后台页（可直达，页面内仍需密钥）')
+  // P2-65：页脚入口按 canOps 条件渲染——未登录 / 非运营不进 DOM；门禁不再反向强制一个体验上不该出现的元素恒显。
+  // canOps 由服务端 me() 按 env OPS_ACCOUNT_REFS 允许清单下发布尔，前端不靠 displayName 猜身份；#/ops 直达与 x-ops-secret 门禁不变。
+  ok(/v-if="accountState\.canOps"/.test(app) && app.includes('data-testid="ops-entry-link"') && app.includes('to="/ops"'), '页脚运营后台入口仅运营可见（v-if=canOps；未登录/非运营不渲染）')
   ok(page.includes('data-testid="ops-lock"') && page.includes('v-if="!authed"'), '未鉴权时不渲染运营数据（门禁页）')
   ok(page.includes('sessionStorage') && !/localStorage\s*[.\[]/.test(page), '管理密钥仅存 sessionStorage，不落 localStorage')
   ok(!/[A-Za-z0-9_-]{28,}/.test(page.replace(/data-testid="[^"]+"/g, '')), '页面源码不含硬编码管理密钥')

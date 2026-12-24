@@ -83,10 +83,31 @@ const heldAmount = ref(0)
 // 预扣 TTL 到期时间戳（ms，服务端 created_at + 30min）；用于面板提示「超时自动退还」
 const heldExpiresAt = ref(null)
 const leaving = ref(false) // 导出在途被路由守卫拦下时的「放弃并离开」确认态
+// P2-65 编码 ETA：本会话逐帧进度采样（滑动窗口算平均帧率），样本不足 / 进度 <5% / ETA<1s 都不显 ETA。
+const encodeSamples = [] // { t: number, frames: number }
+const encodeEtaSec = computed(() => {
+  if (!exporting.value || exportPhase.value !== 'render') return null
+  if (exportFrames.total <= 0 || exportFrames.done < 1) return null
+  if (encodeSamples.length < 3) return null
+  const pct = exportFrames.done / exportFrames.total
+  if (!Number.isFinite(pct) || pct < 0.05) return null
+  const tail = encodeSamples.slice(-8)
+  const first = tail[0]
+  const last = tail[tail.length - 1]
+  const dt = (last.t - first.t) / 1000
+  const framesDelta = last.frames - first.frames
+  if (!Number.isFinite(dt) || dt <= 0 || framesDelta <= 0) return null
+  const fps = framesDelta / dt
+  if (!Number.isFinite(fps) || fps <= 0) return null
+  const remaining = Math.max(0, exportFrames.total - exportFrames.done)
+  const raw = remaining / fps
+  if (!Number.isFinite(raw) || raw < 1) return null
+  return Math.round(raw)
+})
 const exportObs = reactive({ encodeRuns: 0, uploadRuns: 0, phase: '', frames: 0, framesTotal: 0, parts: 0, partsTotal: 0, lastError: '', cancelled: false })
 let exportCtrl = null
 let exportPromise = null // 在途导出/补上传 Promise：离开取消时等它落定再跳转，避免取消态未写回就卸载
-let cachedBlob = null // { blob, ext, cover, pipe }：编码产物留内存，重试只补上传、不重编码
+let cachedBlob = null // { blob, ext, cover, pipe, totalMs }：编码产物留内存，重试只补上传、不重编码
 let lastProgressAt = 0
 let leavingTo = null
 let currentHoldAttempt = ''
@@ -209,7 +230,10 @@ const exportHint = computed(() => {
     return `上传成片 ${Math.round(exportPct.value)}%`
   }
   // 编码阶段：精确帧通道有逐帧真值；实时录制通道无逐帧总数，只显百分比并标注通道，不编帧数
-  if (exportFrames.total > 0) return `编码 ${exportFrames.done}/${exportFrames.total} 帧`
+  if (exportFrames.total > 0) {
+    const eta = encodeEtaSec.value
+    return eta ? `编码 ${exportFrames.done}/${exportFrames.total} 帧 · 还需约 ${eta} 秒` : `编码 ${exportFrames.done}/${exportFrames.total} 帧`
+  }
   const ch = exportChannel.value === 'recorder' ? '（实时录制通道）' : ''
   return `编码中… ${Math.round(exportPct.value)}%${ch}`
 })
@@ -1496,6 +1520,7 @@ function resetExportProgress() {
   exportObs.lastError = ''; exportObs.cancelled = false
   exportError.visible = false; exportError.title = ''; exportError.reason = ''
   exportError.detail = ''; exportError.kind = ''; exportError.retryUpload = false
+  encodeSamples.length = 0
   exportError.refundable = false; exportError.refunded = false; exportError.heldAmount = 0
   heldAmount.value = 0
   heldExpiresAt.value = null
@@ -1591,6 +1616,14 @@ async function uploadCachedBlob() {
   return res
 }
 
+// P2-65：成片时长落进作品 config_json（exportDurationMs）；分享页时长优先取它，取不到才回落歌曲时长并标「约」。
+function persistExportDuration(ms) {
+  if (!video.value?.id || !Number.isFinite(ms) || ms <= 0) return
+  api.videos.update(video.value.id, { config: { ...(video.value.config || {}), exportDurationMs: Math.round(ms) } })
+    .then((res) => { if (res?.video) video.value = { ...video.value, ...res.video } })
+    .catch(() => { /* 时长回写失败不阻断导出；分享页回落歌曲时长 */ })
+}
+
 async function runExport(pcInfo, heldAttempt, isHd) {
   resetExportProgress()
   exporting.value = true
@@ -1629,6 +1662,8 @@ async function runExport(pcInfo, heldAttempt, isHd) {
         if (info?.total > 0) {
           exportFrames.done = info.frames; exportFrames.total = info.total
           exportObs.frames = info.frames; exportObs.framesTotal = info.total
+          encodeSamples.push({ t: Date.now(), frames: info.frames })
+          if (encodeSamples.length > 24) encodeSamples.shift()
         }
         exportPct.value = Math.max(exportPct.value, Math.min(100, p * 100))
         lastProgressAt = Date.now()
@@ -1644,7 +1679,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     const ext = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${ext}`
     const cover = await snapshotCover()
-    cachedBlob = { blob, ext, cover, pipe }
+    cachedBlob = { blob, ext, cover, pipe, totalMs }
     // 报告与成片一一对应：编码产物在此生成一次；后续重试只补上传，不重算报告、不挂两份
     exportReport.value = makeExportReport({ blob, ext, pipe, totalMs, startSec, pc: pcInfo })
     // 成片先挂上：后面上传失败也至少能下载
@@ -1654,6 +1689,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // P2-64：登记响应里带最新作品行（resultUrl/coverUrl/status=exported），合并回本地，
     // 否则当前会话报告卡/顶栏的「分享」入口一直按旧的空 resultUrl 判隐藏，作者出片后要刷新才能分享。
     if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
+    persistExportDuration(totalMs)
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
@@ -1727,6 +1763,7 @@ function retryExport() {
     exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
     const p = uploadCachedBlob().then(async (uploaded) => {
       if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
+      persistExportDuration(cachedBlob?.totalMs)
       if (currentHoldAttempt) {
         const settled = await settleHdHold(video.value.id, currentHoldAttempt)
         if (settled) { activeHoldAttempt = ''; heldAmount.value = 0; heldExpiresAt.value = null }

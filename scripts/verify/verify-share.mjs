@@ -63,6 +63,7 @@ const VIDEO = {
   id: 'id_video001', visitor_id: OWNER, title: '深夜电台 MV', song_id: 'id_song001',
   status: 'exported', result_url: 'videos/id_video001.mp4', result_parts_json: null,
   cover_url: 'videos/id_video001-cover.jpg', created_at: 1700000000000, updated_at: 1700000000000,
+  config_json: JSON.stringify({ exportDurationMs: 36500 }),
 }
 const SONG = { id: 'id_song001', visitor_id: OWNER, duration_ms: 42000, lyrics_json: JSON.stringify({ lines: [{ text: '城市灯火' }, { text: '晚风轻轻' }] }), rhythm_json: JSON.stringify({ beats: [1, 2, 3, 4] }) }
 
@@ -83,9 +84,22 @@ let code = ''
   ok(row && row.status === 'active' && row.owner === OWNER, '分享行归属本人、状态 active')
   ok(row.title_snapshot === VIDEO.title, '标题快照落库')
   const meta = JSON.parse(row.meta_json)
-  ok(meta.durationMs === 42000 && meta.lines === 2 && meta.chars === 8 && meta.beats === 4, `meta 快照：时长/句数/字数/节拍（${JSON.stringify(meta)}）`)
+  ok(meta.durationMs === 36500 && meta.durationApprox === false && meta.lines === 2 && meta.chars === 8 && meta.beats === 4, `meta 快照：成片时长优先（36500ms、非约）/句数/字数/节拍（${JSON.stringify(meta)}）`)
   const media = JSON.parse(row.media_json)
   ok(media.resultUrl && !media.parts, '单文件成片 media 快照直链')
+}
+
+console.log('\n== 1b. 时长口径：成片时长优先；取不到回落歌曲时长并标「约」 ==')
+{
+  // 无 exportDurationMs、有歌曲 duration_ms → 回落歌曲时长，durationApprox=true，页面 chips 带「约」
+  const FALLBACK = { ...VIDEO, id: 'id_video_fb1', config_json: '{}' }
+  const db = makeDb({ videos: [FALLBACK], songs: [SONG] })
+  const r = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: FALLBACK.id }, headers: { 'x-visitor-id': OWNER } }))
+  ok(r.status === 200, '回落分支开启分享 200')
+  const fbMeta = JSON.parse(db.table('video_shares').rows()[0].meta_json)
+  ok(fbMeta.durationMs === 42000 && fbMeta.durationApprox === true, `回落歌曲时长：durationMs=42000、durationApprox=true（${JSON.stringify(fbMeta)}）`)
+  const fbPage = resp(await call(db, { path: `/api/share/${r.body.code}`, headers: {} }))
+  ok(fbPage.body.includes('约 42 秒'), '回落分支 chips 文案带「约」')
 }
 
 console.log('\n== 2. 归属隔离：跨访客一律 404，不泄露存在性 ==')
@@ -112,6 +126,7 @@ console.log('\n== 3. 公开页三态：active 200 / revoked 410 / 删除或不�
   ok(active.status === 200, 'active → 200')
   ok(active.body.includes(VIDEO.title), '页面含标题')
   ok(active.body.includes('<video'), '页面含播放器')
+  ok(active.body.includes('37 秒') && !active.body.includes('约 37 秒'), '成片时长分支 chips 不带「约」')
 
   // 关闭 → 410
   await call(db, { method: 'POST', path: '/api/share/close', body: { code: open.body.code }, headers: { 'x-visitor-id': OWNER } })

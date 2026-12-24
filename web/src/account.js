@@ -12,6 +12,7 @@ export const accountState = reactive({
   loaded: false,
   loggedIn: false,
   account: null, // { id, externalUserRef, displayName, email }
+  canOps: false,
   loginEnabled: false,
   visitor: null,
 })
@@ -20,6 +21,7 @@ function applyMe(res) {
   accountState.loaded = true
   accountState.loggedIn = !!res?.loggedIn
   accountState.account = res?.account ?? null
+  accountState.canOps = !!res?.canOps
   accountState.loginEnabled = !!res?.loginEnabled
   accountState.visitor = res?.visitor ?? null
 }

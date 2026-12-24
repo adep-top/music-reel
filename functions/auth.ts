@@ -5,7 +5,7 @@
 //   POST /api/auth/logout        撤销当前会话（幂等）
 // 安全口径：项目 Key 只在服务端请求头出现；响应/日志不落 token/code/Key/邮箱；冲突拒绝不调平台、不改本地数据、不发 token。
 import { pathSegments, visitorIdOf } from './_shared/util'
-import { resolveIdentity, SESSION_INVALID, sessionInvalidResp, SESSION_HEADER, hashToken } from './_shared/identity'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp, SESSION_HEADER, hashToken, type AccountSessionRow } from './_shared/identity'
 import {
   resolveAccountConfig,
   accountConfigured,
@@ -66,6 +66,25 @@ function sessionTokenOf(ctx: AdepContext): string {
   return typeof v === 'string' ? v.trim() : ''
 }
 
+/** 运营账号允许清单：env `OPS_ACCOUNT_REFS`（逗号分隔，账号 ref 或邮箱）。仅下发布尔 canOps，绝不下发清单 / 密钥。 */
+function opsAllowlist(ctx: AdepContext): string[] {
+  const raw = ctx.env?.['OPS_ACCOUNT_REFS']
+  return typeof raw === 'string'
+    ? raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+    : []
+}
+
+/** 会话是否属于运营账号：按 account_ref / email 匹配允许清单；清单为空一律 false（不信任前端猜身份）。 */
+function canOpsFor(session: AccountSessionRow | null, ctx: AdepContext): boolean {
+  if (!session) return false
+  const allow = opsAllowlist(ctx)
+  if (!allow.length) return false
+  const refs = [session.account_ref, session.email]
+    .filter(Boolean)
+    .map((s) => String(s).toLowerCase())
+  return refs.some((r) => allow.includes(r))
+}
+
 export default async function auth(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'auth')
   const sub = segs[0] || ''
@@ -76,7 +95,7 @@ export default async function auth(ctx: AdepContext) {
     if (identity === SESSION_INVALID) return sessionInvalidResp()
     const loginEnabled = accountConfigured(ctx)
     if (!identity.loggedIn || !identity.session) {
-      return json(200, { ok: true, loggedIn: false, account: null, loginEnabled })
+      return json(200, { ok: true, loggedIn: false, account: null, loginEnabled, canOps: false })
     }
     const s = identity.session
     return json(200, {
@@ -88,6 +107,7 @@ export default async function auth(ctx: AdepContext) {
         displayName: s.display_name,
         email: s.email,
       },
+      canOps: canOpsFor(s, ctx),
       loginEnabled,
       visitor: identity.visitor || null,
     })
