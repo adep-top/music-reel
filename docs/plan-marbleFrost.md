@@ -697,6 +697,7 @@
 - 发布：`bun run release --only=functions` → `layouts v1` 新增、`videos v33` 更新、11 个未变；前端随同一 HEAD 发布（`index-CW2s7SGB.js` / `Drop-CdRCoWzZ.js`，chunk 与 manifest 门禁一致）。`bun run verify:prod-markers` 8 标记 + 缓存头全绿。
 - 线上实测（`https://music-reel.apps.jajabjbj.top`，全新探针上下文）：首建 `layoutSource=build`、`layoutServer.read=miss`（readMs=460ms）、seed=1 / version=0 / hits=81 / violations=0 / buildMs=16854ms（pickMs=206 / stageMs=16173）；全新上下文（同 visitor id、无本地布局键）二次进入 → `layoutSource=server-cache`、`layoutServer.read=hit`（readMs=85ms）、seed 1/1、version 0/0、hits 81/81、violations 0/0、buildMs=1399ms < 16854ms（pickMs=0 / stageMs=1290）。线上夹具数据已走查清理（2 作品 / 2 歌曲，级联后 `drop_layouts` 0 行）。
 - 注意：release 脚本只认 `--only=functions`（等号语法），`--only functions` 会被忽略回落默认 frontend；本轮首次调用即踩中，已用等号语法重发函数。
+- **补洞上线（r2，commit `2af08aa`）**：`bun run release --only=functions` → `layouts v2`（409 OWNED_BY_OTHER），`videos` 未变；前端 `index-jLZe2ZBe.js` / `Drop-nnIzDaX3.js`（layoutServer 引用修复）。线上实测：首建 `build`（read=miss 107ms、write=ok 167ms，hits=81 / seed=1 / version=0 / buildMs=2394ms / pickMs=214 / stageMs=2048），全新上下文 `server-cache`（read=hit 144ms，seed 1/1、version 0/0、hits 81/81、write=skip 命中不回写）；`verify:prod-markers` sha=2af08aa 全绿；夹具清理后 `drop_layouts` 0 行。
 
 **取舍与限制**：
 - 服务端表是缓存，不是权威源；服务端不可用时本地缓存 + 重建兜底，结论以本次比选为准。
