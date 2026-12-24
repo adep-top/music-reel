@@ -797,6 +797,25 @@ export const api = {
     exportSettle: (videoId, attemptId) => request('points/export-settle', { method: 'POST', json: { videoId, attemptId } }),
     exportRefund: (videoId, attemptId) => request('points/export-refund', { method: 'POST', json: { videoId, attemptId } }),
   },
+  /**
+   * 关页/卸载路径的退款兜底：身份走自定义 header（x-visitor-id / x-adep-session），
+   * sendBeacon 带不了自定义 header，故用 keepalive fetch——卸载后请求仍可继续完成；失败静默不抛错。
+   * 与 `exportRefund` 同一条幂等退款接口，重复调用不会重复加积分。
+   */
+  exportRefundBeacon(videoId, attemptId) {
+    if (!videoId || !attemptId) return
+    try {
+      const headers = { 'content-type': 'application/json', 'x-visitor-id': getVisitorId() }
+      const token = getAccountToken()
+      if (token) headers['x-adep-session'] = token
+      fetch(`${BASE}/points/export-refund`, {
+        method: 'POST',
+        keepalive: true,
+        headers,
+        body: JSON.stringify({ videoId, attemptId }),
+      }).catch(() => undefined)
+    } catch { /* 卸载路径静默 */ }
+  },
   // PAY-09 账号登录：会话查询 / 授权发起 / 换票归并 / 退出；项目 Key 只在服务端，前端只持有会话 token。
   auth: {
     /** 当前会话身份（未登录 / 已登录；失效 401 SESSION_INVALID）。 */

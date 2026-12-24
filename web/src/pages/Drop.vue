@@ -75,7 +75,11 @@ const exportParts = reactive({ done: 0, total: 0 })
 const exportChannel = ref('') // webcodecs | recorder
 const exportUploadMode = ref('') // direct | chunks | single（直传/单次不分片时 done/total 是百分比，不按片数显示）
 const exportElapsed = ref(0)
-const exportError = reactive({ visible: false, title: '', reason: '', detail: '', kind: '', retryUpload: false })
+const exportError = reactive({ visible: false, title: '', reason: '', detail: '', kind: '', retryUpload: false, refundable: false, refunded: false, heldAmount: 0 })
+// 本次仍 held 的高清预扣分值（0 = 标准档/免费档/已结算/已退）；预扣归位后清空
+const heldAmount = ref(0)
+// 预扣 TTL 到期时间戳（ms，服务端 created_at + 30min）；用于面板提示「超时自动退还」
+const heldExpiresAt = ref(null)
 const leaving = ref(false) // 导出在途被路由守卫拦下时的「放弃并离开」确认态
 const exportObs = reactive({ encodeRuns: 0, uploadRuns: 0, phase: '', frames: 0, framesTotal: 0, parts: 0, partsTotal: 0, lastError: '', cancelled: false })
 let exportCtrl = null
@@ -137,6 +141,12 @@ const fmtOptions = exportFormats()
 const exportQuality = ref('standard')
 const hdCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST) || 0)))
 const hdLabel = computed(() => (hdCost.value > 0 ? `高清（${hdCost.value} 积分）` : '高清（免费）'))
+// 预扣剩余 TTL 分钟数（面板提示「超时自动退还」；无到期时间不下发）
+const heldTtlMinutes = computed(() => {
+  if (!heldExpiresAt.value) return null
+  const mins = Math.ceil((heldExpiresAt.value - Date.now()) / 60000)
+  return Number.isFinite(mins) && mins > 0 ? mins : 0
+})
 let activeHoldAttempt = ''
 
 function newExportAttemptId() {
@@ -778,7 +788,8 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     // P2-58 导出观测：证明编码/上传各跑了几次（重试只补上传时 encodeRuns 不变）
     window.__dropExport = () => JSON.parse(JSON.stringify({
       ...exportObs, elapsedSec: exportElapsed.value, uploadMode: exportUploadMode.value,
-      error: { title: exportError.title, reason: exportError.reason, kind: exportError.kind, retryUpload: exportError.retryUpload },
+      error: { title: exportError.title, reason: exportError.reason, kind: exportError.kind, retryUpload: exportError.retryUpload, refundable: exportError.refundable, refunded: exportError.refunded, heldAmount: exportError.heldAmount },
+      hold: { amount: heldAmount.value, attemptId: activeHoldAttempt || null },
     }))
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
@@ -1474,6 +1485,9 @@ function resetExportProgress() {
   exportObs.lastError = ''; exportObs.cancelled = false
   exportError.visible = false; exportError.title = ''; exportError.reason = ''
   exportError.detail = ''; exportError.kind = ''; exportError.retryUpload = false
+  exportError.refundable = false; exportError.refunded = false; exportError.heldAmount = 0
+  heldAmount.value = 0
+  heldExpiresAt.value = null
 }
 
 function startExportElapsedTimer() {
@@ -1529,6 +1543,8 @@ async function onExport() {
       const hold = await api.points.exportHold(video.value.id, attemptId)
       heldAttempt = attemptId
       activeHoldAttempt = attemptId
+      heldAmount.value = Number(hold?.amount ?? hdCost.value)
+      heldExpiresAt.value = hold?.expiresAt ? Number(hold.expiresAt) : null
       if (hold?.balance !== undefined) pointsState.balance = Number(hold.balance)
     } catch (err) {
       if (err?.code === 'INSUFFICIENT_POINTS' || err?.status === 402) {
@@ -1626,7 +1642,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
-      if (settled) activeHoldAttempt = ''
+      if (settled) { activeHoldAttempt = ''; heldAmount.value = 0; heldExpiresAt.value = null }
       else toast('成片已保存，但高清导出积分结算延迟，请稍后在积分明细核对', 'error')
     }
     toast(isHd ? '高清成片已导出并保存到作品库（附自检报告）' : '成片已导出并保存到作品库（附自检报告）', 'success')
@@ -1639,14 +1655,20 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     exportObs.cancelled = kind === 'cancelled'
     // 本地还留着编码产物、且非取消 → 重试只补上传，blob 保留在内存；其余情况清掉半成品，不留孤儿
     const canRetryUpload = kind !== 'cancelled' && !!cachedBlob
+    let holdStillHeld = false
     if (!canRetryUpload) {
       if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
       if (kind === 'cancelled') { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = ''; exportReport.value = null }
       if (heldAttempt) {
         const refunded = await refundHdHold(video.value.id, heldAttempt)
         activeHoldAttempt = ''
+        heldAmount.value = 0
+        heldExpiresAt.value = null
         void refunded
       }
+    } else if (heldAttempt) {
+      // 非取消且产物保留：预扣暂保留（成功结算、放弃退款、取消/卸载再退），面板可见暂扣分值与「放弃并退款」入口
+      holdStillHeld = true
     }
     if (kind !== 'cancelled' && !heldAttempt) {
       toast(`导出失败：${friendlyError(err)}`, 'error')
@@ -1662,6 +1684,9 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     exportError.kind = kind
     exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
     exportError.retryUpload = canRetryUpload
+    exportError.refundable = holdStillHeld
+    exportError.refunded = false
+    exportError.heldAmount = heldAmount.value
     exportObs.phase = kind === 'cancelled' ? 'cancelled' : 'error'
     exportPhase.value = kind === 'cancelled' ? 'cancelled' : 'error'
   } finally {
@@ -1684,7 +1709,7 @@ function retryExport() {
     const p = uploadCachedBlob().then(async () => {
       if (currentHoldAttempt) {
         const settled = await settleHdHold(video.value.id, currentHoldAttempt)
-        if (settled) activeHoldAttempt = ''
+        if (settled) { activeHoldAttempt = ''; heldAmount.value = 0; heldExpiresAt.value = null }
       }
       toast('成片已导出并保存到作品库（附自检报告）', 'success')
       // 登记成功：编码产物句柄释放（下载链接继续保留供本地下载）
@@ -1693,6 +1718,8 @@ function retryExport() {
       console.error('[drop] 补上传失败', err)
       const kind = classifyExportError(err)
       exportObs.lastError = String(err?.code || err?.message || err || '').slice(0, 120)
+      // 补上传失败（非取消）：编码产物 blob 与本地下载链接都保留，可继续「只补上传」；
+      // 不靠丢产物省内存——同一 blob 只留一份，新一轮导出 / 取消 / 卸载页面才释放。预扣暂保留，成功结算、取消或卸载再退。
       const cancelled = kind === 'cancelled'
       if (cancelled) {
         // 取消：释放编码产物与本地下载链接，退预扣
@@ -1701,17 +1728,20 @@ function retryExport() {
         if (currentHoldAttempt) {
           const refunded = await refundHdHold(video.value.id, currentHoldAttempt)
           activeHoldAttempt = ''
+          heldAmount.value = 0
+          heldExpiresAt.value = null
           void refunded
         }
       }
-      // 补上传失败（非取消）：编码产物 blob 与本地下载链接都保留，可继续「只补上传」；
-      // 不靠丢产物省内存——同一 blob 只留一份，新一轮导出 / 取消 / 卸载页面才释放。预扣暂保留，成功结算、取消或卸载再退。
       const meta = EXPORT_ERROR_TEXT[kind] || EXPORT_ERROR_TEXT.encode
       exportError.visible = true
       exportError.title = meta.title; exportError.reason = meta.reason
       exportError.kind = kind
       exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
       exportError.retryUpload = !cancelled && !!cachedBlob
+      exportError.refundable = !cancelled && !!currentHoldAttempt
+      exportError.refunded = false
+      exportError.heldAmount = heldAmount.value
       exportObs.phase = cancelled ? 'cancelled' : 'error'
       exportPhase.value = cancelled ? 'cancelled' : 'error'
     }).finally(() => {
@@ -1724,6 +1754,38 @@ function retryExport() {
   // 无编码产物：整链路重跑（预检由 onExport 重走）
   exportError.visible = false
   onExport()
+}
+
+/** 放弃本次高清导出并退还预扣：走幂等退款接口 → 释放本地产物/报告 → 已退款态；不登记成片、不生成第二份报告。 */
+async function refundAndAbort() {
+  const vid = video.value?.id
+  const aid = activeHoldAttempt
+  if (!vid || !aid) return
+  try {
+    await api.points.exportRefund(vid, aid)
+  } catch (err) {
+    // 退款请求失败不阻塞放弃动作：服务端 TTL 超时兜底会归位；此处如实留痕。
+    console.warn('[drop] 放弃退款请求失败，将由服务端 TTL 兜底：', err?.code || err?.message || err)
+  }
+  activeHoldAttempt = ''
+  // 释放编码产物与本地下载链接（不登记成片、不留半成品）
+  if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
+  if (downloadUrl.value) { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = '' }
+  exportReport.value = null
+  const refundedAmount = heldAmount.value
+  heldAmount.value = 0
+  heldExpiresAt.value = null
+  exportError.refundable = false
+  exportError.refunded = true
+  exportError.kind = 'refunded'
+  exportError.title = '已退款'
+  exportError.reason = `高清导出积分已退还${refundedAmount > 0 ? `（${refundedAmount} 分）` : ''}，本次成片未保存到作品库。`
+  exportError.retryUpload = false
+  exportError.detail = ''
+  exportObs.phase = 'cancelled'
+  exportObs.cancelled = false
+  exportObs.lastError = ''
+  refreshPoints().catch(() => undefined)
 }
 
 /** 取消当前导出/上传：中止信号，不注册成片、不留半成品。 */
@@ -1819,9 +1881,14 @@ function onResize() {
   if (cfg.ambient) resizeAmbient()
 }
 
-// P2-58 离开保护：导出/上传在途时拦路由切换与关标签页；完成/失败/取消后解除
+// P2-58 离开保护：导出/上传在途时拦路由切换与关标签页；完成/失败/取消后解除。
+// 预扣兜底：关页瞬间用 keepalive fetch 发退款（身份走自定义 header，sendBeacon 带不了 header），
+// 浏览器确认离开后请求仍可完成；服务端另有 TTL 超时自动退还兜底（30 分钟，随本人下一次积分请求清扫）。
 function onBeforeUnload(e) {
   if (!exporting.value) return
+  if (activeHoldAttempt && video.value?.id) {
+    api.exportRefundBeacon(video.value.id, activeHoldAttempt)
+  }
   e.preventDefault(); e.returnValue = ''
 }
 onBeforeRouteLeave((to) => {
@@ -1848,12 +1915,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  // 导出进行中离开页面：视为取消，异步退回高清档预扣（幂等；服务端另有超时兜底）
+  // 卸载兜底：预扣仍 held 时用 keepalive beacon 退款（普通 fetch 卸载时会被浏览器掐断）；幂等，与运行中退款不重复加积分。
   if (activeHoldAttempt && video.value?.id) {
-    const vid = video.value.id
-    const aid = activeHoldAttempt
+    api.exportRefundBeacon(video.value.id, activeHoldAttempt)
     activeHoldAttempt = ''
-    api.points.exportRefund(vid, aid).catch(() => undefined)
+    heldAmount.value = 0
+    heldExpiresAt.value = null
   }
   disposed = true
   pause()
@@ -1974,12 +2041,16 @@ onBeforeUnmount(() => {
           <div v-if="exportError.visible" class="export-error" data-testid="export-error">
             <p class="err-title">{{ exportError.title }}</p>
             <p class="err">{{ exportError.reason }}</p>
+            <p v-if="exportError.refundable" class="err-note">高清导出积分已暂扣 {{ exportError.heldAmount }} 分：重试成功才结算；放弃则退还；若{{ heldTtlMinutes != null ? ` ${heldTtlMinutes} 分钟内` : '' }}未完成将自动退还。</p>
             <div class="err-actions">
-              <button v-if="exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
+              <button v-if="!exportError.refunded && exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
                 {{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
               </button>
+              <button v-if="exportError.refundable" class="btn ghost refund-export" data-testid="refund-export-btn" @click="refundAndAbort">
+                放弃并退款{{ exportError.heldAmount > 0 ? `（退 ${exportError.heldAmount} 分）` : '' }}
+              </button>
             </div>
-            <details class="err-detail">
+            <details v-if="!exportError.refunded" class="err-detail">
               <summary>诊断详情</summary>
               <code>{{ exportError.detail }}</code>
             </details>

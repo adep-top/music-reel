@@ -53,6 +53,15 @@ function mapError(error: unknown) {
   return json(500, { ok: false, error: 'OPS_INTERNAL_ERROR', message: '运营后台操作失败，请稍后重试' })
 }
 
+/** 只读统计上传分片残留：路径含 `.res.part` 的对象计数 + 字节和；阈值 count>200 或 bytes>200MB 记 warn。
+ *  纯函数便于离线单测；本模块不提供、也不调用任何删除接口。 */
+export function summarizeResidueFiles(files: Array<{ path?: string; size?: number } | undefined>): { count: number; bytes: number; warn: boolean } {
+  const parts = (files ?? []).filter((f) => /\.res\.part/.test(f?.path || ''))
+  const count = parts.length
+  const bytes = parts.reduce((s, f) => s + Math.max(0, Number(f?.size) || 0), 0)
+  return { count, bytes, warn: count > 200 || bytes > 200 * 1024 * 1024 }
+}
+
 function intParam(raw: unknown, fallback: number): number {
   const v = Array.isArray(raw) ? raw[0] : raw
   if (v === undefined || v === null || v === '') return fallback
@@ -74,6 +83,18 @@ export default async function pointsOps(ctx: AdepContext) {
       const owner = typeof ownerRaw === 'string' && ownerRaw.trim() ? ownerRaw.trim() : undefined
       const dashboard = await getOpsDashboard(ctx, { days, owner })
       return json(200, { ok: true, ...dashboard })
+    }
+
+    if (ctx.method === 'GET' && segs[0] === 'residue' && segs.length === 1) {
+      // P2-58 残留观测（只读）：只列举 `videos/` 下的 `.res.part*` 临时分片并计数/求和；不删除任何对象。
+      let files: Array<{ path?: string; size?: number }> = []
+      try {
+        files = (await ctx.cloud.storage.list('videos/')) as Array<{ path?: string; size?: number }>
+      } catch (error) {
+        console.error('[points-ops] residue list failed', error instanceof Error ? error.message : error)
+        return json(502, { ok: false, error: 'RESIDUE_LIST_FAILED', message: '残留列举失败' })
+      }
+      return json(200, { ok: true, residue: summarizeResidueFiles(files) })
     }
 
     if (ctx.method === 'GET' && segs[0] === 'audit' && segs.length === 1) {

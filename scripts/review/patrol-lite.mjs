@@ -17,6 +17,7 @@
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { repoRoot, readRepoExpectations, extractAssets, fetchManifest, detectPlatformClosed, platformClosedMessage, PLATFORM_CLOSED_CODE } from '../release/identity.mjs'
+import { probeResidue, resolveResidueSecret } from './residue.mjs'
 
 const DEFAULT_BUDGET = 50000
 const DEFAULT_TIMEOUT = 10000
@@ -75,7 +76,7 @@ async function httpHead(url, timeoutMs) {
   } finally { clearTimeout(timer) }
 }
 
-export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = DEFAULT_TIMEOUT, root }) {
+export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = DEFAULT_TIMEOUT, root, residueSecret }) {
   root = root || repoRoot()
   const expected = readRepoExpectations(root)
   const repoMarkers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
@@ -209,7 +210,10 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     if (!ok) addError('HEADER_BAD', `缓存头不符 [${chk.label}]：${chk.path} 实际 cache-control="${cc}"。下一步：核对 public/_headers 与平台静态托管配置。`)
   }
 
-  // 10) 预算自断言（实测字节，不虚标）——在 finish 里统一计算，早退路径也带真实字节。
+  // 10) 分片残留只读观测（P2-58）：warn 只记录，不进 errors、不影响退出码；缺 secret 记 unknown。
+  report.residue = await probeResidue({ base, secret: residueSecret, timeoutMs })
+
+  // 11) 预算自断言（实测字节，不虚标）——在 finish 里统一计算，早退路径也带真实字节。
   return finish(report, budget)
 }
 
@@ -228,7 +232,7 @@ function finish(report, budget) {
 async function main() {
   const args = parseArgs(process.argv)
   const root = repoRoot()
-  const report = await evaluateLite({ base: args.base, budget: args.budget, timeoutMs: args.timeout, root })
+  const report = await evaluateLite({ base: args.base, budget: args.budget, timeoutMs: args.timeout, root, residueSecret: resolveResidueSecret() })
 
   const outDir = args.out || join(root, 'output/p252')
   mkdirSync(outDir, { recursive: true })

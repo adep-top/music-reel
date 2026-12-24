@@ -57,6 +57,7 @@ import {
   EXPORT_ATTEMPT_RE,
   EXPORT_HOLD_BIZ,
   exportAttemptBizId,
+  exportHoldExpiresAt,
   resolveExportHdCost,
   resolveExportHoldTimeoutMinutes,
 } from './_shared/exportPricing'
@@ -110,6 +111,23 @@ async function sweepStaleExportHolds(ctx: AdepContext, owner: string): Promise<v
   }
 }
 
+/** 本人当前仍 held 的高清导出预扣单（超时单已由 sweep 归位后读）；无则 null。 */
+async function currentExportHold(ctx: AdepContext, owner: string): Promise<{ amount: number; expiresAt: number | null; attemptId: string } | null> {
+  let rows: Record<string, unknown>[] = []
+  try {
+    rows = await ctx.cloud.db.table('points_holds').where('visitor_id', owner).get()
+  } catch {
+    return null
+  }
+  const row = rows.find((r) => r.biz_type === EXPORT_HOLD_BIZ && r.status === 'held')
+  if (!row) return null
+  const amount = Number(row.amount ?? 0)
+  const createdAt = Number(row.created_at ?? 0)
+  const bizId = String(row.biz_id ?? '')
+  const attemptId = bizId.includes(':') ? bizId.slice(bizId.indexOf(':') + 1) : bizId
+  return { amount, expiresAt: Number.isFinite(createdAt) ? exportHoldExpiresAt(ctx.env, createdAt) : null, attemptId }
+}
+
 export default async function points(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'points')
   const identity = await resolveIdentity(ctx)
@@ -133,7 +151,8 @@ export default async function points(ctx: AdepContext) {
     const expiry = await expirySummary(ctx, owner)
     // PAY-14：env 开关或后台存在有效兑换码时开启兑换入口。
     const redeemEnabled = resolveRedeemEnabled(ctx) || (await hasActiveOpsVoucher(ctx))
-    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled })
+    const exportHold = await currentExportHold(ctx, owner)
+    return json(200, { ok: true, balance, packages: POINTS_PACKAGES, orders: orders.items, channels, pricing, ledger: recent.items, expiry, redeemEnabled, exportHold })
   }
 
   // ---------- 流水/汇总共用筛选校验（reason / from / to / limit / offset） ----------
@@ -549,6 +568,7 @@ export default async function points(ctx: AdepContext) {
     }
     // 幂等优先于余额校验：同一 attemptId 已经预扣/结算过，即使当前余额已不足（恰好用完），重复提交仍应返回已受理而不是 402。
     if (existing) {
+      const expiresAt = Number(existing.created_at ?? 0)
       return json(200, {
         ok: true,
         free: false,
@@ -557,6 +577,7 @@ export default async function points(ctx: AdepContext) {
         balance,
         already: true,
         holdStatus: existing.status || 'held',
+        expiresAt: Number.isFinite(expiresAt) ? exportHoldExpiresAt(ctx.env, expiresAt) : null,
       })
     }
     if (balance < cost) {
@@ -584,6 +605,7 @@ export default async function points(ctx: AdepContext) {
         balance: res.balance,
         already: res.already,
         holdStatus: res.hold?.status || 'held',
+        expiresAt: res.hold?.created_at ? exportHoldExpiresAt(ctx.env, Number(res.hold.created_at)) : null,
       })
     } catch (error) {
       if (error instanceof PointsBalanceError) {
@@ -612,6 +634,7 @@ export default async function points(ctx: AdepContext) {
     if (cost <= 0) {
       return json(200, { ok: true, free: true, attemptId: parsed.attemptId, settled: false, already: false, balance: balanceNow })
     }
+    await sweepStaleExportHolds(ctx, owner)
     const bizId = exportAttemptBizId(parsed.videoId, parsed.attemptId)
     const hold = await ctx.cloud.db
       .table('points_holds')
@@ -650,6 +673,7 @@ export default async function points(ctx: AdepContext) {
     if (cost <= 0) {
       return json(200, { ok: true, free: true, attemptId: parsed.attemptId, found: true, refunded: false, already: true, balance: balanceNow })
     }
+    await sweepStaleExportHolds(ctx, owner)
     const bizId = exportAttemptBizId(parsed.videoId, parsed.attemptId)
     const hold = await ctx.cloud.db
       .table('points_holds')
@@ -657,13 +681,14 @@ export default async function points(ctx: AdepContext) {
       .where('biz_id', bizId)
       .first()
     if (!hold || hold.visitor_id !== owner) {
-      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: false, refunded: false, already: false, balance: balanceNow })
+      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: false, refunded: false, already: false, balance: await getBalance(ctx, owner) })
     }
     if (hold.status === 'settled') {
       return json(409, { ok: false, error: 'EXPORT_ALREADY_SETTLED', message: '本次高清导出已成功结算，无法退款' })
     }
     if (hold.status === 'refunded') {
-      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: true, refunded: false, already: true, balance: balanceNow })
+      // 已被 TTL 清扫退款：回读新鲜余额（balanceNow 是清扫前快照，不能用）
+      return json(200, { ok: true, free: false, attemptId: parsed.attemptId, found: true, refunded: false, already: true, balance: await getBalance(ctx, owner) })
     }
     const res = await refundHold(ctx, {
       owner,

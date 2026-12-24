@@ -5,8 +5,19 @@
 export const DEFAULT_EXPORT_HD_COST = 6
 /** 预扣单业务类型（与 points_holds.biz_type / points_ledger.biz_type 一致）。 */
 export const EXPORT_HOLD_BIZ = 'video_export'
-/** 预扣未结算/未退款的兜底超时（分钟）：超时后由本人下一次积分请求自动退款归位。 */
-export const DEFAULT_EXPORT_HOLD_TIMEOUT_MINUTES = 60
+/** 预扣未结算/未退款的兜底超时（分钟）：超时后由本人下一次积分相关请求自动退款归位。
+ *  默认 30 分钟：线上实测最长导出 1005 帧 / 25.5MB / 32.4s，余量充足；env `EXPORT_HOLD_TIMEOUT_MINUTES` 可覆盖。 */
+export const DEFAULT_EXPORT_HOLD_TIMEOUT_MINUTES = 30
+
+/** 预扣 TTL（毫秒）；0 视为未配置（不关闭兜底，回落默认）。 */
+export function exportHoldTtlMs(env: Readonly<Record<string, string>> | undefined): number {
+  return resolveExportHoldTimeoutMinutes(env) * 60000
+}
+
+/** 预扣单过期时间戳（毫秒）；与 schema 不加列、按 created_at 判定的口径一致。 */
+export function exportHoldExpiresAt(env: Readonly<Record<string, string>> | undefined, createdAt: number): number {
+  return Number(createdAt) + exportHoldTtlMs(env)
+}
 
 /** 缺省/空 → 默认 6；0 → 免费；负数/非数字/非整数回落默认；不允许负定价。 */
 export function resolveExportHdCost(env: Readonly<Record<string, string>> | undefined): number {

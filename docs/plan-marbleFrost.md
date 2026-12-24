@@ -731,6 +731,28 @@
 - **D 离开保护**：`onBeforeRouteLeave` 拦截 + `beforeunload`，确认浮层「继续导出 / 放弃并离开」；「放弃并离开」先 abort 并等在途导出 Promise 落定（取消态/退预扣/清半成品写回）再跳转；终态解除监听。
 - **E 观测 + 报告**：`window.__dropExport()` 记 `encodeRuns/uploadRuns/phase/frames/framesTotal/parts/partsTotal/uploadMode/lastError/cancelled/error`；报告编码完只生成一次，重试只补上传不重算/不挂两份。
 
+## P2-58 收口 r4（v3.88）：预扣可见 + 可靠退款通道 + TTL 兜底 + 残留只读观测 ✅（2026-12-24，本地门禁全绿，线上待回填）
+
+**背景**：上一轮预扣口径（非取消失败暂保留、成功结算、取消/卸载再退）用户已认可，但复核发现三处缺口——①非取消失败面板完全不提积分去向、无「放弃并退款」入口；②关页/卸载退款走普通 `fetch`，关页时请求被浏览器掐断；③`points_holds` 无 TTL 清扫挂全（旧注释「服务端另有超时兜底」是假的），关页那笔预扣会静默蒸发。另有 `.res.part` 分片残留需要可观测，但用户明确不新开删除接口（风险大于收益）。
+
+**实现要点**：
+- **可见**：`Drop.vue` 加 `heldAmount`/`heldExpiresAt` 状态；失败面板暂扣说明行（真实 N 分 + 重试结算/放弃退还/超时自动退还）+ `[data-testid=refund-export-btn]`「放弃并退款」按钮；`refundAndAbort()` 走幂等 `export-refund` → 释放 blob/下载链接/本地报告 → 终止本次尝试、不登记成片、不出第二份报告 → 已退款态；`__dropExport` 探针补 `error.refundable/refunded/heldAmount` 与 `hold{amount,attemptId}`。
+- **可靠通道**：`api.js` 新增 `exportRefundBeacon(videoId, attemptId)`：`fetch(url, { keepalive: true })` + 既有自定义身份 header；`onBeforeUnload`/`onBeforeUnmount` 改走该通道；`beforeunload` 确认离开分支同样发退款。**身份走 `x-visitor-id`/`x-adep-session` 自定义 header，`sendBeacon` 带不了 header，故不用 sendBeacon**。
+- **服务端 TTL**：`exportPricing.ts` 默认 TTL 60→30min（`EXPORT_HOLD_TIMEOUT_MINUTES` 覆盖），`exportHoldTtlMs/exportHoldExpiresAt`；`points.ts` 四入口挂 `sweepStaleExportHolds`（GET/hold 原有，补 settle/refund）；`GET /points` 下发 `exportHold{amount,attemptId,expiresAt}`；refund 入口已退款分支回读新鲜余额。不加列、不改定价/流水 reason。
+- **残留只读观测**：`points-ops.ts` 新增 `GET /api/points-ops/residue`（`x-ops-secret`；`POINTS_OPS_SECRET`→`POINTS_RECONCILE_SECRET`→`POINTS_ADMIN_SECRET`；503 未配 / 401 错缺 / 502 列举失败）+ 纯函数 `summarizeResidueFiles`；`scripts/review/residue.mjs` 探针接入 lite 与 patrol 报表，warn 阈值 `count>200 || bytes>200MB`，缺 secret unknown 不判红，**不删任何对象**。
+
+**验收结果（本地 dev，真跑）**：
+- `verify:export-pay`：导出前 20 → 暂扣后 14 → 退款后 20（差 0）；重复退款幂等；流水 consume/refund 各 1；TTL 回拨 2h 后 settle/refund 入口惰性清扫归位、二次 GET 不重复退。
+- `verify:points-ops`：残留纯函数 count/bytes/warn；路由 200/401/502；静态断言无 storage 写删。
+- `verify:residue-local`：本地 sim 造 3 个真实 `.res.part`（100/200/300B）+ 1 mp4（150B，不计入），基线 28 片/79.4MB → 断言 +3 片/600B、过滤、401、自清理。
+- `verify:points-mp` 53、`verify:isolation`、`verify:all -- --no-browser`、`verify:drop` ×2、`verify:auto:e2e` 21、`verify:drop:calib` 32、`patrol:lite` pass（residue unknown 不判红）。
+- 线上真值（发布后回填）：`GET /api/points` 带 `expiresAt`；residue 缺 secret=401 / 带 secret=200；`patrol:lite` pass；线上残留 0 片 / 0B（生产基线，`/var/lib/docker/volumes/adep_app-data/_data/storage/.../videos/`）。
+
+**取舍与限制**：
+- 残留观测只列不删；线上/本地均无即时删除接口，面板/文档不得写「已清理」；后续若补删除路径，必须先确认服务端能力再回写。
+- 不改 `public/marble-drop/*`：`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持；不碰积分定价/发票/AI 配置，不新增 env 密钥；扣费沿用既有 hold/settle/refund。
+- HD 面板可见性/退款按钮断言由 Node 级 `verify:export-pay` 覆盖（浏览器侧访客无充值发放端点）；`verify:drop` 仅扩展探针字段读取。
+
 **验收结果（本地 dev，真跑）**：
 - `verify:drop` 全绿（主路径 + 四反证）：主路径 1005 帧 / 9.6–10.45s / 24.34MiB / 9 分片，`encodeRuns=1 uploadRuns=1`、帧数终值==报告 1005、片数 9/9、序列单调不减、文案无脏值。反证①强制编码失败 → 可读归因 + 重试入口、`encodeRuns=1`；②断网 → `retryUpload=true kind=network`，恢复后重试 `encodeRuns=1 uploadRuns=2`（未重编码）；③在途切路由被拦在纸墙页，放弃并离开 → `cancelled=true`、库里 `resultUrl=false` 无孤儿。
 - 不退步：`verify:isolation` / `verify:determinism` / `verify:align` 75 / `verify:all -- --no-browser` / `verify:drop:calib` 32 / `verify:auto:e2e` 21 / `verify:no-tts` 14 全绿；`bun run build` markers 8/8。**生产（commit `4f96595`）**：`verify:prod-markers` 全绿（`index-alZOLT7A` / `Drop-x2XTGREF`）；线上实跑导出 1005 帧 / 25.52MiB / 33s，`uploadMode=direct`、`encodeRuns=1 uploadRuns=1`、`cancelled=false`、报告帧数 1005、0 console 错误、`exported` 落库（`output/p258/online-export.json`）。

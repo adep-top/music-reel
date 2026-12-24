@@ -2,7 +2,7 @@
 // 人工发放幂等与冲突/看板聚合/审计/环境变量旧兑换码兼容。
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import pointsOps from '../../functions/points-ops.ts'
+import pointsOps, { summarizeResidueFiles } from '../../functions/points-ops.ts'
 import points from '../../functions/points.ts'
 import { hashVoucherCode, normalizeVoucherCode } from '../../functions/_shared/voucher.ts'
 
@@ -113,6 +113,7 @@ function makeDb() {
 const SECRET = 'ops_test_secret_1234567890'
 const H = { 'x-ops-secret': SECRET, 'x-ops-actor': '小王' }
 const resp = (r) => r?.__adepHttp ?? { status: 200, headers: {}, body: r }
+const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 
 async function callOps(db, { method = 'GET', path = '/api/points-ops/dashboard', body = {}, headers = H, env = { POINTS_OPS_SECRET: SECRET }, query = {} } = {}) {
   return resp(await pointsOps({ cloud: { db }, method, path, query, headers, body, env, user: null }))
@@ -286,7 +287,6 @@ console.log('\n== 6. 环境变量旧兑换码兼容（不回归） ==')
 
 console.log('\n== 7. Schema 与前端静态约束 ==')
 {
-  const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const schema = read('../../database/schema.sql')
   ok(schema.includes('CREATE TABLE IF NOT EXISTS points_ops_vouchers') && schema.includes('code_hash     TEXT NOT NULL UNIQUE') && schema.includes('points_ops_audit'), 'schema 新增 points_ops_vouchers（code_hash 唯一）/ points_ops_audit')
   const fn = read('../../functions/points-ops.ts')
@@ -310,6 +310,35 @@ console.log('\n== 7. Schema 与前端静态约束 ==')
   ok(page.includes('data-testid="ops-grant-form"') && page.includes('data-testid="ops-grant-requestid"'), '人工发放表单（带幂等请求号）')
   ok(page.includes('data-testid="ops-audit"') && page.includes('最近审计日志'), '审计日志界面')
   ok(page.includes('@media (max-width: 760px)') && page.includes('@media (max-width: 440px)'), '运营后台移动端适配样式')
+}
+
+console.log('\n== 8. 分片残留只读观测（P2-58） ==')
+{
+  // 纯函数：3 个 part + 1 个成片 mp4，只计数/求和 .res.part，非 part 不计入
+  const files = [
+    { path: 'videos/v1.res.part0', size: 100 },
+    { path: 'videos/v1.res.part1', size: 200 },
+    { path: 'videos/v2.res.part2', size: 300 },
+    { path: 'videos/v3.mp4', size: 99999 },
+  ]
+  const s = summarizeResidueFiles(files)
+  ok(s.count === 3 && s.bytes === 600 && s.warn === false, `残留纯函数计数/求和/不告警（count=${s.count} bytes=${s.bytes}）`)
+  const many = summarizeResidueFiles(Array.from({ length: 201 }, (_, i) => ({ path: `videos/x.res.part${i}`, size: 1 })))
+  ok(many.warn === true, 'count>200 → warn=true')
+  const bigBytes = summarizeResidueFiles([{ path: 'videos/x.res.part0', size: 201 * 1024 * 1024 }])
+  ok(bigBytes.warn === true, 'bytes>200MB → warn=true')
+
+  // 路由：mock storage list；鉴权 401 / 200 / 列举失败 502；全程不调用删除
+  const db = makeDb()
+  const okCtx = { cloud: { db, storage: { list: async () => files } }, method: 'GET', path: '/api/points-ops/residue', query: {}, headers: H, body: {}, env: { POINTS_OPS_SECRET: SECRET }, user: null }
+  const r = resp(await pointsOps(okCtx))
+  ok(r.status === 200 && r.body.ok === true && r.body.residue.count === 3 && r.body.residue.bytes === 600, 'residue 路由 200 返回计数/字节')
+  const noSecret = resp(await pointsOps({ ...okCtx, headers: {} }))
+  ok(noSecret.status === 401, 'residue 路由未鉴权 → 401')
+  const rFail = resp(await pointsOps({ ...okCtx, cloud: { db, storage: { list: async () => { throw new Error('boom') } } } }))
+  ok(rFail.status === 502, 'storage 列举失败 → 502（不删对象、不抛白屏）')
+  const fn = read('../../functions/points-ops.ts')
+  ok(!/storage\.(remove|delete|put|write)/.test(fn), 'residue 路由只列举、不删除/写对象')
 }
 
 if (fails) { console.error(`\n✗ verify:points-ops 失败 ${fails} 项`); process.exit(1) }

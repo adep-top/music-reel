@@ -60,6 +60,8 @@ export const pointsState = reactive({
   // PAY-07：过期提醒读数 { expiringSoonPoints, earliestExpireAt, expireDays, remindDays, expireEnabled }；兑换码是否启用。
   expiry: { expiringSoonPoints: 0, earliestExpireAt: null, expireDays: 365, remindDays: 7, expireEnabled: true },
   redeemEnabled: false,
+  // P2-58：当前仍 held 的高清导出预扣（服务端 TTL 清扫后为 null）；{ amount, expiresAt, attemptId } | null
+  hold: null,
   loaded: false,
   loading: false,
 })
@@ -101,6 +103,10 @@ export async function refreshPoints() {
         expireEnabled: expiry?.expireEnabled !== false,
       }
       pointsState.redeemEnabled = !!res?.redeemEnabled
+      const h = res?.exportHold
+      pointsState.hold = h && Number(h.amount) > 0
+        ? { amount: Number(h.amount), expiresAt: h.expiresAt ? Number(h.expiresAt) : null, attemptId: h.attemptId || '' }
+        : null
       pointsState.loaded = true
     }
     return res

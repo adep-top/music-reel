@@ -85,6 +85,7 @@ function readJson(file) {
   summary.reports.lite = {
     exitCode: step.exitCode, ok: step.ok, totalBytes: liteRep?.totalBytes ?? null, budget: liteRep?.budget ?? null,
     markers: liteRep?.markers?.length ?? null, headers: liteRep?.headers?.length ?? null, errors: liteRep?.errors ?? [],
+    residue: liteRep?.residue ?? null,
   }
   summary.liteVerdict = step.ok ? 'pass' : 'fail'
 }

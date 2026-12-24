@@ -118,7 +118,7 @@ console.log('\n== 1. 定价与码率 ==')
   ok(resolveExportHdCost({ EXPORT_HD_POINTS_COST: '12' }) === 12, 'env 覆盖 → 12')
   ok(resolveExportHdCost({ EXPORT_HD_POINTS_COST: '0' }) === 0, 'env=0 → 免费')
   ok(resolveExportHdCost({ EXPORT_HD_POINTS_COST: '-1' }) === 6 && resolveExportHdCost({ EXPORT_HD_POINTS_COST: 'x' }) === 6, '负数/非法回落默认 6')
-  ok(resolveExportHoldTimeoutMinutes(undefined) === 60 && resolveExportHoldTimeoutMinutes({ EXPORT_HOLD_TIMEOUT_MINUTES: '15' }) === 15, '超时配置默认 60 / env 可覆盖')
+  ok(resolveExportHoldTimeoutMinutes(undefined) === 30 && resolveExportHoldTimeoutMinutes({ EXPORT_HOLD_TIMEOUT_MINUTES: '15' }) === 15, '超时配置默认 30 / env 可覆盖')
   ok(pickVideoBitrate(30) === 6_000_000, '免费标准档 30s 仍为 6Mbps（无回归）')
   ok(pickVideoBitrate(30, { highQuality: true }) === EXPORT_HD_MAX_VIDEO_BPS && EXPORT_HD_MAX_VIDEO_BPS === 12_000_000, '高清档 30s 提升到 12Mbps 上限')
   ok(pickVideoBitrate(180, { highQuality: true }) > pickVideoBitrate(180), '高清档 180s 码率高于标准档')
@@ -132,6 +132,7 @@ console.log('\n== 2. GET /api/points pricing 下发 ==')
   const res = await callPoints(ctx, { method: 'GET', path: '/api/points' })
   const b = bodyOf(res)
   ok(statusOf(res) === 200 && b.pricing?.exportHdCost === 6, 'GET /api/points 下发 pricing.exportHdCost=6')
+  ok(b.exportHold === null, '无预扣时 GET exportHold=null')
   const res2 = await callPoints(ctx, { method: 'GET', path: '/api/points', env: { EXPORT_HD_POINTS_COST: '9' } })
   ok(bodyOf(res2).pricing?.exportHdCost === 9, 'env 覆盖后 GET 下发 9')
 }
@@ -189,6 +190,26 @@ console.log('\n== 5. 失败/取消退款幂等 ==')
   ok(countRows(db, 'points_ledger', (r) => r.reason === 'refund') === 1, '仅一条 refund 流水')
 }
 
+console.log('\n== 5b. 放弃并退款：余额归位、流水不重复、重复退款幂等、GET 读数随归位清空 ==')
+{
+  const db = seed(); const ctx = { cloud: { db } }
+  const attempt = 'ex_00000000a7'
+  await callPoints(ctx, { body: { videoId: VID_A, attemptId: attempt } })
+  const afterHold = [...db._tables.get('points_accounts').values()].find((r) => r.visitor_id === V_A).balance
+  ok(afterHold === 14, '预扣后余额 20 → 14')
+  const g1 = await callPoints(ctx, { method: 'GET', path: '/api/points' })
+  ok(bodyOf(g1).exportHold?.amount === 6 && Number(bodyOf(g1).exportHold?.expiresAt) > Date.now(), 'GET 下发 exportHold.amount/expiresAt（TTL 未过期）')
+  const r1 = await callPoints(ctx, { path: '/api/points/export-refund', body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(r1) === 200 && bodyOf(r1).refunded === true && bodyOf(r1).balance === 20, '放弃退款后余额归位 14 → 20')
+  const r2 = await callPoints(ctx, { path: '/api/points/export-refund', body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(r2) === 200 && bodyOf(r2).already === true && bodyOf(r2).balance === 20, '重复退款幂等，余额不重复加')
+  const g2 = await callPoints(ctx, { method: 'GET', path: '/api/points' })
+  ok(bodyOf(g2).exportHold === null, '退款后 GET 不再返回 held 预扣')
+  const ledger = [...db._tables.get('points_ledger').values()]
+  ok(ledger.filter((l) => l.reason === 'consume' && l.biz_type === 'video_export').length === 1, '仅一条 video_export consume 流水')
+  ok(ledger.filter((l) => l.reason === 'refund' && l.biz_type === 'video_export').length === 1, '仅一条 video_export refund 流水')
+}
+
 console.log('\n== 6. 归属隔离 / 参数校验 / 免费档 ==')
 {
   const db = seed(); const ctx = { cloud: { db } }
@@ -206,7 +227,7 @@ console.log('\n== 6. 归属隔离 / 参数校验 / 免费档 ==')
   ok(statusOf(f2) === 200 && bodyOf(f2).free === true && statusOf(f3) === 200 && bodyOf(f3).free === true, '免费档 settle/refund 幂等空操作')
 }
 
-console.log('\n== 7. 超时未完成自动退款 ==')
+console.log('\n== 7. 超时未完成自动退款（GET /api/points 入口清扫） ==')
 {
   const db = seed(); const ctx = { cloud: { db } }
   const attempt = 'ex_0000000006'
@@ -217,6 +238,26 @@ console.log('\n== 7. 超时未完成自动退款 ==')
   const res = await callPoints(ctx, { method: 'GET', path: '/api/points' })
   ok(statusOf(res) === 200 && bodyOf(res).balance === 20, 'GET /api/points 自动退回超时预扣（14 → 20）')
   ok([...db._tables.get('points_holds').values()][0].status === 'refunded', '超时预扣单状态 refunded')
+  // 第二次 GET 不重复退：余额不变、refund 流水仍只有一条
+  const res2 = await callPoints(ctx, { method: 'GET', path: '/api/points' })
+  ok(bodyOf(res2).balance === 20, '二次 GET 余额不变（清扫幂等，不重复退款）')
+  ok(countRows(db, 'points_ledger', (r) => r.reason === 'refund') === 1, '超时清扫只产生一条 refund 流水')
+}
+
+console.log('\n== 7b. settle/refund 入口同样惰性清扫过期预扣 ==')
+{
+  const db = seed(); const ctx = { cloud: { db } }
+  const attempt = 'ex_0000000008'
+  await callPoints(ctx, { body: { videoId: VID_A, attemptId: attempt } })
+  const hold = [...db._tables.get('points_holds').values()][0]
+  hold.created_at = Date.now() - 2 * 3600 * 1000
+  // 经 export-refund 入口触发清扫：超时单被归位，本入口幂等返回已退款
+  const r = await callPoints(ctx, { path: '/api/points/export-refund', body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(r) === 200 && bodyOf(r).balance === 20, 'refund 入口清扫超时预扣后余额归位')
+  ok([...db._tables.get('points_holds').values()][0].status === 'refunded', '超时预扣单状态 refunded')
+  // 经 export-settle 入口再触达：已被清扫退款，不可再结算 409
+  const s = await callPoints(ctx, { path: '/api/points/export-settle', body: { videoId: VID_A, attemptId: attempt } })
+  ok(statusOf(s) === 409 && bodyOf(s).error === 'EXPORT_HOLD_REFUNDED', 'settle 入口清扫后超时单不可再结算 409')
 }
 
 if (fails) { console.error(`\n✗ verify:export-pay 失败 ${fails} 项`); process.exit(1) }

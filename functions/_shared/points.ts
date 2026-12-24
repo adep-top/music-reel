@@ -635,7 +635,7 @@ export async function holdPoints(ctx: AdepContext, input: HoldInput): Promise<Ho
         settled_at: null,
         refunded_at: null,
       })
-      return { held: true, already: false, balance, hold: { id: holdId, status: 'held', amount, ledgerId } }
+      return { held: true, already: false, balance, hold: { id: holdId, status: 'held', amount, ledgerId, created_at: ts } }
     })
   } catch (error) {
     // 并发撞 (biz_type, biz_id) 唯一索引：视为已预扣，幂等返回。
