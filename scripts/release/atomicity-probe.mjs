@@ -36,6 +36,8 @@ function parseArgs(argv) {
 
 const INDEX_RE = /assets\/(index-[A-Za-z0-9_-]+\.js)/
 const SW_VER_RE = /CACHE_VERSION\s*=\s*'([^']+)'/
+// Range 0-0 探活：200（全量）与 206（分片）都算健康；404/5xx/超时(0) 才算非 200。
+const chunkHealthy = (s) => s === 200 || s === 206
 
 async function getText(url, timeoutMs = 12000) {
   const ctrl = new AbortController()
@@ -111,7 +113,7 @@ function segments(samples, pred) {
       cur.endMs = s.t
       cur.samples += 1
       if (s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex) cur.reasons.add('indexMismatch')
-      if (s.chunkStatus !== 200) cur.reasons.add('chunkBad')
+      if (!chunkHealthy(s.chunkStatus)) cur.reasons.add('chunkBad')
     } else if (cur) {
       out.push(cur); cur = null
     }
@@ -144,7 +146,7 @@ function main() {
       const s = await sample(args.base, t)
       samples.push(s)
       appendFileSync(jsonl, JSON.stringify(s) + '\n')
-      const bad = (s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex) || s.chunkStatus !== 200
+      const bad = (s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex) || !chunkHealthy(s.chunkStatus)
       if (bad || s.chunkStatus === 0) {
         console.log(`[${s.iso}] index=${s.indexName} manifest=${s.manifestIndex} chunk=${s.chunkStatus} sw=${s.swVersion}${bad ? ' ⚠ 不一致' : ''}`)
       }
@@ -152,9 +154,9 @@ function main() {
     }
 
     const badSegs = segments(samples, (s) =>
-      ((s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex) || s.chunkStatus !== 200))
+      ((s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex) || !chunkHealthy(s.chunkStatus)))
     const mismatchSegs = segments(samples, (s) => s.indexName && s.manifestIndex && s.indexName !== s.manifestIndex)
-    const chunkBadSegs = segments(samples, (s) => s.chunkStatus !== 200)
+    const chunkBadSegs = segments(samples, (s) => !chunkHealthy(s.chunkStatus))
 
     // index 名字变更事件 + manifest 跟上时刻
     const nameEvents = []
@@ -178,7 +180,7 @@ function main() {
       badSegments: badSegs, mismatchSegments: mismatchSegs, chunkBadSegments: chunkBadSegs,
       nameEvents,
       totalBadSeconds: Math.round(badSegs.reduce((a, b) => a + b.seconds, 0) * 10) / 10,
-      anyChunkNon200: samples.some((s) => s.chunkStatus !== 200),
+      anyChunkNon200: samples.some((s) => !chunkHealthy(s.chunkStatus)),
       indexChanged: nameEvents.length > 1,
     }
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2))
