@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 
 const ASSET_RE = /assets\/(index-[A-Za-z0-9_-]+\.js|Drop-[A-Za-z0-9_-]+\.js)/g
 const DROP_REF_RE = /assets\/(Drop-[A-Za-z0-9_-]+\.js)/
@@ -204,7 +205,7 @@ export function pickSiteIdentity(files) {
  * @param {boolean} [opt.adopt] 认领模式：跳过账本比对（由调用方把当前线上身份落账）
  * @param {object} [opt.ledger] 本机发布账本（仅纯线上校验时用于比对历史身份）
  */
-export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false }) {
+export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false, simulateStaleIndexMd5 = false }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
   const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [] }
@@ -251,11 +252,15 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   report.online.dropJs = onlineAssets.dropJs
 
   let onlineIndex = ''
+  let onlineIndexStatus = 0
+  let onlineIndexMd5 = null
   if (onlineAssets.indexJs) {
     // /assets/* 为 immutable-by-name，文件名带内容哈希，按现状不加破缓存。
     const idx = await httpGet(`${base}/assets/${onlineAssets.indexJs}`)
     if (!idx.error && idx.ok) {
       onlineIndex = idx.text
+      onlineIndexStatus = idx.status
+      onlineIndexMd5 = createHash('md5').update(Buffer.from(idx.text, 'utf8')).digest('hex')
       report.online.dropJs = dropRefInIndex(onlineIndex) || onlineAssets.dropJs
     } else {
       report.envMissing.push(`index chunk ${onlineAssets.indexJs} 抓取失败：${idx.error || `HTTP ${idx.status}`}`)
@@ -330,7 +335,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   const mrep = {
     present: manifestRes.present, status: manifestRes.status, bytes: manifestRes.bytes,
     sha: null, indexName: null, dropName: null, versions: null, markers: [],
-    checks: { indexMatch: null, dropMatch: null, versionsMatch: null, shaMatch: null, markersConsistent: null },
+    checks: { indexMatch: null, dropMatch: null, versionsMatch: null, shaMatch: null, markersConsistent: null, indexMd5Match: null },
     errors: [],
   }
   report.manifest = mrep
@@ -357,6 +362,30 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     mrep.checks.indexMatch = idxMatch
     if (!idxMatch) {
       report.errors.push(`清单陈旧 [index]：清单声明 ${mrep.indexName || '无'}，线上 HTML 引用 ${report.online.indexJs || '无'}。可能有人绕过 bun run release 发了一次。下一步：干净 worktree 跑 bun run release 重新发布。`)
+      report.ok = false
+    }
+    // P2-63：HTML 引用的 index chunk 必须 200 + md5 与清单记录一致（名级比对之外再加完整性校验）。
+    // chunk 没抓到（环境问题）时 md5 记 null，归 envMissing 不判红；抓到但 md5 不符才判红。
+    if (idxMatch && onlineIndexMd5) {
+      const expectedMd5 = mf.chunks?.index?.md5 ?? null
+      if (expectedMd5 == null) {
+        mrep.checks.indexMd5Match = false
+        report.errors.push('清单完整性不符 [index]：清单未记录 index chunk md5（旧版清单？），无法做逐字节比对。')
+        report.ok = false
+      } else if (onlineIndexStatus !== 200) {
+        mrep.checks.indexMd5Match = false
+        report.errors.push(`清单完整性不符 [index]：chunk ${mrep.indexName} 状态 ${onlineIndexStatus}（须 200）。`)
+        report.ok = false
+      } else if (expectedMd5 !== onlineIndexMd5) {
+        mrep.checks.indexMd5Match = false
+        report.errors.push(`清单完整性不符 [index]：chunk ${mrep.indexName} 200 但 md5 不符（清单 ${expectedMd5.slice(0, 10)}，线上 ${onlineIndexMd5.slice(0, 10)}）。`)
+        report.ok = false
+      } else {
+        mrep.checks.indexMd5Match = true
+      }
+    }
+    if (simulateStaleIndexMd5) {
+      report.errors.push('清单完整性不符（反证模拟）：强制判 index chunk md5 与清单不符。')
       report.ok = false
     }
     const dropMatch = mrep.dropName != null && mrep.dropName === report.online.dropJs
