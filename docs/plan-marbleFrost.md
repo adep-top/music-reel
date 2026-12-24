@@ -887,11 +887,18 @@
 - **反证**：临时删掉 `runExport()` 的 `res.video` 回写后重跑 → 恰好 1 项红、exit 1；恢复后 74 项全绿（同时 `verify:auto:e2e` 21/0、`verify:export-unsupported`、`verify:share` 全绿）。
 - 观测口径修正：成功路径此前 phase 停在 `upload`（违反 v3.83「终态不得停留 upload/render」），现两条成功分支落 `done`，`exportHint` 增 `done → 成片已保存`；门禁等待谓词改用终态真信号，不再靠超时兜底。
 
+**发布后生产复验（线上包 `ea525ef`，2026-12-25 03:30–03:45）**：
+- 新无痕 context + 直连真机 47.119.137.242，示例曲一键生成 → 导出：`frames 1005/1005`、`parts 100/100`、`uploadMode=direct`、`encodeRuns=1 uploadRuns=1`、`phase=done`、`lastError` 空；报告卡按钮为 `下载报告 .md / .json / 复制结论 / 分享`；分享弹层 `链接已开启，扫码或复制链接即可分享。 …/api/share/RDMA8J3K`；新无痕打开该链接 200、readyState 4（1080×1920）。
+- 线上 `Drop-BBIkbSx4.js` 含 `share-entry`（1 处），`release-manifest.json` sha `ea525ef6c323` → 新断言逻辑确在线上包内。
+- 同轮编码耗时异常，如实记录：本机 1005 帧耗时 742s（≈1.4 帧/秒），同机约两小时前同帧数为 36.9s；load average 20.9→6.5，期间一个 Virtualization VM 占 113% CPU。帧数 / 片数 / 编码次数口径一致，未记为站点回归，仅记本机时序方差。
+- 本轮生产夹具按 owner 清理：`v_a07361af…`、`v_b52ccaf4…`、`v_bdae0d54…` 三访客的 videos/songs 全删（DB 复核 0 / 0），临时分享码 `RDMA8J3K` 已 404。
+
 **P2 记录（未改）**：
 - 顶栏 97px 两行（品牌文字 ≤760 隐藏，导航折第二行）；移动端「AI 配置」裁成齿轮 +「AI」、开源入口只剩 GitHub 图标 + ★1（文字媒体查询隐藏，aria-label 在位）。
 - 求 Star 浮层 hover/focus-within 才显，触屏无 hover，求赞文案移动端不可达；GitHub 链接可达。**待拍板**：tap 切换浮层 / 点按展开一次（中等成本，需不与 GitHub 跳转冲突）。
 - 公开首页页脚「运营后台」入口（门禁 `verify:points-ops` 要求存在，不泄漏；公开站隐藏需产品拍板 + 调门禁）。
 - 分享页 chips 时长取歌曲快照 durationMs，与成片 0:45 差约 4s；口径统一需改快照取数或成片时长回写，本轮只记录。
+- 编码期顶栏只显 `编码 n/1005 帧` + 报告区 `已用 N 秒`，无剩余时间估计：真机慢时用户无法判断还要等 10 秒还是 10 分钟（本轮在受限机器上实测 742s，屏幕全程只有帧计数）。补 ETA 属廉价改动，未做，等排期。
 
 **取舍与限制**：
 - 未改 `public/marble-drop/*`、未升缓存版本；未新增 npm 依赖；未碰积分 / 发票；旧 hashed bundle 堆积（1178 文件 / 151.1MB）按边界不删不减；平台 502 / 断连未做单文件 PUT 重试。
