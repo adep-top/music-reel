@@ -1202,20 +1202,21 @@ kbd {
   .topbar-right { gap: 6px; }
   .nav a { padding: 6px 7px; }
 }
-/* P2-65：≤430 顶栏单行收纳（320/390 不折行、不撑宽视口）；品牌文字 ≤760 已隐藏，
-   导航 / 积分 / 登录 / AI / 开源全部在同一 flex 行内，收缩内边距与字号，入口均可点。 */
+/* P2-65：≤430 顶栏单行收纳（320/390 不折行、不撑宽视口）。
+   稳态口径：必须等 account-entry（登录按钮/账号名）落定后再量——登录按钮是异步 me() 回来才渲染，
+   早量会少算 51px 登录位，误判整行收得下。品牌文字 ≤760 已隐藏；窄屏积分/登录降为纯图标（aria-label 保留），
+   导航保留短文案，AI 图标 + aria-label + ≥32×32，开源保留图标 + 星数。 */
 @media (max-width: 430px) {
-  .topbar { flex-wrap: nowrap; gap: 6px; padding-left: 10px; padding-right: 10px; }
-  .topbar-right { flex: 1; min-width: 0; justify-content: flex-end; gap: 5px; }
-  .nav { flex: 0 1 auto; justify-content: flex-start; gap: 1px; padding: 2px; }
-  .nav a { padding: 6px 5px; font-size: 11px; gap: 3px; }
-  .points-entry-label { display: none; }
+  .topbar { flex-wrap: nowrap; gap: 4px; padding-left: 10px; padding-right: 10px; }
+  .brand { flex: none; gap: 0; }
+  .brand-mark svg { width: 24px; height: 24px; }
+  .topbar-right { flex: 1; min-width: 0; justify-content: flex-end; gap: 2px; }
+  .nav { flex: 0 1 auto; gap: 1px; padding: 2px; }
+  .nav a { padding: 4px 3px; font-size: 10px; gap: 1px; }
+  .points-entry-label, .points-entry-balance { display: none; }
   .account-name { display: none; }
-  .points-entry-btn, .ai-cfg-btn, .account-login-btn, .account-logout-btn {
-    padding: 6px 6px; white-space: nowrap; flex: none; min-height: 32px; min-width: 32px; }
   .ai-cfg-label { display: none; }
-  .repo-link { flex: none; padding: 5px 6px; }
-  .brand-mark svg { width: 28px; height: 28px; }
+  .repo-link { flex: none; padding: 4px 5px; }
 }
 
 /* R3-03：桌面编排台 toast 固定在顶栏下方、工作条中间空白区（不遮标题 / 导出按钮 / 舞台 / 底部状态条） */

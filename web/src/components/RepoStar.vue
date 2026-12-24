@@ -39,7 +39,11 @@ async function loadRepoStars() {
 const expanded = ref(false)
 const wrapEl = ref(null)
 
-function onToggle() { expanded.value = !expanded.value }
+function onToggle(e) {
+  expanded.value = !expanded.value
+  // 收起时移出焦点：否则 :focus-within 会一直把浮层撑住（触屏第二次 tap 后仍可见）。
+  if (!expanded.value) e.currentTarget.blur()
+}
 function onTriggerKeydown(e) {
   if (e.key === 'Escape') {
     expanded.value = false
@@ -105,10 +109,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   font-size: 12px; line-height: 1.55; text-align: left;
   opacity: 0; pointer-events: none; transform: translateY(-4px);
   transition: opacity .15s, transform .15s; }
-.repo-wrap:hover .repo-tip, .repo-wrap:focus-within .repo-tip, .repo-tip.open { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.repo-wrap:focus-within .repo-tip, .repo-tip.open { opacity: 1; transform: translateY(0); pointer-events: auto; }
 .repo-tip strong { color: #f0c674; font-size: 12px; }
 .repo-tip span { color: #ccd6e0; font-weight: 400; }
 .repo-go { margin-top: 3px; color: #8fb8ff; text-decoration: underline; text-underline-offset: 3px; }
+/* P2-65 残留收口：触屏第二次 tap 收起后，`:hover` 会在触摸目标上粘滞，导致浮层靠 hover 仍可见。
+   hover 显隐只在真正有指针悬停能力的设备（桌面）生效；触屏走 expanded 状态 + focus-within。 */
+@media (hover: hover) {
+  .repo-wrap:hover .repo-tip { opacity: 1; transform: translateY(0); pointer-events: auto; }
+}
 @media (max-width: 560px) {
   .repo-link { padding: 5px; gap: 0; }
   .repo-link-text { display: none; }

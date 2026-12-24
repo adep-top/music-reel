@@ -108,16 +108,18 @@ onBeforeUnmount(() => {
           <span class="account-name" :title="accountState.account?.externalUserRef || ''">
             {{ accountState.account?.displayName || '已登录' }}
           </span>
-          <button type="button" class="account-logout-btn" @click="logoutAndReset">退出</button>
+          <button type="button" class="account-logout-btn" aria-label="退出登录" @click="logoutAndReset">退出</button>
         </template>
         <button
           v-else
           type="button"
           class="account-login-btn"
+          aria-label="登录"
           title="登录后积分/订单/发票跨设备同步；游客先充值/开票再登录会自动归并到账号"
           @click="loginWithAdep"
         >
-          登录
+          <Icon name="user" :size="15" />
+          <span class="account-login-text">登录</span>
         </button>
       </div>
       <button
@@ -189,6 +191,14 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.055); border-color: var(--line-2); color: var(--text-2);
 }
 .account-logout-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.28); }
+/* P2-65 ≤430 顶栏紧凑：积分 / 登录 / 退出降为纯图标（aria-label 保留），按钮内边距在 scoped 内覆盖以压过基础样式 */
+@media (max-width: 430px) {
+  .points-entry-label, .points-entry-balance, .account-login-text { display: none; }
+  .points-entry-btn, .account-login-btn, .account-logout-btn, .ai-cfg-btn {
+    padding: 6px 7px; min-width: 32px; min-height: 32px; }
+  .account-logout-btn { font-size: 0; }
+  .account-logout-btn::after { content: '↪'; font-size: 15px; }
+}
 @media (max-width: 720px) { .account-name { display: none; } }
 @media (max-width: 720px) {
   .points-entry-label { display: none; }

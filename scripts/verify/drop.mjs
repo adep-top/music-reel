@@ -122,16 +122,22 @@ frames.forEach((f) => ok(f.sd > 6, `抽帧画面有内容（${(f.u * 100).toFixe
 // 导出
 await page.selectOption('select.fmt', FORMAT)
 // P2-58：采样导出全过程的帧数/片数序列与文案（终值对齐报告帧数、片数终值==总数、全程无脏值）
+// P2-65：另存 ETA 采样点（frames/total/文案），供「还需约 N 秒」口径断言：样本 <3、进度 <5%、N<1/非有限都不得出现。
 await page.evaluate(() => {
-  window.__p258sample = { frames: [], parts: [], texts: [] }
+  window.__p258sample = { frames: [], parts: [], texts: [], eta: [] }
   setInterval(() => {
     const e = window.__dropExport?.()
-    if (e) { window.__p258sample.frames.push(e.frames); window.__p258sample.parts.push(e.parts) }
     const el = document.querySelector('.export-elapsed') || document.querySelector('.export-error')
     const t = el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : ''
+    if (e) {
+      window.__p258sample.frames.push(e.frames); window.__p258sample.parts.push(e.parts)
+      window.__p258sample.eta.push({ frames: e.frames, total: e.framesTotal, phase: e.phase, text: t })
+    }
     if (t) window.__p258sample.texts.push(t)
   }, 100)
 })
+// P2-65：ETA 采样随 100ms 进度 tick 一起采；编码全程约 20–30s，ETA 窗口（>5% 帧、样本 ≥3）内样本足够。
+// 不在此挂 CDP CPU 限速：本机实测 rate=8 会把主线程饿死导致编码挂起（600s 超时）；限速反证走 output/p265/evidence.mjs --phase=eta 单独跑。
 const tExp = Date.now()
 await page.click('.drop-actions button.btn.primary')
 await page.waitForFunction(() => !!document.querySelector('a[download]') || /导出失败/.test(document.body.textContent || ''), null, { timeout: 600000 })
@@ -204,6 +210,31 @@ if (got) {
       dlg = await page.evaluate(() => document.querySelector('.modal-mask .share-card')?.innerText.replace(/\s+/g, ' ').trim() || '')
     }
     ok(/链接已开启/.test(dlg) && /\/api\/share\//.test(dlg), '分享入口可用：弹层给出可分享链接', dlg.slice(0, 80))
+    // P2-65 ③ 同源时长常驻断言：打开刚生成的分享页，chips 秒数必须与本次成片时长同源同次计算。
+    // 单文件分支等 <video> loadedmetadata 比对 video.duration；分片分支页面按设计不挂播放器（part0 不当完整成片），
+    // 回落比对自检报告里的成片 durationMs（同一次导出落库值）；两分支都不得带「约」。
+    const shareCode = /\/api\/share\/([A-HJKMNP-Z2-9]{8})/.exec(dlg)?.[1]
+    if (shareCode) {
+      const sp = await browser.newPage()
+      await sp.goto(`${DEV_URL}/api/share/${shareCode}`, { waitUntil: 'domcontentloaded' })
+      await sp.waitForFunction(() => {
+        const v = document.querySelector('video')
+        return !v || (v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0)
+      }, null, { timeout: 20000 })
+      const shareMeta = await sp.evaluate(() => {
+        const v = document.querySelector('video')
+        const body = document.body.innerText
+        const sec = [...body.matchAll(/(\d+)\s*秒/g)].map((m) => Number(m[1]))
+        return { hasVideo: !!v, videoDuration: v ? v.duration : null, chipSec: sec.length ? sec[sec.length - 1] : null, approx: /约\s*\d+\s*秒/.test(body), body: body.slice(0, 120) }
+      })
+      const reportSec = rep ? Math.round((rep.json.export.durationMs || 0) / 1000) : null
+      const expectSec = shareMeta.hasVideo ? Math.round(shareMeta.videoDuration) : reportSec
+      ok(expectSec != null && shareMeta.chipSec === expectSec,
+        '分享页 chips 秒数 == 本次成片时长（同源同次计算）',
+        shareMeta.hasVideo ? `video=${shareMeta.videoDuration.toFixed(2)}s chips=${shareMeta.chipSec}` : `分片无播放器，报告 durationMs=${reportSec}s chips=${shareMeta.chipSec}`)
+      ok(!shareMeta.approx, '成片分支 chips 不带「约」', shareMeta.body)
+      await sp.close()
+    }
     // 关掉弹层（点遮罩空白处），不影响后续断言
     await page.mouse.click(6, 6)
     await page.waitForSelector('.modal-mask .share-card', { state: 'detached', timeout: 5000 }).catch(() => {})
@@ -227,6 +258,21 @@ if (got) {
   ok(partMono, '上传片数序列单调不减', `last=${sample.parts.slice(-3).join(',')}`)
   const dirtyText = sample.texts.filter((t) => /NaN|undefined|Infinity/.test(t))
   ok(dirtyText.length === 0, '导出全程文案无 NaN/undefined/Infinity', dirtyText.slice(0, 3).join(' | '))
+
+  // P2-65 编码 ETA 常驻断言（exportHint 序列，真实文案「还需约 N 秒」；旧正则「约还需」匹配的是建台遮罩，编码行永远命中不了）
+  const etaRe = /还需约\s*(\d+)\s*秒/
+  const etaHits = sample.eta
+    .map((s, i) => { const m = etaRe.exec(s.text || ''); return m ? { i, n: Number(m[1]), frames: s.frames, total: s.total, text: s.text } : null })
+    .filter(Boolean)
+  ok(etaHits.length > 0, '编码过程至少出现一条 ETA「还需约 N 秒」', `hits=${etaHits.length}`)
+  const etaEarly = etaHits.filter((h) => h.i < 3)
+  const etaLow = etaHits.filter((h) => h.total > 0 && h.frames / h.total < 0.05)
+  const etaBadVal = etaHits.filter((h) => !Number.isFinite(h.n) || h.n < 1)
+  ok(etaEarly.length === 0, '前 3 个采样点（样本不足）不显 ETA', etaEarly.map((h) => `#${h.i}:${h.text}`).join(' | '))
+  ok(etaLow.length === 0, '进度 <5% 前不显 ETA', etaLow.map((h) => `#${h.i} ${h.frames}/${h.total}`).join(' | '))
+  ok(etaBadVal.length === 0, 'ETA 无 NaN/Infinity/负数/约 0 秒', etaBadVal.map((h) => h.text).join(' | '))
+  const etaDirty = sample.texts.filter((t) => /NaN|Infinity|-\s?\d+\s*秒|还需约\s*0\s*秒/.test(t))
+  ok(etaDirty.length === 0, 'ETA 文案无脏值（NaN/Infinity/负秒/约 0 秒）', etaDirty.slice(0, 3).join(' | '))
 
   // 成片不是静帧：抽 3 个时间点比字节（时间单位/原点换算错了就会整条片子卡在同一帧）
   try {

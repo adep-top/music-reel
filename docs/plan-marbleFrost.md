@@ -917,31 +917,49 @@
 
 **验收结果（本地 dev + 生产直连真机 47.119.137.242）**：
 - 门禁全绿：`verify:drop` / `verify:share` / `verify:auto:e2e`（21/0）/ `verify:export` / `verify:export2` / `verify:export-unsupported` / `verify:ai-ui` / `verify:ux` / `verify:ai` / `verify:no-tts` / `verify:marble` / `verify:points-ops`；`bun run build` markers 8/8。
-- ① 反证（`evidence.mjs --phase=repo`）：touch tap 后 `tipOpacity=1 / expanded=true / repo-go` 存在，点击经 context 路由拦截确认导航；桌面 hover `=1`；Esc 后 `=0`；外部点按 `=0`。
-- ④ 前后对照（基线：线上旧包 `ea525ef`，新无痕 + 直连真机，数值/截图在 `~/Doubao/chats/38461369028996354/evidence-p265-org/`（`prod-baseline.json` + 4 张截图）；修复后：线上新包 manifest `3d34f464b20e`，`output/p265/evidence-prod-topbar.json`，均为 320/390×844 触屏视口直连 47.119.137.242）：
+- ① 反证（`evidence.mjs --phase=repo`）：touch tap 后 `tipOpacity=1 / expanded=true / repo-go` 存在，点击经 context 路由拦截确认导航；桌面 hover `=1`；Esc 后 `=0`；外部点按 `=0`。二次 tap 收起（`touch-tap-collapse` 用例）：`expanded=false` 且 `tipOpacity=0`。上一轮残留——触屏二次 tap 后 `:hover`/`:focus-within` 粘滞导致浮层仍可见——已收口：hover 显隐包进 `@media (hover: hover)`，收起时 `e.currentTarget.blur()` 释放 focus-within；桌面端 hover 行为不受影响。
+- ④ 顶栏单行（**稳态口径**：测量/截图必须先 `waitForFunction(() => !!document.querySelector('[data-testid=account-entry]'))` 再等 `.account-login-btn` / `.account-name` 落定；登录位由 `initAccount()` 异步 `me()` 渲染，早量会少算 ~51px 登录按钮宽度，误判整行收得下）。三组对照：
 
-  | 指标（320×844） | 基线 `ea525ef` | 修复后线上 | 指标（390×844） | 基线 `ea525ef` | 修复后线上 |
-  | --- | --- | --- | --- | --- | --- |
-  | `headerH` | 97（两行） | 53（单行） | `headerH` | 97（两行） | 53（单行） |
-  | `innerWidth` | **370**（被撑宽 50px） | **320** | `innerWidth` | 390 | 390 |
-  | `scrollWidth` | 370 | 320 | `scrollWidth` | 390 | 390 |
-  | `visualViewport.scale` | 1 | 1 | `visualViewport.scale` | 1 | 1 |
-  | nav bbox | x10 w116（right 126） | x1 w126（right 127） | nav bbox | x10 w116（right 126） | x71 w126（right 197） |
-  | 积分 bbox | x129 w60（right 189） | x132 w60（right 192） | 积分 bbox | x131 w60（right 191） | x202 w60（right 262） |
-  | AI 按钮 bbox | x246 w61（right 307） | x197 w45（right 242） | AI 按钮 bbox | x253 w61（right 314） | x267 w45（right 312） |
-  | 开源 bbox | **x310 w61（right 370，出血）** | x247 w63（right 310） | 开源 bbox | x319 w61（right 380） | x317 w63（right 380） |
+  | 指标（320×844） | `ea525ef` 旧包（登录未落定） | `3d34f46` 稳态（用户打回） | 本次修复后（本地 dev mock，待线上复量） |
+  | --- | --- | --- | --- |
+  | `headerH` | 97（两行） | 53（单行，但溢出） | 51（单行） |
+  | `innerWidth` / `scrollWidth` | 370 / 370（被撑宽） | 320 / 320 | 320 / 320 |
+  | `visualViewport.scale` | 1 | 1 | 1 |
+  | `.brand-mark` | x10 w28（right 38） | x10 w28（right 38） | x10 w24（right 34） |
+  | `.nav` | x10 w116（right 126） | **x−55 w126（right 71）** | x37 w106（right 143） |
+  | 首链接「首页」 | 10.. | **x−52..−20，完全屏外点不到** | x40..66，完整可见 |
+  | 品牌 ↔ 导航重叠 | — | **28px（logo 被盖住）** | **0px** |
+  | 积分 | x129 w60（right 189） | x76 w60（right 136） | x145 w32（right 177） |
+  | 登录 | 未落定未渲染 | x141 w51（right 192） | x179 w32（right 211） |
+  | AI 按钮 | x246 w61（right 307） | x197 w61（right 242） | x213 w32（right 245，32×32） |
+  | 开源 | **x310 w61（right 370，出血）** | x247 w63（right 310） | x247 w63（right 310，图标 + 星数 1） |
 
-  - 基线 320 根因：`.repo-wrap`（`RepoStar.vue`）矩形 `x=310 / right=370 / w=61`，顶栏这一整行（导航三链接 + 积分 + 登录 + AI + repo）最小宽度 370 > 320，布局视口被内容撑宽 50px，整页被当 370 渲染——比折两行更严重，④ 不是只压 padding，而是整行在 320 真的收得下。修复后 320 档 `innerWidth=scrollWidth=320`，repo right=310，无元素出血；AI 按钮 `aria-label="配置 AI 服务"`、45×32（≥32×32，仍可开弹窗）；越界元素仅装饰性 `.orb` / `.stars` / `.grain`（故意出血）。390 档基线本就正常，修复后保持 390/390。
-  - 同轮基线复核（印证其余项）：`.repo-tip` `opacity=0`（触屏看不到求赞，① 已修）；游客态页脚 `[data-testid=ops-entry-link]` `present=true`（② 已修，现游客不进 DOM）；AI 按钮基线 61×32、`aria-label='配置 AI 服务'`（④ 仅保 ≥32×32 + 弹窗可开，不改语义）。
-- ③ 生产实测（`--phase=prod-share`）：新访客示例曲 1005 帧 `phase=done`；分享页 `<video> duration=33.528s`，chips `34 秒`，`chipSec===videoSec`；无「约」前缀。
-- ⑤ 反证（`--phase=eta`，CDP CPU 限速 rate=8）：49 个 ETA 样本，曲线 `41→…→1`，`badEtaCount=0`、`earlyEtaCount=0`。
-- 线上：前端 `bun run release` + 函数 `adep publish --only functions`（auth/share 变更）；manifest sha `3d34f464b20e`，`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`，`verify:prod-markers` 全绿（md-v16 / level=1）。
-- 夹具：3 访客 videos/songs 全删、复核 0/0；3 个分享码复核 404。
+  | 指标（390×844） | `ea525ef` 旧包 | `3d34f46` 稳态（打回） | 本次修复后（待复量） |
+  | --- | --- | --- | --- |
+  | `headerH` | 97（两行） | 53 | 51 |
+  | `innerWidth` / `scrollWidth` | 390 / 390 | 390 / 390 | 390 / 390 |
+  | `.nav` | x10 w116（right 126） | x15 w126（right 141） | x94 w106（right 200） |
+  | 首链接「首页」 | 18..50 可见 | x18..50 | x97..123 可见 |
+  | 品牌 ↔ 导航重叠 | — | **23px（胶囊压 logo）** | **0px** |
+  | 积分 | x131 w60（right 191） | x146 w60（right 206） | x202 w32（right 234） |
+  | 登录 | — | x211 w51（right 262） | x236 w32（right 268） |
+  | AI 按钮 | x253 w61（right 314） | x267 w61（right 312） | x270 w45（right 315，32×32） |
+  | 开源 | x319 w61（right 380） | x317 w63（right 380） | x317 w63（right 380） |
+
+  - 打回根因：上一轮测量在 `.account-entry` 异步落定之前取样，漏掉登录按钮 ~51px；稳态下 28(logo)+6+126(nav)+60(积分)+51(登录)+45(AI)+63(开源)+gap ≈ 389 > 320−20，`nowrap` + `flex-end` 只能向左溢出，320 把「首页」挤出屏外、390 把 nav 压到 logo 上。
+  - 本次手段（≤430 媒体查询 + App.vue scoped 紧凑块）：logo 24px `flex:none`；导航收紧字号/内边距（三链接短文案保留）；积分、登录降为纯图标（aria-label / title 保留：积分「打开积分中心」、登录「登录」）；AI 图标 + `aria-label="配置 AI 服务"` + ≥32×32 不破；开源保留图标 + 星数。
+  - 硬判据实测（本地 dev，`MOCK_ME=1` 桩 `loginEnabled:true`、`/api/repo` 桩 `stars:1`，`output/p265/evidence-topbar.json`，整页截图 `topbar-320-home.png` / `topbar-390-home.png`）：首链接完整在视口内（`firstLinkFullyVisible=true`）；brand-nav 重叠 0；五入口 `x≥0` 且 `right≤innerWidth`（`entriesAllInView=true`）；`headerH=51≤62`、`innerWidth==scrollWidth`（320/390）、`scale=1`；导航点击可达 `#/composer`、`#/gallery`、回 `#/`。**此组为本地 mock 数字，线上新包尚未部署、待用户复量后再收口。**
+  - 同轮基线复核（印证其余项）：`.repo-tip` 触屏 `opacity=0`（①）；游客态页脚 `[data-testid=ops-entry-link]` 原 `present=true`（②，现游客不进 DOM）。
+- ③ 生产实测（`--phase=prod-share`）：新访客示例曲 1005 帧 `phase=done`；分享页 `<video> duration=33.528s`，chips `34 秒`，`chipSec===videoSec`；无「约」前缀。**常驻断言**（`verify:drop` 导出成功后）：新开作品分享页，等 `<video>` `loadedmetadata`，断言 `Math.round(video.duration) === chips 秒数` 且 chips 不带「约」；分片页无播放器时回落比对自检报告 `rep.json.export.durationMs/1000`，同样断言 chips 不带「约」——不再只靠生产手测。
+- ⑤ 反证（`--phase=eta`，CDP CPU 限速 rate=8）：49 个 ETA 样本，曲线 `41→…→1`，`badEtaCount=0`、`earlyEtaCount=0`。**常驻断言**（`verify:drop`，随 100ms 进度 tick 采样 `eta[]`）：① 至少一条 `还需约 N 秒` 且 `N≥1`；② 前 3 个采样点（样本不足）不显 ETA；③ 进度 <5% 前不显 ETA；④ 全程无 `NaN/Infinity/负数/约 0 秒`。门禁未挂 CDP 限速（本机实测 rate=8 会饿死主线程导致编码挂起），靠自然编码 20–30s 窗口采样；限速可复跑版本仅走 `evidence.mjs --phase=eta`。
+- 发布状态：上一轮 `3d34f464b20e`（`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`，md-v16 / level=1）已上线；**本轮 ④ 重做 + ① 二次 tap 收口 + ⑤/③ 常驻断言尚未 commit、未发布、未推送**——按要求先交本地稳态数字，待用户线上复量通过后再 `bun run release`（functions 未改，只发前端；如函数变更才需 `adep publish --only functions`）。
+- 夹具：上一轮 3 访客 videos/songs 全删、复核 0/0，3 个分享码复核 404；本轮 `verify:drop` 新产生的本地 sim 夹具（如分享码 `DEWNS8Z3`）收口前按 `output/p265/cleanup.mjs` 口径清理复核。
 
 **取舍与限制**：
-- 未登录 / 非运营态页脚入口不显；运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，仅离线静态断言 + 游客态 `canOps=false` 佐证。
+- 未登录 / 非运营态页脚入口不显；prod env 已只读确认配置 `OPS_ACCOUNT_REFS=ops@jajabjbj.top`（`adep env remote --environment prod`，共 15 键），但运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，保持「未实测」标注：仅离线静态断言 + 游客态 `canOps=false` 佐证，不写成已验。
 - 旧分享快照无 `exportDurationMs`，保持歌曲时长旧值、不回溯；回落「约」分支由 `verify:share` 离线断言守护，生产未再造一条无成片时长的旧分享。
-- 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；320/390 顶栏测量均为 headless 触屏视口直连线上，未在真机浏览器上验证。
+- 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；本轮 320/390 稳态顶栏数字来自本地 dev + mock 登录/星数（headless 触屏视口），线上新包尚未部署，待复量；真机浏览器验证未做。
+- **顶栏取舍（如实记录，勿含糊成「顶栏已精简」）**：≤430 下积分只显 ✦ 图标、余额数字不显示（`pointsLabelShown=false`，`aria-label` 保留）。320 档所有入口右边界已贴到 310（右侧仅 10px padding），再腾出约 20px 放余额，只能砍导航文案或牺牲开源星数——这两项是用户点名要保的；若后续要求保住积分余额数字，需单独拍板：导航改图标化，或牺牲开源星数展示。390 档同理。
 - 函数发布注意：默认 `bun run release` 只发 frontend；functions 变更需 `adep publish --only functions`（本轮 auth/share 已单独部署）。
 
 
