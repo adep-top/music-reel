@@ -11,7 +11,6 @@ const Gallery = () => import('./pages/Gallery.vue')
 const Drop = () => import('./pages/Drop.vue')
 const AuthCallback = () => import('./pages/AuthCallback.vue')
 const PointsPage = () => import('./pages/PointsPage.vue')
-const PayReturn = () => import('./pages/PayReturn.vue')
 const OpsPage = () => import('./pages/OpsPage.vue')
 import Home from './pages/Home.vue'
 import { clearToasts } from './ui.js'
@@ -33,8 +32,6 @@ const router = createRouter({
     { path: '/auth/callback', component: AuthCallback },
     // PAY-13 积分中心独立页面（可深链 ?tab=orders&order=...）；旧浮层入口保留供页面内快捷唤起
     { path: '/points', component: PointsPage },
-    // 支付宝收银台支付成功后的回跳桥接页：通知原标签查单并自动关闭支付标签（支付宝会在 return_url 后追加查询参数）
-    { path: '/pay-return/:orderId?', component: PayReturn },
     // PAY-14 积分运营后台（#/ops）：页面本身门禁 + 所有 /api/points-ops/* 接口强制 x-ops-secret 鉴权与审计
     { path: '/ops', component: OpsPage },
     { path: '/:pathMatch(.*)*', redirect: '/' },

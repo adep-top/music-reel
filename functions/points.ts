@@ -429,10 +429,8 @@ export default async function points(ctx: AdepContext) {
         subject: `Music Reel · ${pkg.points} 积分`,
         channel: effectiveChannel,
         externalUserRef: owner,
-        // 统一走平台托管收银页：returnMode=platform 时渠道支付完成先回平台 /pay/:orderNo，
-        // 由托管页向本页 origin（returnUrl）postMessage 到账结果并聚焦/自动关闭支付标签；
-        // 旧 pending 订单的桥接页 #/pay-return/<orderId> 继续保留兼容。
-        returnMode: 'platform',
+        // 统一走平台托管收银页（platformCreateOrder 固定 returnMode=platform）：渠道支付完成先回平台
+        // /pay/:orderNo，由托管页向本页 origin（returnUrl）postMessage 到账结果并聚焦/自动关闭支付标签。
         returnUrl: `${baseCfg.appPublicUrl}/#/points`,
         callbackUrl: `${baseCfg.appPublicUrl}/api/points-pay-notify`,
       })

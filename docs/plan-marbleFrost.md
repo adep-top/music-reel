@@ -803,9 +803,9 @@
 - `functions/_shared/payments.ts`：`platformCreateOrder` 入参增加可选 `returnMode?: 'project' | 'platform'`，透传请求体（缺省不传，保持向后兼容）。
 - `functions/points.ts`：下单统一传 `returnMode: 'platform'`，`returnUrl` 固定 `${baseCfg.appPublicUrl}/#/points`；`payUrl` 统一保存 `created.payUrl`（支付宝 redirect 也不再选 `created.checkoutUrl`），由平台托管页自动拉起渠道收银台。
 - `PointsCenter.vue`：`isAlipayRedirect` 改为按 `channel === 'alipay'`（而非 payUrl hostname）判断，保证平台托管页也走新窗口；复用既有 `window.open(url, 'music-reel-alipay')` 与 `onMessage`（校验 `ev.origin === 'https://adep.top'`、`data.source === 'adep-checkout'`、`outTradeNo === pay.value.id`，`paid` 即 `syncCurrent(true)` → 刷新到账 → `announcePaid()` 弹「充值成功」确认弹窗），无需新增监听。
-- 兼容：`#/pay-return/:orderId` 路由与 `PayReturn.vue` 保留，仅覆盖旧 pending 订单；新订单不再生成项目桥接地址。
+- 兼容：`#/pay-return/:orderId` 路由与 `PayReturn.vue` 已无调用方，于 2026-12-24 晚清理移除（历史 pending 单 TTL 30 分钟早已过期关闭）。
 - 校验：`scripts/verify/verify-points-page.mjs` 4f 节改为平台托管口径（`returnMode=platform`、`returnUrl=#/points`、`payUrl=created.payUrl`、opener postMessage、旧桥接兼容），共 10 项（新增 channel 判断防误入 iframe）。
 
 **验收**：`verify:points-page` 全绿、`verify:points` 全绿、`verify:points-bills` 全绿、`bun run build` 通过（markers 8/8）。平台侧 BILL-045 生产 `/pay/ORDERCHECK` 200、openapi 含 `returnMode`、成功文案在线上 chunk 已核对；本机无真实支付宝商户额度，真扫码闭环待启用支付宝后回归。
 
-**取舍**：不新增 env / 依赖 / 数据表；不删旧桥接页，避免历史 pending 订单回跳失效。
+**取舍**：不新增 env / 依赖 / 数据表；（2026-12-24 晚已清理：旧桥接页无调用方后移除，见 `docs/points-payment.md`「旧支付回跳逻辑清理」）
