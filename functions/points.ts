@@ -410,22 +410,18 @@ export default async function points(ctx: AdepContext) {
         subject: `Music Reel · ${pkg.points} 积分`,
         channel: effectiveChannel,
         externalUserRef: owner,
-        // 支付宝跳转收银台支付成功后会在新标签里回跳 returnUrl：
-        // 指向桥接页 #/pay-return/<orderId>，由它通知原标签查单并自动关闭自己，避免留下两个积分中心标签页。
-        returnUrl:
-          effectiveChannel === 'alipay'
-            ? `${baseCfg.appPublicUrl}/#/pay-return/${encodeURIComponent(orderId)}`
-            : `${baseCfg.appPublicUrl}/#/points`,
+        // 统一走平台托管收银页：returnMode=platform 时渠道支付完成先回平台 /pay/:orderNo，
+        // 由托管页向本页 origin（returnUrl）postMessage 到账结果并聚焦/自动关闭支付标签；
+        // 旧 pending 订单的桥接页 #/pay-return/<orderId> 继续保留兼容。
+        returnMode: 'platform',
+        returnUrl: `${baseCfg.appPublicUrl}/#/points`,
         callbackUrl: `${baseCfg.appPublicUrl}/api/points-pay-notify`,
       })
       const updatedTs = now()
       const channel = created.order.channel || effectiveChannel
-      // 支付宝当面付未签约时平台返回跳转收银台（checkoutMode=redirect + checkoutUrl）；
-      // 直接保存渠道收银台地址，前端新窗口打开可少经一跳；二维码/沙盒仍走托管收银页 payUrl。
-      const payUrl =
-        channel === 'alipay' && created.checkoutMode === 'redirect' && created.checkoutUrl
-          ? created.checkoutUrl
-          : created.payUrl
+      // 支付宝 redirect 也保存平台托管收银页 payUrl：由平台页自动拉起渠道收银台并在支付后完成通知/关闭，
+      // 不再直连渠道 checkoutUrl（避免回跳后留下两个积分中心标签页）。
+      const payUrl = created.payUrl
       await ctx.cloud.db
         .table('points_orders')
         .where('id', orderId)

@@ -102,12 +102,9 @@ const activeChannel = computed(() => {
   return options.some((ch) => ch.id === payChannel.value) ? payChannel.value : options[0].id
 })
 const isAlipayRedirect = computed(() => {
-  if (!pay.value || pay.value.channel !== 'alipay') return false
-  try {
-    return /(^|\.)alipay\.com$/i.test(new URL(pay.value.payUrl).hostname)
-  } catch {
-    return false
-  }
+  // 支付宝跳转渠道一律走新窗口：payUrl 可能是平台托管收银页（adep.top/pay/:orderNo，默认）
+  // 或历史的渠道直连地址；平台页会自动拉起支付宝并在支付后通知原标签、自动关闭自身。
+  return !!pay.value && pay.value.channel === 'alipay'
 })
 
 // ---------- 充值记录（订单分页/筛选/隔离） ----------

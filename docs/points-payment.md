@@ -10,7 +10,7 @@
    - 平台下单失败则本地关单，返回安全文案。
 3. 支付浮层按订单渠道呈现：
    - **微信支付**：内嵌 `<iframe src="https://adep.top/pay/:orderNo?token=…">`，平台收银台把 `weixin://` 码串在本地用 `qrcode-generator` 渲染为二维码；
-   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单 `payUrl` 保存平台返回的支付宝 `checkoutUrl`，浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮——点击用 `window.open(url, 'music-reel-alipay')` 打开支付标签（保留脚本打开关系）；订单 `returnUrl` 指向桥接页 `https://music-reel.adep.top/#/pay-return/<orderId>`，支付成功后支付宝把支付标签跳回该页，桥接页通过 BroadcastChannel / localStorage / opener postMessage 通知原积分中心标签立即查单、聚焦原标签并自动 `window.close()` 关掉支付标签（关不掉时展示兜底出口，不白屏）；原标签确认到账后收起支付浮层。若平台后续切到当面付二维码模式，则保存托管收银页 `payUrl` 并继续内嵌 iframe 渲染二维码；
+   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单下单统一传 `returnMode: 'platform'`、`returnUrl` 为 `${APP_PUBLIC_URL}/#/points`；`payUrl` 统一保存平台托管收银页 `https://adep.top/pay/:orderNo?token=…`。浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮——点击用 `window.open(url, 'music-reel-alipay')` 打开平台页（保留 opener 关系），平台页自动拉起支付宝渠道收银台；支付成功后支付宝先回平台 `/pay/:orderNo?returned=1` 成功态（醒目绿色对勾 +「支付成功，已确认到账」），平台页向原积分中心标签 postMessage（`source=adep-checkout`）通知到账、聚焦原标签并自动 `window.close()` 关掉支付标签（关不掉时平台页显示兜底提示，3 秒倒计时 / 按钮返回 `#/points`）；原标签 `onMessage` 校验来源与订单号后立即查单入账并弹「充值成功」确认弹窗。**旧 pending 订单兼容**：早期指向 `#/pay-return/<orderId>` 桥接页的支付宝订单仍由 `PayReturn.vue` 通知原标签并自关；新订单不再生成该桥接地址。若平台后续切到当面付二维码模式，则保存/渲染托管收银页 `payUrl` 内嵌 iframe 二维码；
    - **沙盒渠道（`sandbox`）**：显示「沙盒测试 · 不产生真实扣款」与「模拟支付成功（沙盒）」按钮。
 4. 平台支付状态变更（支付成功 / 关闭）时，收银台向 `window.parent` 发送 `postMessage`：
    `{ source: 'adep-checkout', type: 'payment-status', orderNo, outTradeNo, status, paid, closed, amountMinor, currency, channel }`，
@@ -292,7 +292,7 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 
 - 积分中心购买区在启用多渠道时显示「微信支付 / 支付宝」单选并记住选择；当前默认仅启用微信支付，因此购买区不显示渠道切换；`POST /api/points/order` 接收 `channel`，非法值返回 `400 INVALID_CHANNEL`，未启用的渠道返回 `400 CHANNEL_UNAVAILABLE`。
 - 微信支付：仍内嵌 `adep.top` 托管收银台 iframe 渲染二维码，`postMessage` + 2.5s 轮询（`refresh=1`）自动入账。
-- 支付宝：下单响应 `checkout.checkoutMode=redirect` + `checkout.checkoutUrl` 时保存该地址；浮层展示支付宝引导面板与「打开支付宝收银台」（新窗口），页面在后台暂停轮询、回到前台立即查单确认；旧 pending 托管页订单仍可走托管页。
+- 支付宝（PAY-20 起）：下单传 `returnMode: 'platform'`，响应 `payUrl` 统一为平台托管页 `/pay/:orderNo`（即使渠道为 `checkoutMode=redirect` 也不再保存渠道 `checkoutUrl`）；浮层展示支付宝引导面板与「打开支付宝收银台」（新窗口），由平台页自动拉起渠道并完成成功态/通知原标签/自动关闭；原标签在后台暂停轮询、回到前台立即查单确认。历史 pending 订单仍可走托管页或旧 `#/pay-return` 桥接页。
 - 线上冒烟（2026-12-22，visitor `smoke_channels_20261222`）：`channel=paypal` → `400 INVALID_CHANNEL`；`channel=alipay` → `200`、`order.channel=alipay`、`payUrl` 主机 `openapi.alipay.com`、`method=alipay.trade.page.pay` 且带签名；`channel=wechatpay` → `200`、`order.channel=wechatpay`、`payUrl` 主机 `adep.top`（托管收银页）。以上为启用支付宝当次的记录。
 - 停用支付宝后复验（2026-12-22）：`GET /api/points` 返回 `channels:["wechatpay"]`；`channel=alipay` → `400 CHANNEL_UNAVAILABLE`「支付宝暂未启用，请使用微信支付」；`channel=paypal` → `400 INVALID_CHANNEL`；`channel=wechatpay` → `200`、`channel=wechatpay`、`payUrl` 主机 `adep.top`。云函数 `points v5` / `points-pay-notify v5` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:33:04.960Z，线上入口 `assets/index-Chq14vFq.js`）。云函数 `points v4` / `points-pay-notify v4` 已上线，前端 408 文件已发布（构建于 2026-12-21T19:27:01.793Z），线上资源已含 `channel-wechatpay` / `channel-alipay` / `pay-alipay-panel` / `pay-alipay-link`。
 
@@ -632,3 +632,9 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - `scripts/verify/verify-points-page.mjs` 新增 4e 节 8 项断言（状态/触发点/登录后隐藏/重新支付清理/登录按钮/风险文案/页头提示）。
 - 通过：`bun scripts/verify/verify-points-page.mjs`、`bun run verify:points`、`bun run verify:account`、`bun run verify:points-mp`、`bunx --bun vite build`（`index-Ds-ZfJIJ.js` / `index-B-jKu-wU.css`）。
 - 未改云函数、数据库与环境变量，无需迁移或发布 functions；前端可按常规 `site:deploy` 发布。
+
+## PAY-20 平台托管收银页统一回跳验收（2026-12-24）
+
+- 背景：PAY-18 的项目内桥接页解决了支付宝回跳重复标签，但每个接入项目都要自建桥接页；adep 平台 BILL-045 已把回跳收口到统一托管收银页 `adep.top/pay/:orderNo`（`returnMode: 'platform'`）。
+- 变更：`functions/_shared/payments.ts` 透传 `returnMode`；`functions/points.ts` 下单统一 `returnMode: 'platform'`、`returnUrl= #/points`、`payUrl= created.payUrl`；`PointsCenter.vue` 的 `isAlipayRedirect` 改为按 `channel === 'alipay'` 判断（平台托管页不误入 iframe），复用既有 opener `postMessage` 监听 + `window.open(payUrl, 'music-reel-alipay')` + `announcePaid()` 成功弹窗；`PayReturn.vue` 与 `#/pay-return/:orderId?` 路由保留兼容旧 pending 订单。
+- 实测：`bun run verify:points-page` 4f 节 10 项全绿（新平台口径 + channel 判断 + 旧桥接兼容）、`bun run verify:points` 全绿、`bun run verify:points-bills` 全绿、`bun run build` 通过（markers 8/8）。平台侧 BILL-045 已上线（镜像 `20261224-bill045`，commit `037ca115f`），生产 `/pay/ORDERCHECK` HTTP 200、openapi 含 `returnMode`、成功文案在线上 chunk；真扫码支付闭环待支付宝商户额度恢复后回归。
