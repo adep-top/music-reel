@@ -10,7 +10,7 @@
    - 平台下单失败则本地关单，返回安全文案。
 3. 支付浮层按订单渠道呈现：
    - **微信支付**：内嵌 `<iframe src="https://adep.top/pay/:orderNo?token=…">`，平台收银台把 `weixin://` 码串在本地用 `qrcode-generator` 渲染为二维码；
-   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单下单统一传 `returnMode: 'platform'`、`returnUrl` 为 `${APP_PUBLIC_URL}/#/points`；`payUrl` 统一保存平台托管收银页 `https://adep.top/pay/:orderNo?token=…`。浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮——点击用 `window.open(url, 'music-reel-alipay')` 打开平台页（保留 opener 关系），平台页自动拉起支付宝渠道收银台；支付成功后支付宝先回平台 `/pay/:orderNo?returned=1` 成功态（醒目绿色对勾 +「支付成功，已确认到账」），平台页向原积分中心标签 postMessage（`source=adep-checkout`）通知到账、聚焦原标签并自动 `window.close()` 关掉支付标签（关不掉时平台页显示兜底提示，3 秒倒计时 / 按钮返回 `#/points`）；原标签 `onMessage` 校验来源与订单号后立即查单入账并弹「充值成功」确认弹窗。**旧 pending 订单兼容**：早期指向 `#/pay-return/<orderId>` 桥接页的支付宝订单仍由 `PayReturn.vue` 通知原标签并自关；新订单不再生成该桥接地址。若平台后续切到当面付二维码模式，则保存/渲染托管收银页 `payUrl` 内嵌 iframe 二维码；
+   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单下单由 `_shared/payments.ts` 固定 `returnMode: 'platform'`、`returnUrl` 为 `${APP_PUBLIC_URL}/#/points`；`payUrl` 统一保存平台托管收银页 `https://adep.top/pay/:orderNo?token=…`。浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮——点击用 `window.open(url, 'music-reel-alipay')` 打开平台页（保留 opener 关系），平台页自动拉起支付宝渠道收银台；支付成功后支付宝先回平台 `/pay/:orderNo?returned=1` 成功态（醒目绿色对勾 +「支付成功，已确认到账」），平台页向原积分中心标签 postMessage（`source=adep-checkout`）通知到账、聚焦原标签并自动 `window.close()` 关掉支付标签（关不掉时平台页显示兜底提示，3 秒倒计时 / 按钮返回 `#/points`）；原标签 `onMessage` 校验来源与订单号后立即查单入账并弹「充值成功」确认弹窗。**旧 pending 订单兼容**：早期指向 `#/pay-return/<orderId>` 桥接页的支付宝订单仍由 `PayReturn.vue` 通知原标签并自关；新订单不再生成该桥接地址。若平台后续切到当面付二维码模式，则保存/渲染托管收银页 `payUrl` 内嵌 iframe 二维码；
    - **沙盒渠道（`sandbox`）**：显示「沙盒测试 · 不产生真实扣款」与「模拟支付成功（沙盒）」按钮。
 4. 平台支付状态变更（支付成功 / 关闭）时，收银台向 `window.parent` 发送 `postMessage`：
    `{ source: 'adep-checkout', type: 'payment-status', orderNo, outTradeNo, status, paid, closed, amountMinor, currency, channel }`，
@@ -636,7 +636,7 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 ## PAY-20 平台托管收银页统一回跳验收（2026-12-24）
 
 - 背景：PAY-18 的项目内桥接页解决了支付宝回跳重复标签，但每个接入项目都要自建桥接页；adep 平台 BILL-045 已把回跳收口到统一托管收银页 `adep.top/pay/:orderNo`（`returnMode: 'platform'`）。
-- 变更：`functions/_shared/payments.ts` 透传 `returnMode`；`functions/points.ts` 下单统一 `returnMode: 'platform'`、`returnUrl= #/points`、`payUrl= created.payUrl`；`PointsCenter.vue` 的 `isAlipayRedirect` 改为按 `channel === 'alipay'` 判断（平台托管页不误入 iframe），复用既有 opener `postMessage` 监听 + `window.open(payUrl, 'music-reel-alipay')` + `announcePaid()` 成功弹窗；`PayReturn.vue` 与 `#/pay-return/:orderId?` 路由保留兼容旧 pending 订单。
+- 变更：`functions/_shared/payments.ts` 透传 `returnMode`；`functions/points.ts` 下单统一 `returnMode: 'platform'`、`returnUrl= #/points`、`payUrl= created.payUrl`；`PointsCenter.vue` 的 `isAlipayRedirect` 改为按 `channel === 'alipay'` 判断（平台托管页不误入 iframe），复用既有 opener `postMessage` 监听 + `window.open(payUrl, 'music-reel-alipay')` + `announcePaid()` 成功弹窗；`PayReturn.vue` 与 `#/pay-return/:orderId?` 路由当时保留兼容旧 pending 订单（已于 2026-12-24 晚清理移除，见「旧支付回跳逻辑清理」）。
 - 实测：`bun run verify:points-page` 4f 节 10 项全绿（新平台口径 + channel 判断 + 旧桥接兼容）、`bun run verify:points` 全绿、`bun run verify:points-bills` 全绿、`bun run build` 通过（markers 8/8）。平台侧 BILL-045 已上线（镜像 `20261224-bill045`，commit `037ca115f`），生产 `/pay/ORDERCHECK` HTTP 200、openapi 含 `returnMode`、成功文案在线上 chunk；真扫码支付闭环待支付宝商户额度恢复后回归。
 
 ## 支付宝重新启用验收（PAY-08 解除，2026-12-24）
@@ -645,3 +645,14 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - 现状核实（未改代码，均为读取验证）：平台 `system_settings` 中 `payment.channel.alipay.enabled=true`；生产 `/opt/adep/.env` 的 `ALIPAY_APPID=2021007104696074`、`ALIPAY_PRIVATE_KEY/PUBLIC_KEY` 已配、`ALIPAY_CHECKOUT_MODE=redirect`，且运行容器 `adep-app` 已加载这 4 个变量；`GET https://adep.top/api/v1/billing/payment-methods` 返回 `wechatpay / alipay / corporate_transfer`；音乐站 `GET /api/points` 返回 `channels:["wechatpay","alipay"]`。
 - 线上真单探测（测试访客 `verify_alipay_20261224`）：`POST /api/points/order {packageId:p10, channel:alipay}` → 200，`payUrl=https://adep.top/pay/ORD-20261224-fc6cb8d95b?token=…`（PAY-20 平台托管页）；平台 checkout 返回 `checkoutMode=redirect`、`returnMode=platform`、`return_url` 指回平台页 `&returned=1`；签名后的 `openapi.alipay.com/gateway.do` 地址在真实浏览器打开即进入支付宝收银台「扫一扫付款 1.00 元 / 收款方 *驿柯」，无「收款额度为 0」拦截页。测试单已用 `POST /api/points/order-close` 关闭归位，未产生扣款。
 - 结论：支付宝对用户可见可选、下单与收银台链路正常；是否真正到账仍需一次真实小额扫码（人工）。如需复核可再下一笔 ¥1 测试单扫码支付，走 PAY-20 平台成功态 → 原标签弹「充值成功」→ 自动关闭支付标签。
+
+## 旧支付回跳逻辑清理（2026-12-24 晚）
+
+- 背景：PAY-18 的 `#/pay-return/:orderId` 桥接页已被 PAY-20 平台托管收银页（`returnMode=platform` → 回平台 `/pay/:orderNo` → postMessage 通知原标签 + 自动关闭支付标签）完全取代，历史 pending 单 TTL 30 分钟早已过期关闭，旧桥接链路无任何调用方。
+- 移除：
+  - 删除 `web/src/pages/PayReturn.vue`；`web/src/router.js` 去掉 `PayReturn` 懒加载与 `#/pay-return/:orderId?` 路由。
+  - `web/src/components/PointsCenter.vue` 去掉 `PAY_RETURN_CHANNEL` / `PAY_RETURN_STORAGE_KEY`、`payReturnChannel`、`onPayReturnNotice/onPayReturnMessage/onPayReturnStorage` 三个回跳监听及 `BroadcastChannel` / `storage` 挂载与卸载清理；保留平台托管页 `message`（`adep-checkout`）与可见性刷新。
+  - `functions/_shared/payments.ts`：`platformCreateOrder` 去掉可选 `returnMode` 入参，请求体固定 `returnMode: 'platform'`；`functions/points.ts` 去掉传参并更新注释。
+  - `scripts/verify/verify-points-page.mjs`：4f 节旧桥接 3 条正向断言改为「旧桥接页/路由/三路监听已移除」负向断言，returnMode 断言改为校验 `_shared/payments.ts` 固定值。
+  - 文档：`docs/plan-marbleFrost.md` / `docs/requirements-marbleFrost.md` 中「保留桥接页兼容旧 pending 单」口径回写为已移除。
+- 实测：`node scripts/verify/verify-points-page.mjs` 全绿、`bun run build` 通过（`index-jOgNzDJt.js`，markers 8/8）；未新增 env / 依赖 / 数据表。`functions/_shared/payments.ts` 改为固定 `returnMode=platform`，需重发 `points` 云函数；`PayReturn` 路由移除需重发前端。

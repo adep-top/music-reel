@@ -34,7 +34,7 @@
 - **v3.84 平台托管收银页统一回跳（PAY-20，2026-12-24；改 `functions/_shared/payments.ts`、`functions/points.ts`、`scripts/verify/verify-points-page.mjs` + 文档；配合 adep 平台 BILL-045 `returnMode=platform`）**：
   - 下单统一传 `returnMode: 'platform'`，`returnUrl` 固定为 `${APP_PUBLIC_URL}/#/points`；支付宝 redirect 也保存平台托管收银页 `created.payUrl`（不再直连渠道 `checkoutUrl`），由平台 `/pay/:orderNo` 自动拉起渠道收银台。
   - 支付完成回平台页：平台展示成功态并向 opener（原积分中心标签）postMessage `{source:'adep-checkout',type:'payment-status',outTradeNo,paid:true}`，聚焦原标签并尝试 `window.close()`；原标签既有 `onMessage` 校验 `ev.origin === 'https://adep.top'` 与订单号后 `syncCurrent(true)` 查单入账并弹「充值成功」确认弹窗。平台页关不掉时显示兜底提示，3 秒倒计时 / 按钮返回 `#/points`。
-  - 旧 `#/pay-return/:orderId` 桥接页与 `PayReturn.vue` 路由保留，仅用于兼容已创建的旧 pending 支付宝订单；新订单不再生成该项目内桥接地址。
+  - 旧 `#/pay-return/:orderId` 桥接页与 `PayReturn.vue` 路由已于 2026-12-24 晚清理移除（无调用方；历史 pending 单 TTL 30 分钟早已过期关闭）。
   - `isAlipayRedirect` 改为按 `channel === 'alipay'` 判断（不再按 payUrl hostname 是否 `alipay.com`）：平台托管 `adep.top/pay/:orderNo` 保持新窗口打开，避免误入内嵌 iframe。
   - 实测：`verify:points-page` 4f 节改口径 10 项全绿、`verify:points` / `verify:points-bills` 无回归、`bun run build` 通过（markers 8/8）。
 - **v3.83 P2-58 导出可感知 + 可恢复（2026-12-24；改 `web/src/render/preciseExport.js`、`web/src/render/exporter.js`、`web/src/api.js`、`web/src/pages/Drop.vue`、`scripts/verify/drop.mjs` + 文档；不动 `public/marble-drop/*`、`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16`，不碰积分/发票/AI 配置面，不新增 env/密钥）**：

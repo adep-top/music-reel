@@ -159,9 +159,8 @@ export async function platformCreateOrder(
     subject: string
     channel: string
     externalUserRef: string
+    /** 支付成功后的原应用地址（平台托管页收银完成后通知原标签并自动关闭支付标签）。 */
     returnUrl: string
-    /** 渠道回跳归属：project=回项目 returnUrl（默认）；platform=先回平台托管收银页统一通知/关闭 */
-    returnMode?: 'project' | 'platform'
     callbackUrl: string
   }
 ): Promise<PlatformCreatedOrder> {
@@ -183,7 +182,9 @@ export async function platformCreateOrder(
           channel: input.channel,
           externalUserRef: input.externalUserRef,
           returnUrl: input.returnUrl,
-          ...(input.returnMode === undefined ? {} : { returnMode: input.returnMode }),
+          // 统一下单 returnMode=platform：支付成功后先回平台托管收银页 /pay/:orderNo，
+          // 由平台页通知原标签（postMessage）并自动关闭支付标签。
+          returnMode: 'platform',
           callbackUrl: input.callbackUrl,
         }),
       }),

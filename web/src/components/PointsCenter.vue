@@ -49,12 +49,9 @@ const paySuccessConfirm = ref(null)
 const POLL_INTERVAL_MS = 2500
 const MAX_POLLS = 240
 const ALIPAY_WINDOW_NAME = 'music-reel-alipay'
-const PAY_RETURN_CHANNEL = 'music-reel-pay-return'
-const PAY_RETURN_STORAGE_KEY = 'music-reel:pay-return'
 let pollTimer = null
 let pollCount = 0
 let syncQueued = false
-let payReturnChannel = null
 
 // ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
 const TABS = [
@@ -406,38 +403,6 @@ function openAlipay() {
     win.focus?.()
   } catch {
     /* 忽略 */
-  }
-}
-
-// 支付宝回跳桥接页通知（BroadcastChannel / localStorage / opener postMessage 三路兜底）
-function onPayReturnNotice(rawOrderId) {
-  const orderId = typeof rawOrderId === 'string' ? rawOrderId : ''
-  if (pay.value) {
-    if (!orderId || orderId === pay.value.id) {
-      syncCurrent(true)
-      return
-    }
-    reload()
-    return
-  }
-  reload()
-  if (ordersState.loaded) loadOrders(true)
-}
-
-function onPayReturnMessage(ev) {
-  if (ev.origin !== window.location.origin) return
-  const data = ev.data
-  if (!data || data.source !== 'music-reel-pay-return' || data.type !== 'pay-return') return
-  onPayReturnNotice(data.orderId)
-}
-
-function onPayReturnStorage(ev) {
-  if (ev.key !== PAY_RETURN_STORAGE_KEY || !ev.newValue) return
-  try {
-    const data = JSON.parse(ev.newValue)
-    if (data?.type === 'pay-return') onPayReturnNotice(data.orderId)
-  } catch {
-    /* 忽略非法载荷 */
   }
 }
 
@@ -1368,20 +1333,6 @@ watch(
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
-  window.addEventListener('message', onPayReturnMessage)
-  window.addEventListener('storage', onPayReturnStorage)
-  try {
-    if (typeof BroadcastChannel !== 'undefined') {
-      payReturnChannel = new BroadcastChannel(PAY_RETURN_CHANNEL)
-      payReturnChannel.onmessage = (ev) => {
-        const data = ev?.data
-        if (!data || data.type !== 'pay-return') return
-        onPayReturnNotice(data.orderId)
-      }
-    }
-  } catch {
-    /* 不支持 BroadcastChannel 时靠 storage / opener 兜底 */
-  }
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
   reload()
@@ -1395,16 +1346,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mpUnmounted = true
   window.removeEventListener('message', onMessage)
-  window.removeEventListener('message', onPayReturnMessage)
-  window.removeEventListener('storage', onPayReturnStorage)
-  if (payReturnChannel) {
-    try {
-      payReturnChannel.close()
-    } catch {
-      /* 忽略 */
-    }
-    payReturnChannel = null
-  }
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('keydown', onKeydown)
   stopPoll()
