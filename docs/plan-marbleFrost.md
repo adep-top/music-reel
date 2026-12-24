@@ -904,6 +904,32 @@
 - 未改 `public/marble-drop/*`、未升缓存版本；未新增 npm 依赖；未碰积分 / 发票；旧 hashed bundle 堆积（1178 文件 / 151.1MB）按边界不删不减；平台 502 / 断连未做单文件 PUT 重试。
 - 真机缺口：移动端导出与触屏交互未接入；AI 生成音乐路径（提示词生成）本轮未走完整闭环，留待后续。
 
+## P2-65（v3.99）P2-64 待定五项落地 ✅（2026-12-25；证据落 `output/p265/`，不入库）
+
+**目标**：把 P2-64 走查记录、用户已拍板的五项一次性落地——①浮层触屏可达；②运营入口按身份显隐；③分享时长统一成片；④移动端顶栏单行；⑤编码 ETA。不再讨论要不要做。
+
+**实现**：
+- **① RepoStar 触屏可达**（`web/src/components/RepoStar.vue`）：触发元素 `<a>` → `<button class="repo-link">`（类名与 `.repo-tip` 选择器保留，`refresh-assets.mjs` hover 断言不退步）；`expanded` 状态驱动浮层，tap 只切换不导航；浮层内独立 `<a class="repo-go" target="_blank">去 GitHub 点 Star</a>` 才跳转；保留 `.repo-wrap:hover` / `:focus-within`；Esc 收起（同时 blur 释放 focus-within）、外部 pointerdown 收起；`aria-expanded` / `aria-controls` / 浮层 `role="tooltip"`。
+- **② 运营入口按身份显隐**（`functions/auth.ts`、`web/src/account.js`、`web/src/App.vue`）：`me()` 增算 `canOps`，env `OPS_ACCOUNT_REFS`（逗号分隔 ref/邮箱，小写匹配）判定，清单空一律 false；只下发布尔，不下发清单/密钥；页脚 `RouterLink` 加 `v-if="accountState.canOps"`，未登录/非运营不进 DOM；`#/ops` 直达与 `x-ops-secret` 门禁不变。`verify:points-ops` 断言由「页脚恒显」改为「条件渲染 + 路由可直达」。
+- **③ 时长统一成片**（`web/src/pages/Drop.vue`、`functions/share.ts`）：导出登记成功后 `persistExportDuration(totalMs)` 把 `config_json.exportDurationMs` 落库（await 后再放报告/分享入口，消除快照竞态）；`snapshotMeta` 优先读成片时长，回落歌曲时长时 `durationApprox=true`、chips 标「约」；旧快照不回溯。`verify:share` 断言改同源等式 + 回落「约」分支。
+- **④ 顶栏单行**（`web/src/style.css`）：≤430 由 `flex-wrap: wrap` 改 `nowrap`，压缩导航/按钮内边距字号、隐藏积分标签与账号名、AI 窄屏只显齿轮（aria-label 保留、≥32×32）、开源保留图标 + 星数。
+- **⑤ 编码 ETA**（`web/src/pages/Drop.vue`）：`encodeSamples` 环形 24 点，末 8 点滑动平均帧率算 `剩余帧/fps`；样本 <3、进度 <5%、fps 非有限/≤0、ETA <1s 均不显；非有限值兜底，不出负数/NaN/倒退。
+
+**验收结果（本地 dev + 生产直连真机 47.119.137.242）**：
+- 门禁全绿：`verify:drop` / `verify:share` / `verify:auto:e2e`（21/0）/ `verify:export` / `verify:export2` / `verify:export-unsupported` / `verify:ai-ui` / `verify:ux` / `verify:ai` / `verify:no-tts` / `verify:marble` / `verify:points-ops`；`bun run build` markers 8/8。
+- ① 反证（`evidence.mjs --phase=repo`）：touch tap 后 `tipOpacity=1 / expanded=true / repo-go` 存在，点击经 context 路由拦截确认导航；桌面 hover `=1`；Esc 后 `=0`；外部点按 `=0`。
+- ④ 实测（`--phase=topbar`）：320 档 `innerWidth=scrollWidth=320`、`headerH=53`、scale=1（基线 `innerWidth=370` 撑宽 / 97px 两行）；390 档 `=390 / 53`；AI `aria-label=配置 AI 服务`、bbox 45×32。
+- ③ 生产实测（`--phase=prod-share`）：新访客示例曲 1005 帧 `phase=done`；分享页 `<video> duration=33.528s`，chips `34 秒`，`chipSec===videoSec`；无「约」前缀。
+- ⑤ 反证（`--phase=eta`，CDP CPU 限速 rate=8）：49 个 ETA 样本，曲线 `41→…→1`，`badEtaCount=0`、`earlyEtaCount=0`。
+- 线上：前端 `bun run release` + 函数 `adep publish --only functions`（auth/share 变更）；manifest sha `3d34f464b20e`，`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`，`verify:prod-markers` 全绿（md-v16 / level=1）。
+- 夹具：3 访客 videos/songs 全删、复核 0/0；3 个分享码复核 404。
+
+**取舍与限制**：
+- 未登录 / 非运营态页脚入口不显；运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，仅离线静态断言 + 游客态 `canOps=false` 佐证。
+- 旧分享快照无 `exportDurationMs`，保持歌曲时长旧值、不回溯；回落「约」分支由 `verify:share` 离线断言守护，生产未再造一条无成片时长的旧分享。
+- 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；320 档仅在 headless 390/320 视口测量，未真机验证。
+- 函数发布注意：默认 `bun run release` 只发 frontend；functions 变更需 `adep publish --only functions`（本轮 auth/share 已单独部署）。
+
 
 
 **验收结果（本地 dev，真跑）**：
