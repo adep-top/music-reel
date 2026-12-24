@@ -47,7 +47,9 @@
 
 ### 4.3 结论（按数据，不预设）
 
-- **实测不存在「引用缺失 chunk」的窗口**：assets 目录在 dfs 顺序里先于 `index.html` 落盘，新 chunk 先就位、HTML 后切；旧 chunk 又从不被删除，旧 HTML 引用也始终有效。
+- **本轮实测不存在「引用缺失 chunk」的窗口**：assets 目录在 dfs 顺序里先于 `index.html` 落盘，新 chunk 先就位、HTML 后切；旧 chunk 又从不被删除，旧 HTML 引用也始终有效。
+  - **口径边界（不许当保证读）**：这是 **N=1 次改名发布**的观测结果，且落盘先后取决于 `readdir` 的当前顺序（§2 已声明非契约）。也就是说「HTML 不会先切到还没传完的 chunk」目前是**顺序运气**，不是平台或发布器给出的原子性保证；一旦文件系统/CLI 遍历顺序变化让 `index.html` 先落盘，同一机理仍可能出现「HTML 引用尚未到位的 chunk」。
+  - **触发条件（何时必须改）**：任一次探针出现 `chunkBadSegments` 非空（HTML 引用名对应的 chunk 404/非 200），或 `indexMismatch` 之外的 `chunkStatus` 异常，即视为窗口真实存在 → 改走两段式（先只传 `assets/*` + 旧 `index.html`/`manifest`/`sw.js`，确认新 chunk 全部 200 后再传根文件）。当前数据不支持它，故本轮不做。
 - 唯一被实测到的是**清单滞后**：HTML 新名已生效、`release-manifest.json` 仍是旧名，持续约 230s。这期间浏览器加载的是完整可用的新 bundle；清单只供判活/巡检/发布门禁读，不被浏览器消费，对访客无可见影响。
 - 因此**本轮不做两段式部署**（先传资产、最后传 index.html/manifest/sw.js）：数据未显示需要它来消除缺失 chunk 窗口；清单滞后属平台上传顺序的既有机理，平台侧顺序本轮不许动。若未来实测出现「HTML 引用 chunk 404 / 非 200」段，再按两段式（或 SW 兜底）评估。
 
@@ -83,6 +85,8 @@
 - **死进程**：pid 不存在 → 判 `stale`（死进程）。
 - **④ 中断可恢复**：`--simulate-abort=<phase>`（默认关闭、关闭零开销）在指定阶段抛错；`baseline` / `worktree` 两阶段实测后锁已释放、worktree 无残留、`last-attempt` 记到对应阶段；第二次发布不被残锁卡死（对照组与探针 B 均真实发布成功）。
 - **⑤ 门禁反证**：`--simulate-stale-index-md5` 注入不一致 exit 1；撤回后 `verify:prod-markers` exit 0。
+- **⑤' 真实字节反证（不经 `--simulate` 开关）**：把 `site/` 复制到临时目录、往 `assets/index-B075e3A5.js` 追加一行注释、用 `python3 -m http.server` 起本地站，`verify:prod-markers --base=…` 实测 **exit 1** 且报「清单完整性不符 [index]：chunk … 200 但 md5 不符（清单 3441ff14c4，线上 f07aa4ae24）」；把副本换成未篡改字节后 `indexMd5=✓`（此时仅 `sha=✗`，因为副本里是旧清单，与完整性判据无关）。说明该判据读的是真实响应字节，不是恒绿装饰。
+- **⑥ 跨 TMPDIR 的 worktree 残留**：在外来路径（`/tmp/othertmp/music-reel-release/worktrees/…`）造一个「注册在、目录已删」的残留后跑 `release --dry-run`，发布前 `git worktree prune` 兜底清掉缺失项、发布正常 exit 0（`git worktree list` 只剩主工作树）。前缀内的残留由 `pruneOwnWorktrees` 显式 `remove --force`；「注册在、目录还在」的残留不会顶死发布（每次用新随机目录），只是占 TMPDIR 空间，未加删除。
 
 ## 6. 边界与未决
 
