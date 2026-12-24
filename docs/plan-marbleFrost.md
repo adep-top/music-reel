@@ -720,7 +720,7 @@
 **复核补口（v3.86，2026-12-24）**：
 - **产物保留到底**：旧 `retryExport()` catch 无条件 revoke blob/下载链接、`retryUpload` 恒 false，第二次上传失败就得重编码。现非取消失败保留 `cachedBlob` + `downloadUrl`，`retryUpload` 按保留真值置位；释放点仅限取消 / 成功句柄 / 新一轮导出 / 卸载（`blob.close()`）；同一 blob 只留一份，不靠丢产物省内存。
 - **取消文案如实**：面板写明「已传临时分片不合成成片、不登记作品，服务端临时对象、当前无即时删除接口、随定期清理回收」，不写「已清理」；服务端补了删除路径再回写。
-- **新增断言**：c4 两次补上传失败→第三次成功（`encodeRuns=1`、`uploadRuns=3`、失败间下载链接仍在、`retryUpload=true`）；c3 面板文案命中临时分片说明正则。本地 `verify:drop` 全绿，`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:all -- --no-browser` 通过；线上真值待本轮发布后回填。
+- **新增断言**：c4 两次补上传失败→第三次成功（`encodeRuns=1`、`uploadRuns=3`、失败间下载链接仍在、`retryUpload=true`）；c3 面板文案命中临时分片说明正则。本地 `verify:drop` 全绿，`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:all -- --no-browser` 通过。**生产（commit `98aa53c`）**：`verify:prod-markers` 全绿（`index-B7h34CWm.js` / `Drop-CF9sDVN7.js`，sha=98aa53c）；线上导出 1005 帧 / 25,523,313B / 32.4s，`uploadMode=direct`、`encodeRuns=1 uploadRuns=1`、`framesTotal=1005` == 报告帧数、`cancelled=false`、0 console 错误、`exported` 落库（`output/p258/online-export.json`，夹具已清理）。
 - **D 离开保护**：`onBeforeRouteLeave` 拦截 + `beforeunload`，确认浮层「继续导出 / 放弃并离开」；「放弃并离开」先 abort 并等在途导出 Promise 落定（取消态/退预扣/清半成品写回）再跳转；终态解除监听。
 - **E 观测 + 报告**：`window.__dropExport()` 记 `encodeRuns/uploadRuns/phase/frames/framesTotal/parts/partsTotal/uploadMode/lastError/cancelled/error`；报告编码完只生成一次，重试只补上传不重算/不挂两份。
 
