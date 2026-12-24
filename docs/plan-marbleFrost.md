@@ -786,11 +786,15 @@
 - **分片口径**：`parts.urls.length > 1` 分片页逐片列出 `下载分片 i/N`，入口数 == 片数；`length == 1` 按单文件可播；平台 storage 无合并原语，不做 in-memory 合并。
 - **量后决策依据（2026-12-24 生产实测）**：`videos` 27 行 / `exported` 5 行 / `result_parts_json` 非空 0 行 / `video_shares` 0 行，分片占比 0.0%；巡检历史 `uploadMode`：`direct-pct` 156+78、`direct-single` 155+31、`chunked-parts` 40+8；本地 e2e 报告 `partsCount:9, uploadMode:'chunked-parts'`。平台契约 `compose|multipart|concat|merge` 0 命中。
 
-**验收结果**：离线 `verify:share` 68 断言全绿（5c：v1→v2 媒体跟随、单文件可播 + 下载、3 片逐片下载、封面优先级）；`verify:isolation`、`verify:all -- --no-browser` 全绿。生产复验与夹具清零待回填。
+**验收结果**：离线 `verify:share` 68 断言全绿（5c：v1→v2 媒体跟随、单文件可播 + 下载、3 片逐片下载、封面优先级）；`verify:isolation`、`verify:all -- --no-browser` 全绿。生产复验（functions-only release share v3，commit `d75dab2`，`verify:prod-markers` 全绿）：夹具 `v_verify_p260_o`，单文件码 `MAJUESV5` 重导 v1→v2 后同链接跟随 v2（mp4 206 video/mp4、cover 200 image/jpeg、`src===og:video`、`poster===og:image`、v1 残留 0）；分片码 `9U3RN74Y` 3 个下载入口 1/3…3/3、无播放器/`og:video`；无痕二轮 rs=3、pageerror=0；grep 归属标识 0；410「作者已停止分享」/ 404「作品不存在或已删除」文案与 v3.91 一致；清理前 v=1/s=2/so=0/u=0，清理后四表全 0、`video_shares` 全表 0、两 code 复核 404。
 
 **取舍与限制**：
 - 分片页不做 MSE 拼播（同 P2-59 取舍）；平台无 merge 原语，分片只给逐片下载，不承诺浏览器内播分片。
 - 媒体实时取当前作品行：若作者重导后新片未完成导出（草稿/无 `result_url`），页面回退「暂时没有可播放的成片」；旧快照成片不再兜底展示。
+
+**Phase B 收尾（2026-12-24）**：
+- **`verify:stickers` 竞态**：本地连续 6 次基线复现，0/6 复现，单次 31.0–32.3s；A 侧 awaited 6 / deferred 14 / firstFrame 23–25ms / allMs 114–120ms，B 侧 awaited 21 / deferred 0 / 39–43ms，两侧 25/25 visible、hidden=0、pageerror=0。既有 `waitHost` 双条件 + 显式抛错 + fresh host 查询硬化保留，未放宽断言、未改阈值；未复现竞态即不强行改产品代码。
+- **`verify:ai-ui` 归属**：不纳入 `verify:all` 浏览器段。服务模型冲突（dev 5173 vs 静态站 8787、双份 sim 库/配额）、需自管 serve 子进程生命周期；离线口径由 `verify:ai` 42 项覆盖，UI 视觉回归保留为独立手动门禁。手动跑：`bun run build && bun run serve`，`BASE_URL=http://127.0.0.1:8787 bun run verify:ai-ui`。
 
 
 **验收结果（本地 dev，真跑）**：

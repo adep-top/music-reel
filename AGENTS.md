@@ -90,7 +90,7 @@ bun run dev:worktree [--branch=<名>|--detached] [--port=5174]  # 仓库外隔�
 bun run verify:stickers                    # 贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解，需 dev server）
 bun run verify:wait-predicates             # 等待谓词跨页残留陷阱回归（H21：legacy→gallery + 列表接口延迟 3s，旧反例 <300ms 命中 cards=0、新判据条数一致、0 条可读红；④音乐台点作品库真跳转，需 dev server）
 bun run verify:share                       # P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏（离线 mock DB，不联网）
-bun run verify:ai-ui                      # AI 配置弹窗 + 示例作品全流程浏览器回归（需先 bun run build && bun run serve，BASE_URL 指向静态站点；含字段徽标/申请链接/帮助悬浮/持久化/测试连接/生成→编排台/移动端不溢出）
+bun run verify:ai-ui                      # AI 配置弹窗 + 示例作品全流程浏览器回归（手动门禁，不纳入 verify:all 浏览器段：需静态站 bun run build && bun run serve，与 dev 5173 两套服务模型、双份 sim 库/配额；离线口径由 verify:ai 覆盖。含字段徽标/申请链接/帮助悬浮/持久化/测试连接/生成→编排台/移动端不溢出）
 bun run stickers:check                     # 贴纸整包逐块字节比对（20 主题）
 bun run font:check                        # 手写体三片并集/互斥/字形/逐字宽度一致性
 bun run verify:rhythm                      # 真实歌曲节拍回归（需 ffmpeg；samples/rhythm/ 放真实音频）
