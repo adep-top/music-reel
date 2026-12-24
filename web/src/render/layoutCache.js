@@ -37,3 +37,31 @@ export function manifestSignature(manifest, pics) {
 export function layoutConfigHash(fp, sig) {
   return simpleHash(`${fp.shifts}|${fp.edits}|${fp.align}|${fp.lineText}|${sig}`)
 }
+
+// P2-57 布局缓存键前缀：本地 localStorage 键与服务端 drop_layouts.cache_key 同源，
+// 两侧禁止各拼一套口径（键不一致 = 跨设备/跨会话永远 miss）。
+export const LAYOUT_CACHE_PREFIX = 'mr-drop-layout:'
+
+/**
+ * 作品身份：已入库作品用作品/歌曲 id；未入库临时作品退歌词句数 + 总长 + 时长指纹。
+ * @param {object} fp 歌词/配置指纹
+ * @param {string} ident 已入库身份（props.id || song.value?.id || ''）
+ */
+export function fpIdent(fp, ident) {
+  return ident || `fp:${fp.lineCount}:${fp.lineText.length}:${fp.durMs}`
+}
+
+/**
+ * 布局缓存键（单一真相源）：作品身份 + LEVEL_VERSION + 句数/段数/拍数/时长 + 配置哈希。
+ * 前端 localStorage 键与服务端 drop_layouts.cache_key 都由本函数产出；
+ * 配置哈希并入贴纸/立牌清单签名（见上）：改图只递增 CACHE_VERSION 而 LEVEL_VERSION 不变时，
+ * 清单签名变化会让旧缓存自动失效，不会把旧版号套到新几何上。
+ * @param {object} fp 歌词/配置指纹
+ * @param {number} levelVer 引擎 LEVEL_VERSION
+ * @param {string} ident 已入库身份（缺省退指纹）
+ */
+export function layoutCacheKey(fp, levelVer, ident) {
+  const cfgHash = layoutConfigHash(fp, fp.sig)
+  const id = fpIdent(fp, ident)
+  return `${LAYOUT_CACHE_PREFIX}${id}:v${levelVer}:${fp.lineCount}:${fp.secCount}:${fp.beatN}:${fp.durMs}:${cfgHash}`
+}

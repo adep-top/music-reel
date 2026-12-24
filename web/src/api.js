@@ -737,6 +737,11 @@ export const api = {
     list: (kind) => request('assets', { query: kind ? { kind } : {} }),
     upload: (form) => request('assets', { method: 'POST', form }),
   },
+  // P2-57 布局结论服务端缓存：读 ≤1200ms 硬上限（失败/超时/非 2xx 静默回落本地 + 重建）；写 ≤2500ms fire-and-forget
+  layouts: {
+    get: (key, videoId) => request('layouts', { method: 'GET', query: { key, ...(videoId ? { videoId } : {}) }, timeoutMs: 1200 }),
+    put: (body) => request('layouts', { method: 'PUT', json: body, timeoutMs: 2500 }),
+  },
   lyrics: {
     parse: (body) => request('lyrics/parse', { method: 'POST', json: body }),
   },

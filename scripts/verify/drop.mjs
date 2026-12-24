@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
-import { ensureDemoVideo } from './fixture-video.mjs'
+import { ensureDemoVideo, currentVisitorId } from './fixture-video.mjs'
 import { dropTries } from '../../web/src/render/mdPlan.js'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -201,6 +201,58 @@ const saved = await page.evaluate(async (id) => {
   return last
 }, VIDEO_ID)
 ok(saved.resultUrl, '成片已保存到作品库（resultUrl）', `status=${saved.status} · 等待 ${((Date.now() - tUp) / 1000).toFixed(1)}s`)
+
+// ---------- P2-57 服务端布局缓存：跨上下文 server-cache 命中 / 归属隔离 / 服务端不可用回落 ----------
+const visitorA = await currentVisitorId(page)
+const firstTiming = timing
+ok(firstTiming?.layoutSource === 'build', '首建未命中任何缓存（layoutSource=build）', `source=${firstTiming?.layoutSource}`)
+ok(firstTiming?.layoutServer?.read === 'miss' || firstTiming?.layoutServer?.read === 'skip', '首建服务端读为未命中/跳过', `read=${firstTiming?.layoutServer?.read}`)
+
+// 1) 全新 browser context（只写 A 的 visitor id，不含任何 mr-drop-layout: 键）→ 服务端缓存命中
+const ctx2 = await browser.newContext()
+const p2 = await ctx2.newPage({ viewport: { width: 1440, height: 960 } })
+p2.on('pageerror', (e) => fails.push(`server-cache pageerror: ${e.message}`))
+await p2.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+await p2.evaluate((id) => { localStorage.clear(); localStorage.setItem('music-reel-visitor-id', id) }, visitorA)
+await p2.goto(`${DEV_URL}/#/drop/${VIDEO_ID}`, { waitUntil: 'domcontentloaded' })
+await p2.waitForFunction(() => { const b = document.querySelector('.drop-actions button.btn.primary'); return !!b && !b.disabled }, null, { timeout: 180000 })
+const t2 = await p2.evaluate(() => window.__dropTiming || null)
+ok(t2?.layoutSource === 'server-cache', '全新上下文二次进入 → 服务端缓存命中（server-cache）', `source=${t2?.layoutSource}`)
+ok(t2?.layoutServer?.read === 'hit', '服务端读命中', `read=${t2?.layoutServer?.read} readMs=${t2?.layoutServer?.readMs}ms`)
+ok(t2?.seed === firstTiming.seed, '二次进入 seed 与首建一致', `seed=${t2?.seed} / ${firstTiming.seed}`)
+ok(t2?.layoutVersion === firstTiming.layoutVersion, '二次进入锁版号与首建一致', `version=${t2?.layoutVersion} / ${firstTiming.layoutVersion}`)
+ok(t2?.hits === firstTiming.hits, '二次进入 hits 逐字段相等', `hits=${t2?.hits} / ${firstTiming.hits}`)
+ok(Number.isFinite(t2?.buildMs) && t2.buildMs < firstTiming.buildMs, `二次进入 buildMs 低于首建（${t2?.buildMs}ms < ${firstTiming.buildMs}ms）`)
+
+// 2) 隔离反例：另一访客 B 读不到 A 的 entry（带 videoId → 404/未命中；不带 videoId → owner 不匹配未命中）
+const isoB = await p2.evaluate(async ({ key, vid }) => {
+  const bId = 'v_iso_b_' + Math.random().toString(16).slice(2, 10)
+  const h = { 'x-visitor-id': bId }
+  const r1 = await fetch(`/api/layouts?key=${encodeURIComponent(key)}&videoId=${encodeURIComponent(vid)}`, { headers: h })
+    .then(async (x) => ({ status: x.status, body: await x.json().catch(() => null) }))
+  const r2 = await fetch(`/api/layouts?key=${encodeURIComponent('mr-drop-layout:v_iso_b_other:v1:1:1:1:30000:h')}`, { headers: h })
+    .then(async (x) => ({ status: x.status, body: await x.json().catch(() => null) }))
+  return { r1, r2 }
+}, { key: t2.layoutCacheKey || '', vid: VIDEO_ID })
+ok(isoB.r1.body?.hit === false || isoB.r1.status === 404 || isoB.r1.body?.error, 'B 带 videoId 读 A 的布局 → 404/未命中', `status=${isoB.r1.status} ${JSON.stringify(isoB.r1.body).slice(0, 120)}`)
+ok(isoB.r1.body?.entry == null, 'B 响应不含 A 的 entry（不跨访客读）')
+ok(isoB.r2.body?.hit === false && isoB.r2.body?.entry == null, 'B 用自己的键也读不到（owner 不匹配）')
+await ctx2.close()
+
+// 3) 服务端不可用反例：拦断 /api/layouts → 建台仍成功（hits>0），read=fail，不报错不白屏
+const ctx3 = await browser.newContext()
+const p3 = await ctx3.newPage({ viewport: { width: 1440, height: 960 } })
+p3.on('pageerror', (e) => fails.push(`failover pageerror: ${e.message}`))
+await p3.route('**/api/layouts**', (route) => route.abort())
+await p3.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+const vid3 = await ensureDemoVideo(p3)
+await p3.goto(`${DEV_URL}/#/drop/${vid3}`, { waitUntil: 'domcontentloaded' })
+await p3.waitForFunction(() => { const b = document.querySelector('.drop-actions button.btn.primary'); return !!b && !b.disabled }, null, { timeout: 180000 })
+const t3 = await p3.evaluate(() => window.__dropTiming || null)
+ok(t3?.hits > 0, '布局服务不可用：建台仍成功（hits>0）', `hits=${t3?.hits}`)
+ok(t3?.layoutServer?.read === 'fail', '服务端读失败被记录 read=fail（静默回落本地重建）', `read=${t3?.layoutServer?.read}`)
+ok(Number.isFinite(t3?.buildMs), '不可用路径建台耗时有限（未挂死）', `buildMs=${t3?.buildMs}ms`)
+await ctx3.close()
 
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)

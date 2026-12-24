@@ -365,6 +365,12 @@ export default async function videos(ctx: AdepContext) {
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
     await db.where('id', id).where('visitor_id', owner).delete()
+    // P2-57：级联清理该作品的布局结论缓存；只删本人 owner 的行，不碰别的访客 / 账号的结论。
+    try {
+      await ctx.cloud.db.table('drop_layouts').where('video_id', id).where('owner', owner).delete()
+    } catch (e) {
+      console.warn('[videos] 清理 drop_layouts 失败（已忽略）：', (e as Error)?.message || e)
+    }
     // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
     try {
       const paths: Array<string | null> = [

@@ -156,6 +156,7 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
       seedFromCache: !!t.seedFromCache, hits: t.hits ?? null, sections: t.sections ?? null,
       // v3.70 布局缓存观测：命中来源 / 缓存版号 / 未命中原因 / 入选版号（used）
       layoutSource: t.layoutSource ?? null, layoutUsed: t.layoutUsed ?? null,
+      layoutServer: t.layoutServer ?? null,
       layoutVersion: t.layoutVersion ?? null, levelBuildUsed: t.levelBuild?.used ?? null,
       // v3.58 stage 子段：iframeBoot/libParse/glInit/levelBuild/setLevel/other（残差落 other）
       stage: t.stage || null,
@@ -178,6 +179,7 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
       return {
         beats: Number(t.beats) || 0, buildMs: t.buildMs ?? null, stage: t.stage || null,
         layoutSource: t.layoutSource ?? null, layoutUsed: t.layoutUsed ?? null,
+        layoutServer: t.layoutServer ?? null,
         layoutVersion: t.layoutVersion ?? null, levelBuildUsed: t.levelBuild?.used ?? null,
         navId: typeof performance !== 'undefined' ? performance.timeOrigin : null,
       }

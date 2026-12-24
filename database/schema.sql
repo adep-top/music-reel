@@ -41,6 +41,27 @@ CREATE TABLE IF NOT EXISTS videos (
 CREATE INDEX IF NOT EXISTS idx_videos_created_at ON videos (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_videos_visitor ON videos (visitor_id, created_at DESC);
 
+-- P2-57 布局结论服务端缓存：同一作品跨浏览器/跨会话复用首建锁版结论（seed / 入选版号 / 引擎版本 / 配置哈希…）。
+-- cache_key 与前端 render/layoutCache.js 的 layoutCacheKey 同源（含 mr-drop-layout: 前缀），禁止两侧各拼一套口径；
+-- owner 取 identity 口径（访客 visitor_id 或账号 account_ref），读取强制 owner 匹配，禁止跨访客读；
+-- 配置哈希 / LEVEL_VERSION 变、作品删改 → 键不同天然未命中；作品删除时在 videos.ts DELETE 分支级联清理本人行。
+CREATE TABLE IF NOT EXISTS drop_layouts (
+  cache_key     TEXT PRIMARY KEY,
+  owner         TEXT NOT NULL,
+  video_id      TEXT,
+  seed          INTEGER NOT NULL,
+  version       INTEGER NOT NULL,
+  level_version INTEGER NOT NULL,
+  config_hash   TEXT NOT NULL,
+  hits          INTEGER,
+  violations    INTEGER,
+  build_ms      INTEGER,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_drop_layouts_owner_video ON drop_layouts (owner, video_id);
+
 -- 素材：可复用的背景图 / 装饰图。
 CREATE TABLE IF NOT EXISTS assets (
   id           TEXT PRIMARY KEY,

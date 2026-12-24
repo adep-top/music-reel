@@ -3,6 +3,7 @@
 import videos from '../../functions/videos.ts'
 import songs from '../../functions/songs.ts'
 import assets from '../../functions/assets.ts'
+import layouts from '../../functions/layouts.ts'
 import { toStoredUrl, fromStoredUrl } from '../../functions/_shared/util.ts'
 
 let fails = 0
@@ -69,12 +70,15 @@ function makeDb() {
           async first() { const r = matched()[0]; return r ? { ...r } : null },
           async update(patch) {
             const list = matched()
-            for (const r of list) rows.set(r.id, { ...rows.get(r.id), ...patch })
+            for (const r of list) {
+              const k = r.id ?? r.cache_key ?? r.key ?? rows.size
+              rows.set(k, { ...rows.get(k), ...patch })
+            }
             return list.length
           },
           async delete() {
             const list = matched()
-            for (const r of list) rows.delete(r.id)
+            for (const r of list) rows.delete(r.id ?? r.cache_key ?? r.key)
             return list.length
           },
         }
@@ -90,7 +94,7 @@ function makeDb() {
         select() { return mkQuery().select() },
         async get() { return mkQuery().get() },
         async first() { return mkQuery().first() },
-        async insert(row) { rows.set(row.id, { ...row }) },
+        async insert(row) { rows.set(row.id ?? row.cache_key ?? row.key ?? rows.size, { ...row }) },
         async update(patch) { return mkQuery().update(patch) },
         async delete() { return mkQuery().delete() },
       }
@@ -854,6 +858,89 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   // 回写后重新 GET 列表也能读到新缓存
   const lAfter = await songs(req({ method: 'GET', path: '/api/songs', visitor: V_A }))
   ok(eqBeats(lAfter.songs.find((x) => x.id === legacy.song.id)?.rhythm?.beats, RHYTHM_D.beats), '回写后列表接口读到最新 rhythm')
+}
+
+console.log('\n== 11. P2-57 布局结论服务端缓存（drop_layouts）归属隔离 / 校验 / 级联清理 ==')
+{
+  const db = makeDb()
+  const req = makeClient(db)
+  const LAYOUTS = db._table('drop_layouts')
+
+  // 11.1 A 先建自己的作品（用于 videoId 归属校验）
+  const aVideo = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_A, body: { title: '布局缓存归属' } }))
+  const vid = aVideo.video.id
+  const KEY_A = 'mr-drop-layout:v_isolation_A_0001:v1:1:1:1:30000:habc123'
+  const payload = {
+    key: KEY_A, videoId: vid, seed: 2, version: 1, levelVersion: 1,
+    configHash: 'habc123', hits: 36, violations: 0, buildMs: 1200,
+  }
+
+  // 11.2 A 回写布局结论成功（owner 取自身份，不信 body）
+  const putA = await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_A, body: payload }))
+  ok(putA.ok === true, 'A PUT 自己作品的布局结论成功')
+  const rowA = [...LAYOUTS.values()].find((r) => r.cache_key === KEY_A)
+  ok(rowA && rowA.owner === V_A && rowA.video_id === vid && rowA.seed === 2 && rowA.hits === 36, '落库归属 owner=V_A，seed/hits 与载荷一致')
+
+  // 11.3 A 读回命中：entry 字段完整
+  const getA = await layouts(req({ method: 'GET', path: '/api/layouts', query: { key: KEY_A, videoId: vid }, visitor: V_A }))
+  ok(getA.ok === true && getA.hit === true && getA.entry?.seed === 2 && getA.entry.version === 1 &&
+    getA.entry.levelVersion === 1 && getA.entry.hits === 36 && getA.entry.configHash === 'habc123',
+    'A GET 命中自己的布局结论（seed/version/levelVersion/configHash/hits 逐字段返回）')
+
+  // 11.4 B 带 A 的 videoId 读 → 404（作品归属校验，与 videos.ts 同口径，不泄露存在性）
+  const bGetOwned = await layouts(req({ method: 'GET', path: '/api/layouts', query: { key: KEY_A, videoId: vid }, visitor: V_B }))
+  ok(bGetOwned.__adepHttp?.status === 404, 'B 带 A 的 videoId 读布局 → 404（作品归属不匹配）')
+
+  // 11.5 B 不带 videoId、同 key 读 → hit:false（owner 不匹配，禁止跨访客读出 entry）
+  const bGetKey = await layouts(req({ method: 'GET', path: '/api/layouts', query: { key: KEY_A }, visitor: V_B }))
+  ok(bGetKey.ok === true && bGetKey.hit === false && bGetKey.entry === null, 'B 用同 key 不带 videoId 读 → 未命中（owner 不匹配，不泄露 entry）')
+
+  // 11.6 B 用自己的 key 读 → 未命中
+  const bOwnKey = 'mr-drop-layout:v_isolation_B_0002:v1:1:1:1:30000:hbbb'
+  const bOwn = await layouts(req({ method: 'GET', path: '/api/layouts', query: { key: bOwnKey }, visitor: V_B }))
+  ok(bOwn.ok === true && bOwn.hit === false, 'B 自己的键同样未命中（不误读 A 的行）')
+
+  // 11.7 严格校验：非法 seed / version / configHash / 指标 / 缺 key 一律 400，且不落库
+  const badCases = [
+    ['seed 越界 9', { ...payload, seed: 9 }, 'BAD_SEED'],
+    ['seed 非整数', { ...payload, seed: 2.5 }, 'BAD_SEED'],
+    ['version 负数', { ...payload, version: -1 }, 'BAD_VERSION'],
+    ['levelVersion 非整数', { ...payload, levelVersion: '1' }, 'BAD_VERSION'],
+    ['configHash 为空', { ...payload, configHash: '' }, 'BAD_CONFIG_HASH'],
+    ['hits 负数', { ...payload, hits: -3 }, 'BAD_METRICS'],
+    ['buildMs 非整数', { ...payload, buildMs: '1200' }, 'BAD_METRICS'],
+  ]
+  for (const [label, body, err] of badCases) {
+    const r = await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_A, body }))
+    ok(r.__adepHttp?.status === 400 && r.__adepHttp.body.error === err, `非法载荷（${label}）→ 400 ${err}`)
+  }
+  const badKey = await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_A, body: { ...payload, key: '' } }))
+  ok(badKey.__adepHttp?.status === 400 && badKey.__adepHttp.body.error === 'BAD_KEY', '缺 key → 400 BAD_KEY')
+  ok(LAYOUTS.size === 1, '非法载荷全部未落库（表内仍只有 A 的 1 行）')
+
+  // 11.8 B 回写 A 的 videoId → 404，不能给别人的作品挂结论
+  const bPut = await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_B, body: payload }))
+  ok(bPut.__adepHttp?.status === 404, 'B 往 A 的作品回写布局 → 404（归属不匹配）')
+
+  // 11.9 无访客头回写 → 400 VISITOR_REQUIRED
+  const anonPut = await layouts(req({ method: 'PUT', path: '/api/layouts', body: payload }))
+  ok(anonPut.__adepHttp?.status === 400 && anonPut.__adepHttp.body.error === 'VISITOR_REQUIRED', '无访客头 PUT → 400 VISITOR_REQUIRED')
+
+  // 11.10 幂等更新：A 再写同一 key（更新 hits/buildMs），created_at 保留、updated_at 刷新，不重复插行
+  const firstCreated = rowA.created_at
+  await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_A, body: { ...payload, hits: 40, buildMs: 980 } }))
+  const rowUp = [...LAYOUTS.values()].find((r) => r.cache_key === KEY_A)
+  ok(LAYOUTS.size === 1 && rowUp.hits === 40 && rowUp.created_at === firstCreated, '同 key 幂等更新：行数不增、hits 刷新、created_at 保留')
+
+  // 11.11 删除作品级联清理：只删本人 owner 该 video_id 的行，别访客行保留
+  const otherVideo = await videos(req({ method: 'POST', path: '/api/videos', visitor: V_B, body: { title: 'B 的作品' } }))
+  const KEY_B = 'mr-drop-layout:v_isolation_B_0002:v1:1:1:1:30000:hbbb'
+  await layouts(req({ method: 'PUT', path: '/api/layouts', visitor: V_B, body: { key: KEY_B, videoId: otherVideo.video.id, seed: 3, version: 0, levelVersion: 1, configHash: 'hbbb', hits: 20, violations: null, buildMs: 800 } }))
+  ok(LAYOUTS.size === 2, '准备：B 的作品也落了一条布局结论')
+  await videos(req({ method: 'DELETE', path: `/api/videos/${vid}`, visitor: V_A }))
+  const afterDel = [...LAYOUTS.values()]
+  ok(!afterDel.some((r) => r.cache_key === KEY_A), 'A 删除作品后，其 drop_layouts 行被级联清理')
+  ok(afterDel.some((r) => r.cache_key === KEY_B && r.owner === V_B), 'B 的布局结论行不受 A 删除影响（不跨 owner 删行）')
 }
 
 if (fails) {

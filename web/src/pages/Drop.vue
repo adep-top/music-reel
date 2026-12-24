@@ -18,7 +18,7 @@ import {
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
 } from '../render/mdPlan.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
-import { manifestSignature, layoutConfigHash } from '../render/layoutCache.js'
+import { manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -458,7 +458,7 @@ function writeSeedCache(key, sd, camShift) {
 // 不变时，清单签名变化会让旧缓存自动失效，不会把旧版号套到新几何上。
 // 命中时跳过候选 seed 多版比选，把缓存的入选版号经 plan.lockVersion 传给 buildLevel（只跑那一版，
 // generate 的 seed/方向与全量搜索完全一致），保证像素级同布局。换歌词/换作品/改段落/引擎改版立刻失效。
-const LAYOUT_CACHE_PREFIX = 'mr-drop-layout:'
+// 键口径单一真相源在 render/layoutCache.js（本地 localStorage 与服务端 drop_layouts 同源）。
 
 function layoutFingerprint(lines, beatN, manifest, pics) {
   const lineText = lines.map((l) => l.text).join('|')
@@ -469,15 +469,6 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
   const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
   const sig = manifestSignature(manifest, pics)
   return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits, align, sig }
-}
-
-function fpIdent(fp) {
-  return props.id || song.value?.id || `fp:${fp.lineCount}:${fp.lineText.length}:${fp.durMs}`
-}
-
-function layoutCacheKey(fp, levelVer) {
-  const cfgHash = layoutConfigHash(fp, fp.sig)
-  return `${LAYOUT_CACHE_PREFIX}${fpIdent(fp)}:v${levelVer}:${fp.lineCount}:${fp.secCount}:${fp.beatN}:${fp.durMs}:${cfgHash}`
 }
 
 function readLayoutCache(key) {
@@ -566,15 +557,43 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const levelVer = await getLevelVersion()
   if (disposed) return
   const fp = layoutFingerprint(lines, beatN, manifest, picLib)
-  const layoutKey = layoutCacheKey(fp, levelVer)
+  const layoutIdent = props.id || song.value?.id || ''
+  const layoutKey = layoutCacheKey(fp, levelVer, layoutIdent)
   // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
   const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
   let layoutEntry = null
   let layoutSource = 'build'
   let layoutMiss = 'none'
+  // P2-57 服务端布局缓存读写状态：read/write 独立成败；任何失败都静默回落本地 + 重建，不阻断建台。
+  // read 总超时 ≤1200ms（api.layouts.get 自带）；write 超时 ≤2500ms（fire-and-forget）。
+  const layoutServer = { read: 'skip', readMs: 0, write: 'skip', writeMs: 0 }
   if (useCache && variants > 1) {
-    layoutEntry = readLayoutCache(layoutKey)
-    if (!layoutEntry) layoutMiss = layoutMissReason(fpIdent(fp), levelVer)
+    const localEntry = readLayoutCache(layoutKey)
+    if (localEntry) {
+      layoutEntry = localEntry
+      layoutSource = 'local-cache'
+    } else {
+      layoutMiss = layoutMissReason(fpIdent(fp, layoutIdent), levelVer)
+    }
+    // 本地未命中 → 服务端读：命中锁版；失败/超时/非 2xx 一律当未命中，继续原比选流程。
+    if (!layoutEntry) {
+      const srvT0 = performance.now()
+      try {
+        const res = await api.layouts.get(layoutKey, layoutIdent)
+        layoutServer.readMs = Math.round(performance.now() - srvT0)
+        if (res?.ok && res?.hit && res.entry) {
+          layoutEntry = res.entry
+          layoutSource = 'server-cache'
+          layoutServer.read = 'hit'
+        } else {
+          layoutServer.read = 'miss'
+        }
+      } catch (err) {
+        layoutServer.read = 'fail'
+        layoutServer.readMs = Math.round(performance.now() - srvT0)
+        console.warn('[layout] 服务端布局缓存读取失败（回落本地重建）：', err?.message || err)
+      }
+    }
   }
   const cached = !layoutEntry && useCache && variants > 1 ? readSeedCache(cacheKey) : 0
   const startSeed = layoutEntry ? layoutEntry.seed : cached || nextSeed
@@ -602,10 +621,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     if (disposed) return
   }
   const data = picked?.data || makeData(picked?.seed || cands[0])
-  // 布局缓存命中：锁定缓存的入选版号（generate  seed/方向与全量搜索一致），只跑那一版
+  // 布局缓存命中（本地 / 服务端）：锁定缓存的入选版号（generate  seed/方向与全量搜索一致），只跑那一版
   if (layoutEntry) {
     data.plan.lockVersion = layoutEntry.version
-    layoutSource = 'cache'
   }
   loadingText.value = '正在搭建 3D 舞台…'
   await destroyStage()
@@ -631,6 +649,16 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const layoutVersion = best.levelBuild?.version ?? null
   if (layoutSource === 'build' && Number.isInteger(layoutVersion)) {
     writeLayoutCache(layoutKey, bestData.plan.seed, layoutVersion)
+    // P2-57 服务端落盘：fire-and-forget（超时 ≤2500ms）；失败只记 write='fail'，不冒泡到建台/进度条/导出
+    const srvWt0 = performance.now()
+    api.layouts.put({
+      key: layoutKey, videoId: layoutIdent,
+      seed: bestData.plan.seed, version: layoutVersion, levelVersion: levelVer,
+      configHash: layoutConfigHash(fp, fp.sig), hits: best.hits,
+      violations: best.violations ?? null, buildMs: Math.round(performance.now() - buildT0),
+    }).then(() => { layoutServer.write = 'ok' })
+      .catch((err) => { layoutServer.write = 'fail'; console.warn('[layout] 服务端布局缓存写入失败（已忽略）：', err?.message || err) })
+      .finally(() => { layoutServer.writeMs = Math.round(performance.now() - srvWt0) })
   }
   stage = best
   progress.active = false
@@ -699,9 +727,11 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       stickers: best.stickersTiming || null,
       seedFromCache: !!cached,
       // P2-49 布局缓存诊断：命中来源 / 键 / 缓存版号 / 未命中原因（engine-version|song-mismatch|none）
-      layoutSource, layoutCacheKey: layoutSource === 'cache' ? layoutKey : null,
-      layoutVersion, layoutUsed: layoutSource === 'cache' ? 'hit' : layoutMiss,
+      // P2-57 layoutSource: build | local-cache | server-cache；layoutServer 记录服务端读写成败与耗时
+      layoutSource, layoutCacheKey: layoutSource === 'build' ? null : layoutKey,
+      layoutVersion, layoutUsed: layoutSource === 'local-cache' || layoutSource === 'server-cache' ? 'hit' : layoutMiss,
       layoutMissReason: layoutMiss,
+      layoutServer: { read: layoutServer.read, readMs: layoutServer.readMs, write: layoutServer.write, writeMs: layoutServer.writeMs },
       pick: picked?.all || null,
       // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台
       rhythmSource: rhythmFrom.value,

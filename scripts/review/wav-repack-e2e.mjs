@@ -277,7 +277,7 @@ try {
   step('gallery-hover', report.measurements.gallery)
   if (IS_PROD && (hoverReadySec === null || hoverReadySec > 5)) fail(`作品库悬停首播就绪非秒级：${hoverReadySec}s`)
   await page.screenshot({ path: join(OUT, `${TAG}-gallery-playing.png`) })
-  // v3.77 / P2-52 观测补口：同会话二次进入同一作品的纸墙，读布局缓存命中（layoutSource=cache）与锁版。
+  // v3.77 / P2-52 观测补口：同会话二次进入同一作品的纸墙，读布局缓存命中（layoutSource=local-cache|server-cache）与锁版。
   // 只记观测、不参与判定：任何异常只写进 measurements.dropTimingSecondLoad.error，不改 ok。
   if (videoId) {
     try {
@@ -289,6 +289,7 @@ try {
       const t2 = await page.evaluate(() => window.__dropTiming || {})
       report.measurements.dropTimingSecondLoad = {
         layoutSource: t2.layoutSource ?? null, layoutUsed: t2.layoutUsed ?? null,
+        layoutServer: t2.layoutServer ?? null,
         layoutVersion: t2.layoutVersion ?? null, levelBuildMs: t2.levelBuild?.ms ?? null,
         levelBuildUsed: t2.levelBuild?.used ?? null, hits: t2.hits ?? null, violations: t2.violations ?? null,
         buildMs: t2.buildMs ?? null, rhythmSource: t2.rhythmSource ?? null,
