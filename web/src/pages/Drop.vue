@@ -9,7 +9,7 @@
 //   4）分段方案可编辑（每段墙色 / 道具 / 节奏，改过的段标 auto:false）
 //   5）渲染前抽帧预检 + 平台安全区叠加 + 首尾无缝循环 + butterchurn 氛围底
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine } from '../render/marbleDrop.js'
@@ -25,7 +25,7 @@ import {
 } from '../render/audioAlign.js'
 import { parseLyricsAny, searchLrclib, linesFromResult } from '../lyricsSources.js'
 import { startAmbient, stopAmbient, disposeAmbient, resizeAmbient } from '../render/ambient.js'
-import { exportVideo, exportFormats } from '../render/exporter.js'
+import { exportVideo, exportFormats, EXPORT_CANCELLED } from '../render/exporter.js'
 import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
@@ -34,6 +34,7 @@ import Icon from '../components/Icon.vue'
 import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 
 const props = defineProps({ id: { type: String, default: '' } })
+const router = useRouter()
 
 const PREVIEW = { w: 720, h: 1280, shadow: 1024 }
 const EXPORT = { w: 1080, h: 1920, shadow: 3072 }
@@ -63,11 +64,25 @@ const sections = ref([])
 const seed = ref(1)
 const exporting = ref(false)
 const exportPct = ref(0)
-const exportPhase = ref('')
+const exportPhase = ref('') // '' | render | upload | error | cancelled
 const downloadUrl = ref('')
 const downloadName = ref('reel.mp4')
 // 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
 const exportReport = ref(null)
+// P2-58 导出可感知 + 可恢复：真实帧数 / 片数 / 通道 / 失败分类 / 观测计数
+const exportFrames = reactive({ done: 0, total: 0 })
+const exportParts = reactive({ done: 0, total: 0 })
+const exportChannel = ref('') // webcodecs | recorder
+const exportElapsed = ref(0)
+const exportError = reactive({ visible: false, title: '', reason: '', detail: '', kind: '', retryUpload: false })
+const leaving = ref(false) // 导出在途被路由守卫拦下时的「放弃并离开」确认态
+const exportObs = reactive({ encodeRuns: 0, uploadRuns: 0, phase: '', frames: 0, framesTotal: 0, parts: 0, partsTotal: 0, lastError: '', cancelled: false })
+let exportCtrl = null
+let cachedBlob = null // { blob, ext, cover, pipe }：编码产物留内存，重试只补上传、不重编码
+let lastProgressAt = 0
+let leavingTo = null
+let currentHoldAttempt = ''
+let exportElapsedTimer = 0
 
 // 校准台 / 歌词 / 分段 / 预检状态
 const originLines = ref([])        // 未平移的原始歌词行（与关卡里的行下标一一对应）
@@ -164,8 +179,16 @@ const timeLabel = computed(() => `${fmtTime(Math.round(currentT.value * 1000))} 
 const pct = computed(() => Math.max(0, Math.min(100, ((currentT.value - stageT0.value) / totalSec.value) * 100)))
 const exportHint = computed(() => {
   if (!exporting.value) return ''
-  if (exportPhase.value === 'upload') return `上传成片 ${Math.round(exportPct.value)}%`
-  return `逐帧渲染 ${Math.round(exportPct.value)}%`
+  if (exportPhase.value === 'cancelled') return '已取消，未生成成片'
+  if (exportPhase.value === 'error') return '导出中断，可重试'
+  if (exportPhase.value === 'upload') {
+    if (exportParts.total > 0) return `上传成片 ${exportParts.done}/${exportParts.total} 片`
+    return `上传成片 ${Math.round(exportPct.value)}%`
+  }
+  // 编码阶段：精确帧通道有逐帧真值；实时录制通道无逐帧总数，只显百分比并标注通道，不编帧数
+  if (exportFrames.total > 0) return `编码 ${exportFrames.done}/${exportFrames.total} 帧`
+  const ch = exportChannel.value === 'recorder' ? '（实时录制通道）' : ''
+  return `编码中… ${Math.round(exportPct.value)}%${ch}`
 })
 const alignLabel = computed(() => {
   const s = alignStats.value
@@ -750,6 +773,11 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       verdict: exportReport.value.verdict, issues: exportReport.value.issues,
       json: exportReport.value.json, markdown: exportReport.value.markdown,
     })) : null)
+    // P2-58 导出观测：证明编码/上传各跑了几次（重试只补上传时 encodeRuns 不变）
+    window.__dropExport = () => JSON.parse(JSON.stringify({
+      ...exportObs, elapsedSec: exportElapsed.value,
+      error: { title: exportError.title, reason: exportError.reason, kind: exportError.kind, retryUpload: exportError.retryUpload },
+    }))
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
@@ -1413,6 +1441,48 @@ async function rebuild() {
   }
 }
 
+// P2-58 失败分类：取消 / 编码 / 配额 / 网络超时 / 服务端 5xx（技术码只进折叠诊断）
+function classifyExportError(err) {
+  const code = String(err?.code || '')
+  const status = Number(err?.status) || 0
+  if (code === EXPORT_CANCELLED || code === 'ABORTED') return 'cancelled'
+  if (code === 'STORAGE_QUOTA_EXCEEDED' || status === 413 || status === 507 || /quota.?exceeded|storage quota/i.test(String(err?.message || ''))) return 'quota'
+  if (code === 'NETWORK_ERROR' || code === 'TIMEOUT' || status === 408 || status === 429) return 'network'
+  if (status >= 500) return 'server'
+  return 'encode'
+}
+
+const EXPORT_ERROR_TEXT = {
+  encode: { title: '编码失败', reason: '当前浏览器可能缺少所需的视频编码器，或渲染中途出错。可重新编码，或换一种导出格式再试。' },
+  quota: { title: '存储空间不足', reason: '成片超过服务端存储配额，建议降低码率或缩短时长后重试。' },
+  network: { title: '网络超时或中断', reason: '上传连接在单片 45 秒 / 合片 120 秒内未完成，或网络被断开；恢复网络后可只重试上传，已编码的成片仍在本机。' },
+  server: { title: '服务暂时不可用', reason: '服务端返回 5xx，稍后可只重试上传。' },
+  cancelled: { title: '已取消', reason: '已取消，未生成成片；本次高清导出积分已退回。' },
+}
+
+function resetExportProgress() {
+  exportFrames.done = 0; exportFrames.total = 0
+  exportParts.done = 0; exportParts.total = 0
+  exportChannel.value = ''
+  exportPct.value = 0
+  exportObs.phase = ''
+  exportObs.frames = 0; exportObs.framesTotal = 0
+  exportObs.parts = 0; exportObs.partsTotal = 0
+  exportObs.lastError = ''; exportObs.cancelled = false
+  exportError.visible = false; exportError.title = ''; exportError.reason = ''
+  exportError.detail = ''; exportError.kind = ''; exportError.retryUpload = false
+}
+
+function startExportElapsedTimer() {
+  stopExportElapsedTimer()
+  exportElapsed.value = 0
+  const t0 = performance.now()
+  exportElapsedTimer = setInterval(() => { exportElapsed.value = Math.floor((performance.now() - t0) / 1000) }, 1000)
+}
+function stopExportElapsedTimer() {
+  if (exportElapsedTimer) { clearInterval(exportElapsedTimer); exportElapsedTimer = 0 }
+}
+
 async function onExport() {
   if (!stage || exporting.value) return
   // P2-41：超域（快歌长句 / 字数 / 曲长）先拦住导出，给可读归因与缓解入口，不产出破片成片
@@ -1468,11 +1538,36 @@ async function onExport() {
       return
     }
   }
+  await runExport(pcInfo, heldAttempt, isHd)
+}
+
+/** 上传已编码好的本地 blob（重试只走这里，不重编码）。 */
+async function uploadCachedBlob() {
+  if (!cachedBlob) return
+  exportObs.uploadRuns += 1
+  exportObs.phase = 'upload'
+  exportPhase.value = 'upload'
+  const { blob, ext, cover } = cachedBlob
+  await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
+    exportParts.done = done; exportParts.total = total
+    exportObs.parts = done; exportObs.partsTotal = total
+    exportPct.value = total > 0 ? (done / total) * 100 : 0
+    if (info?.pct) exportPct.value = info.pct
+    lastProgressAt = Date.now()
+  }, exportCtrl?.signal)
+}
+
+async function runExport(pcInfo, heldAttempt, isHd) {
+  resetExportProgress()
   exporting.value = true
-  exportPct.value = 0
   exportPhase.value = 'render'
   downloadUrl.value = ''
   exportReport.value = null
+  cachedBlob = null
+  currentHoldAttempt = heldAttempt
+  exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
+  exportObs.encodeRuns += 1
+  startExportElapsedTimer()
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
     await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
@@ -1495,26 +1590,33 @@ async function onExport() {
       hits: [],
       format: exportFormat.value,
       highQuality: isHd,
-      onProgress: (p) => { exportPct.value = p * 100 },
+      signal: exportCtrl?.signal,
+      onProgress: (p, info) => {
+        if (info?.total > 0) {
+          exportFrames.done = info.frames; exportFrames.total = info.total
+          exportObs.frames = info.frames; exportObs.framesTotal = info.total
+        }
+        exportPct.value = Math.max(exportPct.value, Math.min(100, p * 100))
+        lastProgressAt = Date.now()
+      },
       onPipeline: (info) => {
         pipe.pipeline = info.pipeline
         pipe.frames = info.frames || 0
         pipe.encodeMs = info.ms || 0
+        exportChannel.value = info.pipeline
+        exportObs.phase = 'render'
       },
     })
     const ext = /mp4/.test(blob.type || '') ? 'mp4' : 'webm'
     downloadName.value = `reel.${ext}`
-    // 成片先挂上：后面上传失败也至少能下载，且报告与成片一一对应
+    const cover = await snapshotCover()
+    cachedBlob = { blob, ext, cover, pipe }
+    // 报告与成片一一对应：编码产物在此生成一次；后续重试只补上传，不重算报告、不挂两份
+    exportReport.value = makeExportReport({ blob, ext, pipe, totalMs, startSec, pc: pcInfo })
+    // 成片先挂上：后面上传失败也至少能下载
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
-    exportReport.value = makeExportReport({ blob, ext, pipe, totalMs, startSec, pc: pcInfo })
-    exportPhase.value = 'upload'
-    exportPct.value = 0
-    const cover = await snapshotCover()
-    await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
-      exportPct.value = total > 0 ? (done / total) * 100 : 0
-      if (info?.pct) exportPct.value = info.pct
-    })
+    await uploadCachedBlob()
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
@@ -1524,19 +1626,89 @@ async function onExport() {
     toast(isHd ? '高清成片已导出并保存到作品库（附自检报告）' : '成片已导出并保存到作品库（附自检报告）', 'success')
   } catch (err) {
     console.error('[drop] 导出失败', err)
-    // 失败 / 取消 / 上传异常：自动退回本次高清档预扣积分（幂等；未完成超时也会由服务端自动退回）
-    if (heldAttempt) {
-      const refunded = await refundHdHold(video.value.id, heldAttempt)
-      activeHoldAttempt = ''
-      toast(`导出失败：${friendlyError(err)}${refunded ? '（已退回高清导出积分）' : '（积分将自动退回）'}`, 'error')
-    } else {
-      toast(`导出失败：${friendlyError(err)}`, 'error')
+    const kind = classifyExportError(err)
+    exportObs.lastError = String(err?.code || err?.message || err || '').slice(0, 120)
+    exportObs.cancelled = kind === 'cancelled'
+    // 本地还留着编码产物、且非取消 → 重试只补上传，blob 保留在内存；其余情况清掉半成品，不留孤儿
+    const canRetryUpload = kind !== 'cancelled' && !!cachedBlob
+    if (!canRetryUpload) {
+      if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
+      if (kind === 'cancelled') { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = ''; exportReport.value = null }
+      if (heldAttempt) {
+        const refunded = await refundHdHold(video.value.id, heldAttempt)
+        activeHoldAttempt = ''
+        void refunded
+      }
     }
+    if (kind !== 'cancelled' && !heldAttempt) {
+      toast(`导出失败：${friendlyError(err)}`, 'error')
+    } else if (kind !== 'cancelled' && heldAttempt && !canRetryUpload) {
+      toast(`导出失败：${friendlyError(err)}（积分将自动退回）`, 'error')
+    } else if (kind !== 'cancelled' && heldAttempt && canRetryUpload) {
+      toast(`导出失败：${friendlyError(err)}（高清积分已预扣，重试成功后结算）`, 'error')
+    }
+    const meta = EXPORT_ERROR_TEXT[kind] || EXPORT_ERROR_TEXT.encode
+    exportError.visible = kind !== 'cancelled'
+    exportError.title = meta.title
+    exportError.reason = meta.reason
+    exportError.kind = kind
+    exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
+    exportError.retryUpload = canRetryUpload
+    exportPhase.value = kind === 'cancelled' ? 'cancelled' : 'error'
   } finally {
+    stopExportElapsedTimer()
+    exportCtrl = null
     exporting.value = false
-    exportPhase.value = ''
     try { await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false }) } catch { /* 忽略 */ }
   }
+}
+
+/** 失败后重试：本地有编码产物只补上传；否则重新编码。 */
+function retryExport() {
+  if (exporting.value) return
+  if (cachedBlob) {
+    exportError.visible = false
+    exportPhase.value = 'upload'
+    exporting.value = true
+    startExportElapsedTimer()
+    exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
+    uploadCachedBlob().then(async () => {
+      if (currentHoldAttempt) {
+        const settled = await settleHdHold(video.value.id, currentHoldAttempt)
+        if (settled) activeHoldAttempt = ''
+      }
+      toast('成片已导出并保存到作品库（附自检报告）', 'success')
+    }).catch(async (err) => {
+      console.error('[drop] 补上传失败', err)
+      const kind = classifyExportError(err)
+      exportObs.lastError = String(err?.code || err?.message || err || '').slice(0, 120)
+      if (currentHoldAttempt) {
+        const refunded = await refundHdHold(video.value.id, currentHoldAttempt)
+        activeHoldAttempt = ''
+        void refunded
+      }
+      if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
+      if (downloadUrl.value) { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = '' }
+      const meta = EXPORT_ERROR_TEXT[kind] || EXPORT_ERROR_TEXT.encode
+      exportError.visible = true
+      exportError.title = meta.title; exportError.reason = meta.reason
+      exportError.kind = kind
+      exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
+      exportError.retryUpload = !!cachedBlob
+      exportPhase.value = 'error'
+    }).finally(() => {
+      stopExportElapsedTimer(); exportCtrl = null; exporting.value = false
+    })
+    return
+  }
+  // 无编码产物：整链路重跑（预检由 onExport 重走）
+  exportError.visible = false
+  onExport()
+}
+
+/** 取消当前导出/上传：中止信号，不注册成片、不留半成品。 */
+function cancelExport() {
+  if (exportCtrl) { try { exportCtrl.abort() } catch { /* 已中止 */ } }
 }
 
 /** 导出那一刻的全部判据 → 一份可下载的自检报告（纯文案生成在 exportReport.js 里，这里只取快照）。 */
@@ -1627,11 +1799,30 @@ function onResize() {
   if (cfg.ambient) resizeAmbient()
 }
 
+// P2-58 离开保护：导出/上传在途时拦路由切换与关标签页；完成/失败/取消后解除
+function onBeforeUnload(e) {
+  if (!exporting.value) return
+  e.preventDefault(); e.returnValue = ''
+}
+onBeforeRouteLeave((to) => {
+  if (!exporting.value) return true
+  leaving.value = true
+  leavingTo = to
+  return false
+})
+async function leaveExport() {
+  cancelExport()
+  leaving.value = false
+  const to = leavingTo; leavingTo = null
+  if (to) router.push(to)
+}
+
 onMounted(() => {
   init()
   refreshPoints().catch(() => undefined)
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
+  window.addEventListener('beforeunload', onBeforeUnload)
 })
 
 onBeforeUnmount(() => {
@@ -1645,11 +1836,13 @@ onBeforeUnmount(() => {
   disposed = true
   pause()
   stopElapsedTimer()
+  stopExportElapsedTimer()
   if (rebuildTimer) clearTimeout(rebuildTimer)
   if (saveTimer) clearTimeout(saveTimer)
   saveCfg()
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onResize)
+  window.removeEventListener('beforeunload', onBeforeUnload)
   if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
   if (audio) { audio.pause(); audio.src = '' }
   disposeAmbient()
@@ -1700,6 +1893,12 @@ onBeforeUnmount(() => {
           <a v-if="downloadUrl" class="btn ghost dl download-btn" data-testid="download-btn" :href="downloadUrl" :download="downloadName" title="下载成片">
             <Icon name="download" :size="15" />下载
           </a>
+          <button v-if="exporting" class="btn ghost cancel-export" data-testid="cancel-export-btn" @click="cancelExport">
+            <Icon name="x" :size="15" />取消导出
+          </button>
+          <button v-if="!exporting && exportError.visible" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
+            <Icon :name="exportError.retryUpload ? 'upload' : 'film'" :size="15" />{{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
+          </button>
           <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
@@ -1748,6 +1947,30 @@ onBeforeUnmount(() => {
             </template>
           </div>
           <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportPct}%` }"></i></div>
+          <p v-if="exporting" class="export-elapsed">{{ exportHint }}<span v-if="exportElapsed > 0"> · 已用 {{ exportElapsed }} 秒</span></p>
+          <div v-if="exportError.visible" class="export-error" data-testid="export-error">
+            <p class="err-title">{{ exportError.title }}</p>
+            <p class="err">{{ exportError.reason }}</p>
+            <div class="err-actions">
+              <button class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
+                {{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
+              </button>
+            </div>
+            <details class="err-detail">
+              <summary>诊断详情</summary>
+              <code>{{ exportError.detail }}</code>
+            </details>
+          </div>
+        </div>
+        <div v-if="leaving" class="leave-mask" data-testid="leave-mask">
+          <div class="leave-box">
+            <p class="err-title">导出 / 上传还在进行中</p>
+            <p class="err">现在离开会取消本次成片，已编码的临时文件不会登记到作品库。</p>
+            <div class="err-actions">
+              <button class="btn primary" @click="leaving = false">继续导出</button>
+              <button class="btn ghost" @click="leaveExport">放弃并离开</button>
+            </div>
+          </div>
         </div>
         <p class="stage-hint">
           安全区只是叠加提示，不进成片；氛围底也只铺在页面上，成片仍是纯代码渲染的纸墙画面。
@@ -2073,6 +2296,14 @@ onBeforeUnmount(() => {
 
 .export-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255,255,255,.12); }
 .export-strip i { display: block; height: 100%; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .2s; }
+.export-elapsed { margin: 6px 2px 0; font-size: 12px; color: rgba(255,255,255,.7); }
+.export-error { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,120,120,.08); border: 1px solid rgba(255,120,120,.22); }
+.export-error .err-title { margin: 0 0 4px; font-size: 14px; color: #ff9e9e; }
+.export-error .err { margin: 0 0 8px; font-size: 12px; color: rgba(255,255,255,.72); }
+.export-error .err-detail { margin-top: 8px; font-size: 11px; color: rgba(255,255,255,.5); }
+.leave-mask { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0,0,0,.55); }
+.leave-box { max-width: 320px; padding: 18px 20px; border-radius: 14px; background: #1c2130; border: 1px solid rgba(255,255,255,.12); }
+.leave-box p { margin: 0 0 10px; font-size: 13px; }
 .drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; }
 .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
 .frost-guard { border-color: rgba(255,120,140,.32); color: #ffc9d0; }

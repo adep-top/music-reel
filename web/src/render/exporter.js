@@ -9,7 +9,15 @@
 
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
-import { hasWebCodecs, exportPrecise } from './preciseExport.js'
+import { hasWebCodecs, exportPrecise, EXPORT_CANCELLED } from './preciseExport.js'
+
+export { EXPORT_CANCELLED }
+
+function cancelledError() {
+  const err = new Error('导出已取消')
+  err.code = EXPORT_CANCELLED
+  return err
+}
 
 // T6 导出格式：默认 WebM（VP9），浏览器支持 MP4（H.264 + AAC）时可在编辑器选择 MP4，便于导入剪映/PR/平台
 const EXPORT_FORMATS = {
@@ -145,15 +153,23 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) 
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 编码）
  * @param {(info:{pipeline:'webcodecs'|'recorder',frames?:number,ms?:number})=>void} [opts.onPipeline] 实际使用的通道（诊断/巡检断言）
  * @param {number} [opts.audioPadMs] 片头静音垫（毫秒）：成片首帧对应歌曲 0s 之前时，音频整体后移
+ * @param {AbortSignal} [opts.signal] 取消信号：精确通道逐帧检查；实时通道在渲染循环与停止阶段检查
  */
 export async function exportVideo({
   engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30,
-  hits = [], format = 'webm', onPipeline, audioPadMs = 0, highQuality = false,
+  hits = [], format = 'webm', onPipeline, audioPadMs = 0, highQuality = false, signal,
 }) {
   let total = durationMs || 0
   const durationSec = (total || 30000) / 1000
   const videoBps = pickVideoBitrate(durationSec, { highQuality })
   const audioBps = highQuality ? EXPORT_HD_AUDIO_BPS : EXPORT_AUDIO_BPS
+
+  // DEV 反证钩子：window.__FORCE_ENCODE_FAIL__ = true 强制编码失败（验证失败分类与重试入口，生产产物按 DEV 裁剪）
+  if (typeof window !== 'undefined' && window.__FORCE_ENCODE_FAIL__ === true) {
+    const err = new Error('forced encoder failure')
+    err.code = 'ENCODE_FAIL'
+    throw err
+  }
 
   // 离线混音（原曲 + 叮当声）。精确通道必须拿到 AudioBuffer 才能一起编码音频；失败则整条链路回退实时录制。
   let mixed = null
@@ -178,6 +194,7 @@ export async function exportVideo({
         bitrate: videoBps,
         audioBitrate: audioBps,
         onProgress,
+        signal,
       })
       onPipeline?.({ pipeline: 'webcodecs', frames: res.frames, ms: res.ms })
       console.info(`[export] 精确帧导出完成：${res.frames} 帧 @ ${fps}fps · ${res.ms}ms · ${(res.blob.size / 1048576).toFixed(2)}MiB（${res.container}）`)
@@ -189,13 +206,13 @@ export async function exportVideo({
 
   onPipeline?.({ pipeline: 'recorder' })
   return exportByRecorder({
-    engine, audioUrl, audioParts, total, hits, onProgress, fps, format, videoBps, mixed,
+    engine, audioUrl, audioParts, total, hits, onProgress, fps, format, videoBps, mixed, signal,
   })
 }
 
-/** 回退通道：canvas.captureStream + MediaRecorder（实时时钟驱动，老内核兼容）。 */
+/** 回退通道：canvas.captureStream + MediaRecorder（真实时钟驱动，老内核兼容）。 */
 async function exportByRecorder({
-  engine, audioUrl, audioParts, total, onProgress, fps, format, videoBps, mixed,
+  engine, audioUrl, audioParts, total, onProgress, fps, format, videoBps, mixed, signal,
 }) {
   // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
   // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
@@ -288,6 +305,11 @@ async function exportByRecorder({
       let last = -1
       const tick = () => {
         if (done) return
+        if (signal?.aborted) {
+          done = true
+          reject(cancelledError())
+          return
+        }
         try {
           const elapsed = performance.now() - t0
           if (elapsed - last >= frameMs) {
@@ -341,6 +363,7 @@ async function exportByRecorder({
   // 停止画布捕获轨（含混音目的轨），释放旧捕获管线，避免残留轨继续推帧
   stream.getTracks().forEach((t) => t.stop())
   if (actx) await actx.close().catch(() => {})
+  if (signal?.aborted) throw cancelledError()
   if (exportErr) throw exportErr
   return new Blob(chunks, { type: mime })
 }

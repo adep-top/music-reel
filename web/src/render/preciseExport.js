@@ -39,7 +39,16 @@ const CODECS = {
  * @param {number} [opts.audioBitrate]
  * @param {(p:number, info?:{frames:number,total:number})=>void} [opts.onProgress]
  * @param {(result:{blob:Blob, frames:number, fps:number, ms:number})=>void} [opts.onDone]
+ * @param {AbortSignal} [opts.signal] 取消信号：循环内逐帧检查，中止后不注册成片、不保留半成品
  */
+export const EXPORT_CANCELLED = 'EXPORT_CANCELLED'
+
+function cancelledError() {
+  const err = new Error('导出已取消')
+  err.code = EXPORT_CANCELLED
+  return err
+}
+
 export async function exportPrecise({
   engine,
   durationMs,
@@ -49,6 +58,7 @@ export async function exportPrecise({
   bitrate = 6_000_000,
   audioBitrate = 128_000,
   onProgress,
+  signal,
 }) {
   const spec = CODECS[format] || CODECS.webm
   const mb = await loadMediaBunny()
@@ -87,6 +97,7 @@ export async function exportPrecise({
   try {
     if (audioSource) await audioSource.add(audioBuffer)
     for (let i = 0; i < frames; i++) {
+      if (signal?.aborted) throw cancelledError()
       const tMs = Math.min((i * 1000) / fps, totalMs)
       engine.render(tMs) // 纯函数逐帧绘制：与预览/重播完全同一份状态
       // 时间戳来自帧序号而不是真实时钟：成片 PTS 严格等间隔，播放器可精确 seek

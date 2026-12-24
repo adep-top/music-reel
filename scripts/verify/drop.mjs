@@ -121,6 +121,17 @@ frames.forEach((f) => ok(f.sd > 6, `抽帧画面有内容（${(f.u * 100).toFixe
 
 // 导出
 await page.selectOption('select.fmt', FORMAT)
+// P2-58：采样导出全过程的帧数/片数序列与文案（终值对齐报告帧数、片数终值==总数、全程无脏值）
+await page.evaluate(() => {
+  window.__p258sample = { frames: [], parts: [], texts: [] }
+  setInterval(() => {
+    const e = window.__dropExport?.()
+    if (e) { window.__p258sample.frames.push(e.frames); window.__p258sample.parts.push(e.parts) }
+    const el = document.querySelector('.export-elapsed') || document.querySelector('.export-error')
+    const t = el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : ''
+    if (t) window.__p258sample.texts.push(t)
+  }, 100)
+})
 const tExp = Date.now()
 await page.click('.drop-actions button.btn.primary')
 await page.waitForFunction(() => !!document.querySelector('a[download]') || /导出失败/.test(document.body.textContent || ''), null, { timeout: 600000 })
@@ -167,6 +178,25 @@ if (got) {
   }))
   ok(btns.card && btns.n >= 2, '报告卡与下载按钮出现在页面', `buttons=${btns.n}`)
 
+  // P2-58 观测：编码/上传各一次、帧数终值对齐报告、片数终值==总数、序列单调不减、文案无脏值
+  const obs = await page.evaluate(() => window.__dropExport?.() || null)
+  const sample = await page.evaluate(() => window.__p258sample || { frames: [], parts: [], texts: [] })
+  ok(!!obs, '导出观测已生成（__dropExport）')
+  ok(obs.encodeRuns === 1, '编码只跑了一次（encodeRuns=1）', `encodeRuns=${obs.encodeRuns}`)
+  ok(obs.uploadRuns === 1, '上传只跑了一次（uploadRuns=1）', `uploadRuns=${obs.uploadRuns}`)
+  ok(obs.cancelled === false, '本次导出未被取消', `cancelled=${obs.cancelled}`)
+  ok(!obs.lastError, '主路径无错误记录', `lastError=${obs.lastError}`)
+  if (rep) {
+    ok(obs.framesTotal === rep.json.export.frames, '观测帧数终值 == 报告实际帧数', `obs=${obs.framesTotal} report=${rep.json.export.frames}`)
+  }
+  const frameMono = sample.frames.every((v, i) => i === 0 || v >= sample.frames[i - 1])
+  ok(frameMono, '编码帧数序列单调不减', `last=${sample.frames.slice(-3).join(',')}`)
+  if (sample.frames.length) ok(sample.frames[sample.frames.length - 1] === (rep?.json.export.frames || obs.framesTotal), '帧数终值对齐成片')
+  const partMono = sample.parts.every((v, i) => i === 0 || v >= sample.parts[i - 1])
+  ok(partMono, '上传片数序列单调不减', `last=${sample.parts.slice(-3).join(',')}`)
+  const dirtyText = sample.texts.filter((t) => /NaN|undefined|Infinity/.test(t))
+  ok(dirtyText.length === 0, '导出全程文案无 NaN/undefined/Infinity', dirtyText.slice(0, 3).join(' | '))
+
   // 成片不是静帧：抽 3 个时间点比字节（时间单位/原点换算错了就会整条片子卡在同一帧）
   try {
     const total = timing.T1 - timing.T0
@@ -201,6 +231,12 @@ const saved = await page.evaluate(async (id) => {
   return last
 }, VIDEO_ID)
 ok(saved.resultUrl, '成片已保存到作品库（resultUrl）', `status=${saved.status} · 等待 ${((Date.now() - tUp) / 1000).toFixed(1)}s`)
+
+// 上传落库后再读片数终值（早于此刻读到的是中途快照，不构成终值断言）
+const obsFinal = await page.evaluate(() => window.__dropExport?.() || null)
+ok(obsFinal?.partsTotal > 0, '上传走了分片/直传通道（partsTotal>0）', `partsTotal=${obsFinal?.partsTotal}`)
+ok(obsFinal?.parts === obsFinal?.partsTotal, '上传片数终值 == 分片总数', `${obsFinal?.parts}/${obsFinal?.partsTotal}`)
+ok(obsFinal?.uploadRuns === 1, '落库路径上传只跑了一次', `uploadRuns=${obsFinal?.uploadRuns}`)
 
 // ---------- P2-57 服务端布局缓存：跨上下文 server-cache 命中 / 归属隔离 / 服务端不可用回落 ----------
 const visitorA = await currentVisitorId(page)
@@ -295,6 +331,85 @@ ok(t3?.hits > 0, '布局服务不可用：建台仍成功（hits>0）', `hits=${
 ok(t3?.layoutServer?.read === 'fail', '服务端读失败被记录 read=fail（静默回落本地重建）', `read=${t3?.layoutServer?.read}`)
 ok(Number.isFinite(t3?.buildMs), '不可用路径建台耗时有限（未挂死）', `buildMs=${t3?.buildMs}ms`)
 await ctx3.close()
+
+// ---------- P2-58 导出可感知 + 可恢复：四条反证 ----------
+async function openReadyDrop() {
+  const ctx = await browser.newContext()
+  const p = await ctx.newPage({ viewport: { width: 1440, height: 960 } })
+  p.on('pageerror', (e) => fails.push(`p258 pageerror: ${e.message}`))
+  await p.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+  const vid = await ensureDemoVideo(p)
+  await p.goto(`${DEV_URL}/#/drop/${vid}`, { waitUntil: 'domcontentloaded' })
+  await p.waitForFunction(() => { const b = document.querySelector('.drop-actions button.btn.primary'); return !!b && !b.disabled }, null, { timeout: 180000 })
+  return { ctx, p, vid }
+}
+async function savedResultUrl(p, vid) {
+  return p.evaluate(async (id) => {
+    const visitor = localStorage.getItem('music-reel-visitor-id') || ''
+    const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': visitor } }).then((x) => x.json())
+    const v = r.video || r
+    return { status: v?.status || '', resultUrl: !!v?.resultUrl }
+  }, vid)
+}
+
+// 反证①：强制编码失败 → 可读归因 + 重试入口，编码只跑一次
+const c1 = await openReadyDrop()
+await c1.p.evaluate(() => { window.__FORCE_ENCODE_FAIL__ = true })
+await c1.p.click('.drop-actions button.btn.primary')
+await c1.p.waitForSelector('[data-testid=export-error]', { timeout: 120000 })
+const e1 = await c1.p.evaluate(() => ({
+  ...(window.__dropExport?.() || {}),
+  ui: {
+    title: document.querySelector('[data-testid=export-error] .err-title')?.innerText || '',
+    reason: document.querySelector('[data-testid=export-error] .err')?.innerText || '',
+    retry: !!document.querySelector('[data-testid=retry-export-btn]'),
+  },
+}))
+ok(!!e1.ui.title && !!e1.ui.reason, '编码失败 → 可读归因面板', e1.ui.title)
+ok(e1.ui.retry, '失败后出现重试入口')
+ok(e1.encodeRuns === 1, '编码失败只跑一次（encodeRuns=1）', `encodeRuns=${e1.encodeRuns}`)
+ok(!!e1.lastError, '失败码进入折叠诊断（lastError 非空）', `lastError=${e1.lastError}`)
+await c1.ctx.close()
+
+// 反证②：上传途中断网 → 超时/网络可读归因，保留编码产物；恢复网络后重试只补上传（encodeRuns 不变）
+const c2 = await openReadyDrop()
+await c2.p.route('**/api/videos/**', (route) => route.abort())
+await c2.p.click('.drop-actions button.btn.primary')
+await c2.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+const e2a = await c2.p.evaluate(() => window.__dropExport?.() || null)
+ok(e2a?.error?.retryUpload === true, '上传失败保留编码产物（重试只补上传）', `retryUpload=${e2a?.error?.retryUpload} kind=${e2a?.error?.kind}`)
+ok(e2a?.encodeRuns === 1, '断网前编码只跑一次', `encodeRuns=${e2a?.encodeRuns}`)
+ok(/网络|超时|不可用|失败/.test(e2a?.error?.reason || ''), '失败归因可读（非技术码直出）', e2a?.error?.reason || '')
+// 恢复网络 → 点「只重试上传」→ 等成片落库
+await c2.p.unroute('**/api/videos/**')
+await c2.p.click('[data-testid=retry-export-btn]')
+await c2.p.waitForFunction(async (id) => {
+  const visitor = localStorage.getItem('music-reel-visitor-id') || ''
+  const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': visitor } }).then((x) => x.json())
+  return !!(r.video || r)?.resultUrl
+}, c2.vid, { timeout: 180000 })
+const e2b = await c2.p.evaluate(() => window.__dropExport?.() || null)
+ok(e2b?.encodeRuns === 1, '重试只补上传、未重编码（encodeRuns 仍=1）', `encodeRuns=${e2b?.encodeRuns} uploadRuns=${e2b?.uploadRuns}`)
+await c2.ctx.close()
+
+// 反证③④：在途切路由被拦下（leave-mask）；放弃并离开即取消，不产生已导出记录、不留孤儿成片
+const c3 = await openReadyDrop()
+await c3.p.click('.drop-actions button.btn.primary')
+await c3.p.waitForSelector('.export-elapsed', { timeout: 60000 })
+await c3.p.evaluate(() => {
+  const a = document.querySelector('a[href*="gallery"]')
+  if (a) a.click(); else location.hash = '#/gallery'
+})
+await c3.p.waitForSelector('[data-testid=leave-mask]', { timeout: 5000 })
+const nav = await c3.p.evaluate(() => ({ hash: location.hash, onDrop: /#\/drop\//.test(location.hash) }))
+ok(nav.onDrop, '在途切路由被拦，仍停留在纸墙页', `hash=${nav.hash}`)
+await c3.p.click('[data-testid=leave-mask] .leave-box button.ghost')
+await c3.p.waitForFunction(() => (window.__dropExport?.() || {}).cancelled === true, null, { timeout: 30000 })
+const e3 = await c3.p.evaluate(() => window.__dropExport?.() || null)
+ok(e3?.cancelled === true, '放弃并离开后进入取消态', `cancelled=${e3?.cancelled}`)
+const orphan3 = await savedResultUrl(c3.p, c3.vid)
+ok(!orphan3.resultUrl, '取消后无「已导出」记录、无孤儿成片', `status=${orphan3.status} resultUrl=${orphan3.resultUrl}`)
+await c3.ctx.close()
 
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)

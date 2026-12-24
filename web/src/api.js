@@ -88,7 +88,7 @@ export function isRetryableRequestError(err) {
 }
 
 async function requestOnce(fn, opts = {}) {
-  const { method = 'GET', json, form, query, timeoutMs = 0 } = opts
+  const { method = 'GET', json, form, query, timeoutMs = 0, signal: externalSignal } = opts
   let url = `${BASE}/${fn}`
   if (query && Object.keys(query).length) {
     url += (url.includes('?') ? '&' : '?') + new URLSearchParams(query).toString()
@@ -106,13 +106,17 @@ async function requestOnce(fn, opts = {}) {
   }
   // 单请求超时（分片上传用）：一条卡住的连接不会自己报错，没有超时就会把「上传成片 89%」永久挂住
   let timer = null
-  if (timeoutMs > 0 && typeof AbortController === 'function') {
-    const ctrl = new AbortController()
-    init.signal = ctrl.signal
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+  if (externalSignal && ctrl) {
+    if (externalSignal.aborted) ctrl.abort()
+    else externalSignal.addEventListener('abort', () => ctrl.abort(), { once: true })
+  }
+  if (timeoutMs > 0 && ctrl) {
     timer = setTimeout(() => {
       try { ctrl.abort(new DOMException('request timeout', 'TimeoutError')) } catch { ctrl.abort() }
     }, timeoutMs)
   }
+  if (ctrl) init.signal = ctrl.signal
   let resp
   try {
     resp = await fetch(url, init)
@@ -252,10 +256,13 @@ async function resolveRhythmMeta(meta) {
  * 进度保持单调不打回 0；重试等待/重试中回报 info.retry = { attempt, max }（UI 显示「· 网络波动重试 1/2」）。
  * 成功返回本次签发的 info；可重试错误耗尽或不可重试错误抛出（由上层决定回退）。
  */
-async function directPutWithRetry(issue, blob, onProgress) {
+async function directPutWithRetry(issue, blob, onProgress, signal) {
   let lastPct = 0
   let lastErr = null
   for (let attempt = 0; attempt <= DIRECT_UPLOAD_MAX_RETRIES; attempt++) {
+    if (signal?.aborted) {
+      const err = new Error('上传已取消'); err.code = 'ABORTED'; throw err
+    }
     if (attempt > 0) {
       // 等待退避期间保持上一次百分比并标注重试次数（文案不归零、不静默）
       onProgress?.(lastPct, 100, { phase: 'direct', pct: lastPct, retry: { attempt, max: DIRECT_UPLOAD_MAX_RETRIES }, waiting: true })
@@ -270,7 +277,7 @@ async function directPutWithRetry(issue, blob, onProgress) {
         const info2 = { phase: 'direct', pct: lastPct }
         if (retry) info2.retry = retry
         onProgress?.(lastPct, 100, info2)
-      })
+      }, signal)
       if (attempt > 0) onProgress?.(Math.max(lastPct, 99), 100, { phase: 'direct', pct: Math.max(lastPct, 99) })
       return info
     } catch (err) {
@@ -295,7 +302,7 @@ function announceFallback(size, onProgress, extra = {}) {
  * R7-02：不设固定总超时（xhr.timeout = 0），改用进度看门狗——连续 DIRECT_STALL_TIMEOUT_MS(45s) 没有任何 upload.onprogress
  * 才 abort 并以 code=TIMEOUT 拒绝（走既有重试）；只要持续有进度，总耗时再长也不会被误杀。
  */
-function xhrPut(url, blob, onProgress) {
+function xhrPut(url, blob, onProgress, signal) {
   return new Promise((resolve, reject) => {
     let xhr
     try { xhr = new XMLHttpRequest() } catch (e) { reject(directUnavailable()); return }
@@ -303,8 +310,15 @@ function xhrPut(url, blob, onProgress) {
     let settled = false
     let stalled = false
     let stallTimer = null
+    const cancelErr = () => { const err = new Error('上传已取消'); err.code = 'ABORTED'; finish(reject, err) }
     const clearStall = () => { if (stallTimer !== null) { try { clearTimeout(stallTimer) } catch { /* 忽略 */ } stallTimer = null } }
     const finish = (fn, value) => { if (settled) return; settled = true; clearStall(); fn(value) }
+    if (signal?.aborted) { cancelErr(); return }
+    if (signal) signal.addEventListener('abort', () => {
+      if (settled) return
+      try { xhr.abort?.() } catch { /* 忽略 abort 异常 */ }
+      cancelErr()
+    }, { once: true })
     const armStall = () => {
       clearStall()
       stallTimer = setTimeout(() => {
@@ -356,9 +370,10 @@ function xhrPut(url, blob, onProgress) {
  * 等待重试期间回报 info = { phase:'direct', pct, saving:true, retry:{attempt,max} }，UI 显示「保存中… · 网络波动重试 i/2」。
  * 4xx（含 409 UPLOAD_USED）不重试，原样抛出由上层做回读恢复 / 回退。
  */
-async function registerWithRetry(send, onProgress) {
+async function registerWithRetry(send, onProgress, signal) {
   let lastErr = null
   for (let attempt = 0; attempt <= DIRECT_REGISTER_MAX_RETRIES; attempt++) {
+    if (signal?.aborted) { const err = new Error('上传已取消'); err.code = 'ABORTED'; throw err }
     if (attempt > 0) {
       const retry = { attempt, max: DIRECT_REGISTER_MAX_RETRIES }
       onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true, retry, waiting: true })
@@ -454,12 +469,12 @@ async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null, r
 }
 
 /** 尝试直传成片：签发 → XHR PUT 成片（封面有界重试，R7-03）→ result 登记（R7-01 登记有界重试 + 幂等回读）。 */
-async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress) {
+async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress, signal) {
   const issue = () => request(`videos/${id}/upload-url`, {
     method: 'POST',
     json: { ext, withCover: !!cover },
   })
-  const info = await directPutWithRetry(issue, blob, onProgress)
+  const info = await directPutWithRetry(issue, blob, onProgress, signal)
   onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true })
   let coverUploadId = ''
   let coverBlob = null
@@ -481,8 +496,8 @@ async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime
   try {
     res = await registerWithRetry((attempt) => {
       if (attempt === 0) onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true })
-      return request(`videos/${id}/result`, { method: 'POST', json: payload })
-    }, onProgress)
+      return request(`videos/${id}/result`, { method: 'POST', json: payload, signal })
+    }, onProgress, signal)
   } catch (err) {
     if (err?.code === 'UPLOAD_USED') {
       const video = await recoverVideoByPath(id, info.path)
@@ -512,12 +527,18 @@ const CHUNK_RETRY_DELAYS = [500, 1500]
 /**
  * 并发上传 total 个分片。send(i, total) 发第 i 片；onProgress(done, total) 按「已完成片数」回报（单调递增）。
  * 4xx 业务错误（校验失败等）不重试直接抛；网络错误 / 5xx / 429 / 408 重试。
+ * signal 中止：worker 在下一片前检查，已上传分片是 uploadId 作用域临时对象，随取消作废、不登记成片。
  */
-async function uploadParts(total, send, onProgress) {
+async function uploadParts(total, send, onProgress, signal) {
   let cursor = 0
   let done = 0
   const worker = async () => {
     while (cursor < total) {
+      if (signal?.aborted) {
+        const err = new Error('上传已取消')
+        err.code = 'EXPORT_CANCELLED'
+        throw err
+      }
       const i = cursor++
       let lastErr = null
       for (let attempt = 0; attempt <= CHUNK_RETRY_DELAYS.length; attempt++) {
@@ -590,13 +611,13 @@ async function legacySongUpload(file, meta = {}, onProgress, rhythmPromise = nul
 }
 
 /** 旧路径：≤3MB 单次 multipart；>3MB 按 3MB 分片 → upload-result-complete 合并（R3-01）。 */
-async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress) {
+async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime }, onProgress, signal) {
   if (blob.size <= SINGLE_UPLOAD_LIMIT) {
     const fd = new FormData()
     fd.append('file', blob, `reel.${ext}`)
     if (cover) fd.append('cover', cover, 'cover.jpg')
     onProgress?.(1, 1, { phase: 'single', pct: 100 })
-    return request(`videos/${id}/upload-result`, { method: 'POST', form: fd, timeoutMs: 90000 })
+    return request(`videos/${id}/upload-result`, { method: 'POST', form: fd, timeoutMs: 90000, signal })
   }
   const total = Math.max(1, Math.ceil(blob.size / UPLOAD_CHUNK_SIZE))
   const uploadId = newUploadId()
@@ -607,14 +628,14 @@ async function legacyVideoUpload(id, { blob, ext = 'webm', cover = null, mime },
     fd.append('uploadId', uploadId)
     fd.append('index', String(i))
     fd.append('total', String(n))
-    return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd, timeoutMs: 45000 })
-  }, (done, n) => onProgress?.(done, n, { phase: 'chunks', pct: Math.round((done / Math.max(1, n)) * 100) }))
+    return request(`videos/${id}/upload-result-chunk`, { method: 'POST', form: fd, timeoutMs: 45000, signal })
+  }, (done, n) => onProgress?.(done, n, { phase: 'chunks', pct: Math.round((done / Math.max(1, n)) * 100) }), signal)
   const fd = new FormData()
   fd.append('uploadId', uploadId)
   fd.append('total', String(total))
   fd.append('mime', mime)
   if (cover) fd.append('cover', cover, 'cover.jpg')
-  return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd, timeoutMs: 120000 })
+  return request(`videos/${id}/upload-result-complete`, { method: 'POST', form: fd, timeoutMs: 120000, signal })
 }
 
 /**
@@ -718,19 +739,19 @@ export const api = {
     remove: (id) => request(`videos/${id}`, { method: 'DELETE' }),
     result: (id, body) => request(`videos/${id}/result`, { method: 'POST', json: body }),
     uploadResult: (id, form) => request(`videos/${id}/upload-result`, { method: 'POST', form }),
-    /** 智能上传成片（R5/R7）：≤49MiB 优先直传（签发 → XHR PUT 带百分比进度 → result 登记，R7-01 登记有界重试、R7-03 封面重试）；直传失败回退单次 / 分片；>49MiB 走分片。 */
-    uploadResultFile: async (id, { blob, ext = 'webm', cover = null }, onProgress) => {
+    /** 智能上传成片（R5/R7）：≤49MiB 优先直传（签发 → XHR PUT 带百分比进度 → result 登记，R7-01 登记有界重试、R7-03 封面重试）；直传失败回退单次 / 分片；>49MiB 走分片。signal 中止：已传分片为 uploadId 临时对象，随取消作废、不登记成片。 */
+    uploadResultFile: async (id, { blob, ext = 'webm', cover = null }, onProgress, signal) => {
       const mime = blob.type || (ext === 'mp4' ? 'video/mp4' : 'video/webm')
       if (canDirectUpload(blob.size)) {
         try {
-          return await tryDirectVideoUpload(id, { blob, ext, cover, mime }, onProgress)
+          return await tryDirectVideoUpload(id, { blob, ext, cover, mime }, onProgress, signal)
         } catch (err) {
-          if (err?.code === 'ABORTED') throw err
+          if (err?.code === 'ABORTED' || err?.code === 'EXPORT_CANCELLED') throw err
           logDirectFallback('成片', err)
           announceFallback(blob.size, onProgress)
         }
       }
-      return legacyVideoUpload(id, { blob, ext, cover, mime }, onProgress)
+      return legacyVideoUpload(id, { blob, ext, cover, mime }, onProgress, signal)
     },
   },
   assets: {
