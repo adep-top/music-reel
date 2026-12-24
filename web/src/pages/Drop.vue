@@ -1617,11 +1617,13 @@ async function uploadCachedBlob() {
 }
 
 // P2-65：成片时长落进作品 config_json（exportDurationMs）；分享页时长优先取它，取不到才回落歌曲时长并标「约」。
-function persistExportDuration(ms) {
+// await 到登记成功后再放报告/分享入口，避免分享快照先于时长回写落库（竞态 → 误回落歌曲时长）。
+async function persistExportDuration(ms) {
   if (!video.value?.id || !Number.isFinite(ms) || ms <= 0) return
-  api.videos.update(video.value.id, { config: { ...(video.value.config || {}), exportDurationMs: Math.round(ms) } })
-    .then((res) => { if (res?.video) video.value = { ...video.value, ...res.video } })
-    .catch(() => { /* 时长回写失败不阻断导出；分享页回落歌曲时长 */ })
+  try {
+    const res = await api.videos.update(video.value.id, { config: { ...(video.value.config || {}), exportDurationMs: Math.round(ms) } })
+    if (res?.video) video.value = { ...video.value, ...res.video }
+  } catch { /* 时长回写失败不阻断导出；分享页回落歌曲时长并标「约」 */ }
 }
 
 async function runExport(pcInfo, heldAttempt, isHd) {
@@ -1689,7 +1691,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // P2-64：登记响应里带最新作品行（resultUrl/coverUrl/status=exported），合并回本地，
     // 否则当前会话报告卡/顶栏的「分享」入口一直按旧的空 resultUrl 判隐藏，作者出片后要刷新才能分享。
     if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
-    persistExportDuration(totalMs)
+    await persistExportDuration(totalMs)
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
@@ -1763,7 +1765,7 @@ function retryExport() {
     exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
     const p = uploadCachedBlob().then(async (uploaded) => {
       if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
-      persistExportDuration(cachedBlob?.totalMs)
+      await persistExportDuration(cachedBlob?.totalMs)
       if (currentHoldAttempt) {
         const settled = await settleHdHold(video.value.id, currentHoldAttempt)
         if (settled) { activeHoldAttempt = ''; heldAmount.value = 0; heldExpiresAt.value = null }
