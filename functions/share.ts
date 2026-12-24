@@ -84,6 +84,37 @@ function absUrl(origin: string, url: unknown): string | null {
   try { return new URL(url, origin).href } catch { return null }
 }
 
+/**
+ * 把落库的存储 URL 规范化为公共直链（硬约束：禁止自拼「项目域 + 路径」）。
+ * - 已是 http(s) 绝对地址：原样通过，不二次编码（`%2F` 形态保持）；
+ * - 相对 `/api/.../files/<p>` 或裸存储路径 `videos/…`：抽出存储路径，经 `ctx.cloud.storage.getUrl(path)` 解析成平台公共直链；
+ * - getUrl 不可用 / 失败时才回落 origin 拼接（兜底，理论上不到达）。
+ */
+async function resolvePublicUrl(ctx: AdepContext, stored: unknown, origin: string): Promise<string | null> {
+  if (!stored || typeof stored !== 'string') return null
+  const raw = stored.trim()
+  if (!raw) return null
+  if (/^https?:\/\//i.test(raw)) return raw
+  const storage = ctx.cloud?.storage as { getUrl?: (p: string) => Promise<{ url: string }> } | undefined
+  try {
+    if (typeof storage?.getUrl === 'function') {
+      const m = raw.match(/\/files\/([^?#]+)/)
+      let path = raw
+      if (m) {
+        try { path = decodeURIComponent(m[1]) } catch { path = m[1] }
+      }
+      if (path && !path.startsWith('/') && !path.includes('..')) {
+        const r = await storage.getUrl(path)
+        const u = r?.url
+        if (u && /^https?:\/\//i.test(u)) return u
+      }
+    }
+  } catch (e) {
+    console.warn(`[share] storage.getUrl 解析失败，回落 origin 拼接：${(e as Error)?.message}`)
+  }
+  return absUrl(origin, raw)
+}
+
 function esc(s: unknown): string {
   return String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -141,8 +172,8 @@ function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string,
   }
 }
 
-/** 组装分享页 HTML。data 为快照行；origin 用于 OG 绝对地址。 */
-function renderSharePage(share: Record<string, unknown>, origin: string): string {
+/** 组装分享页 HTML。data 为快照行；origin 用于 OG 绝对地址；coverUrl/resultUrl 为已规范化的公共直链。 */
+function renderSharePage(share: Record<string, unknown>, origin: string, coverUrl: string | null, resultUrl: string | null): string {
   const title = esc(share.title_snapshot)
   const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, lines: 0, chars: 0, beats: 0 })
   const media = jsonParseSafe<ShareMedia>(share.media_json, { resultUrl: null, mime: '', parts: null })
@@ -156,9 +187,9 @@ function renderSharePage(share: Record<string, unknown>, origin: string): string
   const descEsc = esc(description)
 
   // OG 图：分享封面 → 快照封面 → 站点内置默认图；分片成片的第 0 片不允许当 OG 图
-  const cover = absUrl(origin, share.cover_url)
+  const cover = coverUrl
   const ogImage = cover || absUrl(origin, DEFAULT_OG_IMAGE) || ''
-  const ogVideo = media.resultUrl && !media.parts ? absUrl(origin, media.resultUrl) : null
+  const ogVideo = resultUrl && !media.parts ? resultUrl : null
 
   const ogTitle = esc(`${String(share.title_snapshot || '未命名 MV')} · ${BRAND}`)
   const shareUrl = `${origin}/api/share/${esc(share.code)}`
@@ -166,16 +197,16 @@ function renderSharePage(share: Record<string, unknown>, origin: string): string
   const chips = descParts.map((p) => `<span class="chip">${esc(p)}</span>`).join('')
 
   let mediaBlock = ''
-  if (media.resultUrl && !media.parts) {
+  if (resultUrl && !media.parts) {
     const poster = cover ? ` poster="${cover}"` : ''
     mediaBlock = `
       <video class="player" controls playsinline preload="metadata"${poster}
-        src="${absUrl(origin, media.resultUrl)}"></video>
-      <a class="btn dl" href="${absUrl(origin, media.resultUrl)}" download>下载成片</a>`
-  } else if (media.resultUrl) {
+        src="${resultUrl}"></video>
+      <a class="btn dl" href="${resultUrl}" download>下载成片</a>`
+  } else if (resultUrl) {
     mediaBlock = `
       <p class="note">这支 MV 由多段分片组成，可先在站点内下载后播放。</p>
-      <a class="btn dl" href="${absUrl(origin, media.resultUrl)}" download>下载成片（分片）</a>`
+      <a class="btn dl" href="${resultUrl}" download>下载成片（分片）</a>`
   } else {
     mediaBlock = `<p class="note">暂时没有可播放的成片。</p>`
   }
@@ -279,7 +310,11 @@ export default async function share(ctx: AdepContext) {
     // 作品行已删 → 404（快照里的成片不再保证有效）
     const video = await videos.where('id', row.video_id).first()
     if (!video) return htmlResp(404, renderStatusPage(404, originOf(ctx)))
-    return htmlResp(200, renderSharePage(row, originOf(ctx)))
+    const origin = originOf(ctx)
+    const snapMedia = jsonParseSafe<ShareMedia>(row.media_json, { resultUrl: null, mime: '', parts: null })
+    const coverUrl = await resolvePublicUrl(ctx, row.cover_url, origin)
+    const resultUrl = await resolvePublicUrl(ctx, snapMedia.resultUrl, origin)
+    return htmlResp(200, renderSharePage(row, origin, coverUrl, resultUrl))
   }
 
   // ---------- 以下为作者侧接口，必须有归属 ----------

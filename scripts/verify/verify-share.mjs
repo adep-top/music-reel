@@ -167,6 +167,39 @@ console.log('\n== 5. OG 字段真值 + 不泄漏 owner / 分片不指向第 0 �
   ok(/og:video" content="https:/.test(page2.body), '单文件成片挂 og:video 直链')
 }
 
+console.log('\n== 5b. 媒体 URL 规范化：相对/裸路径经 storage.getUrl 解析，绝对地址原样通过 ==')
+{
+  // 夹具 A：裸存储路径（videos/…），必须经 getUrl 解析成平台公共直链，不得自拼站点域
+  const dbA = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const openA = resp(await call(dbA, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const pageA = resp(await call(dbA, { path: `/api/share/${openA.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const htmlA = pageA.body
+  const imgA = htmlA.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  const vidA = htmlA.match(/og:video" content="([^"]+)"/)?.[1] || ''
+  const srcA = htmlA.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
+  const posterA = htmlA.match(/poster="([^"]+)"/)?.[1] || ''
+  ok(/^https:\/\/adep\.top\//.test(imgA) && !/music-reel\.adep\.top\/videos\//.test(imgA), `相对路径封面经 getUrl 解析为平台直链（${imgA}）`)
+  ok(/^https:\/\/adep\.top\//.test(vidA) && !/music-reel\.adep\.top\/videos\//.test(vidA), `相对路径成片经 getUrl 解析为平台直链（${vidA}）`)
+  ok(srcA === vidA, '<video src> 与 og:video 同源一致')
+  ok(posterA === imgA, 'poster 与 og:image 同源一致')
+  ok(!/music-reel\.adep\.top\/videos\//.test(htmlA), '页面媒体 URL 不指向站点 SPA 外壳（200 text/html 外壳不算通过）')
+
+  // 夹具 B：已是 http(s) 绝对地址 → 原样通过，`%2F` 不被二次编码
+  const ABS_URL = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201/files/videos%2Fid_video002.mp4'
+  const ABS_COVER = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201/files/videos%2Fid_video002-cover.jpg'
+  const ABS_VIDEO = { ...VIDEO, id: 'id_video002', result_url: ABS_URL, cover_url: ABS_COVER }
+  const dbB = makeDb({ videos: [ABS_VIDEO], songs: [SONG] })
+  const openB = resp(await call(dbB, { method: 'POST', path: '/api/share/open', body: { videoId: ABS_VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const pageB = resp(await call(dbB, { path: `/api/share/${openB.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const htmlB = pageB.body
+  const imgB = htmlB.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  const vidB = htmlB.match(/og:video" content="([^"]+)"/)?.[1] || ''
+  const srcB = htmlB.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
+  ok(imgB === ABS_COVER, `绝对地址封面原样通过（${imgB}）`)
+  ok(vidB === ABS_URL && srcB === ABS_URL, `绝对地址成片原样通过、未二次编码（${vidB}）`)
+  ok(htmlB.includes('videos%2Fid_video002'), '%2F 编码形态保留')
+}
+
 console.log('\n== 6. 未导出成片 → 拒绝开启 ==')
 {
   const draft = { ...VIDEO, status: 'draft', result_url: null, result_parts_json: null }
