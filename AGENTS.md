@@ -61,7 +61,7 @@
 - **禁止 TTS 朗读歌词（v3.18）**：成片音轨只保留歌曲原声 + 瓷片叮当声，不得引入 `/api/tts` 或自动念字（除非歌曲本身有人声演唱）；`verify:no-tts` 守护。
 - **纯音乐默认不开歌词但保留球/拨片（v3.17 / v3.19）**：上传后 `config.renderLyrics=false`、`genLyrics=false` 默认 0 句；霜玻风铃关闭歌词渲染时走 `buildAmbientLines` 零宽氛围拨片 + `_drawMarble`，必须保留玻璃球与墙上钢琴拨片（无可见歌词文字）；进入编排台/一键生成必须先显示 `boot-overlay` loading 动画，不得让用户直面白屏/卡顿。
 - 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
-- **移动端导出能力矩阵（v3.94 / P2-62，先量后改）**：移动端导出行为改动前必须先跑 `scripts/research/capability-probe.mjs` 出实测矩阵（`docs/research/mobile-export-matrix.md`）；拿不到真机的格子标「未验证 / 未真机验证」，禁止据外部版本表补假数据。若真机测出某移动浏览器无任何可用录制格式，导出格式区必须给中文可读说明（当前浏览器不支持网页内录制成片）+ 明确桌面浏览器指引，并保留作品库查看与分享链接路径；**禁止只把选项静默置灰、等用户点导出才报错**。本轮无真机证据，未改移动端 UI；后续接入 iPhone 后先实测 MP4 导出（帧数/体积/`readyState≥2`/自检报告无 NaN）再定默认通道。
+- **移动端导出能力矩阵（v3.95 / P2-62，先量后改）**：移动端导出行为改动前必须先跑 `scripts/research/capability-probe.mjs` 出实测矩阵（`docs/research/mobile-export-matrix.md`）；拿不到真机的格子标「未验证 / 未真机验证」，禁止据外部版本表补假数据。已落地条件降级：默认格式不支持自动落可用格式；部分格式被禁即出中文说明（具体格式名 + 桌面版 Chrome / Edge / Safari 指引）；全部不可用时导出按钮禁用 + 可读面板（中文原因 + 桌面指引 + 保留已有成片下载 / 复制分享链接出口）。**禁止**只把选项静默置灰、等用户点导出才报错；技术码 / 堆栈只进折叠诊断。负向断言 `verify:export-unsupported`（stub `isTypeSupported→false`）守这条口径。真机分支 A（触屏小视口默认 MP4 + 真机实测出片帧数/体积/`readyState≥2`/自检无 NaN）仍待 iPhone 接入后补测。
 - 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
 - **AI 配置必须前端可配**：项目涉及 AI 配置（如 `MUSIC_*`）时，必须支持用户在前端弹窗里配置（存本机浏览器、随请求转发，不落库），每个字段旁带「如何申请 / 获取」跳转链接与 `?` 帮助按钮（悬浮/点按显示教程），字段标题标明对应环境变量名；用户自带 API 地址时绝不混用站点 env 密钥（`functions/_shared/aiConfig.ts` + `web/src/aiConfig.js` + `web/src/components/AiConfigDialog.vue`）。
 
@@ -72,6 +72,7 @@ bun run patrol:prod                        # 线上巡检（全量，约 4–5 �
 bun run patrol:prod:quick                  # 线上快速巡检：functional + capture + prod-e2e 建台观测判定（stage 子段中位对基线出「正常/退化/环境」行，落 patrol-summary；本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
 bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export/export2）
 bun run verify:drop                        # 3D 纸墙版（#/drop/:id）端到端 25 项（含导出后自检报告帧数/体积/无 NaN 断言 + 进度序列/单调不减/N==dropTries 真值/无脏文本断言）：需 dev server，含导出帧数与「非静帧」守卫
+bun run verify:export-unsupported          # P2-62 导出能力全不可用态负向断言：stub isTypeSupported→false 降级面板可读/按钮禁用/无脏文本，撤 stub 正常态恢复（需 dev server）
 bun run verify:align                       # 3D 纸墙对位纯函数单测（75 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附与置信度 / 相位估计 / 关卡 offset·lineShifts·分段覆盖（时间锚点）/ 起音缓存载荷校验 / 成片自检报告判定与文件名
 bun run verify:drop:calib                   # 3D 纸墙校准台端到端（32 项，需 dev server）：相位不重建且同帧等价 / 吸附统计 / 拖句 / 分段 auto:false 且段落重切不串段 / 一键自动对位 + A/B / 安全区 / 预检 / 氛围底 / 歌词导入 / 刷新后配置仍在且起音命中缓存（不下载音频）
 bun run verify:marble                      # 布局/物理/时序/F 架/轨道/特效/旁字/多频段节拍 硬门槛

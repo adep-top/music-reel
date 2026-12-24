@@ -137,8 +137,16 @@ let rebuildTimer = 0
 let saveTimer = 0
 let cfgLoaded = false
 const currentT = ref(0)
-const exportFormat = ref('mp4')
 const fmtOptions = exportFormats()
+// P2-62：默认 mp4 不被支持时自动落到第一个可用格式，不把禁用项当成当前值；全不可用态走可读降级面板
+const supportedFmt = fmtOptions.find((f) => f.supported) || null
+const exportFormat = ref(supportedFmt ? supportedFmt.key : 'mp4')
+const exportDisabled = computed(() => !supportedFmt)
+const unsupportedFmtNames = computed(() => fmtOptions.filter((f) => !f.supported).map((f) => f.key.toUpperCase()))
+const fmtNote = computed(() => {
+  if (exportDisabled.value || unsupportedFmtNames.value.length === 0) return ''
+  return `当前浏览器不支持 ${unsupportedFmtNames.value.join(' / ')} 在网页内录制成片；可在桌面版 Chrome / Edge / Safari 浏览器打开本作品导出。`
+})
 // PAY-12：免费基础导出保持「标准」；高清档按次预扣积分（价格由 GET /api/points pricing.exportHdCost 下发）
 const exportQuality = ref('standard')
 const hdCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST) || 0)))
@@ -1503,7 +1511,7 @@ function stopExportElapsedTimer() {
 }
 
 async function onExport() {
-  if (!stage || exporting.value) return
+  if (!stage || exporting.value || exportDisabled.value) return
   // P2-41：超域（快歌长句 / 字数 / 曲长）先拦住导出，给可读归因与缓解入口，不产出破片成片
   if (!frostGuard.value.ok) {
     const v = frostGuard.value.verdict
@@ -1976,7 +1984,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="fmt-field">
             <span class="lab">格式</span>
-            <select v-model="exportFormat" class="fmt" :disabled="exporting">
+            <select v-model="exportFormat" class="fmt" :disabled="exporting || exportDisabled">
               <option v-for="f in fmtOptions" :key="f.key" :value="f.key" :disabled="!f.supported">
                 {{ f.key.toUpperCase() }}{{ f.supported ? '' : '（不支持）' }}
               </option>
@@ -1991,10 +1999,19 @@ onBeforeUnmount(() => {
           <button v-if="!exporting && exportError.visible && exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
             <Icon :name="exportError.retryUpload ? 'upload' : 'film'" :size="15" />{{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
           </button>
-          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok" @click="onExport">
+          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok || exportDisabled" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
           </button>
+        </div>
+        <p v-if="fmtNote" class="fmt-note" data-testid="fmt-note">{{ fmtNote }}</p>
+        <div v-if="exportDisabled" class="fmt-unsupported" data-testid="export-unsupported">
+          <p class="err-title">当前浏览器不支持在本站录制 MP4 / WebM 成片</p>
+          <p class="err">请在桌面版 Chrome / Edge / Safari 浏览器打开本作品后再导出。</p>
+          <div class="err-actions">
+            <a v-if="downloadUrl" class="btn ghost dl download-btn" :href="downloadUrl" :download="downloadName">下载已有成片</a>
+            <button v-if="video?.resultUrl" type="button" class="btn ghost" @click="shareOpen = true">复制分享链接</button>
+          </div>
         </div>
       </div>
     </header>
@@ -2319,7 +2336,7 @@ onBeforeUnmount(() => {
 .tag.rhythm { color: #cfd6ff; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.055); font-variant-numeric: tabular-nums; }
 .tag.rhythm.cache { color: #b9f2d8; border-color: rgba(139,232,192,.42); background: rgba(139,232,192,.1); }
 /* 导出工具条：一条胶囊装下「氛围底 / 格式 / 下载 / 导出」，避免全局 select{width:100%} 把按钮挤成三行 */
-.drop-actions { margin-left: auto; display: flex; min-width: 0; }
+.drop-actions { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; }
 .export-bar {
   display: flex; align-items: center; gap: 6px; padding: 5px;
   border-radius: 14px; background: rgba(255,255,255,.045);
@@ -2342,6 +2359,17 @@ onBeforeUnmount(() => {
 .export-bar .amb.on .dot { background: #b9a6ff; box-shadow: 0 0 6px rgba(185,166,255,.85); }
 .export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
 .export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; }
+/* P2-62：能力不足时的可读降级——格式受限说明 + 全不可用面板，禁止静默置灰 */
+.fmt-note { margin: 0; font-size: 11.5px; color: #e6c9a6; text-align: right; max-width: 420px; }
+.fmt-unsupported {
+  max-width: 420px; padding: 12px 14px; border-radius: 14px;
+  background: rgba(255, 190, 120, .08); border: 1px solid rgba(255, 190, 120, .28);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.fmt-unsupported .err-title { margin: 0; font-size: 13px; font-weight: 600; color: #f3d7b2; }
+.fmt-unsupported .err { margin: 0; font-size: 12px; color: #d9c9b6; }
+.fmt-unsupported .err-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.fmt-unsupported .btn { height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12px; }
 .export-bar .fmt, .export-bar .quality {
   width: auto; min-width: 86px; height: 34px; padding: 0 30px 0 10px;
   border-radius: 10px; font-size: 12px; font-weight: 600;
