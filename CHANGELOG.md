@@ -188,6 +188,15 @@
 ### 验收
 - `bun run verify:invoices` 74/74、`bun run verify:points-page`、`bunx --bun vite build` 全绿；2026-12-22 已上线：`invoices v12` 与 SPA 构建 `2026-12-22T09:54:13.834Z`，线上 `GET /api/invoices/eligible-orders` 200。
 
+## [Unreleased] · 充值成功确认弹窗（PAY-19）
+
+**支付到账后弹出醒目的「充值成功」确认弹窗，用户点确认才关闭，不再只有页内弱提示条。**
+
+### 优化
+- `PointsCenter.vue`：新增全屏成功弹窗（对勾徽标 /「支付成功 · 充值成功」/ 大号到账积分 / 当前余额 / 实付金额 · 渠道 · 订单号），主按钮「好的，知道了」出现即自动聚焦，次按钮「查看充值记录」直接切订单页签；Esc / 点击遮罩可关闭。
+- 支付宝回跳、订单刷新、关单核验三条到账路径统一走 `announcePaid()`：刷新余额与订单后弹窗，保留游客登录引导。
+- 测试与文档：`verify-points-page` 新增 4g 节 10 项；浏览器端到端 15 项全绿；同步 `docs/points-payment.md`、`docs/requirements-marbleFrost.md` v3.81、`docs/plan-marbleFrost.md` PAY-19。
+
 ## [Unreleased] · 支付宝支付回跳自动关闭支付标签（PAY-18）
 
 **修复支付宝跳转收银台支付后留下两个积分中心标签页：支付完成后支付标签自动关闭并聚焦回原积分中心标签。**
