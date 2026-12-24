@@ -160,6 +160,8 @@ export async function platformCreateOrder(
     channel: string
     externalUserRef: string
     returnUrl: string
+    /** 渠道回跳归属：project=回项目 returnUrl（默认）；platform=先回平台托管收银页统一通知/关闭 */
+    returnMode?: 'project' | 'platform'
     callbackUrl: string
   }
 ): Promise<PlatformCreatedOrder> {
@@ -181,6 +183,7 @@ export async function platformCreateOrder(
           channel: input.channel,
           externalUserRef: input.externalUserRef,
           returnUrl: input.returnUrl,
+          ...(input.returnMode === undefined ? {} : { returnMode: input.returnMode }),
           callbackUrl: input.callbackUrl,
         }),
       }),
