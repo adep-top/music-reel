@@ -33,6 +33,7 @@
 | T7 | 声音可调 | 念白音量固定 0.8、不可关闭、无叮当/念白比例 | `config.voice = { enabled, gain, overrides }`（旧作品缺省开启/0.8/无纠正，gain 夹 0–1.5）；编辑器「单字念白」控件组（开关/音量 0–1.2）；`playHitSounds` 与 `renderMixedTrack` 共用 `normalizeVoicePrefs`，关闭后导出不混念白；`verify:voice` 覆盖归一化 | ✅ 2026-12-21（`voice.js`、`Editor.vue`、`exporter.js`） |
 | T8 | 多比例导出与移动端验收 | 画布固定 1080×1920；P0 只验桌面 Chrome | 16:9 / 1:1 布局参数按画布尺寸泛化；iOS Safari / Android Chrome 预览帧率与导出成功率记录（原路线图 P2，暂不排期） | ☐ |
 | T10 | 快歌命中时序优化（T3 观察衍生） | 300+ 拍密集快歌（bass/clav/horns/outfoxing）时序 max 84–95ms、超过 80ms 观测线（p95 仍 25–55.8ms），硬门槛不受影响 | 针对密集快段调优 `planRunTiming` 吸附/布局落点，使真实样本时序 max ≤80ms 全 PASS；作为 P2 follow-up 不阻塞发布 | ☐ |
+| P2-53-D | 单版内部再切让出（物理循环分片） | 为让被合并掉的 `2/6`、`5/6` 也落帧，拟把 `generate()` 内 457 次碰撞模拟循环再分片让出 | 已评估，见 [plan P2-53](plan-marbleFrost.md)「已评估、决定不做」段 | ❌ 不做（已评估 2026-12-24，用户拍板；要动 240Hz 子步 / 457 次碰撞 / ≤2px 穿透判定层，需重跑 `marble:snapshot` + `verify:determinism` + `verify:marble` 全量，风险收益不成比，按 H17 记「不值」，终局不再提议） |
 | T9 | 一键验收 `verify:all` 与 CI | 验证命令分散、无 CI | `bun run verify:all` 串起 tts/voice/marble/rhythm/build（dev server 在线时追加 render/export，`--no-browser` 跳过）；`.github/workflows/verify.yml`（setup-bun → `bun install` → `verify:all -- --no-browser`）；本地全量实测通过（export 31.1s、errors none） | ✅ 2026-12-21（`scripts/verify/verify-all.mjs`、`package.json`、`.github/workflows/verify.yml`） |
 
 ## 建议顺序
