@@ -104,6 +104,11 @@ export default async function layouts(ctx: AdepContext) {
       const ts = now()
       const existing = await db.where('cache_key', key).first()
       if (existing) {
+        // P2-57 补洞：归属他人的行不许抢。fp 兜底键（fp:句数:总长:时长）不含作品 id、与 owner 无关，
+        // 两个访客用同一份歌词/时长会撞同一个键；此时必须保留原 owner，不得改任何字段，更不许换主。
+        if (existing.owner !== owner) {
+          return { __adepHttp: { status: 409, body: { ok: false, error: 'OWNED_BY_OTHER' } } }
+        }
         // 幂等更新：created_at 只首次写，updated_at 每次写；并发下重复写不报错
         await db.where('cache_key', key).update({
           owner,

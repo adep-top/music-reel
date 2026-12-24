@@ -237,6 +237,35 @@ const isoB = await p2.evaluate(async ({ key, vid }) => {
 ok(isoB.r1.body?.hit === false || isoB.r1.status === 404 || isoB.r1.body?.error, 'B 带 videoId 读 A 的布局 → 404/未命中', `status=${isoB.r1.status} ${JSON.stringify(isoB.r1.body).slice(0, 120)}`)
 ok(isoB.r1.body?.entry == null, 'B 响应不含 A 的 entry（不跨访客读）')
 ok(isoB.r2.body?.hit === false && isoB.r2.body?.entry == null, 'B 用自己的键也读不到（owner 不匹配）')
+
+// 2b) PUT 不得抢他人行：fp 兜底键（不含作品 id、与 owner 无关）撞键时，后来者不得覆盖原 owner 的行。
+//     A 先写 seed=2 → B 再写 seed=4 必须被拒（409 OWNED_BY_OTHER）→ A 读回 seed 仍为 2，B 读不到。
+const OWN_KEY = `mr-drop-layout:fp:3:9:30000:p257-${Date.now().toString(36)}`
+const own = await p2.evaluate(async ({ key, vid, aId }) => {
+  const bId = 'v_iso_b_' + Math.random().toString(16).slice(2, 10)
+  const hA = { 'content-type': 'application/json', 'x-visitor-id': aId }
+  const hB = { 'content-type': 'application/json', 'x-visitor-id': bId }
+  const payload = (seed) => JSON.stringify({
+    key, seed, version: 1, levelVersion: 1, configHash: 'p257own',
+    hits: 81, violations: 0, buildMs: 100,
+  })
+  const call = (path, method, headers, body) =>
+    fetch('/api/layouts' + path, { method, headers, body })
+      .then(async (x) => ({ status: x.status, body: await x.json().catch(() => null) }))
+  const aPut = await call('', 'PUT', hA, payload(2))
+  const bPut = await call('', 'PUT', hB, payload(4))
+  const aGet = await call(`?key=${encodeURIComponent(key)}`, 'GET', hA)
+  const bGet = await call(`?key=${encodeURIComponent(key)}`, 'GET', hB)
+  const bPutOwned = await call('', 'PUT', hB, JSON.stringify({
+    key, videoId: vid, seed: 4, version: 1, levelVersion: 1, configHash: 'p257own',
+  }))
+  return { aPut, bPut, aGet, bGet, bPutOwned }
+}, { key: OWN_KEY, vid: VIDEO_ID, aId: visitorA })
+ok(own.aPut.body?.ok === true, 'A 首写该布局键成功', `status=${own.aPut.status}`)
+ok(own.bPut.status === 409 || own.bPut.body?.ok === false, 'B 撞键 PUT 被拒（不抢他人行 OWNED_BY_OTHER）', `status=${own.bPut.status} ${JSON.stringify(own.bPut.body).slice(0, 100)}`)
+ok(own.aGet.body?.hit === true && own.aGet.body?.entry?.seed === 2, 'A 读回仍是自己的 seed=2（行未被 B 改写）', `seed=${own.aGet.body?.entry?.seed}`)
+ok(own.bGet.body?.hit === false && own.bGet.body?.entry == null, 'B 读不到 A 的布局行')
+ok(own.bPutOwned.status === 404, 'B 拿 A 的 videoId PUT → 404（归属校验与读同口径）', `status=${own.bPutOwned.status}`)
 await ctx2.close()
 
 // 3) 服务端不可用反例：拦断 /api/layouts → 建台仍成功（hits>0），read=fail，不报错不白屏

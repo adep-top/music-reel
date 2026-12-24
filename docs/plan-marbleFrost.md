@@ -682,14 +682,15 @@
 
 **实现要点**：
 - **A 键收口**：`fpIdent` / `layoutCacheKey` 从 `Drop.vue` 下沉 `web/src/render/layoutCache.js` 导出；本地键与服务端 `cache_key` 同源（含 `mr-drop-layout:` 前缀）。`simpleHash/manifestSignature/layoutConfigHash` 纯函数不动，`verify:determinism` 断言仍绿。
-- **B 服务端**：`database/schema.sql` 新建 `drop_layouts`（PK `cache_key`、`owner`、`video_id`、`seed/version/level_version/config_hash/hits/violations/build_ms/created_at/updated_at` + `idx_drop_layouts_owner_video`）。`functions/layouts.ts` → `/api/layouts`：GET 归属校验 + owner 匹配读；PUT 严格类型/范围校验 + 身份取 owner + 幂等 upsert；异常 `{ok:false}` 不阻断。
-- **C 前端读写**：本地命中 → `local-cache`；本地未命中 → GET（≤1200ms，失败 `read=fail` 回落重建），命中 `server-cache` 锁版；首建后本地写 + PUT（≤2500ms fire-and-forget，`write=ok|fail`）；命中不回写。`__dropTiming.layoutSource=build|local-cache|server-cache`，新增 `layoutServer:{read,readMs,write,writeMs}`。
+- **B 服务端**：`database/schema.sql` 新建 `drop_layouts`（PK `cache_key`、`owner`、`video_id`、`seed/version/level_version/config_hash/hits/violations/build_ms/created_at/updated_at` + `idx_drop_layouts_owner_video`）。`functions/layouts.ts` → `/api/layouts`：GET 归属校验 + owner 匹配读；PUT 严格类型/范围校验 + 身份取 owner + 幂等 upsert；**撞键归属保护（补洞）**：`existing.owner !== owner` → 409 `OWNED_BY_OTHER`，不改 owner/不更新字段；异常 `{ok:false}` 不阻断。
+- **C 前端读写**：本地命中 → `local-cache`；本地未命中 → GET（≤1200ms，失败 `read=fail` 回落重建），命中 `server-cache` 锁版；首建后本地写 + PUT（≤2500ms fire-and-forget，`write=ok|fail`）；命中不回写。`__dropTiming.layoutSource=build|local-cache|server-cache`，`layoutServer` 挂同一对象引用（补洞：避免值拷贝成永远 `skip` 的快照，PUT 后段状态可读）。
 - **D 失效/清理**：配置哈希 / LEVEL_VERSION / 作品删改 → 键不同天然未命中；`videos.ts` DELETE 级联清本人 `drop_layouts` 行（不跨 owner）。
 
 **验收结果（本地 dev，真跑）**：
 - `verify:drop` 全绿：首建 `build`（hits=81 / seed=1 / version=0 / buildMs=717ms）；全新上下文二次进入 `server-cache`（read=hit 62ms，seed/version/hits 一致 81/81，buildMs 393ms < 717ms）；隔离反例 B 带 videoId 404 `NOT_FOUND`、entry=null，自有键 `hit:false`；`page.route` 拦断 `/api/layouts` → 建台成功 hits=81、`read=fail`、buildMs=1145ms 不挂死、无 pageerror。
 - `verify:isolation` 第 11 节 21 项全绿：归属隔离、非法载荷 400 不落库、幂等更新 `created_at` 保留、删除作品级联清理且不删他人行。
 - 既有门禁不退步：`verify:determinism` 全等、`marble:snapshot` 250 关 sha256 `211b99a2…` 0 diff、`verify:drop:calib` 32 项、`verify:align` 75 项、`verify:marble` / `verify:auto` 38 / `verify:no-tts` 14、`bun run build` markers 8/8。
+- **补洞回归（r2，2026-12-24）**：API 级——A 撞键 PUT 200 `ok:true`；B 同键 PUT 409 `OWNED_BY_OTHER`；A GET 回 seed=2（未被改写），B GET `hit:false`；B 带 A videoId PUT 404。`verify:drop` 全绿（新增 5 条 PUT 归属断言），`determinism/align/isolation/calib/snapshot` 不退步。
 
 **生产上线记录（2026-12-24，commit `56d819a`）**：
 - 迁移：先 `adep db migrate database/schema.sql --plan`（仅 `+table drop_layouts`，新增列 0）；迁移前手动快照 `e9925d3d-917f-47b2-92ce-507df9fad866`（team，1.9MB）；`adep db migrate database/schema.sql --confirm-db music-reel` → **新建表 1、新增列 0、已存在跳过 22**（共执行 33 条语句）；线上表结构与索引 `idx_drop_layouts_owner_video` 核对一致。

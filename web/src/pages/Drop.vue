@@ -731,7 +731,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       layoutSource, layoutCacheKey: layoutSource === 'build' ? null : layoutKey,
       layoutVersion, layoutUsed: layoutSource === 'local-cache' || layoutSource === 'server-cache' ? 'hit' : layoutMiss,
       layoutMissReason: layoutMiss,
-      layoutServer: { read: layoutServer.read, readMs: layoutServer.readMs, write: layoutServer.write, writeMs: layoutServer.writeMs },
+      layoutServer, // P2-57 观测：放同一对象引用，PUT promise 后续 then/finally 的写状态能被巡检读到（避免永远快照成 skip）
       pick: picked?.all || null,
       // R8 迁移（v3.36）：节拍缓存命中与就位耗时就写在默认路径上，巡检不必再绕旧版编排台
       rhythmSource: rhythmFrom.value,
