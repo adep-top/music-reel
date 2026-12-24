@@ -410,7 +410,12 @@ export default async function points(ctx: AdepContext) {
         subject: `Music Reel · ${pkg.points} 积分`,
         channel: effectiveChannel,
         externalUserRef: owner,
-        returnUrl: `${baseCfg.appPublicUrl}/#/points`,
+        // 支付宝跳转收银台支付成功后会在新标签里回跳 returnUrl：
+        // 指向桥接页 #/pay-return/<orderId>，由它通知原标签查单并自动关闭自己，避免留下两个积分中心标签页。
+        returnUrl:
+          effectiveChannel === 'alipay'
+            ? `${baseCfg.appPublicUrl}/#/pay-return/${encodeURIComponent(orderId)}`
+            : `${baseCfg.appPublicUrl}/#/points`,
         callbackUrl: `${baseCfg.appPublicUrl}/api/points-pay-notify`,
       })
       const updatedTs = now()

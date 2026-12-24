@@ -45,9 +45,13 @@ const syncing = ref(false)
 const payStatusText = ref('')
 const POLL_INTERVAL_MS = 2500
 const MAX_POLLS = 240
+const ALIPAY_WINDOW_NAME = 'music-reel-alipay'
+const PAY_RETURN_CHANNEL = 'music-reel-pay-return'
+const PAY_RETURN_STORAGE_KEY = 'music-reel:pay-return'
 let pollTimer = null
 let pollCount = 0
 let syncQueued = false
+let payReturnChannel = null
 
 // ---------- 页签（PAY-03；后续 PAY-05 发票页签在此追加） ----------
 const TABS = [
@@ -348,6 +352,56 @@ function onMessage(ev) {
   if (!pay.value || data.outTradeNo !== pay.value.id) return
   if (data.paid) syncCurrent(true)
   else if (data.closed) onClosed()
+}
+
+// 支付宝收银台在新窗口打开：必须用 window.open（保留脚本打开关系），回跳页才能 window.close() 自动关掉自己。
+function openAlipay() {
+  const url = pay.value?.payUrl
+  if (!url) return
+  if (typeof window === 'undefined') return
+  const win = window.open(url, ALIPAY_WINDOW_NAME)
+  if (!win) {
+    errorText.value = '浏览器拦截了支付宝支付窗口，请允许本站弹出窗口后重试'
+    return
+  }
+  errorText.value = ''
+  try {
+    win.focus?.()
+  } catch {
+    /* 忽略 */
+  }
+}
+
+// 支付宝回跳桥接页通知（BroadcastChannel / localStorage / opener postMessage 三路兜底）
+function onPayReturnNotice(rawOrderId) {
+  const orderId = typeof rawOrderId === 'string' ? rawOrderId : ''
+  if (pay.value) {
+    if (!orderId || orderId === pay.value.id) {
+      syncCurrent(true)
+      return
+    }
+    reload()
+    return
+  }
+  reload()
+  if (ordersState.loaded) loadOrders(true)
+}
+
+function onPayReturnMessage(ev) {
+  if (ev.origin !== window.location.origin) return
+  const data = ev.data
+  if (!data || data.source !== 'music-reel-pay-return' || data.type !== 'pay-return') return
+  onPayReturnNotice(data.orderId)
+}
+
+function onPayReturnStorage(ev) {
+  if (ev.key !== PAY_RETURN_STORAGE_KEY || !ev.newValue) return
+  try {
+    const data = JSON.parse(ev.newValue)
+    if (data?.type === 'pay-return') onPayReturnNotice(data.orderId)
+  } catch {
+    /* 忽略非法载荷 */
+  }
 }
 
 async function buy(pkg) {
@@ -1277,6 +1331,20 @@ watch(
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
+  window.addEventListener('message', onPayReturnMessage)
+  window.addEventListener('storage', onPayReturnStorage)
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      payReturnChannel = new BroadcastChannel(PAY_RETURN_CHANNEL)
+      payReturnChannel.onmessage = (ev) => {
+        const data = ev?.data
+        if (!data || data.type !== 'pay-return') return
+        onPayReturnNotice(data.orderId)
+      }
+    }
+  } catch {
+    /* 不支持 BroadcastChannel 时靠 storage / opener 兜底 */
+  }
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
   reload()
@@ -1290,6 +1358,16 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mpUnmounted = true
   window.removeEventListener('message', onMessage)
+  window.removeEventListener('message', onPayReturnMessage)
+  window.removeEventListener('storage', onPayReturnStorage)
+  if (payReturnChannel) {
+    try {
+      payReturnChannel.close()
+    } catch {
+      /* 忽略 */
+    }
+    payReturnChannel = null
+  }
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('keydown', onKeydown)
   stopPoll()
@@ -1374,16 +1452,10 @@ onBeforeUnmount(() => {
         <div v-if="isAlipayRedirect" class="pay-alipay" data-testid="pay-alipay-panel">
           <span class="pay-alipay-mark" aria-hidden="true">支</span>
           <p class="pay-alipay-title">使用支付宝完成支付</p>
-          <p class="pay-alipay-hint">点击下方按钮前往支付宝收银台；支付成功后返回本页即可看到积分到账，当前弹窗也会自动确认入账。</p>
-          <a
-            class="pay-alipay-btn"
-            :href="pay.payUrl"
-            target="_blank"
-            rel="noopener"
-            data-testid="pay-alipay-link"
-          >
+          <p class="pay-alipay-hint">点击下方按钮前往支付宝收银台；支付成功后支付宝标签会自动关闭并回到本页，积分自动到账。</p>
+          <button type="button" class="pay-alipay-btn" data-testid="pay-alipay-link" @click="openAlipay">
             打开支付宝收银台
-          </a>
+          </button>
         </div>
         <iframe
           v-else
@@ -2245,7 +2317,7 @@ onBeforeUnmount(() => {
 .pay-alipay-mark { display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 54px; border-radius: 15px; background: #1677ff; color: #fff; font-size: 28px; font-weight: 800; line-height: 1; }
 .pay-alipay-title { margin: 4px 0 0; font-size: 19px; font-weight: 800; }
 .pay-alipay-hint { margin: 0; max-width: 390px; font-size: 13px; line-height: 1.7; color: #64748b; }
-.pay-alipay-btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 4px; padding: 12px 26px; border-radius: 12px; background: #1677ff; color: #fff; font-size: 15px; font-weight: 700; text-decoration: none; box-shadow: 0 8px 22px rgba(22, 119, 255, 0.28); }
+.pay-alipay-btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 4px; padding: 12px 26px; border: 0; border-radius: 12px; background: #1677ff; color: #fff; font-family: inherit; font-size: 15px; font-weight: 700; text-decoration: none; cursor: pointer; box-shadow: 0 8px 22px rgba(22, 119, 255, 0.28); }
 .pay-alipay-btn:hover { background: #0f65e0; }
 
 /* ---------- 发票页签 ---------- */

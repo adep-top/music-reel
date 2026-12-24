@@ -10,7 +10,7 @@
    - 平台下单失败则本地关单，返回安全文案。
 3. 支付浮层按订单渠道呈现：
    - **微信支付**：内嵌 `<iframe src="https://adep.top/pay/:orderNo?token=…">`，平台收银台把 `weixin://` 码串在本地用 `qrcode-generator` 渲染为二维码；
-   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单 `payUrl` 保存平台返回的支付宝 `checkoutUrl`，浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮（新窗口打开支付宝，支付完成后回跳 `https://music-reel.adep.top/#/points`）；若平台后续切到当面付二维码模式，则保存托管收银页 `payUrl` 并继续内嵌 iframe 渲染二维码；
+   - **支付宝（平台 `ALIPAY_CHECKOUT_MODE=redirect` 跳转收银台）**：订单 `payUrl` 保存平台返回的支付宝 `checkoutUrl`，浮层展示「使用支付宝完成支付」面板与「打开支付宝收银台」按钮——点击用 `window.open(url, 'music-reel-alipay')` 打开支付标签（保留脚本打开关系）；订单 `returnUrl` 指向桥接页 `https://music-reel.adep.top/#/pay-return/<orderId>`，支付成功后支付宝把支付标签跳回该页，桥接页通过 BroadcastChannel / localStorage / opener postMessage 通知原积分中心标签立即查单、聚焦原标签并自动 `window.close()` 关掉支付标签（关不掉时展示兜底出口，不白屏）；原标签确认到账后收起支付浮层。若平台后续切到当面付二维码模式，则保存托管收银页 `payUrl` 并继续内嵌 iframe 渲染二维码；
    - **沙盒渠道（`sandbox`）**：显示「沙盒测试 · 不产生真实扣款」与「模拟支付成功（沙盒）」按钮。
 4. 平台支付状态变更（支付成功 / 关闭）时，收银台向 `window.parent` 发送 `postMessage`：
    `{ source: 'adep-checkout', type: 'payment-status', orderNo, outTradeNo, status, paid, closed, amountMinor, currency, channel }`，
@@ -275,6 +275,12 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 
 - API 冒烟：`GET /api/points` 套餐 3 档；`POST /api/points/order {packageId:"p10"}` → `channel=sandbox`、平台单 `ORD-20261221-*`、`payUrl` 主机 `adep.top`；伪造回调返回 `paid:false` 余额保持 0；平台沙盒模拟支付后平台单 `fulfilled`，平台回调自动入账余额 10，重复 `order-status`/`points-pay-notify` 均不再加余额。
 - 浏览器端到端：`music-reel.adep.top` 点击「积分」→ 浮层 → 购买体验包 → iframe 内显示「Music Reel · 10 积分」「沙盒测试 · 不产生真实扣款」「模拟支付成功（沙盒）」→ 点击后外层收到 postMessage 并显示「支付成功，已到账 10 积分」，余额 0→10，订单列表出现「10 积分 · ¥1 · 已支付」。
+
+## 支付宝回跳自动关闭验收（2026-12-24）
+
+- 问题：支付宝跳转收银台支付完成后，`returnUrl` 原指 `/#/points`，新开的支付标签与原来的积分中心标签都停在 `#/points?tab=recharge`，出现两个重复标签页。
+- 修复：支付宝订单 `returnUrl` 改为 `/#/pay-return/<orderId>`（其他渠道不变）；新增懒加载桥接页 `web/src/pages/PayReturn.vue`（路由 `#/pay-return/:orderId?`）；`PointsCenter.vue` 改用 `window.open(url, 'music-reel-alipay')` 打开支付宝并监听回跳通知三路（BroadcastChannel / storage / opener postMessage）立即查单入账。
+- 实测：`bun run verify:points-page` 新增 4f 节 10 项全绿；`bun run verify:points` 无回归；`bun run build` 通过（`PayReturn` 独立懒加载 chunk，不拖首屏包）；浏览器端到端 12 项全绿（mock 平台 + 模拟支付宝收银台回跳）：新标签打开支付宝 → 回跳 `#/pay-return/ord?charset=...` → 支付标签自动关闭 → 原标签显示「支付成功，已到账 10 积分」、支付浮层收起、查单触发 1 次、无页面错误；直接打开桥接页（非脚本打开、无法自关）显示兜底出口并可跳转积分中心。
 
 ## 双渠道选择验收（2026-12-22）
 

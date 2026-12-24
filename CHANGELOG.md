@@ -188,6 +188,17 @@
 ### 验收
 - `bun run verify:invoices` 74/74、`bun run verify:points-page`、`bunx --bun vite build` 全绿；2026-12-22 已上线：`invoices v12` 与 SPA 构建 `2026-12-22T09:54:13.834Z`，线上 `GET /api/invoices/eligible-orders` 200。
 
+## [Unreleased] · 支付宝支付回跳自动关闭支付标签（PAY-18）
+
+**修复支付宝跳转收银台支付后留下两个积分中心标签页：支付完成后支付标签自动关闭并聚焦回原积分中心标签。**
+
+### 修复
+- `functions/points.ts`：支付宝订单 `returnUrl` 由 `/#/points` 改为 `/#/pay-return/<orderId>`（其他渠道不变）。
+- 新增 `web/src/pages/PayReturn.vue`（路由 `#/pay-return/:orderId?`，懒加载）：回跳后通过 BroadcastChannel / localStorage / opener postMessage 通知原标签查单，聚焦原标签并自动 `window.close()` 关闭自己；浏览器阻止自动关闭时展示「关闭本页」与「前往积分中心查看余额」兜底出口。
+- `web/src/components/PointsCenter.vue`：支付宝收银台改用 `window.open(url, 'music-reel-alipay')` 打开（保留脚本打开关系，支付标签才能自关；重复点击复用同一标签）；原标签监听三路回跳通知立即查单确认入账并收起支付浮层。
+- 测试：`scripts/verify/verify-points-page.mjs` 新增 4f 节 10 项静态断言；浏览器端到端 12 项（模拟支付宝回跳 → 标签自动关闭 → 原标签显示到账）。
+- 文档同步：`docs/points-payment.md`、`docs/requirements-marbleFrost.md` v3.79、`docs/plan-marbleFrost.md` PAY-18、`README.md`。
+
 ## [Unreleased] · 免费领积分（公众号关注奖励 / 每日签到，PAY-15）
 
 **参照 `image-text-edit` 接入 adep 平台通用 app-rewards：关注公众号一次性 +25、每日签到 +2，积分入本应用账本；仅登录账号可领，本地幂等。**
