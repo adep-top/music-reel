@@ -392,6 +392,38 @@ const e2b = await c2.p.evaluate(() => window.__dropExport?.() || null)
 ok(e2b?.encodeRuns === 1, '重试只补上传、未重编码（encodeRuns 仍=1）', `encodeRuns=${e2b?.encodeRuns} uploadRuns=${e2b?.uploadRuns}`)
 await c2.ctx.close()
 
+// 反证②b：连续两次补上传失败 → 第三次成功；两次失败之间编码产物与本地下载链接都保留（「只补上传」不是一次性的）
+const c4 = await openReadyDrop()
+await c4.p.route('**/api/videos/**', (route) => route.abort())
+await c4.p.click('.drop-actions button.btn.primary')
+await c4.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+const e4a = await c4.p.evaluate(() => ({ ...(window.__dropExport?.() || {}), dl: !!document.querySelector('a[download]') }))
+ok(e4a.encodeRuns === 1, '第一次失败前编码只跑一次', `encodeRuns=${e4a.encodeRuns}`)
+ok(e4a.uploadRuns === 1, '第一次补上传失败（uploadRuns=1）', `uploadRuns=${e4a.uploadRuns}`)
+ok(e4a.dl, '第一次失败后本地下载链接仍在（产物未被丢弃）')
+ok(e4a.error?.retryUpload === true, '第一次失败保留产物、可继续只补上传', `retryUpload=${e4a.error?.retryUpload}`)
+// 第二次补上传仍失败
+await c4.p.click('[data-testid=retry-export-btn]')
+await c4.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+const e4b = await c4.p.evaluate(() => ({ ...(window.__dropExport?.() || {}), dl: !!document.querySelector('a[download]') }))
+ok(e4b.encodeRuns === 1, '第二次失败前仍未重编码', `encodeRuns=${e4b.encodeRuns}`)
+ok(e4b.uploadRuns === 2, '第二次补上传失败（uploadRuns=2）', `uploadRuns=${e4b.uploadRuns}`)
+ok(e4b.dl, '第二次失败后本地下载链接仍在（产物未被丢弃）')
+ok(e4b.error?.retryUpload === true, '第二次失败仍保留产物、可继续只补上传', `retryUpload=${e4b.error?.retryUpload}`)
+// 恢复网络 → 第三次补上传成功
+await c4.p.unroute('**/api/videos/**')
+await c4.p.click('[data-testid=retry-export-btn]')
+await c4.p.waitForFunction(async (id) => {
+  const visitor = localStorage.getItem('music-reel-visitor-id') || ''
+  const r = await fetch('/api/videos?id=' + encodeURIComponent(id), { headers: { 'x-visitor-id': visitor } }).then((x) => x.json())
+  return !!(r.video || r)?.resultUrl
+}, c4.vid, { timeout: 180000 })
+const e4c = await c4.p.evaluate(() => ({ ...(window.__dropExport?.() || {}), dl: !!document.querySelector('a[download]') }))
+ok(e4c.encodeRuns === 1, '第三次成功后编码仍只跑一次（encodeRuns=1）', `encodeRuns=${e4c.encodeRuns}`)
+ok(e4c.uploadRuns === 3, '上传共跑三次（uploadRuns=3，前两次失败 + 第三次成功）', `uploadRuns=${e4c.uploadRuns}`)
+ok(e4c.dl, '成功后本地下载链接仍在')
+await c4.ctx.close()
+
 // 反证③④：在途切路由被拦下（leave-mask）；放弃并离开即取消，不产生已导出记录、不留孤儿成片
 const c3 = await openReadyDrop()
 await c3.p.click('.drop-actions button.btn.primary')
@@ -408,6 +440,11 @@ await c3.p.click('[data-testid=leave-mask] .leave-box button.ghost')
 await c3.p.waitForFunction(() => (window.__dropExport?.() || {}).cancelled === true, null, { timeout: 30000 })
 const e3 = await c3.p.evaluate(() => window.__dropExport?.() || null)
 ok(e3?.cancelled === true, '放弃并离开后进入取消态', `cancelled=${e3?.cancelled}`)
+const e3ui = await c3.p.evaluate(() => ({
+  reason: document.querySelector('[data-testid=export-error] .err')?.innerText || '',
+  hint: document.querySelector('.export-elapsed')?.innerText || '',
+}))
+ok(/临时分片|临时对象|不会合成|不登记/.test(`${e3ui.reason} ${e3ui.hint}`), '取消提示写明已上传临时分片的去向（不合成/不登记/服务端临时对象）', `${e3ui.reason} ${e3ui.hint}`)
 const orphan3 = await savedResultUrl(c3.p, c3.vid)
 ok(!orphan3.resultUrl, '取消后无「已导出」记录、无孤儿成片', `status=${orphan3.status} resultUrl=${orphan3.resultUrl}`)
 await c3.ctx.close()

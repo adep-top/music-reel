@@ -1459,7 +1459,7 @@ const EXPORT_ERROR_TEXT = {
   quota: { title: '存储空间不足', reason: '成片超过服务端存储配额，建议降低码率或缩短时长后重试。' },
   network: { title: '网络超时或中断', reason: '上传连接在单片 45 秒 / 合片 120 秒内未完成，或网络被断开；恢复网络后可只重试上传，已编码的成片仍在本机。' },
   server: { title: '服务暂时不可用', reason: '服务端返回 5xx，稍后可只重试上传。' },
-  cancelled: { title: '已取消', reason: '已取消，未生成成片；本次高清导出积分已退回。' },
+  cancelled: { title: '已取消', reason: '已取消，未生成成片；已上传的临时分片不会合成成片、也不登记作品，属于服务端临时对象，当前无即时删除接口，随服务端定期清理回收。本次高清导出积分已退回。' },
 }
 
 function resetExportProgress() {
@@ -1630,6 +1630,8 @@ async function runExport(pcInfo, heldAttempt, isHd) {
       else toast('成片已保存，但高清导出积分结算延迟，请稍后在积分明细核对', 'error')
     }
     toast(isHd ? '高清成片已导出并保存到作品库（附自检报告）' : '成片已导出并保存到作品库（附自检报告）', 'success')
+    // 登记成功：编码产物句柄释放（下载链接继续保留供本地下载），新一轮导出 / 取消 / 卸载再回收
+    cachedBlob = null
   } catch (err) {
     console.error('[drop] 导出失败', err)
     const kind = classifyExportError(err)
@@ -1654,7 +1656,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
       toast(`导出失败：${friendlyError(err)}（高清积分已预扣，重试成功后结算）`, 'error')
     }
     const meta = EXPORT_ERROR_TEXT[kind] || EXPORT_ERROR_TEXT.encode
-    exportError.visible = kind !== 'cancelled'
+    exportError.visible = true
     exportError.title = meta.title
     exportError.reason = meta.reason
     exportError.kind = kind
@@ -1684,24 +1686,32 @@ function retryExport() {
         if (settled) activeHoldAttempt = ''
       }
       toast('成片已导出并保存到作品库（附自检报告）', 'success')
+      // 登记成功：编码产物句柄释放（下载链接继续保留供本地下载）
+      cachedBlob = null
     }).catch(async (err) => {
       console.error('[drop] 补上传失败', err)
       const kind = classifyExportError(err)
       exportObs.lastError = String(err?.code || err?.message || err || '').slice(0, 120)
-      if (currentHoldAttempt) {
-        const refunded = await refundHdHold(video.value.id, currentHoldAttempt)
-        activeHoldAttempt = ''
-        void refunded
+      const cancelled = kind === 'cancelled'
+      if (cancelled) {
+        // 取消：释放编码产物与本地下载链接，退预扣
+        if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
+        if (downloadUrl.value) { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = '' }
+        if (currentHoldAttempt) {
+          const refunded = await refundHdHold(video.value.id, currentHoldAttempt)
+          activeHoldAttempt = ''
+          void refunded
+        }
       }
-      if (cachedBlob) { URL.revokeObjectURL(cachedBlob.blob); cachedBlob = null }
-      if (downloadUrl.value) { URL.revokeObjectURL(downloadUrl.value); downloadUrl.value = '' }
+      // 补上传失败（非取消）：编码产物 blob 与本地下载链接都保留，可继续「只补上传」；
+      // 不靠丢产物省内存——同一 blob 只留一份，新一轮导出 / 取消 / 卸载页面才释放。预扣暂保留，成功结算、取消或卸载再退。
       const meta = EXPORT_ERROR_TEXT[kind] || EXPORT_ERROR_TEXT.encode
       exportError.visible = true
       exportError.title = meta.title; exportError.reason = meta.reason
       exportError.kind = kind
       exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
-      exportError.retryUpload = !!cachedBlob
-      exportPhase.value = 'error'
+      exportError.retryUpload = !cancelled && !!cachedBlob
+      exportPhase.value = cancelled ? 'cancelled' : 'error'
     }).finally(() => {
       stopExportElapsedTimer(); exportCtrl = null; exporting.value = false
       if (exportPromise === p) exportPromise = null
@@ -1854,6 +1864,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
+  if (cachedBlob) { cachedBlob.blob?.close?.(); cachedBlob = null }
   if (audio) { audio.pause(); audio.src = '' }
   disposeAmbient()
   destroyStage()
@@ -1906,7 +1917,7 @@ onBeforeUnmount(() => {
           <button v-if="exporting" class="btn ghost cancel-export" data-testid="cancel-export-btn" @click="cancelExport">
             <Icon name="x" :size="15" />取消导出
           </button>
-          <button v-if="!exporting && exportError.visible" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
+          <button v-if="!exporting && exportError.visible && exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
             <Icon :name="exportError.retryUpload ? 'upload' : 'film'" :size="15" />{{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
           </button>
           <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok" @click="onExport">
@@ -1962,7 +1973,7 @@ onBeforeUnmount(() => {
             <p class="err-title">{{ exportError.title }}</p>
             <p class="err">{{ exportError.reason }}</p>
             <div class="err-actions">
-              <button class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
+              <button v-if="exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
                 {{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
               </button>
             </div>
