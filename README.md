@@ -171,12 +171,13 @@ docker compose up --build     # http://localhost:8108
 bun run release                 # 统一发布入口：隔离 worktree 构建 → 发布锁互斥 → 上传 → 线上身份复核 → 账本/身份表
 bun run release --only functions # 只发布云函数
 bun run release --dry-run       # 只在隔离 worktree 构建 + 本地预检，不实际上传
-bun run verify:prod-markers      # 只读核对线上标记 / 版本 / 缓存头（发布后复核、巡检常驻）
+bun run release --status        # 只读诊断：锁持有者判活 / worktree 残留 / 上次发布结果与中止阶段 / 线上 manifest vs HEAD（不取锁、不建 worktree、不上传）
+bun run verify:prod-markers      # 只读核对线上标记 / 版本 / 缓存头 / index chunk md5 完整性（发布后复核、巡检常驻）
 bun run patrol:lite              # 弱网最小判活（只读、无浏览器、预算 50,000B）：以 release-manifest.json 清单为准，chunk HEAD 探活 + 版本 + 8 标记 + 缓存头；任一失败 exit 1
 bun run dev:worktree            # 仓库外隔离 worktree 起 dev server（--branch / --detached / --port），端口被占拒绝并打印占用者
 ```
 
-- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。`bun run release` 默认发当前 HEAD，`--sha=` 仅用于补发历史 commit。发布后门禁复核最多 3 轮退避重试，仍有 unknown 非零退出（meta 记 `verificationComplete:false` + `unknownItems`；`--only functions` 为 `null`），复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）。身份表落 `output/release/<时间戳>/meta.json`。口径详见 `docs/research/release-pipeline.md`。
+- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。`bun run release` 默认发当前 HEAD，`--sha=` 仅用于补发历史 commit。发布后门禁复核最多 3 轮退避重试，仍有 unknown 非零退出（meta 记 `verificationComplete:false` + `unknownItems`；`--only functions` 为 `null`），复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）/ index chunk md5 与清单一致。身份表落 `output/release/<时间戳>/meta.json`。发布锁按进程启动时间 + 命令指纹判活（pid 复用不误判、只探活不 kill），中断后 `--status` 可查停在哪一步。口径详见 `docs/research/release-pipeline.md` 与 `docs/research/release-atomicity.md`。
 
 ### 验证（marbleFrost）
 
