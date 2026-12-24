@@ -881,6 +881,12 @@
 - `verify:drop` / `verify:share` / `verify:auto:e2e`（21/0）/ `verify:export-unsupported` / `verify:ai-ui` / `verify:ux` / `verify:export` / `verify:export2` / `verify:points-ops` 全绿；`bun run build` markers 8/8；`verify:prod-markers` 全绿（sha=d34bdc2，`index-D6JVwDjc.js` / `Drop-WVVgTWxy.js`，md-v16 / level=1）。
 - 冷环境重走：两条路径 `shareEntryVisible=true`、分享链接可开（A 轮 V3D4UVEB、B 轮 6YYS2XBK）；修复前对照截图 `run1b-A5/B4`、修复后 `run2-A5/B5`；走查夹具 4 访客 videos/songs 已清理。
 
+**复核轮补口（门禁 + 观测终态，2026-12-25）**：
+- 旧门禁为何没抓住这个 P1：`verify:drop` 等的是 `a[download]`，而下载链接在**编码完成、上传开始前**就挂上了（设计如此：上传失败也要能本地下载），于是「导出成功」判定早于「上传登记完成」，既没等到登记落定、也从未断言过分享入口。
+- 现在补两条真断言（主路径）：①`__dropExport().phase` 落终态 `done` 且 `lastError` 空；②报告卡出现 `[data-testid=share-entry]`，并点进去断言弹层真的给出 `/api/share/<code>` 链接（不是只查元素存在）。
+- **反证**：临时删掉 `runExport()` 的 `res.video` 回写后重跑 → 恰好 1 项红、exit 1；恢复后 74 项全绿（同时 `verify:auto:e2e` 21/0、`verify:export-unsupported`、`verify:share` 全绿）。
+- 观测口径修正：成功路径此前 phase 停在 `upload`（违反 v3.83「终态不得停留 upload/render」），现两条成功分支落 `done`，`exportHint` 增 `done → 成片已保存`；门禁等待谓词改用终态真信号，不再靠超时兜底。
+
 **P2 记录（未改）**：
 - 顶栏 97px 两行（品牌文字 ≤760 隐藏，导航折第二行）；移动端「AI 配置」裁成齿轮 +「AI」、开源入口只剩 GitHub 图标 + ★1（文字媒体查询隐藏，aria-label 在位）。
 - 求 Star 浮层 hover/focus-within 才显，触屏无 hover，求赞文案移动端不可达；GitHub 链接可达。**待拍板**：tap 切换浮层 / 点按展开一次（中等成本，需不与 GitHub 跳转冲突）。

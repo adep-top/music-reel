@@ -178,6 +178,37 @@ if (got) {
   }))
   ok(btns.card && btns.n >= 2, '报告卡与下载按钮出现在页面', `buttons=${btns.n}`)
 
+  // P2-64：导出登记成功后当前会话必须立刻出「分享」入口（登记响应的作品行要回写本地）。
+  // 修复前实测：服务端 resultUrl/coverUrl 已就位，但 v-if="video?.resultUrl" 仍按上传前的空值判隐藏，
+  // 作者出片后当场找不到分享按钮、刷新才出现（P1-1）。这条断言就是守那个回归。
+  // 注意：上面的 a[download] 在编码完成、上传开始前就挂上了（成片失败也能本地下载），
+  // 所以必须先等上传落定再断言，否则测的只是「上传还没结束」这个中间态。
+  const settled = await page.waitForFunction(() => {
+    const e = window.__dropExport?.()
+    return !!e && ['done', 'error', 'cancelled'].includes(e.phase)
+  }, null, { timeout: 600000 }).then(() => true).catch(() => false)
+  const settleObs = await page.evaluate(() => window.__dropExport?.() || null)
+  ok(settled && settleObs?.phase === 'done' && !settleObs?.lastError,
+    '导出登记落定（上传完成、无错误）', `phase=${settleObs?.phase} lastError=${settleObs?.lastError || ''}`)
+  const shareBtn = await page.$('[data-testid=export-report] [data-testid=share-entry]')
+  ok(!!shareBtn, '导出后当前会话即出现「分享」入口（不需刷新页面）', shareBtn ? '' : '未找到 [data-testid=share-entry]')
+  if (shareBtn) {
+    await shareBtn.click()
+    await page.waitForSelector('.modal-mask .share-card', { timeout: 15000 }).catch(() => {})
+    let dlg = await page.evaluate(() => document.querySelector('.modal-mask .share-card')?.innerText.replace(/\s+/g, ' ').trim() || '')
+    if (/开启分享/.test(dlg)) {
+      await page.click('.modal-mask .share-card .modal-actions button.btn.primary')
+      await page.waitForFunction(
+        () => /链接已开启/.test(document.querySelector('.modal-mask .share-card')?.innerText || ''),
+        null, { timeout: 20000 }).catch(() => {})
+      dlg = await page.evaluate(() => document.querySelector('.modal-mask .share-card')?.innerText.replace(/\s+/g, ' ').trim() || '')
+    }
+    ok(/链接已开启/.test(dlg) && /\/api\/share\//.test(dlg), '分享入口可用：弹层给出可分享链接', dlg.slice(0, 80))
+    // 关掉弹层（点遮罩空白处），不影响后续断言
+    await page.mouse.click(6, 6)
+    await page.waitForSelector('.modal-mask .share-card', { state: 'detached', timeout: 5000 }).catch(() => {})
+  }
+
   // P2-58 观测：编码/上传各一次、帧数终值对齐报告、片数终值==总数、序列单调不减、文案无脏值
   const obs = await page.evaluate(() => window.__dropExport?.() || null)
   const sample = await page.evaluate(() => window.__p258sample || { frames: [], parts: [], texts: [] })

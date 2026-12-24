@@ -65,7 +65,7 @@ const sections = ref([])
 const seed = ref(1)
 const exporting = ref(false)
 const exportPct = ref(0)
-const exportPhase = ref('') // '' | render | upload | error | cancelled
+const exportPhase = ref('') // '' | render | upload | done | error | cancelled
 const downloadUrl = ref('')
 const shareOpen = ref(false)
 const downloadName = ref('reel.mp4')
@@ -203,6 +203,7 @@ const exportHint = computed(() => {
   if (!exporting.value) return ''
   if (exportPhase.value === 'cancelled') return '已取消，未生成成片'
   if (exportPhase.value === 'error') return '导出中断，可重试'
+  if (exportPhase.value === 'done') return '成片已保存'
   if (exportPhase.value === 'upload') {
     if (exportUploadMode.value === 'chunks' && exportParts.total > 0) return `上传成片 ${exportParts.done}/${exportParts.total} 片`
     return `上传成片 ${Math.round(exportPct.value)}%`
@@ -1662,6 +1663,10 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     toast(isHd ? '高清成片已导出并保存到作品库（附自检报告）' : '成片已导出并保存到作品库（附自检报告）', 'success')
     // 登记成功：编码产物句柄释放（下载链接继续保留供本地下载），新一轮导出 / 取消 / 卸载再回收
     cachedBlob = null
+    // 观测终态不能停在 upload/render（v3.83 口径）：成功也要落到 done，
+    // 否则只看 __dropExport 的巡检分不清「已上传完成」和「还在上传」。
+    exportObs.phase = 'done'
+    exportPhase.value = 'done'
   } catch (err) {
     console.error('[drop] 导出失败', err)
     const kind = classifyExportError(err)
@@ -1729,6 +1734,8 @@ function retryExport() {
       toast('成片已导出并保存到作品库（附自检报告）', 'success')
       // 登记成功：编码产物句柄释放（下载链接继续保留供本地下载）
       cachedBlob = null
+      exportObs.phase = 'done'
+      exportPhase.value = 'done'
     }).catch(async (err) => {
       console.error('[drop] 补上传失败', err)
       const kind = classifyExportError(err)
@@ -2121,7 +2128,7 @@ onBeforeUnmount(() => {
             <button class="btn ghost sm" @click="downloadReport('md')">下载报告 .md</button>
             <button class="btn ghost sm" @click="downloadReport('json')">.json</button>
             <button class="btn ghost sm" @click="copyReport">复制结论</button>
-            <button v-if="video?.resultUrl" class="btn ghost sm" @click="shareOpen = true"><Icon name="share" :size="13" />分享</button>
+            <button v-if="video?.resultUrl" class="btn ghost sm" data-testid="share-entry" @click="shareOpen = true"><Icon name="share" :size="13" />分享</button>
           </div>
         </div>
       </div>
