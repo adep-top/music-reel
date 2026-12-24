@@ -61,6 +61,7 @@
 - **禁止 TTS 朗读歌词（v3.18）**：成片音轨只保留歌曲原声 + 瓷片叮当声，不得引入 `/api/tts` 或自动念字（除非歌曲本身有人声演唱）；`verify:no-tts` 守护。
 - **纯音乐默认不开歌词但保留球/拨片（v3.17 / v3.19）**：上传后 `config.renderLyrics=false`、`genLyrics=false` 默认 0 句；霜玻风铃关闭歌词渲染时走 `buildAmbientLines` 零宽氛围拨片 + `_drawMarble`，必须保留玻璃球与墙上钢琴拨片（无可见歌词文字）；进入编排台/一键生成必须先显示 `boot-overlay` loading 动画，不得让用户直面白屏/卡顿。
 - 导出默认 WebM；MP4 仅在浏览器 `MediaRecorder.isTypeSupported` 支持 H.264/AAC 时可选（不支持置灰）。
+- **移动端导出能力矩阵（v3.94 / P2-62，先量后改）**：移动端导出行为改动前必须先跑 `scripts/research/capability-probe.mjs` 出实测矩阵（`docs/research/mobile-export-matrix.md`）；拿不到真机的格子标「未验证 / 未真机验证」，禁止据外部版本表补假数据。若真机测出某移动浏览器无任何可用录制格式，导出格式区必须给中文可读说明（当前浏览器不支持网页内录制成片）+ 明确桌面浏览器指引，并保留作品库查看与分享链接路径；**禁止只把选项静默置灰、等用户点导出才报错**。本轮无真机证据，未改移动端 UI；后续接入 iPhone 后先实测 MP4 导出（帧数/体积/`readyState≥2`/自检报告无 NaN）再定默认通道。
 - 凭据类参数通过环境变量或 `~/.config` 引用，不写入代码、提示词或文档。
 - **AI 配置必须前端可配**：项目涉及 AI 配置（如 `MUSIC_*`）时，必须支持用户在前端弹窗里配置（存本机浏览器、随请求转发，不落库），每个字段旁带「如何申请 / 获取」跳转链接与 `?` 帮助按钮（悬浮/点按显示教程），字段标题标明对应环境变量名；用户自带 API 地址时绝不混用站点 env 密钥（`functions/_shared/aiConfig.ts` + `web/src/aiConfig.js` + `web/src/components/AiConfigDialog.vue`）。
 
