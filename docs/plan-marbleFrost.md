@@ -627,7 +627,7 @@
 | PAY-05 | 音乐站发票入口 | 发票页签：抬头管理、可开票订单多选、申请记录、下载与驳回原因 | ✅ 2026-12-22（`functions/invoices.ts`、`functions/_shared/invoices.ts`、`PointsCenter.vue`、`api.js`、`points.js`、`ui.js`、`verify-invoices.mjs`；50 项通过，线上冒烟见 `docs/points-payment.md` PAY-05 节） |
 | PAY-06 | 平台发票管理端 UI | 管理端筛选、审核、上传电子发票、驳回与审计 | ✅ 2026-12-22（adep `ConsoleProjectInvoicePanel.vue` + `/admin/invoices` 双页签；后端补 `from/to` + `admin_note` 迁移；49 文件/705 例、typecheck/build 通过，已发布 `adep.top`） |
 | PAY-07 | 运营与风控 | 待支付超时归位、下单限流、积分有效期/过期、赠送/兑换码、退款逆向与告警 | ✅ 2026-12-22（`verify:points-risk` 54 项；迁移 3 表 + 1 列，函数 points v10 / notify v10 与 SPA 已发布） |
-| PAY-08 | 支付宝重新启用 | 等支付宝商户资料/额度就绪后配置 `ADEP_PAYMENT_CHANNELS=wechatpay,alipay` 并验收 | ☐ 阻塞 |
+| PAY-08 | 支付宝重新启用 | 支付宝商户收款额度恢复后启用支付宝；渠道启停由 adep 平台 `payment-methods` + 后台开关控制，项目侧不再配 env | ✅ 2026-12-24（平台 `payment.channel.alipay.enabled=true` + 凭据已配 + 容器已加载；线上 `/api/points` 返回 `channels:["wechatpay","alipay"]`；真单探测 `channel=alipay` → 平台托管页 → 支付宝收银台「扫一扫付款 1.00 元」正常，无额度拦截；测试单已关闭；见 `docs/points-payment.md`「支付宝重新启用验收」） |
 
 **依赖与顺序**：PAY-01 → PAY-02 → PAY-03 → PAY-04 → PAY-05 → PAY-06；PAY-07 可与发票链并行但排在 PAY-03 之后；PAY-08 为外部依赖阻塞项。发票统一由平台 `adep` 主体开具，音乐站只做申请与查看。
 

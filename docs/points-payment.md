@@ -27,9 +27,9 @@
 - 仅白名单项目可创建 `channel=sandbox` 订单；沙盒渠道不注册进全局渠道表，普通空间订单 / `payment-methods` 不可见。
 - 模拟支付端点：`POST /api/v1/project-payments/checkout/:orderNo/sandbox-pay { token }`，必须持有该订单 checkout token 且订单 `channel=sandbox`；幂等，走与真实回调相同的履约（`billing.order.fulfilled` 审计 + 应用回调）。
 - 切换真实支付：把项目 env `ADEP_PAYMENT_CHANNEL` 从 `sandbox` 改为 `wechatpay` 或 `alipay`，无需改代码；平台真实渠道凭据已在生产配置（2026-12-22 已切 `wechatpay`，实测新订单 `channel=wechatpay`，平台收银台返回 `weixin://wxpay/bizpayurl` 码串并由前端本地渲染二维码）。
-- 双渠道选择（2026-12-22 晚，2026-12-22 深夜更新：**支付宝暂停启用**）：支付宝商户侧提示「该商家收款额度已暂调整为 0，请联系商家补全资料提升收款额度」，因此当前线上默认**只启用微信支付**，前端不展示渠道切换；支付宝代码与下单/查单能力保留，等资料额度就绪后再启用。
-- 可选渠道由项目 env `ADEP_PAYMENT_CHANNELS`（逗号分隔，缺省取默认渠道 `ADEP_PAYMENT_CHANNEL`）控制：`GET /api/points` 返回 `channels`；前端只在超过 1 个渠道时显示单选。当前未配置该 env（默认仅 `wechatpay`），请求 `channel=alipay` 返回 `400 CHANNEL_UNAVAILABLE`「支付宝暂未启用，请使用微信支付」。
-- 以后重新启用支付宝：补全支付宝商户资料/提升收款额度（如需当面付二维码再单独签约，并把平台 `ALIPAY_CHECKOUT_MODE` 切到 `qr`）后，在音乐站项目 env 设置 `ADEP_PAYMENT_CHANNELS=wechatpay,alipay` 即可恢复渠道选择，无需改代码；跳转模式前端新窗口打开平台返回的支付宝收银台地址，查单仍走 `refresh=1` 主动查单（`alipay.trade.query`）。
+- **渠道启停只由 adep 平台控制（唯一真相源）**：`GET /api/points` 的 `channels` 直接来自平台公开目录 `GET https://adep.top/api/v1/billing/payment-methods`，项目侧不再有 `ADEP_PAYMENT_CHANNELS` 之类的应用内开关（该 env 已废弃，代码不再读取）。平台侧双门控 = 渠道凭据已配 + 管理后台开关 `payment.channel.<id>.enabled`；平台目录不可达时服务端回落 `['wechatpay']` 并照常出页面，下单再校验，避免把前端卡死。
+- **当前状态（2026-12-24 复核）**：微信支付 + 支付宝均启用（平台 `payment.channel.alipay.enabled=true`、`ALIPAY_APPID/PRIVATE_KEY/PUBLIC_KEY` 已配、`ALIPAY_CHECKOUT_MODE=redirect`），线上 `GET /api/points` 返回 `channels:["wechatpay","alipay"]`，前端在超过 1 个渠道时展示单选并记住选择。
+- **支付宝支付链路**：下单 `channel=alipay` → 平台 `alipay.trade.page.pay`（`checkoutMode=redirect`）→ `payUrl` 是平台托管收银页 `https://adep.top/pay/:orderNo`，前端新窗口打开并自动拉起支付宝收银台扫码；支付成功后回平台成功态 → 通知原积分中心标签查单入账 + 自动关闭支付标签（PAY-20）。查单仍走 `refresh=1` 主动查单（`alipay.trade.query`）。若要改成站内二维码，把平台 `ALIPAY_CHECKOUT_MODE` 切 `qr` 即可，项目侧无需改代码。
 
 ## 环境变量（music-reel 生产，全部 clientVisible=false，密钥仅服务端）
 
@@ -38,8 +38,8 @@
 | `ADEP_PAYMENT_BASE_URL` | `https://adep.top` |
 | `ADEP_PAYMENT_PROJECT_ID` | `0e8976ca-11fb-4201-a78c-ed517de12335`（music-reel） |
 | `ADEP_PAYMENT_API_KEY` | 平台项目 API Key（secret；label `music-reel-points-sandbox-2026-12-22`，masked `0083***oXPU`） |
-| `ADEP_PAYMENT_CHANNEL` | 当前 `wechatpay`（默认渠道；设为 `sandbox` 时强制沙盒，改回即恢复真实渠道） |
-| `ADEP_PAYMENT_CHANNELS` | 未配置（缺省仅默认渠道 `wechatpay`；支付宝暂停启用；以后设 `wechatpay,alipay` 重新开启） |
+| `ADEP_PAYMENT_CHANNEL` | 仅联调开关：设为 `sandbox` 时强制走沙盒；真实渠道启停不由本应用控制 |
+| `ADEP_PAYMENT_CHANNELS` | **已废弃**（渠道启停改由 adep 平台 `payment-methods` 目录 + 管理后台开关控制；代码不再读取该 env，生产也不再配置） |
 | `APP_PUBLIC_URL` | `https://music-reel.adep.top` |
 | `AI_MUSIC_POINTS_COST` | 站点统一 AI 音乐生成每首扣积分（PAY-02）；缺省 `10`，设 `0` 免费；非法值 / 负数 / 非整数回落默认 `10`。BYOK 与站点未配置音乐服务时不扣费 |
 | `FUNCTIONS_FETCH_ALLOWLIST` | 追加 `adep.top`（原 `100.64.0.2,fanyi.baidu.com,dict.youdao.com`） |
@@ -638,3 +638,10 @@ curl -sS "https://music-reel.adep.top/api/points-reconcile/latest" \
 - 背景：PAY-18 的项目内桥接页解决了支付宝回跳重复标签，但每个接入项目都要自建桥接页；adep 平台 BILL-045 已把回跳收口到统一托管收银页 `adep.top/pay/:orderNo`（`returnMode: 'platform'`）。
 - 变更：`functions/_shared/payments.ts` 透传 `returnMode`；`functions/points.ts` 下单统一 `returnMode: 'platform'`、`returnUrl= #/points`、`payUrl= created.payUrl`；`PointsCenter.vue` 的 `isAlipayRedirect` 改为按 `channel === 'alipay'` 判断（平台托管页不误入 iframe），复用既有 opener `postMessage` 监听 + `window.open(payUrl, 'music-reel-alipay')` + `announcePaid()` 成功弹窗；`PayReturn.vue` 与 `#/pay-return/:orderId?` 路由保留兼容旧 pending 订单。
 - 实测：`bun run verify:points-page` 4f 节 10 项全绿（新平台口径 + channel 判断 + 旧桥接兼容）、`bun run verify:points` 全绿、`bun run verify:points-bills` 全绿、`bun run build` 通过（markers 8/8）。平台侧 BILL-045 已上线（镜像 `20261224-bill045`，commit `037ca115f`），生产 `/pay/ORDERCHECK` HTTP 200、openapi 含 `returnMode`、成功文案在线上 chunk；真扫码支付闭环待支付宝商户额度恢复后回归。
+
+## 支付宝重新启用验收（PAY-08 解除，2026-12-24）
+
+- 触发：支付宝商户侧收款额度已恢复（此前提示「该商家收款额度已暂调整为 0」）。
+- 现状核实（未改代码，均为读取验证）：平台 `system_settings` 中 `payment.channel.alipay.enabled=true`；生产 `/opt/adep/.env` 的 `ALIPAY_APPID=2021007104696074`、`ALIPAY_PRIVATE_KEY/PUBLIC_KEY` 已配、`ALIPAY_CHECKOUT_MODE=redirect`，且运行容器 `adep-app` 已加载这 4 个变量；`GET https://adep.top/api/v1/billing/payment-methods` 返回 `wechatpay / alipay / corporate_transfer`；音乐站 `GET /api/points` 返回 `channels:["wechatpay","alipay"]`。
+- 线上真单探测（测试访客 `verify_alipay_20261224`）：`POST /api/points/order {packageId:p10, channel:alipay}` → 200，`payUrl=https://adep.top/pay/ORD-20261224-fc6cb8d95b?token=…`（PAY-20 平台托管页）；平台 checkout 返回 `checkoutMode=redirect`、`returnMode=platform`、`return_url` 指回平台页 `&returned=1`；签名后的 `openapi.alipay.com/gateway.do` 地址在真实浏览器打开即进入支付宝收银台「扫一扫付款 1.00 元 / 收款方 *驿柯」，无「收款额度为 0」拦截页。测试单已用 `POST /api/points/order-close` 关闭归位，未产生扣款。
+- 结论：支付宝对用户可见可选、下单与收银台链路正常；是否真正到账仍需一次真实小额扫码（人工）。如需复核可再下一笔 ¥1 测试单扫码支付，走 PAY-20 平台成功态 → 原标签弹「充值成功」→ 自动关闭支付标签。
