@@ -858,6 +858,39 @@
 - 不删生产旧 bundle（1178 文件 / 151.1MB，只记录）；平台上传 502 瞬态多次出现，发布器层单文件重试未做，常态化再评估。
 - 真机（iPhone/Android）导出能力与 100MB 音频上传仍记未真机验证，口径不变。
 
+## P2-64（v3.98）陌生访客全流程走查 + 导出后分享入口回写 ✅（2026-12-25；证据落 `output/p264/`，不入库）
+
+**目标**：以前十几轮加固之外的「体验」视角走查——全新无痕上下文走通两条路径，新无痕窗口验公开分享页，390×844 走首页 + 分享页；分步记文案原文 / 等待真值 / 截图，问题按 P0/P1/P2 分级，P0 全修、P1 成本可接受才修、P2 只记录。
+
+**走查口径**：
+- 每条路径一个全新 browser context（无 storageState / cookie / localStorage / 未注册 SW），真实网络访问生产；浏览器 `--no-proxy-server` + `--host-resolver-rules=MAP … 47.119.137.242` 绕开本机 Clash TUN fake-ip。
+- 双栏网络：默认代理路径 8 次 5 成功 / 3 TLS 超时或 REFUSED（环境噪声，不判级）；直连真机 8/8，TTFB 均值 84ms / TLS 56ms。发布通道两次 SERVER_UNREACHABLE 与路径②一次上传中断同属代理抖动，直连 origin 复测 200；中断轮可恢复路径按设计生效（`kind=network` + 「只重试上传」，编码产物保留、未重编码）。
+- 一次性脚本 `output/p264/walkthrough.mjs`（路径①② / 分享页 / 移动端）+ `output/p264/nav-probe.mjs`（导航死链快查）；时序 json 与全页截图落 `output/p264/`。
+
+**实测要点**：
+- 路径①示例曲：首页 TTFB 100ms / FCP 352ms；点按钮→纸墙就绪 2931ms（buildMs 1917 / stageMs 1620 / levelBuild 12ms）；导出 1005 帧 / 36.9s / direct 100/100；分享弹层二维码 + 复制链接。
+- 路径②上传 `mdn-viper.mp3` 40.9s + 6 句 44 字歌词：纸墙 beats 225 / lyrics 6 / hits 124（buildMs 337 / stageMs 322，levelBuild 8 版 used=1 violations 0）；导出 1356 帧 / 50.0s / direct 100/100；自检告警低置信 24/44=55%、5/44 字未吸到起音（器乐样本贴歌词的样本特性，报告如实呈现）。
+- 公开分享页 active：200、readyState 4（1080×1920）、1330ms、FCP 164ms、0 console / 0 4xx5xx。
+- 移动端 390×844：无横向溢出（scrollWidth 390，越界仅装饰 orb-b/c）；分享页 200 / readyState 4 / 1337ms；**未真机验证**。
+
+**落地内容（P1-1）**：
+- 根因：导出登记成功后 `uploadCachedBlob()` 丢弃登记响应，`video.value.resultUrl` 保持空值，报告卡 / 顶栏分享入口按 `v-if="video?.resultUrl"` 判隐藏；服务端 `resultUrl/coverUrl/status=exported` 已就位，须刷新页面入口才出现。
+- 修复（`web/src/pages/Drop.vue`）：`uploadCachedBlob()` 返回登记响应；`runExport()` 与 `retryExport()` 成功后把 `res.video` 浅合并回 `video.value`；编码 blob / 本地下载链接 / 报告保留口径不变。
+
+**验收结果**：
+- `verify:drop` / `verify:share` / `verify:auto:e2e`（21/0）/ `verify:export-unsupported` / `verify:ai-ui` / `verify:ux` / `verify:export` / `verify:export2` / `verify:points-ops` 全绿；`bun run build` markers 8/8；`verify:prod-markers` 全绿（sha=d34bdc2，`index-D6JVwDjc.js` / `Drop-WVVgTWxy.js`，md-v16 / level=1）。
+- 冷环境重走：两条路径 `shareEntryVisible=true`、分享链接可开（A 轮 V3D4UVEB、B 轮 6YYS2XBK）；修复前对照截图 `run1b-A5/B4`、修复后 `run2-A5/B5`；走查夹具 4 访客 videos/songs 已清理。
+
+**P2 记录（未改）**：
+- 顶栏 97px 两行（品牌文字 ≤760 隐藏，导航折第二行）；移动端「AI 配置」裁成齿轮 +「AI」、开源入口只剩 GitHub 图标 + ★1（文字媒体查询隐藏，aria-label 在位）。
+- 求 Star 浮层 hover/focus-within 才显，触屏无 hover，求赞文案移动端不可达；GitHub 链接可达。**待拍板**：tap 切换浮层 / 点按展开一次（中等成本，需不与 GitHub 跳转冲突）。
+- 公开首页页脚「运营后台」入口（门禁 `verify:points-ops` 要求存在，不泄漏；公开站隐藏需产品拍板 + 调门禁）。
+- 分享页 chips 时长取歌曲快照 durationMs，与成片 0:45 差约 4s；口径统一需改快照取数或成片时长回写，本轮只记录。
+
+**取舍与限制**：
+- 未改 `public/marble-drop/*`、未升缓存版本；未新增 npm 依赖；未碰积分 / 发票；旧 hashed bundle 堆积（1178 文件 / 151.1MB）按边界不删不减；平台 502 / 断连未做单文件 PUT 重试。
+- 真机缺口：移动端导出与触屏交互未接入；AI 生成音乐路径（提示词生成）本轮未走完整闭环，留待后续。
+
 
 
 **验收结果（本地 dev，真跑）**：
