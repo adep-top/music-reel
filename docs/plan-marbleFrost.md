@@ -721,7 +721,7 @@
 
 **验收结果（本地 dev，真跑）**：
 - `verify:drop` 全绿（主路径 + 四反证）：主路径 1005 帧 / 9.6–10.45s / 24.34MiB / 9 分片，`encodeRuns=1 uploadRuns=1`、帧数终值==报告 1005、片数 9/9、序列单调不减、文案无脏值。反证①强制编码失败 → 可读归因 + 重试入口、`encodeRuns=1`；②断网 → `retryUpload=true kind=network`，恢复后重试 `encodeRuns=1 uploadRuns=2`（未重编码）；③在途切路由被拦在纸墙页，放弃并离开 → `cancelled=true`、库里 `resultUrl=false` 无孤儿。
-- 不退步：`verify:isolation` / `verify:determinism` / `verify:align` 75 / `verify:all -- --no-browser` / `verify:drop:calib` 32 / `verify:auto:e2e` 21 / `verify:no-tts` 14 全绿；`bun run build` markers 8/8。
+- 不退步：`verify:isolation` / `verify:determinism` / `verify:align` 75 / `verify:all -- --no-browser` / `verify:drop:calib` 32 / `verify:auto:e2e` 21 / `verify:no-tts` 14 全绿；`bun run build` markers 8/8。**生产（commit `4f96595`）**：`verify:prod-markers` 全绿（`index-alZOLT7A` / `Drop-x2XTGREF`）；线上实跑导出 1005 帧 / 25.52MiB / 33s，`uploadMode=direct`、`encodeRuns=1 uploadRuns=1`、`cancelled=false`、报告帧数 1005、0 console 错误、`exported` 落库（`output/p258/online-export.json`）。
 
 **取舍与限制**：
 - 不改 `public/marble-drop/*`：`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持；不碰积分/发票/AI 配置，不新增 env/密钥；扣费沿用 `refundHdHold`/`settleHdHold`，本轮不动扣费逻辑。
