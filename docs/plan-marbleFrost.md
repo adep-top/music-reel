@@ -746,12 +746,12 @@
 - `verify:points-ops`：残留纯函数 count/bytes/warn；路由 200/401/502；静态断言无 storage 写删。
 - `verify:residue-local`：本地 sim 造 3 个真实 `.res.part`（100/200/300B）+ 1 mp4（150B，不计入），基线 28 片/79.4MB → 断言 +3 片/600B、过滤、401、自清理。
 - `verify:points-mp` 53、`verify:isolation`、`verify:all -- --no-browser`、`verify:drop` ×2、`verify:auto:e2e` 21、`verify:drop:calib` 32、`patrol:lite` pass（residue unknown 不判红）。
-- 线上真值（发布后回填）：`GET /api/points` 带 `expiresAt`；residue 缺 secret=401 / 带 secret=200；`patrol:lite` pass；线上残留 0 片 / 0B（生产基线，`/var/lib/docker/volumes/adep_app-data/_data/storage/.../videos/`）。
+- 线上真值（commit `2438884`）：`verify:prod-markers` 全绿（`index-BpAv0zOg.js` / `Drop-BDrBgq1D.js`，sha=2438884，`md-v16/level=1`；函数 `points v26` / `points-ops v9`）；`GET /api/points` 含 `exportHold`（空访客 null）；residue 缺 secret 401；线上主路径导出 1005 帧 / 25,460,721B / 33.5s，`uploadMode=direct`、`encodeRuns=1`、`uploadRuns=1`、`cancelled=false`、`status=exported resultUrl=true`、0 页面错误（`output/probe-online-export.json`，夹具已清理）。residue 带 secret 200 路径由离线 `verify:points-ops` 覆盖（本地无 ops secret）；生产残留基线 0 片 / 0B。
 
 **取舍与限制**：
 - 残留观测只列不删；线上/本地均无即时删除接口，面板/文档不得写「已清理」；后续若补删除路径，必须先确认服务端能力再回写。
 - 不改 `public/marble-drop/*`：`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持；不碰积分定价/发票/AI 配置，不新增 env 密钥；扣费沿用既有 hold/settle/refund。
-- HD 面板可见性/退款按钮断言由 Node 级 `verify:export-pay` 覆盖（浏览器侧访客无充值发放端点）；`verify:drop` 仅扩展探针字段读取。
+- HD 面板可见性/退款按钮断言由 Node 级 `verify:export-pay` 覆盖（浏览器侧访客无充值发放端点）；线上主路径为免费标准档 `hold.amount=0`，HD 预扣/退款路径由离线单测覆盖；`verify:drop` 仅扩展探针字段读取。
 
 **验收结果（本地 dev，真跑）**：
 - `verify:drop` 全绿（主路径 + 四反证）：主路径 1005 帧 / 9.6–10.45s / 24.34MiB / 9 分片，`encodeRuns=1 uploadRuns=1`、帧数终值==报告 1005、片数 9/9、序列单调不减、文案无脏值。反证①强制编码失败 → 可读归因 + 重试入口、`encodeRuns=1`；②断网 → `retryUpload=true kind=network`，恢复后重试 `encodeRuns=1 uploadRuns=2`（未重编码）；③在途切路由被拦在纸墙页，放弃并离开 → `cancelled=true`、库里 `resultUrl=false` 无孤儿。
