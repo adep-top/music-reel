@@ -11,7 +11,7 @@
 //
 // 口径：
 // - code 为 crypto 随机 8 位，去掉易混字符 0/O/1/l/I，不含 owner 任何标识；video_id 唯一。
-// - 页面展示信息全部来自快照（title_snapshot / meta_json / media_json / cover_url），分享页不回读作品以外的私有数据。
+// - 标题 / meta（时长、句数、字数、节拍）来自快照；媒体（成片 / 封面）P2-60 起实时取当前作品导出，不读旧 media_json 快照。
 // - 页面 HTML 与响应体绝不出现 owner / visitor id / 昵称 / 邮箱 / account_ref。
 // - 分享页响应 `Cache-Control: no-store`：关闭后立刻生效，不被缓存住旧内容。
 import {
@@ -57,6 +57,29 @@ function parsePartsRow(row: Record<string, unknown>): ShareMedia {
     mime: parts?.mime || '',
     parts,
   }
+}
+
+/**
+ * 当前作品行的媒体口径（P2-60：分享页媒体实时取当前导出，不读旧快照）。
+ * - parts 长度 > 1：分片成片，partUrls 全量逐片（part0 不得当完整成片下载）；
+ * - parts 长度 == 1：按单文件处理（可播）；
+ * - 无 parts：单文件成片，取 result_url。
+ */
+function currentMedia(videoRow: Record<string, unknown>): { singleUrl: string | null; partUrls: string[] | null; mime: string } {
+  const parts = parseParts(videoRow.result_parts_json)
+  if (parts && parts.urls.length > 1) {
+    return { singleUrl: null, partUrls: parts.urls, mime: parts.mime }
+  }
+  if (parts && parts.urls.length === 1) {
+    return { singleUrl: parts.urls[0], partUrls: null, mime: parts.mime }
+  }
+  return { singleUrl: fromStoredUrl(videoRow.result_url), partUrls: null, mime: parts?.mime || '' }
+}
+
+/** 自定义分享封面：存储路径以 shares/ 开头（POST /api/share/:code/cover 写入的 shares/<code>.jpg）。 */
+function isShareCover(stored: unknown): boolean {
+  if (!stored || typeof stored !== 'string') return false
+  return /(?:^|\/files\/)shares\//.test(stored.trim())
 }
 
 function headerOf(headers: unknown, name: string): string {
@@ -172,11 +195,20 @@ function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string,
   }
 }
 
-/** 组装分享页 HTML。data 为快照行；origin 用于 OG 绝对地址；coverUrl/resultUrl 为已规范化的公共直链。 */
-function renderSharePage(share: Record<string, unknown>, origin: string, coverUrl: string | null, resultUrl: string | null): string {
+/**
+ * 组装分享页 HTML。data 为快照行（标题 / meta 走快照）；origin 用于 OG 绝对地址；
+ * coverUrl 为已规范化封面直链；singleUrl 为单文件成片直链（分片为 null）；
+ * partUrls 为分片逐片直链（单文件为 null）。
+ */
+function renderSharePage(
+  share: Record<string, unknown>,
+  origin: string,
+  coverUrl: string | null,
+  singleUrl: string | null,
+  partUrls: string[] | null,
+): string {
   const title = esc(share.title_snapshot)
   const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, lines: 0, chars: 0, beats: 0 })
-  const media = jsonParseSafe<ShareMedia>(share.media_json, { resultUrl: null, mime: '', parts: null })
 
   const descParts: string[] = []
   const dur = fmtDuration(meta.durationMs)
@@ -186,10 +218,10 @@ function renderSharePage(share: Record<string, unknown>, origin: string, coverUr
   const description = descParts.length ? descParts.join(' · ') : '一支竖屏音乐 MV'
   const descEsc = esc(description)
 
-  // OG 图：分享封面 → 快照封面 → 站点内置默认图；分片成片的第 0 片不允许当 OG 图
+  // OG 图：分享封面 → 当前作品封面 → 快照封面 → 站点内置默认图；分片成片的片文件不允许当 OG 图
   const cover = coverUrl
   const ogImage = cover || absUrl(origin, DEFAULT_OG_IMAGE) || ''
-  const ogVideo = resultUrl && !media.parts ? resultUrl : null
+  const ogVideo = singleUrl
 
   const ogTitle = esc(`${String(share.title_snapshot || '未命名 MV')} · ${BRAND}`)
   const shareUrl = `${origin}/api/share/${esc(share.code)}`
@@ -197,16 +229,19 @@ function renderSharePage(share: Record<string, unknown>, origin: string, coverUr
   const chips = descParts.map((p) => `<span class="chip">${esc(p)}</span>`).join('')
 
   let mediaBlock = ''
-  if (resultUrl && !media.parts) {
+  if (singleUrl) {
     const poster = cover ? ` poster="${cover}"` : ''
     mediaBlock = `
       <video class="player" controls playsinline preload="metadata"${poster}
-        src="${resultUrl}"></video>
-      <a class="btn dl" href="${resultUrl}" download>下载成片</a>`
-  } else if (resultUrl) {
+        src="${singleUrl}"></video>
+      <a class="btn dl" href="${singleUrl}" download>下载成片</a>`
+  } else if (partUrls && partUrls.length) {
+    // 分片成片：逐片下载全量列出，禁止把 part0 当完整成片；浏览器内不做 MSE 拼播
+    const items = partUrls.map((u, i) =>
+      `<li><a class="btn dl" href="${esc(u)}" download>下载分片 ${i + 1}/${partUrls.length}</a></li>`).join('')
     mediaBlock = `
-      <p class="note">这支 MV 由多段分片组成，可先在站点内下载后播放。</p>
-      <a class="btn dl" href="${resultUrl}" download>下载成片（分片）</a>`
+      <p class="note">这支 MV 由多段分片组成，浏览器内不直接播放，请依次下载全部分片。</p>
+      <ol class="parts">${items}</ol>`
   } else {
     mediaBlock = `<p class="note">暂时没有可播放的成片。</p>`
   }
@@ -244,6 +279,8 @@ ${ogVideo ? `<meta property="og:video" content="${ogVideo}">
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px;
     padding: 10px 16px; font-size: 14px; text-decoration: none; color: #fff; background: #6c5ce7; }
   .btn.dl { margin-top: 14px; }
+  .parts { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .parts .btn { margin-top: 0; }
   .foot { margin-top: 22px; font-size: 12px; opacity: .55; text-align: center; }
   .foot a { color: inherit; }
 </style>
@@ -311,10 +348,24 @@ export default async function share(ctx: AdepContext) {
     const video = await videos.where('id', row.video_id).first()
     if (!video) return htmlResp(404, renderStatusPage(404, originOf(ctx)))
     const origin = originOf(ctx)
-    const snapMedia = jsonParseSafe<ShareMedia>(row.media_json, { resultUrl: null, mime: '', parts: null })
-    const coverUrl = await resolvePublicUrl(ctx, row.cover_url, origin)
-    const resultUrl = await resolvePublicUrl(ctx, snapMedia.resultUrl, origin)
-    return htmlResp(200, renderSharePage(row, origin, coverUrl, resultUrl))
+    // P2-60：媒体实时取当前作品导出，不读旧 media_json 快照；标题 / meta 仍走快照。
+    const media = currentMedia(video)
+    // 封面优先级：自定义分享封面（shares/ 开头）→ 当前作品 cover_url → 快照 cover_url → 内置默认图
+    const coverCandidates = [
+      isShareCover(row.cover_url) ? row.cover_url : null,
+      video.cover_url,
+      row.cover_url,
+    ]
+    let coverUrl: string | null = null
+    for (const c of coverCandidates) {
+      coverUrl = await resolvePublicUrl(ctx, c, origin)
+      if (coverUrl) break
+    }
+    const singleUrl = await resolvePublicUrl(ctx, media.singleUrl, origin)
+    const partUrls = media.partUrls
+      ? (await Promise.all(media.partUrls.map((p) => resolvePublicUrl(ctx, p, origin)))).filter((u): u is string => !!u)
+      : null
+    return htmlResp(200, renderSharePage(row, origin, coverUrl, singleUrl, partUrls))
   }
 
   // ---------- 以下为作者侧接口，必须有归属 ----------
@@ -352,11 +403,13 @@ export default async function share(ctx: AdepContext) {
     let row = await db.where('video_id', video.id).first()
     const song = video.song_id ? await songs.where('id', video.song_id).first() : null
     const media = parsePartsRow(video)
+    // 已设置的自定义分享封面（shares/ 开头）在刷新快照时保留，不被当前作品封面覆盖。
+    const keepCustomCover = row && isShareCover(row.cover_url) ? row.cover_url : null
     if (row && row.status === 'active') {
       // 复用旧 code；顺手刷新标题 / 封面 / 媒体快照
       await db.where('code', row.code).update({
         title_snapshot: normalizeText(video.title || '未命名 MV'),
-        cover_url: toStoredUrl(video.cover_url ?? row.cover_url),
+        cover_url: keepCustomCover ?? toStoredUrl(video.cover_url),
         meta_json: JSON.stringify(snapshotMeta(video, song)),
         media_json: JSON.stringify(media),
       })
@@ -369,7 +422,7 @@ export default async function share(ctx: AdepContext) {
       await db.where('code', row.code).update({
         status: 'active', revoked_at: null,
         title_snapshot: normalizeText(video.title || '未命名 MV'),
-        cover_url: toStoredUrl(video.cover_url),
+        cover_url: keepCustomCover ?? toStoredUrl(video.cover_url),
         meta_json: JSON.stringify(snapshotMeta(video, song)),
         media_json: JSON.stringify(media),
       })

@@ -200,6 +200,60 @@ console.log('\n== 5b. 媒体 URL 规范化：相对/裸路径经 storage.getUrl 
   ok(htmlB.includes('videos%2Fid_video002'), '%2F 编码形态保留')
 }
 
+console.log('\n== 5c. 媒体跟随最新导出 / 分片逐片下载 / 封面优先级（P2-60）==')
+{
+  // 断点 1：重导后同一链接的 video src / og:video / poster 跟随当前作品导出，不读旧快照
+  const db = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const code = open.body.code
+  const p1 = resp(await call(db, { path: `/api/share/${code}`, headers: { host: 'music-reel.adep.top' } }))
+  const html1 = p1.body
+  const v1mp4 = html1.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
+  ok(v1mp4.includes('id_video001.mp4'), 'v1 页面挂 v1 成片')
+
+  // 重新导出 v2：更新当前作品行的成片 / 封面字段
+  await db.table('videos').where('id', VIDEO.id).update({
+    result_url: 'videos/id_video001-v2.mp4',
+    cover_url: 'videos/id_video001-v2-cover.jpg',
+  })
+  const p2 = resp(await call(db, { path: `/api/share/${code}`, headers: { host: 'music-reel.adep.top' } }))
+  const html2 = p2.body
+  const v2mp4 = html2.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
+  const v2poster = html2.match(/poster="([^"]+)"/)?.[1] || ''
+  ok(v2mp4.includes('id_video001-v2.mp4') && !v2mp4.includes('id_video001.mp4'), '重导后同链接 video src 跟随 v2')
+  ok(/og:video" content="[^"]*id_video001-v2\.mp4/.test(html2), 'og:video 跟随 v2')
+  ok(v2poster.includes('id_video001-v2-cover.jpg') && !v2poster.includes('id_video001-cover.jpg'), 'poster 跟随 v2 封面')
+  ok(!html2.includes('id_video001.mp4'), '页面不再残留 v1 成片链接')
+  ok(html2.includes(VIDEO.title), '标题仍走快照不变')
+  const dlSingle = [...html2.matchAll(/<a class="btn dl" href="([^"]+)"/g)].map((m) => m[1])
+  ok(/<video/.test(html2) && dlSingle.length === 1, '单文件页有播放器 + 1 个下载入口（不得既不能播也无下载）')
+
+  // 断点 2：分片成片逐片下载全量列出，part0 不得当完整成片
+  const chunk = {
+    ...VIDEO, id: 'id_chunk', result_url: 'videos/id_chunk.res.part0',
+    result_parts_json: JSON.stringify({ mime: 'video/webm', urls: ['videos/id_chunk.res.part0', 'videos/id_chunk.res.part1', 'videos/id_chunk.res.part2'] }),
+  }
+  const dbC = makeDb({ videos: [chunk], songs: [SONG] })
+  const openC = resp(await call(dbC, { method: 'POST', path: '/api/share/open', body: { videoId: chunk.id }, headers: { 'x-visitor-id': OWNER } }))
+  const pageC = resp(await call(dbC, { path: `/api/share/${openC.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const htmlC = pageC.body
+  const dlChunk = [...htmlC.matchAll(/<a class="btn dl" href="([^"]+)"/g)].map((m) => m[1])
+  ok(dlChunk.length === 3, `分片页下载入口数 == 片数（${dlChunk.length}/3）`)
+  ok(!/<video/.test(htmlC), '分片页不挂播放器（part0 不当完整成片）')
+  ok(!/下载成片（分片）/.test(htmlC), '分片页不再把 part0 标为完整成片')
+  ok(/下载分片 1\/3/.test(htmlC) && /下载分片 3\/3/.test(htmlC), '逐片列出 1/3…3/3')
+  ok(!/og:video/.test(htmlC), '分片页不挂 og:video')
+  for (let i = 0; i < 3; i++) ok(dlChunk[i].includes(`id_chunk.res.part${i}`), `第 ${i + 1} 片直链在下载列表`)
+
+  // 封面优先级：自定义 shares/ 封面 > 当前作品 cover_url > 快照封面
+  const dbK = makeDb({ videos: [{ ...VIDEO, cover_url: 'videos/current-cover.jpg' }], songs: [SONG] })
+  const openK = resp(await call(dbK, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  await dbK.table('video_shares').where('code', openK.body.code).update({ cover_url: `shares/${openK.body.code}.jpg` })
+  const pageK = resp(await call(dbK, { path: `/api/share/${openK.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const imgK = pageK.body.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  ok(/shares(%2F|\/)[A-Z0-9]+\.jpg/.test(imgK), `自定义 shares/ 封面优先于当前作品封面（${imgK}）`)
+}
+
 console.log('\n== 6. 未导出成片 → 拒绝开启 ==')
 {
   const draft = { ...VIDEO, status: 'draft', result_url: null, result_parts_json: null }
