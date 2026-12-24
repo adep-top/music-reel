@@ -35,6 +35,16 @@ await stubCtx.addInitScript(({ vid, key }) => {
 const page = await stubCtx.newPage({ viewport: { width: 1440, height: 960 } })
 const pageErrors = []
 page.on('pageerror', (e) => pageErrors.push(e.message))
+// 注入「作品行已有成片」：本会话没有 blob，只有服务端 result_url —— 降级态的下载出口必须指向它
+const FAKE_RESULT = 'https://file.example.invalid/api/v1/projects/p/files/videos%2Fp262-fixture.mp4'
+await page.route('**/api/videos?id=*', async (route) => {
+  const resp = await route.fetch()
+  let json
+  try { json = await resp.json() } catch { return route.fulfill({ response: resp }) }
+  const v = json?.video || json
+  if (v && typeof v === 'object') { v.resultUrl = FAKE_RESULT; v.resultMime = 'video/mp4' }
+  await route.fulfill({ response: resp, json })
+})
 await gotoReady(page, `${DEV_URL}/#/drop/${VIDEO_ID}`, { route: ROUTE.drop })
 // 等关卡建成（与 verify:drop 同口径：__dropTiming.hits > 0）
 await page.waitForFunction(() => {
@@ -50,12 +60,16 @@ ok(/桌面/.test(panelText) && /MP4|WebM/.test(panelText), '面板含可读原�
 ok(await page.locator('[data-testid="fmt-note"]').count() === 0, '全不可用态不显示部分受限说明行')
 const exportBtn = page.locator('[data-testid="export-btn"]')
 ok(await exportBtn.isDisabled(), '导出按钮禁用（不等用户点击才报错）')
-// 已有成片下载 / 分享链接出口条件保留，渲染不报错
-const exits = await panel.locator('.btn, a').count()
-ok(exits >= 0, '降级面板出口区渲染完成', `exits=${exits}`)
+// 出口区：历史成片（视频行已有 result_url，但本会话没有 blob）必须给真下载 + 分享 + 作品库入口
+// 严格断言而不是「渲染没报错」：href 必须等于注入的 result_url，证明绑定的是作品行而非本会话 blob
+const dl = panel.locator('[data-testid="fmt-download"]')
+ok(await dl.count() === 1, '历史成片给「下载已有成片」出口（不依赖本会话 blob）')
+ok((await dl.getAttribute('href')) === FAKE_RESULT, '下载出口 href 取作品行 result_url', await dl.getAttribute('href'))
+ok(await panel.locator('[data-testid="fmt-share"]').count() === 1, '历史成片给「复制分享链接」出口')
+ok(await panel.locator('[data-testid="fmt-gallery"]').count() === 1, '给「去作品库查看」出口', await panel.locator('[data-testid="fmt-gallery"]').getAttribute('href'))
 const bodyText = await page.evaluate(() => document.body.innerText)
 ok(!/NaN|undefined|Infinity/.test(bodyText), '页面文本无 NaN/undefined/Infinity')
-if (pageErrors.length) console.log('pageerrors:', pageErrors.slice(0, 5))
+ok(pageErrors.length === 0, 'stub 态页面无未捕获异常', pageErrors.slice(0, 3).join(' | '))
 await stubCtx.close()
 
 // ---------- B. 撤掉 stub：正常态恢复 ----------

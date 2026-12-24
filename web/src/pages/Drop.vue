@@ -2009,8 +2009,10 @@ onBeforeUnmount(() => {
           <p class="err-title">当前浏览器不支持在本站录制 MP4 / WebM 成片</p>
           <p class="err">请在桌面版 Chrome / Edge / Safari 浏览器打开本作品后再导出。</p>
           <div class="err-actions">
-            <a v-if="downloadUrl" class="btn ghost dl download-btn" :href="downloadUrl" :download="downloadName">下载已有成片</a>
-            <button v-if="video?.resultUrl" type="button" class="btn ghost" @click="shareOpen = true">复制分享链接</button>
+            <!-- 已有成片出口：本会话刚导出的走 blob，历史成片走作品行的 result_url（不能只绑 blob，否则老作品在降级态下拿不到下载） -->
+            <a v-if="downloadUrl || video?.resultUrl" class="btn ghost dl download-btn" data-testid="fmt-download" :href="downloadUrl || video.resultUrl" :download="downloadName">下载已有成片</a>
+            <button v-if="video?.resultUrl" type="button" class="btn ghost" data-testid="fmt-share" @click="shareOpen = true">复制分享链接</button>
+            <a class="btn ghost" data-testid="fmt-gallery" href="#/gallery">去作品库查看</a>
           </div>
         </div>
       </div>

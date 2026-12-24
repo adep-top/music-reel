@@ -810,7 +810,7 @@
 **取舍与限制**：默认静态 OG 图（`/assets/bg/frost-glass.jpg`）是构建产物稳定 URL，不带击穿串；击穿串只作用于存储对象（成片/封面/分片片）。
 
 
-## P2-62（v3.94 矩阵 / v3.95 条件降级）移动端 / iOS 导出能力矩阵 + 可读降级 ✅（2026-12-24；矩阵与口径落 `docs/research/mobile-export-matrix.md`）
+## P2-62（v3.94 矩阵 / v3.95 条件降级 / v3.96 出口补口）移动端 / iOS 导出能力矩阵 + 可读降级 ✅（2026-12-24；矩阵与口径落 `docs/research/mobile-export-matrix.md`）
 
 **目标**：先量后改——在动移动端导出行为前，把各浏览器内核的录制/编码能力实测成矩阵；拿不到真机的格子如实标「未验证」；矩阵复核后补齐能力不足时的可读降级，禁止静默置灰、禁止点了才报错。
 
@@ -822,7 +822,12 @@
 - `Drop.vue` 条件降级：默认 mp4 不支持自动落第一个可用格式；部分格式被禁即出中文说明行（具体格式名 + 桌面版 Chrome / Edge / Safari 指引）；全部不可用时导出按钮禁用 + 可读面板（中文原因 + 桌面指引 + 保留已有成片下载 / 复制分享链接出口），`onExport` 加守卫，技术码只进折叠诊断。
 - 负向断言 `scripts/verify/verify-export-unsupported.mjs`：stub `isTypeSupported→false` 进纸墙断言面板可读 / 按钮禁用 / 无脏文本，撤 stub 恢复正常态；挂入 `verify:all` 浏览器段。
 
-**验收结果**：`verify:export-unsupported` 9 项通过；`verify:drop` 通过；`verify:share` / `verify:no-tts` / `verify:isolation` / `verify:ai` 离线全绿；`bun run build` markers 8/8。
+**验收结果**：`verify:export-unsupported` 13 项通过（v3.96 后）；`verify:drop` 通过；`verify:share` / `verify:no-tts` / `verify:isolation` / `verify:ai` 离线全绿；`bun run build` markers 8/8。
+
+**v3.96 复核补口（2026-12-24）**：
+- **缺陷**：面板下载出口只绑 `downloadUrl`（本会话 blob），历史成片有 `video.resultUrl` 却在降级态拿不到下载 → 改 `href = downloadUrl || video.resultUrl`，并补「去作品库查看」出口（`#/gallery`）。
+- **断言去弱化**：删掉恒真的 `exits >= 0`，改为路由注入 `video.resultUrl` 后断言下载出口 `href` 逐字等于注入值（旧实现必红）+ 三出口各一 + stub 态无未捕获异常；断言数 9 → 13。
+- **实测**：`verify:export-unsupported` 13/13、`verify:drop` 全绿；矩阵读数与「未真机验证」口径未改。
 
 **取舍与限制**：
 - 矩阵读数不改写：桌面两档实测无「无任何可用格式」案例；外部版本表只作风险参考，不能替代真机出片验证。
