@@ -58,7 +58,47 @@ export function extractAssets(html) {
   return out
 }
 
-/** 拉取线上产物清单 release-manifest.json（P2-52）。返回 { present, status, json, bytes, headers, error }。 */
+/**
+ * P2-54-3：平台进程态「假活」前置判据。HTTP 200 但 body 是网关错误文本 / 明显非产物形态时，
+ * 责任在平台而非产物，重发无用；必须先于清单/标记/缓存头判定，且不得吞掉真产物问题（MANIFEST_MISSING 等）。
+ * 口径：先看 body 再看状态码，healthy ≠ 能用。
+ * @param {object} o
+ * @param {string} o.text 响应体原文
+ * @param {number} o.bytes 响应体字节数
+ * @param {number} o.status HTTP 状态码
+ * @param {'html'|'manifest'} o.kind 首页 HTML 还是产物清单
+ */
+export function detectPlatformClosed({ text = '', bytes = 0, status = 0, kind = 'html' }) {
+  const trimmed = String(text).trim()
+  // 1) 签名命中：平台/网关坏态下回的固定错误文本（最确定的平台信号）。
+  if (/connection is closed\.?/i.test(trimmed)) {
+    return { closed: true, reason: `HTTP ${status} 但 body 是平台错误文本（Connection is closed.，${bytes}B），站点对用户表现为全站不可用` }
+  }
+  // 2) 明显异常形态：首页短到不含 HTML 骨架；清单非 JSON 且极短且非 HTML 回落。
+  //    阈值留有余量，正常短响应（含 <html> 骨架 / 合法 JSON）不会被判死。
+  if (kind === 'html') {
+    if (status === 200 && bytes > 0 && bytes < 300 && !/<html/i.test(trimmed)) {
+      return { closed: true, reason: `HTTP 200 但首页仅 ${bytes}B 且不含 <html> 骨架，明显不是发布产物` }
+    }
+  } else if (kind === 'manifest') {
+    let jsonOk = false
+    try { JSON.parse(trimmed); jsonOk = true } catch { /* 非 JSON */ }
+    if (status === 200 && !jsonOk && bytes > 0 && bytes < 100 && !/<html/i.test(trimmed)) {
+      return { closed: true, reason: `HTTP 200 但清单非 JSON 且仅 ${bytes}B（${trimmed.slice(0, 40)}），明显不是发布产物` }
+    }
+  }
+  return { closed: false, reason: null }
+}
+
+/** PLATFORM_CLOSED 错误码（与 patrol-lite 分类表互不重叠）。 */
+export const PLATFORM_CLOSED_CODE = 'PLATFORM_CLOSED'
+
+/** PLATFORM_CLOSED 统一文案：一眼区分责任方，不给「重发」误导（不含错误码括号，码由调用方分类层补）。 */
+export function platformClosedMessage(detected) {
+  return `平台进程态异常：${detected.reason}。这不是我们的产物问题，重发无用；处置：平台侧 docker restart adep-app（数据在 volume，WAL 崩溃安全），恢复后重跑本巡检。铁律：先看 body 再看状态码，healthy ≠ 能用。`
+}
+
+/** 拉取线上产物清单 release-manifest.json（P2-52）。返回 { present, status, json, text, bytes, headers, error }。 */
 export async function fetchManifest(base, timeoutMs = 15000) {
   const url = bust(`${base}/release-manifest.json`)
   const ctrl = new AbortController()
@@ -67,12 +107,13 @@ export async function fetchManifest(base, timeoutMs = 15000) {
     const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
     const text = await res.text()
     const headers = Object.fromEntries(res.headers)
-    if (!res.ok) return { present: false, status: res.status, json: null, bytes: Buffer.byteLength(text), headers, error: `HTTP ${res.status}` }
+    const bytes = Buffer.byteLength(text)
+    if (!res.ok) return { present: false, status: res.status, json: null, text, bytes, headers, error: `HTTP ${res.status}` }
     let json = null
-    try { json = JSON.parse(text) } catch (e) { return { present: false, status: res.status, json: null, bytes: Buffer.byteLength(text), headers, error: `非 JSON：${e.message}` } }
-    return { present: true, status: res.status, json, bytes: Buffer.byteLength(text), headers, error: null }
+    try { json = JSON.parse(text) } catch (e) { return { present: false, status: res.status, json: null, text, bytes, headers, error: `非 JSON：${e.message}` } }
+    return { present: true, status: res.status, json, text, bytes, headers, error: null }
   } catch (e) {
-    return { present: false, status: 0, json: null, bytes: 0, headers: {}, error: String(e?.message || e) }
+    return { present: false, status: 0, json: null, text: '', bytes: 0, headers: {}, error: String(e?.message || e) }
   } finally {
     clearTimeout(timer)
   }
@@ -166,7 +207,7 @@ export function pickSiteIdentity(files) {
 export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
-  const report = { ok: true, expected, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [] }
+  const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [] }
 
   // 门禁反证：模拟平台不可达，全部校验项记 unknown（不发真实网络请求）。
   if (simulateUnreachable) {
@@ -195,6 +236,14 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   const home = await httpGet(bust(`${base}/`))
   if (home.error || !home.ok) {
     report.envMissing.push(`首页 ${base}/ 抓取失败：${home.error || `HTTP ${home.status}`}`)
+    return report
+  }
+  // P2-54-3：平台假活前置判据——先于产物判定，命中即责任在平台，跳过后续标记/清单/缓存头断言。
+  const homeClosed = detectPlatformClosed({ text: home.text, bytes: Buffer.byteLength(home.text), status: home.status, kind: 'html' })
+  if (homeClosed.closed) {
+    report.platformClosed = true
+    report.ok = false
+    report.errors.push(`[${PLATFORM_CLOSED_CODE}] ${platformClosedMessage(homeClosed)}`)
     return report
   }
   const onlineAssets = extractAssets(home.text)
@@ -286,6 +335,14 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   }
   report.manifest = mrep
   if (!manifestRes.present) {
+    // P2-54-3：清单也是平台假活信号之一（200 + 极短错误文本）；与真产物缺清单（MANIFEST_MISSING）分开。
+    const mfClosed = detectPlatformClosed({ text: manifestRes.text, bytes: manifestRes.bytes, status: manifestRes.status, kind: 'manifest' })
+    if (mfClosed.closed) {
+      report.platformClosed = true
+      report.ok = false
+      report.errors.push(`[${PLATFORM_CLOSED_CODE}] ${platformClosedMessage(mfClosed)}`)
+      return report
+    }
     mrep.errors.push(`产物未带清单（/release-manifest.json ${manifestRes.error || `HTTP ${manifestRes.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
     report.ok = false
   } else {

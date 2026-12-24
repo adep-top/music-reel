@@ -5,6 +5,7 @@
 // 下载预算默认 50,000B（实测字节自断言，不虚标）；除首页 HTML、清单、sw.js、index.html 外全部 HEAD。
 // 判定口径（与巡检 H20 不同）：lite 是显式判活，任何一项拿不到确定结论都非零退出，不许软判通过。
 // 错误分类（文案互相可区分）：
+//   PLATFORM_CLOSED   平台进程态假活：HTTP 200 但 body 是网关错误文本 / 明显非产物形态（责任在平台，重发无用）
 //   UNREACHABLE       站点不可达（连接失败 / 5xx / 首页 404）
 //   MANIFEST_MISSING  清单 404 / 非 JSON（产物不是 P2-52+ release 发布）
 //   MANIFEST_STALE    清单 chunk 名与线上 HTML 引用不符（疑似绕过 release 发了一次）
@@ -15,7 +16,7 @@
 //   HEADER_BAD        缓存头不符；BUDGET 实测字节超预算。
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { repoRoot, readRepoExpectations, extractAssets, fetchManifest } from '../release/identity.mjs'
+import { repoRoot, readRepoExpectations, extractAssets, fetchManifest, detectPlatformClosed, platformClosedMessage, PLATFORM_CLOSED_CODE } from '../release/identity.mjs'
 
 const DEFAULT_BUDGET = 50000
 const DEFAULT_TIMEOUT = 10000
@@ -95,6 +96,12 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
     addError('UNREACHABLE', `站点不可达：首页 ${base}/ 抓取失败（${home.error || `HTTP ${home.status}`}）。下一步：确认站点域名/进程是否在线；这不是清单或版本问题。`)
     return finish(report)
   }
+  // P2-54-3：平台假活前置判据——先于产物判定，命中即责任在平台，不再往下走清单/标记/缓存头。
+  const homeClosed = detectPlatformClosed({ text: home.text, bytes: home.bytes, status: home.status, kind: 'html' })
+  if (homeClosed.closed) {
+    addError(PLATFORM_CLOSED_CODE, platformClosedMessage(homeClosed))
+    return finish(report)
+  }
   const htmlAssets = extractAssets(home.text)
   report.chunks.indexJs = htmlAssets.indexJs
 
@@ -102,6 +109,12 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
   const mf = await fetchManifest(base, timeoutMs)
   note('manifest', '/release-manifest.json', mf.bytes, 'GET', mf.status)
   if (!mf.present) {
+    // P2-54-3：清单也是平台假活信号（200 + 极短错误文本）；真产物缺清单仍落 MANIFEST_MISSING。
+    const mfClosed = detectPlatformClosed({ text: mf.text, bytes: mf.bytes, status: mf.status, kind: 'manifest' })
+    if (mfClosed.closed) {
+      addError(PLATFORM_CLOSED_CODE, platformClosedMessage(mfClosed))
+      return finish(report)
+    }
     addError('MANIFEST_MISSING', `产物未带清单（/release-manifest.json ${mf.error || `HTTP ${mf.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
     return finish(report)
   }
