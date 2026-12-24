@@ -691,8 +691,14 @@
 - `verify:isolation` 第 11 节 21 项全绿：归属隔离、非法载荷 400 不落库、幂等更新 `created_at` 保留、删除作品级联清理且不删他人行。
 - 既有门禁不退步：`verify:determinism` 全等、`marble:snapshot` 250 关 sha256 `211b99a2…` 0 diff、`verify:drop:calib` 32 项、`verify:align` 75 项、`verify:marble` / `verify:auto` 38 / `verify:no-tts` 14、`bun run build` markers 8/8。
 
+**生产上线记录（2026-12-24，commit `56d819a`）**：
+- 迁移：先 `adep db migrate database/schema.sql --plan`（仅 `+table drop_layouts`，新增列 0）；迁移前手动快照 `e9925d3d-917f-47b2-92ce-507df9fad866`（team，1.9MB）；`adep db migrate database/schema.sql --confirm-db music-reel` → **新建表 1、新增列 0、已存在跳过 22**（共执行 33 条语句）；线上表结构与索引 `idx_drop_layouts_owner_video` 核对一致。
+- 发布：`bun run release --only=functions` → `layouts v1` 新增、`videos v33` 更新、11 个未变；前端随同一 HEAD 发布（`index-CW2s7SGB.js` / `Drop-CdRCoWzZ.js`，chunk 与 manifest 门禁一致）。`bun run verify:prod-markers` 8 标记 + 缓存头全绿。
+- 线上实测（`https://music-reel.apps.jajabjbj.top`，全新探针上下文）：首建 `layoutSource=build`、`layoutServer.read=miss`（readMs=460ms）、seed=1 / version=0 / hits=81 / violations=0 / buildMs=16854ms（pickMs=206 / stageMs=16173）；全新上下文（同 visitor id、无本地布局键）二次进入 → `layoutSource=server-cache`、`layoutServer.read=hit`（readMs=85ms）、seed 1/1、version 0/0、hits 81/81、violations 0/0、buildMs=1399ms < 16854ms（pickMs=0 / stageMs=1290）。线上夹具数据已走查清理（2 作品 / 2 歌曲，级联后 `drop_layouts` 0 行）。
+- 注意：release 脚本只认 `--only=functions`（等号语法），`--only functions` 会被忽略回落默认 frontend；本轮首次调用即踩中，已用等号语法重发函数。
+
 **取舍与限制**：
 - 服务端表是缓存，不是权威源；服务端不可用时本地缓存 + 重建兜底，结论以本次比选为准。
 - 不改 `public/marble-drop/*`：`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持；未动引擎 `lockVersion` 语义。
 - 读 1200ms / 写 2500ms 为前端硬超时；服务端异常统一 `{ok:false}`，不向建台链路抛 500。
-- 生产落地：`adep db migrate database/schema.sql --confirm-db music-reel`（先备份 + `pragma integrity_check`）；发布走 `bun run release --only functions` 再 `bun run release`（前端）。
+- 生产落地：`adep db migrate database/schema.sql --confirm-db music-reel`（先备份 + `pragma integrity_check`）；发布走 `bun run release --only=functions` 再 `bun run release`（前端）。
