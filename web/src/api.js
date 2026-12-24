@@ -197,6 +197,10 @@ export const DIRECT_REGISTER_MAX_RETRIES = 2
 const DIRECT_REGISTER_DELAYS = [1000, 2000]
 // R7-03：封面 PUT 复用同一个 cover URL 有界重试（不重发成片 PUT、不重新签发）：最多 2 次，退避 500ms / 1000ms。
 const COVER_RETRY_DELAYS = [500, 1000]
+// v3.87：直传签发（upload-url）与登记（result/upload-complete）都是小 JSON POST，
+// 但此前没带超时——连接被代理挂起不响应时 fetch 永久 pending，导出 Promise 永不落定、失败面板出不来。
+// 给这两类请求 30s 硬超时（TIMEOUT 走既有网络分类 / 重试），分片/合片沿用 45s/120s 既有超时。
+export const DIRECT_API_TIMEOUT_MS = 30_000
 
 function canDirectUpload(size) {
   return size >= 0 && size <= DIRECT_UPLOAD_LIMIT && typeof XMLHttpRequest !== 'undefined'
@@ -433,6 +437,7 @@ async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null, r
   const issue = () => request('songs/upload-url', {
     method: 'POST',
     json: { filename: file.name || 'song.m4a', ext: nameExt(file.name), mime: file.type || '' },
+    timeoutMs: DIRECT_API_TIMEOUT_MS,
   })
   const info = await directPutWithRetry(issue, file, onProgress)
   onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true, ...(repack ? { repack } : {}) })
@@ -452,7 +457,7 @@ async function tryDirectSongUpload(file, meta = {}, onProgress, repack = null, r
   try {
     res = await registerWithRetry((attempt) => {
       if (attempt === 0) onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true, ...(repack ? { repack } : {}) })
-      return request('songs/upload-complete', { method: 'POST', json: payload })
+      return request('songs/upload-complete', { method: 'POST', json: payload, timeoutMs: DIRECT_API_TIMEOUT_MS })
     }, onProgress)
   } catch (err) {
     if (err?.code === 'UPLOAD_USED') {
@@ -473,6 +478,7 @@ async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime
   const issue = () => request(`videos/${id}/upload-url`, {
     method: 'POST',
     json: { ext, withCover: !!cover },
+    timeoutMs: DIRECT_API_TIMEOUT_MS,
   })
   const info = await directPutWithRetry(issue, blob, onProgress, signal)
   onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true })
@@ -496,7 +502,7 @@ async function tryDirectVideoUpload(id, { blob, ext = 'webm', cover = null, mime
   try {
     res = await registerWithRetry((attempt) => {
       if (attempt === 0) onProgress?.(99, 100, { phase: 'direct', pct: 99, saving: true })
-      return request(`videos/${id}/result`, { method: 'POST', json: payload, signal })
+      return request(`videos/${id}/result`, { method: 'POST', json: payload, signal, timeoutMs: DIRECT_API_TIMEOUT_MS })
     }, onProgress, signal)
   } catch (err) {
     if (err?.code === 'UPLOAD_USED') {

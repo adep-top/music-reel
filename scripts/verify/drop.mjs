@@ -352,11 +352,22 @@ async function savedResultUrl(p, vid) {
   }, vid)
 }
 
+// 先等产品侧失败真信号（catch 分支同步写入的 error.kind / 终态 phase），再断言面板可见。
+// 比纯 waitForSelector 更严格：error.kind 非空证明本轮 catch 分支确实跑过并回填了 exportError，
+// 而不是命中上一轮残留 / 未被正确卸载的旧面板；元素可见性只是其后 DOM  consequence。
+async function waitExportFailure(p, { timeout = 180000 } = {}) {
+  await p.waitForFunction(() => {
+    const e = window.__dropExport?.()
+    return !!e && !!e.error?.kind && ['error', 'cancelled'].includes(e.phase || '')
+  }, null, { timeout })
+  await p.waitForSelector('[data-testid=export-error]', { timeout: 5000 })
+}
+
 // 反证①：强制编码失败 → 可读归因 + 重试入口，编码只跑一次
 const c1 = await openReadyDrop()
 await c1.p.evaluate(() => { window.__FORCE_ENCODE_FAIL__ = true })
 await c1.p.click('.drop-actions button.btn.primary')
-await c1.p.waitForSelector('[data-testid=export-error]', { timeout: 120000 })
+await waitExportFailure(c1.p, { timeout: 120000 })
 const e1 = await c1.p.evaluate(() => ({
   ...(window.__dropExport?.() || {}),
   ui: {
@@ -375,7 +386,7 @@ await c1.ctx.close()
 const c2 = await openReadyDrop()
 await c2.p.route('**/api/videos/**', (route) => route.abort())
 await c2.p.click('.drop-actions button.btn.primary')
-await c2.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+await waitExportFailure(c2.p)
 const e2a = await c2.p.evaluate(() => window.__dropExport?.() || null)
 ok(e2a?.error?.retryUpload === true, '上传失败保留编码产物（重试只补上传）', `retryUpload=${e2a?.error?.retryUpload} kind=${e2a?.error?.kind}`)
 ok(e2a?.encodeRuns === 1, '断网前编码只跑一次', `encodeRuns=${e2a?.encodeRuns}`)
@@ -396,7 +407,7 @@ await c2.ctx.close()
 const c4 = await openReadyDrop()
 await c4.p.route('**/api/videos/**', (route) => route.abort())
 await c4.p.click('.drop-actions button.btn.primary')
-await c4.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+await waitExportFailure(c4.p)
 const e4a = await c4.p.evaluate(() => ({ ...(window.__dropExport?.() || {}), dl: !!document.querySelector('a[download]') }))
 ok(e4a.encodeRuns === 1, '第一次失败前编码只跑一次', `encodeRuns=${e4a.encodeRuns}`)
 ok(e4a.uploadRuns === 1, '第一次补上传失败（uploadRuns=1）', `uploadRuns=${e4a.uploadRuns}`)
@@ -404,7 +415,7 @@ ok(e4a.dl, '第一次失败后本地下载链接仍在（产物未被丢弃）')
 ok(e4a.error?.retryUpload === true, '第一次失败保留产物、可继续只补上传', `retryUpload=${e4a.error?.retryUpload}`)
 // 第二次补上传仍失败
 await c4.p.click('[data-testid=retry-export-btn]')
-await c4.p.waitForSelector('[data-testid=export-error]', { timeout: 180000 })
+await waitExportFailure(c4.p)
 const e4b = await c4.p.evaluate(() => ({ ...(window.__dropExport?.() || {}), dl: !!document.querySelector('a[download]') }))
 ok(e4b.encodeRuns === 1, '第二次失败前仍未重编码', `encodeRuns=${e4b.encodeRuns}`)
 ok(e4b.uploadRuns === 2, '第二次补上传失败（uploadRuns=2）', `uploadRuns=${e4b.uploadRuns}`)

@@ -1662,6 +1662,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     exportError.kind = kind
     exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
     exportError.retryUpload = canRetryUpload
+    exportObs.phase = kind === 'cancelled' ? 'cancelled' : 'error'
     exportPhase.value = kind === 'cancelled' ? 'cancelled' : 'error'
   } finally {
     stopExportElapsedTimer()
@@ -1711,6 +1712,7 @@ function retryExport() {
       exportError.kind = kind
       exportError.detail = `${err?.code || err?.name || ''} ${err?.message || ''}`.trim()
       exportError.retryUpload = !cancelled && !!cachedBlob
+      exportObs.phase = cancelled ? 'cancelled' : 'error'
       exportPhase.value = cancelled ? 'cancelled' : 'error'
     }).finally(() => {
       stopExportElapsedTimer(); exportCtrl = null; exporting.value = false
