@@ -1,0 +1,197 @@
+// P2-59 作品分享闭环离线回归（不联网）：三态页面 / 归属隔离 / OG 口径 / 快照不含 owner 标识 / 静态约束。
+// 运行：bun run verify:share
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import share from '../../functions/share.ts'
+
+let fails = 0
+const ok = (c, m) => { if (c) console.log('  ✓', m); else { fails++; console.error('  ✗', m) } }
+
+const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+
+// ---------- mock DB（多条件累积 where，与 verify-isolation 同口径） ----------
+function makeDb(seed = {}) {
+  const tables = new Map()
+  const cmp = (r, [c, op, v]) => {
+    const x = r[c]
+    switch (op) {
+      case '=': return x === v
+      case '!=': return x !== v
+      case '<': return x != null && Number(x) < Number(v)
+      case '<=': return x != null && Number(x) <= Number(v)
+      case '>': return x != null && Number(x) > Number(v)
+      case '>=': return x != null && Number(x) >= Number(v)
+      default: return false
+    }
+  }
+  const mk = (name) => {
+    let filters = []; let lim = null
+    const rows = tables.get(name) || tables.set(name, new Map()).get(name)
+    const q = {
+      where(col, a, b) { filters.push(arguments.length >= 3 ? [col, a, b] : [col, '=', a]); return q },
+      orderBy() { return q },
+      limit(n) { lim = Number(n); return q },
+      async get() { let list = [...rows.values()].filter((r) => filters.every((f) => cmp(r, f))); if (lim != null) list = list.slice(0, lim); return list.map((r) => ({ ...r })) },
+      async first() { const l = [...rows.values()].filter((r) => filters.every((f) => cmp(r, f))); return l[0] ? { ...l[0] } : null },
+      async update(patch) { for (const r of rows.values()) if (filters.every((f) => cmp(r, f))) Object.assign(r, patch); return 1 },
+      async delete() { for (const k of [...rows.keys()]) { const r = rows.get(k); if (filters.every((f) => cmp(r, f))) rows.delete(k) } return 1 },
+      async insert(row) { rows.set(row.id ?? row.code ?? `${name}_${rows.size + 1}`, { ...row }) },
+      rows: () => [...rows.values()],
+    }
+    return q
+  }
+  const db = { table(name) { return mk(name) } }
+  for (const [name, rows] of Object.entries(seed)) for (const r of rows) db.table(name).insert(r)
+  return db
+}
+
+const storage = {
+  upload: async () => {},
+  getUrl: async (p) => ({ url: `https://adep.top/api/v1/projects/local/files/${encodeURIComponent(p)}` }),
+  list: async () => [],
+  remove: async () => {},
+}
+
+function call(db, { method = 'GET', path = '/api/share/x', body = {}, headers = {}, query = {}, files = [] } = {}) {
+  return share({ cloud: { db, storage }, method, path, query, headers, body, env: {}, files, user: null })
+}
+const resp = (r) => r?.__adepHttp ?? { status: 200, headers: {}, body: r }
+
+const OWNER = 'v_owner_aaa1111'
+const OTHER = 'v_other_bbb2222'
+const VIDEO = {
+  id: 'id_video001', visitor_id: OWNER, title: '深夜电台 MV', song_id: 'id_song001',
+  status: 'exported', result_url: 'videos/id_video001.mp4', result_parts_json: null,
+  cover_url: 'videos/id_video001-cover.jpg', created_at: 1700000000000, updated_at: 1700000000000,
+}
+const SONG = { id: 'id_song001', visitor_id: OWNER, duration_ms: 42000, lyrics_json: JSON.stringify({ lines: [{ text: '城市灯火' }, { text: '晚风轻轻' }] }), rhythm_json: JSON.stringify({ beats: [1, 2, 3, 4] }) }
+
+console.log('\n== 1. 作者开启分享：幂等 / code 规格 / 快照 ==')
+let code = ''
+{
+  const db = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const r1 = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  ok(r1.status === 200 && r1.body.ok === true, '开启分享 200')
+  code = r1.body.code
+  ok(/^[A-HJKMNP-Z2-9]{8}$/.test(code), `code 8 位且不含易混字符（${code}）`)
+  const r2 = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  ok(r2.status === 200 && r2.body.reused === true && r2.body.code === code, '重复开启幂等返回同一 code')
+  const openJson = JSON.stringify(r1.body)
+  ok(!openJson.includes(OWNER) && !openJson.includes(OTHER), '开启分享接口响应体不含访客 id')
+  const rows = db.table('video_shares').rows()
+  const row = rows[0]
+  ok(row && row.status === 'active' && row.owner === OWNER, '分享行归属本人、状态 active')
+  ok(row.title_snapshot === VIDEO.title, '标题快照落库')
+  const meta = JSON.parse(row.meta_json)
+  ok(meta.durationMs === 42000 && meta.lines === 2 && meta.chars === 8 && meta.beats === 4, `meta 快照：时长/句数/字数/节拍（${JSON.stringify(meta)}）`)
+  const media = JSON.parse(row.media_json)
+  ok(media.resultUrl && !media.parts, '单文件成片 media 快照直链')
+}
+
+console.log('\n== 2. 归属隔离：跨访客一律 404，不泄露存在性 ==')
+{
+  const db = makeDb({ videos: [VIDEO], songs: [SONG], video_shares: [{ code, video_id: VIDEO.id, owner: OWNER, status: 'active', title_snapshot: VIDEO.title, cover_url: VIDEO.cover_url, meta_json: '{}', media_json: '{}', created_at: 1700000000000, revoked_at: null }] })
+  const openOther = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OTHER } }))
+  ok(openOther.status === 404, '他人开启分享 → 404')
+  const closeOther = resp(await call(db, { method: 'POST', path: '/api/share/close', body: { code }, headers: { 'x-visitor-id': OTHER } }))
+  ok(closeOther.status === 404, '他人关闭分享 → 404')
+  const byVideo = resp(await call(db, { path: `/api/share/by-video/${VIDEO.id}`, headers: { 'x-visitor-id': OTHER } }))
+  ok(byVideo.status === 404, '他人读取作品分享状态 → 404')
+  const own = resp(await call(db, { path: `/api/share/by-video/${VIDEO.id}`, headers: { 'x-visitor-id': OWNER } }))
+  ok(own.status === 200 && own.body.shared === true && own.body.code === code, '本人读取状态 shared=true')
+  const ownJson = JSON.stringify(own.body)
+  ok(!ownJson.includes(OWNER) && !ownJson.includes(OTHER), '分享状态接口响应体不含访客 id')
+  ok(!/@[a-z0-9.-]+\.[a-z]{2,}/i.test(ownJson), '分享状态接口响应体不含邮箱')
+}
+
+console.log('\n== 3. 公开页三态：active 200 / revoked 410 / 删除或不存在 404 ==')
+{
+  const db = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const active = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: {} }))
+  ok(active.status === 200, 'active → 200')
+  ok(active.body.includes(VIDEO.title), '页面含标题')
+  ok(active.body.includes('<video'), '页面含播放器')
+
+  // 关闭 → 410
+  await call(db, { method: 'POST', path: '/api/share/close', body: { code: open.body.code }, headers: { 'x-visitor-id': OWNER } })
+  const gone = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: {} }))
+  ok(gone.status === 410 && gone.body.includes('作者已停止分享'), 'revoked → 410 可读页')
+
+  // 重新开启：复用同一行复活（video_id 唯一索引，不插第二行）
+  const reopen = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  ok(reopen.status === 200 && reopen.body.code === open.body.code, '重新开启复用同一 code')
+  const stillOne = db.table('video_shares').rows().filter((r) => r.video_id === VIDEO.id)
+  ok(stillOne.length === 1 && stillOne[0].status === 'active', '复活后仍只有一行 active 分享')
+  const back = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: {} }))
+  ok(back.status === 200, '复活后链接恢复 200')
+
+  // 未知码 → 404
+  const miss = resp(await call(db, { path: '/api/share/ZZZZZZZZ', headers: {} }))
+  ok(miss.status === 404 && miss.body.includes('作品不存在或已删除'), '未知码 → 404 可读页')
+}
+
+console.log('\n== 4. 作品删除 → 旧链接 404 ==')
+{
+  const db = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  // 删除作品行（模拟 videos.ts DELETE 级联）
+  await db.table('videos').where('id', VIDEO.id).delete()
+  await db.table('video_shares').where('video_id', VIDEO.id).where('owner', OWNER).delete()
+  const del = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: {} }))
+  ok(del.status === 404 && del.body.includes('作品不存在或已删除'), '作品删除后旧链接 → 404')
+}
+
+console.log('\n== 5. OG 字段真值 + 不泄漏 owner / 分片不指向第 0 片 ==')
+{
+  const partsVideo = { ...VIDEO, result_parts_json: JSON.stringify({ mime: 'video/webm', urls: ['videos/id_video001.res.part0', 'videos/id_video001.res.part1'] }) }
+  const db = makeDb({ videos: [partsVideo], songs: [SONG] })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const page = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const html = page.body
+  for (const tag of ['og:title', 'og:description', 'og:image', 'og:url', 'og:type', 'twitter:card']) {
+    ok(html.includes(`property="${tag}"`) || html.includes(`name="${tag}"`), `含 ${tag}`)
+  }
+  ok(/og:title" content="深夜电台 MV · 弹珠落片 MV"/.test(html), 'og:title 为作品名 + 品牌')
+  const img = html.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  ok(/^https:\/\//.test(img) && !/part0/.test(img), `og:image 绝对地址且非分片第 0 片（${img}）`)
+  // 分片成片不输出 og:video
+  ok(!/og:video/.test(html), '分片成片不挂 og:video')
+  // 页面不含 owner 标识 / 邮箱
+  ok(!html.includes(OWNER) && !html.includes(OTHER), '公开页不含访客 id')
+  ok(!/@[a-z0-9.-]+\.[a-z]{2,}/i.test(html), '公开页不含邮箱')
+  // 单文件成片挂 og:video
+  const db2 = makeDb({ videos: [VIDEO], songs: [SONG] })
+  const open2 = resp(await call(db2, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const page2 = resp(await call(db2, { path: `/api/share/${open2.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  ok(/og:video" content="https:/.test(page2.body), '单文件成片挂 og:video 直链')
+}
+
+console.log('\n== 6. 未导出成片 → 拒绝开启 ==')
+{
+  const draft = { ...VIDEO, status: 'draft', result_url: null, result_parts_json: null }
+  const db = makeDb({ videos: [draft], songs: [SONG] })
+  const r = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  ok(r.status === 400 && r.body.error === 'SHARE_NOT_EXPORTED', '草稿/未导出 → 400 SHARE_NOT_EXPORTED')
+}
+
+console.log('\n== 7. 静态约束：前端本地二维码 / 无外链 / 页面不回显私有字段 ==')
+{
+  const shareFn = read('../../functions/share.ts')
+  ok(!shareFn.includes('visitor_id') || shareFn.includes('owner'), '服务端归属字段不进公开页（owner 仅用于库内比对）')
+  ok(shareFn.includes("'cache-control': 'no-store'"), '分享页响应 no-store')
+  const apiJs = read('../../web/src/api.js')
+  ok(apiJs.includes('shares:') && apiJs.includes('share/open') && apiJs.includes('share/close'), 'api.js 挂分享接口')
+  const dialog = read('../../web/src/components/ShareDialog.vue')
+  ok(dialog.includes('../lib/qr.js') && !/https?:\/\//.test(dialog), '弹层用本地二维码、无第三方请求')
+  const qr = read('../../web/src/lib/qr.js')
+  const qrCodeOnly = qr.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  ok(!/https?:\/\//.test(qrCodeOnly) && !/fetch\(|XMLHttpRequest|import\(/.test(qrCodeOnly), 'qr.js 运行时不含网络地址/请求（LICENSE 署名链接除外）')
+  const schema = read('../../database/schema.sql')
+  ok(schema.includes('CREATE TABLE IF NOT EXISTS video_shares'), 'schema 含 video_shares 表')
+  const router = read('../../web/src/router.js')
+  ok(!router.includes('/share/'), '分享页走函数路由，不进前端 hash 路由')
+}
+
+if (fails) { console.error(`\n✗ verify:share 失败 ${fails} 项`); process.exit(1) }
+console.log('\n✓ verify:share 全部通过')

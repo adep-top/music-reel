@@ -62,6 +62,25 @@ CREATE TABLE IF NOT EXISTS drop_layouts (
 
 CREATE INDEX IF NOT EXISTS idx_drop_layouts_owner_video ON drop_layouts (owner, video_id);
 
+-- P2-59 作品分享：只读分享页（/api/share/<code>）的分享码与快照。
+-- code 为 crypto 随机 8 位（去掉易混字符 0/O/1/l/I），不含 owner 任何标识；video_id 唯一（一个作品一份分享）。
+-- 页面展示信息全部来自快照（title_snapshot / meta_json / media_json / cover_url），避免分享页读不到歌就空白；
+-- 作品删除时由 videos.ts DELETE 分支级联清理本人行；公开页绝不回显 owner / visitor id / 昵称 / 邮箱。
+CREATE TABLE IF NOT EXISTS video_shares (
+  code          TEXT PRIMARY KEY,
+  video_id      TEXT NOT NULL UNIQUE,
+  owner         TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'active',      -- active | revoked
+  title_snapshot TEXT NOT NULL,
+  cover_url     TEXT,
+  meta_json     TEXT,                                 -- { durationMs, lines, chars, beats } 快照
+  media_json    TEXT,                                  -- { resultUrl, mime, parts: { mime, urls } | null } 快照
+  created_at    INTEGER NOT NULL,
+  revoked_at    INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_video_shares_owner ON video_shares (owner);
+
 -- 素材：可复用的背景图 / 装饰图。
 CREATE TABLE IF NOT EXISTS assets (
   id           TEXT PRIMARY KEY,

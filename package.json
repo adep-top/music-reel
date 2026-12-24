@@ -67,6 +67,7 @@
     "verify:points-ops": "bun scripts/verify/verify-points-ops.mjs",
     "verify:residue-local": "bun scripts/verify/verify-residue-local.mjs",
     "verify:wait-predicates": "bun scripts/verify/verify-wait-predicates.mjs",
+    "verify:share": "bun scripts/verify/verify-share.mjs",
     "verify:ai-ui": "bun scripts/verify/verify-ai-config-ui.mjs"
   },
   "dependencies": {

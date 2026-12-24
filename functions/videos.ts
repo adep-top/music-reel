@@ -371,6 +371,18 @@ export default async function videos(ctx: AdepContext) {
     } catch (e) {
       console.warn('[videos] 清理 drop_layouts 失败（已忽略）：', (e as Error)?.message || e)
     }
+    // P2-59：级联清理该作品的分享行（仅本人 owner）；分享封面对象 best-effort 回收。
+    try {
+      const shareRows = await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).get()
+      for (const s of shareRows || []) {
+        try {
+          await ctx.cloud.storage.remove?.(`shares/${String(s.code)}.jpg`)
+        } catch { /* 单对象失败忽略 */ }
+      }
+      await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).delete()
+    } catch (e) {
+      console.warn('[videos] 清理 video_shares 失败（已忽略）：', (e as Error)?.message || e)
+    }
     // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
     try {
       const paths: Array<string | null> = [

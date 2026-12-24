@@ -12,6 +12,7 @@
 | [butterchurn-presets](https://github.com/jberg/butterchurn-presets) | 2.4.7 | MIT | 氛围底预设集（仅用 `butterchurnPresetsMinimal`） | 同上，动态加载 |
 | [three](https://threejs.org/) | 见 `package.json` | MIT | 玻璃折射层渲染 | |
 | [planck](https://piqnt.com/planck.js/) | 见 `package.json` | MIT | 刚体物理（240Hz 子步） | |
+| [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 见 `web/src/lib/qr.js` 头部署名 | MIT | 作品分享链接二维码本地生成（`web/src/lib/qr.js`，仅 8-bit byte 模式 + canvas 自绘裁剪版，无运行时网络请求） | 裁剪自上游，MIT 署名保留在源文件头注释 |
 | [vue](https://vuejs.org/) | 见 `package.json` | MIT | 前端框架 | |
 
 MPL-2.0 说明：MPL 是文件级弱著佐权，允许在采用其他许可证的项目中作为依赖使用；本项目未修改 mediabunny 源码，其许可声明随 `node_modules/mediabunny/LICENSE` 一同分发。如需修改其源码，修改后的文件须以 MPL-2.0 公开。

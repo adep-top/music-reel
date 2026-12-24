@@ -1,0 +1,395 @@
+// P2-59 作品分享闭环：只读分享页 + 作者侧开启 / 关闭 / 封面。
+//
+//   公开只读页（无登录）：
+//     GET  /api/share/<code>            完整 HTML（服务端渲染，无 JS 也能看；active 200 / revoked 410 / 作品删除或码不存在 404）
+//
+//   作者侧接口（归属校验与 videos.ts 同口径：identity.owner，不信 body；跨访客一律 404，不泄露存在性）：
+//     POST /api/share/open              body { videoId } → 开启 / 幂等返回同一 code
+//     POST /api/share/close             body { code }   → 关闭（status=revoked，旧链接进 410 页）
+//     GET  /api/share/by-video/:videoId 读取当前作品分享状态
+//     POST /api/share/<code>/cover      multipart jpeg → 上传分享封面（落 shares/<code>.jpg，公共对象）
+//
+// 口径：
+// - code 为 crypto 随机 8 位，去掉易混字符 0/O/1/l/I，不含 owner 任何标识；video_id 唯一。
+// - 页面展示信息全部来自快照（title_snapshot / meta_json / media_json / cover_url），分享页不回读作品以外的私有数据。
+// - 页面 HTML 与响应体绝不出现 owner / visitor id / 昵称 / 邮箱 / account_ref。
+// - 分享页响应 `Cache-Control: no-store`：关闭后立刻生效，不被缓存住旧内容。
+import {
+  now, jsonParseSafe, normalizeText, pathSegments,
+  visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
+} from './_shared/util'
+import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
+
+// 去掉易混字符 0 / O / 1 / l / I
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const CODE_RE = /^[A-Za-z0-9]{4,16}$/
+
+function genShareCode(): string {
+  const bytes = new Uint8Array(8)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('')
+}
+
+interface ShareMedia {
+  resultUrl: string | null
+  mime: string
+  parts: { mime: string; urls: string[] } | null
+}
+
+/** 分片清单解析（与 videos.ts 同口径）；非法 / 空返回 null。 */
+function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  try {
+    const o = typeof raw === 'string' ? JSON.parse(raw) : raw
+    const urls = Array.isArray(o) ? o : (Array.isArray(o?.urls) ? o.urls : [])
+    const clean = urls.map((u: unknown) => fromStoredUrl(u)).filter((u: unknown): u is string => typeof u === 'string' && !!u)
+    if (!clean.length) return null
+    return { mime: typeof o?.mime === 'string' ? o.mime : '', urls: clean }
+  } catch {
+    return null
+  }
+}
+
+function parsePartsRow(row: Record<string, unknown>): ShareMedia {
+  const parts = parseParts(row.result_parts_json)
+  return {
+    resultUrl: fromStoredUrl(row.result_url),
+    mime: parts?.mime || '',
+    parts,
+  }
+}
+
+function headerOf(headers: unknown, name: string): string {
+  if (!headers) return ''
+  const get = (headers as { get?: (k: string) => string | null }).get
+  if (typeof get === 'function') return String(get.call(headers, name) || '')
+  const obj = headers as Record<string, string>
+  return obj[name] ?? obj[name.toLowerCase()] ?? ''
+}
+
+/** 站点公开 origin：env APP_PUBLIC_URL 优先 → 请求 Host / x-forwarded-host → 生产兜底。 */
+function originOf(ctx: AdepContext): string {
+  const env = ctx.env?.APP_PUBLIC_URL
+  if (typeof env === 'string' && env.trim()) return env.trim().replace(/\/+$/, '')
+  const host = headerOf(ctx.headers, 'x-forwarded-host') || headerOf(ctx.headers, 'host')
+  if (host) {
+    const proto = headerOf(ctx.headers, 'x-forwarded-proto') || 'https'
+    return `${/^https?:\/\//.test(host) ? '' : proto + '://'}${host}`
+  }
+  return 'https://music-reel.adep.top'
+}
+
+function absUrl(origin: string, url: unknown): string | null {
+  if (!url || typeof url !== 'string') return null
+  try { return new URL(url, origin).href } catch { return null }
+}
+
+function esc(s: unknown): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\x22/g, '&quot;').replace(/\x27/g, '&#39;')
+}
+
+function fmtDuration(ms: unknown): string {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  const totalSec = Math.round(n / 1000)
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`
+}
+
+function jsonResp(status: number, body: Record<string, unknown>) {
+  return { __adepHttp: { status, headers: { 'content-type': 'application/json; charset=utf-8' }, body } }
+}
+
+function htmlResp(status: number, html: string) {
+  return {
+    __adepHttp: {
+      status,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex',
+      },
+      body: html,
+    },
+  }
+}
+
+const BRAND = '弹珠落片 MV'
+const DEFAULT_OG_IMAGE = '/assets/bg/frost-glass.jpg'
+
+interface Meta {
+  durationMs: number | null
+  lines: number
+  chars: number
+  beats: number
+}
+
+function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string, unknown> | null): Meta {
+  const lyrics = jsonParseSafe<{ lines?: { text?: string }[] }>(songRow?.lyrics_json, { lines: [] })
+  const lines = Array.isArray(lyrics.lines) ? lyrics.lines : []
+  const chars = lines.reduce((n, l) => n + String(l?.text ?? '').replace(/\s+/g, '').length, 0)
+  const rhythm = jsonParseSafe<{ beats?: unknown[] }>(songRow?.rhythm_json, {})
+  const beats = Array.isArray(rhythm.beats) ? rhythm.beats.length : 0
+  return {
+    durationMs: Number(songRow?.duration_ms) || null,
+    lines: lines.length,
+    chars,
+    beats,
+  }
+}
+
+/** 组装分享页 HTML。data 为快照行；origin 用于 OG 绝对地址。 */
+function renderSharePage(share: Record<string, unknown>, origin: string): string {
+  const title = esc(share.title_snapshot)
+  const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, lines: 0, chars: 0, beats: 0 })
+  const media = jsonParseSafe<ShareMedia>(share.media_json, { resultUrl: null, mime: '', parts: null })
+
+  const descParts: string[] = []
+  const dur = fmtDuration(meta.durationMs)
+  if (dur) descParts.push(dur)
+  if (meta.lines > 0) descParts.push(`${meta.lines} 句`)
+  if (meta.chars > 0) descParts.push(`${meta.chars} 字`)
+  const description = descParts.length ? descParts.join(' · ') : '一支竖屏音乐 MV'
+  const descEsc = esc(description)
+
+  // OG 图：分享封面 → 快照封面 → 站点内置默认图；分片成片的第 0 片不允许当 OG 图
+  const cover = absUrl(origin, share.cover_url)
+  const ogImage = cover || absUrl(origin, DEFAULT_OG_IMAGE) || ''
+  const ogVideo = media.resultUrl && !media.parts ? absUrl(origin, media.resultUrl) : null
+
+  const ogTitle = esc(`${String(share.title_snapshot || '未命名 MV')} · ${BRAND}`)
+  const shareUrl = `${origin}/api/share/${esc(share.code)}`
+
+  const chips = descParts.map((p) => `<span class="chip">${esc(p)}</span>`).join('')
+
+  let mediaBlock = ''
+  if (media.resultUrl && !media.parts) {
+    const poster = cover ? ` poster="${cover}"` : ''
+    mediaBlock = `
+      <video class="player" controls playsinline preload="metadata"${poster}
+        src="${absUrl(origin, media.resultUrl)}"></video>
+      <a class="btn dl" href="${absUrl(origin, media.resultUrl)}" download>下载成片</a>`
+  } else if (media.resultUrl) {
+    mediaBlock = `
+      <p class="note">这支 MV 由多段分片组成，可先在站点内下载后播放。</p>
+      <a class="btn dl" href="${absUrl(origin, media.resultUrl)}" download>下载成片（分片）</a>`
+  } else {
+    mediaBlock = `<p class="note">暂时没有可播放的成片。</p>`
+  }
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${ogTitle}</title>
+<link rel="canonical" href="${shareUrl}">
+<meta property="og:type" content="video.other">
+<meta property="og:title" content="${ogTitle}">
+<meta property="og:description" content="${descEsc}">
+<meta property="og:url" content="${shareUrl}">
+${ogImage ? `<meta property="og:image" content="${ogImage}">` : ''}
+${ogVideo ? `<meta property="og:video" content="${ogVideo}">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="390">
+<meta property="og:video:height" content="844">` : ''}
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { min-height: 100vh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; justify-content: center; padding: 20px 14px; }
+  .wrap { width: 100%; max-width: 420px; }
+  .brand { font-size: 13px; opacity: .65; letter-spacing: .08em; margin-bottom: 14px; }
+  h1 { font-size: 20px; line-height: 1.4; margin-bottom: 10px; word-break: break-word; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .chip { font-size: 12px; opacity: .8; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 3px 10px; }
+  .player { width: 100%; border-radius: 16px; background: #000; aspect-ratio: 390 / 844; max-height: 62vh; object-fit: contain; }
+  .note { font-size: 13px; opacity: .8; margin: 12px 0; line-height: 1.6; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px;
+    padding: 10px 16px; font-size: 14px; text-decoration: none; color: #fff; background: #6c5ce7; }
+  .btn.dl { margin-top: 14px; }
+  .foot { margin-top: 22px; font-size: 12px; opacity: .55; text-align: center; }
+  .foot a { color: inherit; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">${esc(BRAND)}</div>
+    <h1>${title}</h1>
+    <div class="chips">${chips}</div>
+    ${mediaBlock}
+    <div class="foot">回到 <a href="${origin}/">首页</a> · 本站作品由创作者生成并公开分享</div>
+  </div>
+</body>
+</html>`
+}
+
+function renderStatusPage(status: 410 | 404, origin: string): string {
+  const gone = status === 410
+  const head = gone ? '作者已停止分享' : '作品不存在或已删除'
+  const note = gone
+    ? '这条链接对应的分享已被作者关闭，旧链接不再展示内容。'
+    : '这条链接对应的作品可能已被删除，或分享码有误。'
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(head)} · ${BRAND}</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { min-height: 100vh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; justify-content: center; align-items: center; padding: 20px 14px; }
+  .wrap { width: 100%; max-width: 420px; text-align: center; }
+  .head { font-size: 20px; margin-bottom: 10px; }
+  .note { font-size: 14px; opacity: .8; line-height: 1.6; margin-bottom: 22px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px;
+    padding: 10px 16px; font-size: 14px; text-decoration: none; color: #fff; background: #6c5ce7; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">${esc(head)}</div>
+    <p class="note">${esc(note)}</p>
+    <a class="btn" href="${origin}/">回到首页</a>
+  </div>
+</body>
+</html>`
+}
+
+export default async function share(ctx: AdepContext) {
+  const segs = pathSegments(ctx, 'share')
+  const db = ctx.cloud.db.table('video_shares')
+  const videos = ctx.cloud.db.table('videos')
+  const songs = ctx.cloud.db.table('songs')
+
+  // ---------- 公开只读页：GET /api/share/<code> ----------
+  if (ctx.method === 'GET' && CODE_RE.test(segs[0] || '') && !segs[1]) {
+    const row = await db.where('code', segs[0]).first()
+    if (!row) return htmlResp(404, renderStatusPage(404, originOf(ctx)))
+    if (row.status === 'revoked') return htmlResp(410, renderStatusPage(410, originOf(ctx)))
+    // 作品行已删 → 404（快照里的成片不再保证有效）
+    const video = await videos.where('id', row.video_id).first()
+    if (!video) return htmlResp(404, renderStatusPage(404, originOf(ctx)))
+    return htmlResp(200, renderSharePage(row, originOf(ctx)))
+  }
+
+  // ---------- 以下为作者侧接口，必须有归属 ----------
+  const identity = await resolveIdentity(ctx)
+  if (identity === SESSION_INVALID) return sessionInvalidResp()
+  const owner = identity.owner
+  if (!owner) return visitorRequiredResp()
+
+  async function ownedVideo(vid: string) {
+    if (!vid) return null
+    const row = await videos.where('id', vid).first()
+    if (!row || row.visitor_id !== owner) return null
+    return row
+  }
+
+  // GET /api/share/by-video/:videoId —— 作者读自己作品的分享状态
+  if (ctx.method === 'GET' && segs[0] === 'by-video' && segs[1]) {
+    const video = await ownedVideo(segs[1])
+    if (!video) return notFoundResp()
+    const row = await db.where('video_id', segs[1]).first()
+    if (!row || row.status !== 'active') return jsonResp(200, { ok: true, shared: false })
+    return jsonResp(200, {
+      ok: true, shared: true, code: row.code,
+      url: `${originOf(ctx)}/api/share/${row.code}`,
+    })
+  }
+
+  // POST /api/share/open —— 开启分享（幂等：已存在 active 行返回同一 code）
+  if (ctx.method === 'POST' && segs[0] === 'open') {
+    const body = (ctx.body ?? {}) as { videoId?: string }
+    const video = await ownedVideo(String(body.videoId || ''))
+    if (!video) return notFoundResp()
+    if (!video.result_url) return jsonResp(400, { ok: false, error: 'SHARE_NOT_EXPORTED', message: '请先导出成片后再开启分享' })
+
+    let row = await db.where('video_id', video.id).first()
+    const song = video.song_id ? await songs.where('id', video.song_id).first() : null
+    const media = parsePartsRow(video)
+    if (row && row.status === 'active') {
+      // 复用旧 code；顺手刷新标题 / 封面 / 媒体快照
+      await db.where('code', row.code).update({
+        title_snapshot: normalizeText(video.title || '未命名 MV'),
+        cover_url: toStoredUrl(video.cover_url ?? row.cover_url),
+        meta_json: JSON.stringify(snapshotMeta(video, song)),
+        media_json: JSON.stringify(media),
+      })
+      row = await db.where('code', row.code).first()
+      return jsonResp(200, { ok: true, code: row!.code, url: `${originOf(ctx)}/api/share/${row!.code}`, reused: true })
+    }
+
+    if (row) {
+      // 曾关闭过：复用同一行复活（video_id 唯一索引，不重复插行）
+      await db.where('code', row.code).update({
+        status: 'active', revoked_at: null,
+        title_snapshot: normalizeText(video.title || '未命名 MV'),
+        cover_url: toStoredUrl(video.cover_url),
+        meta_json: JSON.stringify(snapshotMeta(video, song)),
+        media_json: JSON.stringify(media),
+      })
+      row = await db.where('code', row.code).first()
+      return jsonResp(200, { ok: true, code: row!.code, url: `${originOf(ctx)}/api/share/${row!.code}`, reused: true })
+    }
+
+    const code = genShareCode()
+    const ts = now()
+    await db.insert({
+      code,
+      video_id: video.id,
+      owner,
+      status: 'active',
+      title_snapshot: normalizeText(video.title || '未命名 MV'),
+      cover_url: toStoredUrl(video.cover_url),
+      meta_json: JSON.stringify(snapshotMeta(video, song)),
+      media_json: JSON.stringify(media),
+      created_at: ts,
+      revoked_at: null,
+    })
+    row = await db.where('code', code).first()
+    return jsonResp(200, { ok: true, code, url: `${originOf(ctx)}/api/share/${code}`, reused: false })
+  }
+
+  // POST /api/share/close —— 关闭分享（仅归属者）
+  if (ctx.method === 'POST' && segs[0] === 'close') {
+    const body = (ctx.body ?? {}) as { code?: string }
+    const code = String(body.code || '')
+    if (!CODE_RE.test(code)) return jsonResp(400, { ok: false, error: 'BAD_CODE' })
+    const row = await db.where('code', code).first()
+    if (!row || row.owner !== owner) return notFoundResp()
+    if (row.status !== 'revoked') {
+      await db.where('code', code).update({ status: 'revoked', revoked_at: now() })
+    }
+    return jsonResp(200, { ok: true })
+  }
+
+  // POST /api/share/<code>/cover —— 上传分享封面（multipart jpeg，仅归属者）
+  if (ctx.method === 'POST' && CODE_RE.test(segs[0] || '') && segs[1] === 'cover') {
+    const code = segs[0]
+    const row = await db.where('code', code).first()
+    if (!row || row.owner !== owner) return notFoundResp()
+    const file = ctx.files?.find((f) => /^image\//.test(f.type || '')) || ctx.files?.[0]
+    if (!file) return jsonResp(400, { ok: false, error: 'COVER_REQUIRED', message: '请选择一张封面图片' })
+    const isJpg = /jpeg|jpg/.test(file.type || '') || /\.jpe?g$/i.test(file.name || '')
+    const cpath = `shares/${code}.jpg`
+    await ctx.cloud.storage.upload(cpath, file.data, {
+      visibility: 'public',
+      contentType: isJpg ? 'image/jpeg' : (file.type || 'image/jpeg'),
+    })
+    const coverUrl = toStoredUrl((await ctx.cloud.storage.getUrl(cpath)).url)
+    await db.where('code', code).update({ cover_url: coverUrl })
+    return jsonResp(200, { ok: true, coverUrl })
+  }
+
+  return { __adepHttp: { status: 405, body: { ok: false, error: 'METHOD_NOT_ALLOWED' } } }
+}

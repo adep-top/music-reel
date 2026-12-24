@@ -6,6 +6,7 @@ import { fmtBytes, fmtDate, friendlyError, toast } from '../ui.js'
 import Icon from '../components/Icon.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import DraftThumb from '../components/DraftThumb.vue'
+import ShareDialog from '../components/ShareDialog.vue'
 import { playableUrl, downloadMedia } from '../mediaSource.js'
 
 const videos = ref([])
@@ -14,6 +15,13 @@ const loaded = ref(false)
 const filter = ref('all')
 const keyword = ref('')
 const pendingDelete = ref(null)
+const shareFor = ref(null)
+const shareOpen = ref(false)
+
+function openShare(v) {
+  shareFor.value = v
+  shareOpen.value = true
+}
 
 const counts = computed(() => ({
   all: videos.value.length,
@@ -235,6 +243,12 @@ onMounted(load)
             :aria-label="downloading === v.id ? downloadTitle(v) : '下载成片'"
             @click="downloadVideo(v)"
           ><Icon :name="downloading === v.id ? 'loader' : 'download'" :size="13" :class="{ spin: downloading === v.id }" />{{ downloadLabel(v) }}</button>
+          <button
+            v-if="v.resultUrl"
+            class="btn"
+            title="分享这支 MV"
+            @click="openShare(v)"
+          ><Icon name="share" :size="13" />分享</button>
           <button class="btn danger del" title="删除作品" @click="askRemove(v)"><Icon name="trash" :size="14" /></button>
         </div>
       </div>
@@ -250,5 +264,7 @@ onMounted(load)
     @confirm="confirmRemove"
     @cancel="pendingDelete = null"
   />
+
+  <ShareDialog :open="shareOpen" :video="shareFor" @close="shareOpen = false" />
   </div>
 </template>

@@ -31,6 +31,7 @@ import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import { validateMarbleInput, guardVerdict, autoRepairLines } from '../render/marbleLimits.js'
 import Icon from '../components/Icon.vue'
+import ShareDialog from '../components/ShareDialog.vue'
 import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 
 const props = defineProps({ id: { type: String, default: '' } })
@@ -66,6 +67,7 @@ const exporting = ref(false)
 const exportPct = ref(0)
 const exportPhase = ref('') // '' | render | upload | error | cancelled
 const downloadUrl = ref('')
+const shareOpen = ref(false)
 const downloadName = ref('reel.mp4')
 // 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
 const exportReport = ref(null)
@@ -2095,6 +2097,7 @@ onBeforeUnmount(() => {
             <button class="btn ghost sm" @click="downloadReport('md')">下载报告 .md</button>
             <button class="btn ghost sm" @click="downloadReport('json')">.json</button>
             <button class="btn ghost sm" @click="copyReport">复制结论</button>
+            <button v-if="video?.resultUrl" class="btn ghost sm" @click="shareOpen = true"><Icon name="share" :size="13" />分享</button>
           </div>
         </div>
       </div>
@@ -2299,6 +2302,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </main>
+    <ShareDialog :open="shareOpen" :video="video" @close="shareOpen = false" />
   </div>
 </template>
 

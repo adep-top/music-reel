@@ -769,6 +769,13 @@ export const api = {
     get: (key, videoId) => request('layouts', { method: 'GET', query: { key, ...(videoId ? { videoId } : {}) }, timeoutMs: 1200 }),
     put: (body) => request('layouts', { method: 'PUT', json: body, timeoutMs: 2500 }),
   },
+  // P2-59 作品分享：作者侧开启 / 关闭 / 状态；公开只读页在 /api/share/<code>（无需登录）。
+  shares: {
+    byVideo: (videoId) => request(`share/by-video/${videoId}`),
+    open: (videoId) => request('share/open', { method: 'POST', json: { videoId } }),
+    close: (code) => request('share/close', { method: 'POST', json: { code } }),
+    cover: (code, form) => request(`share/${code}/cover`, { method: 'POST', form }),
+  },
   lyrics: {
     parse: (body) => request('lyrics/parse', { method: 'POST', json: body }),
   },

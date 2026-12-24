@@ -40,6 +40,7 @@ steps.push(['PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/�
 steps.push(['PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询', 'bun', ['scripts/verify/verify-points-page.mjs']])
 steps.push(['PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁', 'bun', ['scripts/verify/verify-points-ops.mjs']])
 steps.push(['P2-58 分片残留只读观测：真实对象计数/字节和/过滤/鉴权/自清理', 'bun', ['scripts/verify/verify-residue-local.mjs']])
+steps.push(['P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏', 'bun', ['scripts/verify/verify-share.mjs']])
 steps.push(['PAY-03 账单与消费记录：订单分页/关单/汇总/CSV', 'bun', ['scripts/verify/verify-points-bills.mjs']])
 steps.push(['PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离', 'bun', ['scripts/verify/verify-invoices.mjs']])
 steps.push(['PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警', 'bun', ['scripts/verify/verify-points-risk.mjs']])
