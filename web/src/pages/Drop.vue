@@ -73,11 +73,13 @@ const exportReport = ref(null)
 const exportFrames = reactive({ done: 0, total: 0 })
 const exportParts = reactive({ done: 0, total: 0 })
 const exportChannel = ref('') // webcodecs | recorder
+const exportUploadMode = ref('') // direct | chunks | single（直传/单次不分片时 done/total 是百分比，不按片数显示）
 const exportElapsed = ref(0)
 const exportError = reactive({ visible: false, title: '', reason: '', detail: '', kind: '', retryUpload: false })
 const leaving = ref(false) // 导出在途被路由守卫拦下时的「放弃并离开」确认态
 const exportObs = reactive({ encodeRuns: 0, uploadRuns: 0, phase: '', frames: 0, framesTotal: 0, parts: 0, partsTotal: 0, lastError: '', cancelled: false })
 let exportCtrl = null
+let exportPromise = null // 在途导出/补上传 Promise：离开取消时等它落定再跳转，避免取消态未写回就卸载
 let cachedBlob = null // { blob, ext, cover, pipe }：编码产物留内存，重试只补上传、不重编码
 let lastProgressAt = 0
 let leavingTo = null
@@ -182,7 +184,7 @@ const exportHint = computed(() => {
   if (exportPhase.value === 'cancelled') return '已取消，未生成成片'
   if (exportPhase.value === 'error') return '导出中断，可重试'
   if (exportPhase.value === 'upload') {
-    if (exportParts.total > 0) return `上传成片 ${exportParts.done}/${exportParts.total} 片`
+    if (exportUploadMode.value === 'chunks' && exportParts.total > 0) return `上传成片 ${exportParts.done}/${exportParts.total} 片`
     return `上传成片 ${Math.round(exportPct.value)}%`
   }
   // 编码阶段：精确帧通道有逐帧真值；实时录制通道无逐帧总数，只显百分比并标注通道，不编帧数
@@ -775,7 +777,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     })) : null)
     // P2-58 导出观测：证明编码/上传各跑了几次（重试只补上传时 encodeRuns 不变）
     window.__dropExport = () => JSON.parse(JSON.stringify({
-      ...exportObs, elapsedSec: exportElapsed.value,
+      ...exportObs, elapsedSec: exportElapsed.value, uploadMode: exportUploadMode.value,
       error: { title: exportError.title, reason: exportError.reason, kind: exportError.kind, retryUpload: exportError.retryUpload },
     }))
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
@@ -1464,6 +1466,7 @@ function resetExportProgress() {
   exportFrames.done = 0; exportFrames.total = 0
   exportParts.done = 0; exportParts.total = 0
   exportChannel.value = ''
+  exportUploadMode.value = ''
   exportPct.value = 0
   exportObs.phase = ''
   exportObs.frames = 0; exportObs.framesTotal = 0
@@ -1538,7 +1541,9 @@ async function onExport() {
       return
     }
   }
-  await runExport(pcInfo, heldAttempt, isHd)
+  const p = runExport(pcInfo, heldAttempt, isHd)
+  exportPromise = p
+  p.finally(() => { if (exportPromise === p) exportPromise = null })
 }
 
 /** 上传已编码好的本地 blob（重试只走这里，不重编码）。 */
@@ -1551,6 +1556,7 @@ async function uploadCachedBlob() {
   await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
     exportParts.done = done; exportParts.total = total
     exportObs.parts = done; exportObs.partsTotal = total
+    if (info?.phase) exportUploadMode.value = info.phase
     exportPct.value = total > 0 ? (done / total) * 100 : 0
     if (info?.pct) exportPct.value = info.pct
     lastProgressAt = Date.now()
@@ -1672,7 +1678,7 @@ function retryExport() {
     exporting.value = true
     startExportElapsedTimer()
     exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
-    uploadCachedBlob().then(async () => {
+    const p = uploadCachedBlob().then(async () => {
       if (currentHoldAttempt) {
         const settled = await settleHdHold(video.value.id, currentHoldAttempt)
         if (settled) activeHoldAttempt = ''
@@ -1698,7 +1704,9 @@ function retryExport() {
       exportPhase.value = 'error'
     }).finally(() => {
       stopExportElapsedTimer(); exportCtrl = null; exporting.value = false
+      if (exportPromise === p) exportPromise = null
     })
+    exportPromise = p
     return
   }
   // 无编码产物：整链路重跑（预检由 onExport 重走）
@@ -1814,6 +1822,8 @@ async function leaveExport() {
   cancelExport()
   leaving.value = false
   const to = leavingTo; leavingTo = null
+  // 等在途导出/补上传落定：取消态、退预扣、清半成品都写回后再跳转，避免先卸载导致观测/清理被中断
+  try { await exportPromise?.catch(() => undefined) } catch { /* 忽略 */ }
   if (to) router.push(to)
 }
 

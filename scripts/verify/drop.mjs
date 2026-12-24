@@ -403,6 +403,7 @@ await c3.p.evaluate(() => {
 await c3.p.waitForSelector('[data-testid=leave-mask]', { timeout: 5000 })
 const nav = await c3.p.evaluate(() => ({ hash: location.hash, onDrop: /#\/drop\//.test(location.hash) }))
 ok(nav.onDrop, '在途切路由被拦，仍停留在纸墙页', `hash=${nav.hash}`)
+await c3.p.waitForTimeout(300) // 遮罩按钮挂载/事件绑定完成后再点（与真实用户操作间隔一致）
 await c3.p.click('[data-testid=leave-mask] .leave-box button.ghost')
 await c3.p.waitForFunction(() => (window.__dropExport?.() || {}).cancelled === true, null, { timeout: 30000 })
 const e3 = await c3.p.evaluate(() => window.__dropExport?.() || null)

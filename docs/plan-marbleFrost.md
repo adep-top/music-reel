@@ -713,11 +713,11 @@
 **目标**：把 P2-53 建台那套真实进度 + 失败可恢复面板搬到最贵的一步（32s 编码 + 20+MB 上传）。旧路径只有 0–100 细条、失败只 toast 无重试、无离开保护、无 abort 通道、无埋点证明编码只跑一次。
 
 **实现要点**：
-- **A 真进度**：帧数取 `onProgress` `info.frames/total`（recorder 通道无总数只显百分比并标通道），片数取 `uploadParts` `done/total`；禁定时器假推进，卡住只显已用秒数。
+- **A 真进度**：帧数取 `onProgress` `info.frames/total`（recorder 通道无总数只显百分比并标通道）；分片通道片数取 `uploadParts` `done/total`，直传/单次通道 `done/total` 是 0–100 百分比、只显百分比不按片数（观测带 `uploadMode: direct|chunks|single`）；禁定时器假推进，卡住只显已用秒数。
 - **B 可取消**：`preciseExport` 逐帧查 `signal`，`exporter.js` 双通道循环/停止阶段双端抛 `EXPORT_CANCELLED`；`api.js` 外部 signal 合并进内部 controller 全链路透传（requestOnce/xhrPut/uploadParts/直传/登记/合片）。取消不登记成片、revoke blob、清报告、退预扣；已传分片随 uploadId 作废，服务端惰性清扫，前端不假装清干净。
 - **C 失败分类 + 只补上传重试**：`cancelled/encode/quota/network/server` 五类，技术码进折叠诊断；blob 留内存，重试只补上传（`encodeRuns` 不变），无产物才整链路重跑；上传待重试预扣暂保留，取消/编码失败立即退。
-- **D 离开保护**：`onBeforeRouteLeave` 拦截 + `beforeunload`，确认浮层「继续导出 / 放弃并离开」；终态解除监听。
-- **E 观测 + 报告**：`window.__dropExport()` 记 `encodeRuns/uploadRuns/phase/frames/parts/lastError/cancelled/error`；报告编码完只生成一次，重试只补上传不重算/不挂两份。
+- **D 离开保护**：`onBeforeRouteLeave` 拦截 + `beforeunload`，确认浮层「继续导出 / 放弃并离开」；「放弃并离开」先 abort 并等在途导出 Promise 落定（取消态/退预扣/清半成品写回）再跳转；终态解除监听。
+- **E 观测 + 报告**：`window.__dropExport()` 记 `encodeRuns/uploadRuns/phase/frames/framesTotal/parts/partsTotal/uploadMode/lastError/cancelled/error`；报告编码完只生成一次，重试只补上传不重算/不挂两份。
 
 **验收结果（本地 dev，真跑）**：
 - `verify:drop` 全绿（主路径 + 四反证）：主路径 1005 帧 / 9.6–10.45s / 24.34MiB / 9 分片，`encodeRuns=1 uploadRuns=1`、帧数终值==报告 1005、片数 9/9、序列单调不减、文案无脏值。反证①强制编码失败 → 可读归因 + 重试入口、`encodeRuns=1`；②断网 → `retryUpload=true kind=network`，恢复后重试 `encodeRuns=1 uploadRuns=2`（未重编码）；③在途切路由被拦在纸墙页，放弃并离开 → `cancelled=true`、库里 `resultUrl=false` 无孤儿。
