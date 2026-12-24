@@ -43,6 +43,9 @@ const guestPaidCta = ref(false)
 const pay = ref(null)
 const syncing = ref(false)
 const payStatusText = ref('')
+// 支付成功确认弹窗（充值到账后醒目提示，用户点确认关闭）
+const paySuccess = ref(null)
+const paySuccessConfirm = ref(null)
 const POLL_INTERVAL_MS = 2500
 const MAX_POLLS = 240
 const ALIPAY_WINDOW_NAME = 'music-reel-alipay'
@@ -292,16 +295,53 @@ function onVisibilityChange() {
   }
 }
 
-async function onPaid(res) {
+// 支付成功统一收口：刷新余额/订单后弹出醒目的充值成功确认弹窗（覆盖支付浮层 / 订单刷新 / 关单核验三条到账路径）。
+async function announcePaid(res, fallback) {
   stopPoll()
-  const pts = res?.order?.points ?? pay.value?.points ?? 0
-  pay.value = null
+  const order = res?.order ?? {}
+  const points = Number(order.points ?? fallback?.points ?? pay.value?.points ?? 0)
+  const amountFen = Number(order.amountFen ?? fallback?.amountFen ?? 0)
+  const channel = String(order.channel ?? fallback?.channel ?? pay.value?.channel ?? '')
+  const orderId = String(order.id ?? fallback?.id ?? pay.value?.id ?? '')
   payStatusText.value = ''
   errorText.value = ''
-  notice.value = `支付成功，已到账 ${pts} 积分`
+  notice.value = ''
   markGuestPaidCta()
   await reload()
   if (ordersState.loaded) await loadOrders(true)
+  paySuccess.value = {
+    orderId,
+    points,
+    amountFen,
+    channel,
+    balance: Number(pointsState.balance) || 0,
+  }
+  nextTick(() => {
+    try {
+      paySuccessConfirm.value?.focus?.()
+    } catch {
+      /* 忽略 */
+    }
+  })
+}
+
+function closePaySuccess() {
+  paySuccess.value = null
+}
+
+function viewPaidOrders() {
+  paySuccess.value = null
+  setTab('orders')
+}
+
+async function onPaid(res) {
+  const fallback = {
+    id: pay.value?.id,
+    points: res?.order?.points ?? pay.value?.points ?? 0,
+    channel: pay.value?.channel ?? '',
+  }
+  pay.value = null
+  await announcePaid(res, fallback)
 }
 
 async function onClosed() {
@@ -733,11 +773,8 @@ async function refreshOrder(order) {
   try {
     const res = await api.points.syncOrder(order.id)
     if (res?.paid) {
-      notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
-      markGuestPaidCta()
-      await reload()
-      if (ordersState.loaded) await loadOrders(true)
       if (detailOrder.value?.id === order.id && res?.order) detailOrder.value = res.order
+      await announcePaid(res, order)
       return
     }
     if (res?.closed) {
@@ -768,18 +805,14 @@ async function closeOrder(order) {
   notice.value = ''
   try {
     const res = await api.points.closeOrder(order.id)
-    if (res?.paid) {
-      notice.value = `支付成功，已到账 ${res.order?.points ?? order.points} 积分`
-      markGuestPaidCta()
-    } else if (res?.closed) {
-      notice.value = '订单已关闭'
-    }
+    if (res?.closed) notice.value = '订单已关闭'
     await reload()
     if (ordersState.loaded) await loadOrders(true)
     if (detailOrder.value?.id === order.id) {
       if (res?.order) detailOrder.value = res.order
       else closeOrderDetail()
     }
+    if (res?.paid) await announcePaid(res, order)
   } catch (e) {
     errorText.value = friendlyError(e, '关闭订单失败，请稍后重试')
   } finally {
@@ -1259,6 +1292,7 @@ function closeModal() {
   if (creatingId.value) return
   stopPoll()
   pay.value = null
+  paySuccess.value = null
   detailOrder.value = null
   titleModalOpen.value = false
   confirmDeleteTitleId.value = ''
@@ -1272,6 +1306,11 @@ function closeModal() {
 
 function onKeydown(ev) {
   if (ev.key !== 'Escape') return
+  if (paySuccess.value) {
+    closePaySuccess()
+    ev.stopPropagation()
+    return
+  }
   if (titleModalOpen.value) {
     closeTitleForm()
     ev.stopPropagation()
@@ -1324,6 +1363,7 @@ watch(
       stopPoll()
       stopMpPoll()
       pay.value = null
+      paySuccess.value = null
       detailOrder.value = null
     }
   }
@@ -2122,6 +2162,46 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <!-- 充值成功确认弹窗：醒目展示到账积分，用户点确认后关闭 -->
+    <div
+      v-if="paySuccess"
+      class="pay-success-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pay-success-title"
+      data-testid="pay-success-modal"
+      @click.self="closePaySuccess"
+    >
+      <div class="pay-success-card">
+        <span class="pay-success-badge" aria-hidden="true">✓</span>
+        <p class="pay-success-kicker">支付成功</p>
+        <h3 id="pay-success-title" class="pay-success-title">充值成功</h3>
+        <p class="pay-success-points" data-testid="pay-success-points">+{{ paySuccess.points }} <span>积分</span></p>
+        <p class="pay-success-balance" data-testid="pay-success-balance">
+          已到账 · 当前余额 {{ paySuccess.balance }} 积分
+        </p>
+        <div v-if="paySuccess.amountFen > 0 || paySuccess.channel || paySuccess.orderId" class="pay-success-meta">
+          <span v-if="paySuccess.amountFen > 0">实付 {{ fmtPrice(paySuccess.amountFen) }}</span>
+          <span v-if="paySuccess.channel">{{ channelLabel(paySuccess.channel) }}</span>
+          <span v-if="paySuccess.orderId">订单 {{ paySuccess.orderId }}</span>
+        </div>
+        <div class="pay-success-actions">
+          <button
+            ref="paySuccessConfirm"
+            type="button"
+            class="pay-success-confirm"
+            data-testid="pay-success-confirm"
+            @click="closePaySuccess"
+          >
+            好的，知道了
+          </button>
+          <button type="button" class="pay-success-link" data-testid="pay-success-orders" @click="viewPaidOrders">
+            查看充值记录
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -2169,6 +2249,59 @@ onBeforeUnmount(() => {
 .points-balance-big b { font-size: 24px; color: #ffd78a; line-height: 1; }
 .points-close { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: var(--text, #eef0ff); cursor: pointer; font-size: 14px; }
 .points-close:hover { background: rgba(255,255,255,0.14); }
+.pay-success-modal {
+  position: fixed; inset: 0; z-index: 6000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  background: rgba(5, 7, 16, 0.78);
+  backdrop-filter: blur(8px);
+}
+.pay-success-card {
+  width: min(400px, 94vw);
+  display: flex; flex-direction: column; align-items: center;
+  gap: 6px; padding: 30px 24px 22px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(34, 38, 66, 0.99), rgba(18, 20, 36, 0.99));
+  border: 1px solid rgba(139, 232, 192, 0.42);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(139, 232, 192, 0.08), 0 0 60px rgba(139, 232, 192, 0.16);
+  text-align: center;
+  animation: pay-success-pop 0.22s ease-out;
+}
+@keyframes pay-success-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.pay-success-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 64px; height: 64px; border-radius: 50%;
+  background: linear-gradient(135deg, #8be8c0, #4fc79b);
+  color: #06251b; font-size: 34px; font-weight: 900; line-height: 1;
+  box-shadow: 0 0 0 8px rgba(139, 232, 192, 0.14), 0 10px 28px rgba(79, 199, 155, 0.35);
+}
+.pay-success-kicker { margin: 10px 0 0; font-size: 11px; letter-spacing: 0.2em; font-weight: 700; color: #8be8c0; }
+.pay-success-title { margin: 0; font-size: 24px; font-weight: 800; color: #fff; }
+.pay-success-points { margin: 6px 0 0; font-size: 36px; font-weight: 900; color: #ffd78a; line-height: 1.1; }
+.pay-success-points span { font-size: 15px; font-weight: 700; color: #ffe3a8; }
+.pay-success-balance { margin: 2px 0 0; font-size: 13px; color: #c3c8e6; }
+.pay-success-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+.pay-success-meta span {
+  padding: 3px 9px; border-radius: 999px; font-size: 11px;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #b7c0dd; word-break: break-all;
+}
+.pay-success-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: 16px; }
+.pay-success-confirm {
+  width: 100%; padding: 13px 18px; border: none; border-radius: 12px; cursor: pointer;
+  font-family: inherit; font-size: 15px; font-weight: 800; color: #1b1830;
+  background: linear-gradient(135deg, #ffc7e4, #b8a4ff 55%, #8fd2ff);
+  box-shadow: 0 10px 24px rgba(143, 210, 255, 0.25);
+}
+.pay-success-confirm:hover { filter: brightness(1.05); }
+.pay-success-confirm:focus-visible { outline: 2px solid #8be8c0; outline-offset: 2px; }
+.pay-success-link {
+  border: 0; background: transparent; color: #8fb8ff; font-family: inherit;
+  font-size: 13px; cursor: pointer; text-decoration: underline;
+}
 .points-notice, .points-error { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; }
 .points-notice { background: rgba(139, 232, 192, 0.12); border: 1px solid rgba(139, 232, 192, 0.32); color: #a9f0d0; }
 .points-error { background: rgba(255, 120, 140, 0.12); border: 1px solid rgba(255, 120, 140, 0.32); color: #ffb3c0; }

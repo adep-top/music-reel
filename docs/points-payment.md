@@ -276,6 +276,12 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
 - API 冒烟：`GET /api/points` 套餐 3 档；`POST /api/points/order {packageId:"p10"}` → `channel=sandbox`、平台单 `ORD-20261221-*`、`payUrl` 主机 `adep.top`；伪造回调返回 `paid:false` 余额保持 0；平台沙盒模拟支付后平台单 `fulfilled`，平台回调自动入账余额 10，重复 `order-status`/`points-pay-notify` 均不再加余额。
 - 浏览器端到端：`music-reel.adep.top` 点击「积分」→ 浮层 → 购买体验包 → iframe 内显示「Music Reel · 10 积分」「沙盒测试 · 不产生真实扣款」「模拟支付成功（沙盒）」→ 点击后外层收到 postMessage 并显示「支付成功，已到账 10 积分」，余额 0→10，订单列表出现「10 积分 · ¥1 · 已支付」。
 
+## 充值成功确认弹窗验收（2026-12-24，PAY-19）
+
+- 问题：到账后只有页内小号绿色提示条（`points-notice`），用户容易误以为支付没成功。
+- 修复：`PointsCenter.vue` 新增全屏固定定位的成功弹窗（`data-testid="pay-success-modal"`，`role="dialog" aria-modal="true"`，`z-index 6000`）：对勾徽标 +「支付成功 / 充值成功」+ 大号 `+N 积分` +「已到账 · 当前余额 X 积分」+ 实付金额 / 支付渠道 / 订单号；主按钮「好的，知道了」（自动聚焦，确认后关闭）+「查看充值记录」（关闭并切订单页签）；Esc / 点击遮罩也可关闭。支付宝回跳 `onPaid`、订单刷新 `refreshOrder`、关单核验 `closeOrder` 三条到账路径统一走 `announcePaid()`（先刷新余额与订单再弹窗，保留游客登录引导）。
+- 实测：`verify:points-page` 新增 4g 节 10 项全绿、`verify:points` 无回归、`bun run build` 通过；浏览器端到端 15 项全绿（mock 平台 + 模拟支付宝回跳：弹窗文案与数据、确认按钮自动聚焦、点击确认关闭且余额 10、停留购买页签、Esc 关闭、查看充值记录切 `tab=orders`、无页面错误）；桌面 1280×860 / 移动 390×844 截图目检通过。
+
 ## 支付宝回跳自动关闭验收（2026-12-24）
 
 - 问题：支付宝跳转收银台支付完成后，`returnUrl` 原指 `/#/points`，新开的支付标签与原来的积分中心标签都停在 `#/points?tab=recharge`，出现两个重复标签页。
