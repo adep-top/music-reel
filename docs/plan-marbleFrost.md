@@ -918,7 +918,21 @@
 **验收结果（本地 dev + 生产直连真机 47.119.137.242）**：
 - 门禁全绿：`verify:drop` / `verify:share` / `verify:auto:e2e`（21/0）/ `verify:export` / `verify:export2` / `verify:export-unsupported` / `verify:ai-ui` / `verify:ux` / `verify:ai` / `verify:no-tts` / `verify:marble` / `verify:points-ops`；`bun run build` markers 8/8。
 - ① 反证（`evidence.mjs --phase=repo`）：touch tap 后 `tipOpacity=1 / expanded=true / repo-go` 存在，点击经 context 路由拦截确认导航；桌面 hover `=1`；Esc 后 `=0`；外部点按 `=0`。
-- ④ 实测（`--phase=topbar`）：320 档 `innerWidth=scrollWidth=320`、`headerH=53`、scale=1（基线 `innerWidth=370` 撑宽 / 97px 两行）；390 档 `=390 / 53`；AI `aria-label=配置 AI 服务`、bbox 45×32。
+- ④ 前后对照（基线：线上旧包 `ea525ef`，新无痕 + 直连真机，数值/截图在 `~/Doubao/chats/38461369028996354/evidence-p265-org/`（`prod-baseline.json` + 4 张截图）；修复后：线上新包 manifest `3d34f464b20e`，`output/p265/evidence-prod-topbar.json`，均为 320/390×844 触屏视口直连 47.119.137.242）：
+
+  | 指标（320×844） | 基线 `ea525ef` | 修复后线上 | 指标（390×844） | 基线 `ea525ef` | 修复后线上 |
+  | --- | --- | --- | --- | --- | --- |
+  | `headerH` | 97（两行） | 53（单行） | `headerH` | 97（两行） | 53（单行） |
+  | `innerWidth` | **370**（被撑宽 50px） | **320** | `innerWidth` | 390 | 390 |
+  | `scrollWidth` | 370 | 320 | `scrollWidth` | 390 | 390 |
+  | `visualViewport.scale` | 1 | 1 | `visualViewport.scale` | 1 | 1 |
+  | nav bbox | x10 w116（right 126） | x1 w126（right 127） | nav bbox | x10 w116（right 126） | x71 w126（right 197） |
+  | 积分 bbox | x129 w60（right 189） | x132 w60（right 192） | 积分 bbox | x131 w60（right 191） | x202 w60（right 262） |
+  | AI 按钮 bbox | x246 w61（right 307） | x197 w45（right 242） | AI 按钮 bbox | x253 w61（right 314） | x267 w45（right 312） |
+  | 开源 bbox | **x310 w61（right 370，出血）** | x247 w63（right 310） | 开源 bbox | x319 w61（right 380） | x317 w63（right 380） |
+
+  - 基线 320 根因：`.repo-wrap`（`RepoStar.vue`）矩形 `x=310 / right=370 / w=61`，顶栏这一整行（导航三链接 + 积分 + 登录 + AI + repo）最小宽度 370 > 320，布局视口被内容撑宽 50px，整页被当 370 渲染——比折两行更严重，④ 不是只压 padding，而是整行在 320 真的收得下。修复后 320 档 `innerWidth=scrollWidth=320`，repo right=310，无元素出血；AI 按钮 `aria-label="配置 AI 服务"`、45×32（≥32×32，仍可开弹窗）；越界元素仅装饰性 `.orb` / `.stars` / `.grain`（故意出血）。390 档基线本就正常，修复后保持 390/390。
+  - 同轮基线复核（印证其余项）：`.repo-tip` `opacity=0`（触屏看不到求赞，① 已修）；游客态页脚 `[data-testid=ops-entry-link]` `present=true`（② 已修，现游客不进 DOM）；AI 按钮基线 61×32、`aria-label='配置 AI 服务'`（④ 仅保 ≥32×32 + 弹窗可开，不改语义）。
 - ③ 生产实测（`--phase=prod-share`）：新访客示例曲 1005 帧 `phase=done`；分享页 `<video> duration=33.528s`，chips `34 秒`，`chipSec===videoSec`；无「约」前缀。
 - ⑤ 反证（`--phase=eta`，CDP CPU 限速 rate=8）：49 个 ETA 样本，曲线 `41→…→1`，`badEtaCount=0`、`earlyEtaCount=0`。
 - 线上：前端 `bun run release` + 函数 `adep publish --only functions`（auth/share 变更）；manifest sha `3d34f464b20e`，`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`，`verify:prod-markers` 全绿（md-v16 / level=1）。
@@ -927,7 +941,7 @@
 **取舍与限制**：
 - 未登录 / 非运营态页脚入口不显；运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，仅离线静态断言 + 游客态 `canOps=false` 佐证。
 - 旧分享快照无 `exportDurationMs`，保持歌曲时长旧值、不回溯；回落「约」分支由 `verify:share` 离线断言守护，生产未再造一条无成片时长的旧分享。
-- 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；320 档仅在 headless 390/320 视口测量，未真机验证。
+- 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；320/390 顶栏测量均为 headless 触屏视口直连线上，未在真机浏览器上验证。
 - 函数发布注意：默认 `bun run release` 只发 frontend；functions 变更需 `adep publish --only functions`（本轮 auth/share 已单独部署）。
 
 
