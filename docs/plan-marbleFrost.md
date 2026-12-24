@@ -727,7 +727,7 @@
 - **根因三处**：①签发/登记小 JSON POST 无超时（upload-url / result / upload-complete），代理挂起时 fetch 永久 pending、catch 不进、面板不出；②catch 只同步 UI ref，`exportObs.phase` 观测终态停留在 upload/render；③测试纯等面板元素可见，可能命中残留旧面板。
 - **修复**：`DIRECT_API_TIMEOUT_MS=30_000` 给两类 POST 上硬超时（TIMEOUT 走 network 归因 + 既有重试）；两条 catch 同步 `exportObs.phase=error/cancelled`；`verify:drop` `waitExportFailure()` 先等 `error.kind` 非空 + `phase ∈ error/cancelled` 真信号，再断言面板可见。
 - **与上一轮 500 的关系**：500 是本地 sim 存储 1GB 配额打满（环境），与本次挂死无共同代码根因；陈旧 dev 路由可能让连接挂起踩中无超时缺口，产品侧已补硬超时兜底。
-- **验收**：`verify:drop` 连跑 3 轮全绿；`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:all -- --no-browser` 通过。线上真值待本轮发布后回填。
+- **验收**：`verify:drop` 连跑 3 轮全绿；`verify:auto:e2e` 21/0、`verify:drop:calib` 32、`verify:all -- --no-browser` 通过。**生产（commit `0d3f9fd`）**：`verify:prod-markers` 全绿（`index-Cfi4C67m.js` / `Drop-Cklsa4pa.js`，sha=0d3f9fd）；线上导出 1005 帧 / 25,523,313B / 32.4s，`uploadMode=direct`、`encodeRuns=1 uploadRuns=1`、`framesTotal=1005` == 报告帧数、`cancelled=false`、0 console 错误、`exported` 落库（`output/p258/online-export.json`，夹具已清理）。
 - **D 离开保护**：`onBeforeRouteLeave` 拦截 + `beforeunload`，确认浮层「继续导出 / 放弃并离开」；「放弃并离开」先 abort 并等在途导出 Promise 落定（取消态/退预扣/清半成品写回）再跳转；终态解除监听。
 - **E 观测 + 报告**：`window.__dropExport()` 记 `encodeRuns/uploadRuns/phase/frames/framesTotal/parts/partsTotal/uploadMode/lastError/cancelled/error`；报告编码完只生成一次，重试只补上传不重算/不挂两份。
 
