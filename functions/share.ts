@@ -76,10 +76,23 @@ function currentMedia(videoRow: Record<string, unknown>): { singleUrl: string | 
   return { singleUrl: fromStoredUrl(videoRow.result_url), partUrls: null, mime: parts?.mime || '' }
 }
 
-/** 自定义分享封面：存储路径以 shares/ 开头（POST /api/share/:code/cover 写入的 shares/<code>.jpg）。 */
+/** 自定义分享封面：存储路径以 shares/ 开头（POST /api/share/:code/cover 写入的 shares/<code>.jpg）。
+ *  存储 URL 可能是 `files/shares%2F<code>.jpg`（`%2F` 编码），先 decodeURIComponent 再判（解码失败保留原串）。 */
 function isShareCover(stored: unknown): boolean {
   if (!stored || typeof stored !== 'string') return false
-  return /(?:^|\/files\/)shares\//.test(stored.trim())
+  let raw = stored.trim()
+  try { raw = decodeURIComponent(raw) } catch { /* 解码失败保留原串 */ }
+  return /(?:^|\/files\/)shares\//.test(raw)
+}
+
+/** 缓存击穿查询串：媒体对象 1h fresh，同路径重导会把 v1 钉住；版本取作品行 `updated_at`，URL 随之变化即必然 miss。
+ *  已带查询串用 `&` 拼接；缺 `updated_at` 不带串（不引入 NaN/undefined）。 */
+function cacheBust(url: string | null, version: unknown): string | null {
+  if (!url) return null
+  const v = Number(version)
+  if (!Number.isFinite(v) || v <= 0) return url
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}v=${v}`
 }
 
 function headerOf(headers: unknown, name: string): string {
@@ -198,7 +211,7 @@ function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string,
 /**
  * 组装分享页 HTML。data 为快照行（标题 / meta 走快照）；origin 用于 OG 绝对地址；
  * coverUrl 为已规范化封面直链；singleUrl 为单文件成片直链（分片为 null）；
- * partUrls 为分片逐片直链（单文件为 null）。
+ * partUrls 为分片逐片直链（单文件为 null）；cacheKey 为作品行 updated_at（媒体缓存击穿串）。
  */
 function renderSharePage(
   share: Record<string, unknown>,
@@ -206,6 +219,7 @@ function renderSharePage(
   coverUrl: string | null,
   singleUrl: string | null,
   partUrls: string[] | null,
+  cacheKey: unknown,
 ): string {
   const title = esc(share.title_snapshot)
   const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, lines: 0, chars: 0, beats: 0 })
@@ -219,9 +233,10 @@ function renderSharePage(
   const descEsc = esc(description)
 
   // OG 图：分享封面 → 当前作品封面 → 快照封面 → 站点内置默认图；分片成片的片文件不允许当 OG 图
-  const cover = coverUrl
+  const cover = cacheBust(coverUrl, cacheKey)
   const ogImage = cover || absUrl(origin, DEFAULT_OG_IMAGE) || ''
-  const ogVideo = singleUrl
+  const ogVideo = cacheBust(singleUrl, cacheKey)
+  const bustedParts = partUrls ? partUrls.map((u) => cacheBust(u, cacheKey)) : null
 
   const ogTitle = esc(`${String(share.title_snapshot || '未命名 MV')} · ${BRAND}`)
   const shareUrl = `${origin}/api/share/${esc(share.code)}`
@@ -229,16 +244,16 @@ function renderSharePage(
   const chips = descParts.map((p) => `<span class="chip">${esc(p)}</span>`).join('')
 
   let mediaBlock = ''
-  if (singleUrl) {
+  if (ogVideo) {
     const poster = cover ? ` poster="${cover}"` : ''
     mediaBlock = `
       <video class="player" controls playsinline preload="metadata"${poster}
-        src="${singleUrl}"></video>
-      <a class="btn dl" href="${singleUrl}" download>下载成片</a>`
-  } else if (partUrls && partUrls.length) {
+        src="${ogVideo}"></video>
+      <a class="btn dl" href="${ogVideo}" download>下载成片</a>`
+  } else if (bustedParts && bustedParts.length) {
     // 分片成片：逐片下载全量列出，禁止把 part0 当完整成片；浏览器内不做 MSE 拼播
-    const items = partUrls.map((u, i) =>
-      `<li><a class="btn dl" href="${esc(u)}" download>下载分片 ${i + 1}/${partUrls.length}</a></li>`).join('')
+    const items = bustedParts.map((u, i) =>
+      `<li><a class="btn dl" href="${esc(u)}" download>下载分片 ${i + 1}/${bustedParts.length}</a></li>`).join('')
     mediaBlock = `
       <p class="note">这支 MV 由多段分片组成，浏览器内不直接播放，请依次下载全部分片。</p>
       <ol class="parts">${items}</ol>`
@@ -365,7 +380,8 @@ export default async function share(ctx: AdepContext) {
     const partUrls = media.partUrls
       ? (await Promise.all(media.partUrls.map((p) => resolvePublicUrl(ctx, p, origin)))).filter((u): u is string => !!u)
       : null
-    return htmlResp(200, renderSharePage(row, origin, coverUrl, singleUrl, partUrls))
+    // 媒体缓存击穿串取作品行 updated_at：重导后 updated_at 变 → 媒体 URL 变 → 浏览器/CDN 必然 miss
+    return htmlResp(200, renderSharePage(row, origin, coverUrl, singleUrl, partUrls, video.updated_at))
   }
 
   // ---------- 以下为作者侧接口，必须有归属 ----------

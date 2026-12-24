@@ -195,8 +195,8 @@ console.log('\n== 5b. 媒体 URL 规范化：相对/裸路径经 storage.getUrl 
   const imgB = htmlB.match(/og:image" content="([^"]+)"/)?.[1] || ''
   const vidB = htmlB.match(/og:video" content="([^"]+)"/)?.[1] || ''
   const srcB = htmlB.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
-  ok(imgB === ABS_COVER, `绝对地址封面原样通过（${imgB}）`)
-  ok(vidB === ABS_URL && srcB === ABS_URL, `绝对地址成片原样通过、未二次编码（${vidB}）`)
+  ok(imgB.startsWith(ABS_COVER) && /[?&]v=1700000000000/.test(imgB), `绝对地址封面原样通过 + 带缓存击穿串（${imgB}）`)
+  ok(vidB.startsWith(ABS_URL) && srcB.startsWith(ABS_URL) && /[?&]v=1700000000000/.test(vidB), `绝对地址成片原样通过、未二次编码 + 带击穿串（${vidB}）`)
   ok(htmlB.includes('videos%2Fid_video002'), '%2F 编码形态保留')
 }
 
@@ -252,6 +252,47 @@ console.log('\n== 5c. 媒体跟随最新导出 / 分片逐片下载 / 封面优�
   const pageK = resp(await call(dbK, { path: `/api/share/${openK.body.code}`, headers: { host: 'music-reel.adep.top' } }))
   const imgK = pageK.body.match(/og:image" content="([^"]+)"/)?.[1] || ''
   ok(/shares(%2F|\/)[A-Z0-9]+\.jpg/.test(imgK), `自定义 shares/ 封面优先于当前作品封面（${imgK}）`)
+}
+
+console.log('\n== 5d. 自定义封面 `%2F` 编码识别 + 媒体 `?v=` 缓存击穿串（P2-61）==')
+{
+  // 夹具：分享封面存的是 `files/shares%2F<code>.jpg`（%2F 编码），isShareCover 必须解码后认出
+  const ENCODED_COVER = 'https://adep.top/api/v1/projects/0e8976ca-11fb-4201/files/shares%2FHHKK3G8K.jpg'
+  const vRow = { ...VIDEO, cover_url: 'videos/current-cover.jpg', updated_at: 1700000000000 }
+  const db = makeDb({ videos: [vRow], songs: [SONG] })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  await db.table('video_shares').where('code', open.body.code).update({ cover_url: ENCODED_COVER })
+  const p1 = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const html1 = p1.body
+  const img1 = html1.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  const vid1 = html1.match(/og:video" content="([^"]+)"/)?.[1] || ''
+  const src1 = html1.match(/<video[^>]*src="([^"]+)"/)?.[1] || ''
+  const poster1 = html1.match(/poster="([^"]+)"/)?.[1] || ''
+  ok(img1.startsWith(ENCODED_COVER), `%2F 编码的自定义封面被认出、未降级成作品封面（${img1}）`)
+  ok(!/current-cover\.jpg/.test(img1), '封面未被当前作品封面覆盖')
+  // 媒体 URL 全部带缓存击穿串 ?v=<updated_at>
+  ok(/[?&]v=1700000000000/.test(src1) && src1 === vid1, '单文件 video src / og:video 带击穿串且同源')
+  ok(/[?&]v=1700000000000/.test(poster1) && poster1 === img1, 'poster / og:image 带击穿串且同源')
+
+  // 改 updated_at → 同一 code 的媒体 URL 随之变化（旧 v= 串不再残留）
+  await db.table('videos').where('id', VIDEO.id).update({ updated_at: 1700000999999 })
+  const p2 = resp(await call(db, { path: `/api/share/${open.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const html2 = p2.body
+  const img2 = html2.match(/og:image" content="([^"]+)"/)?.[1] || ''
+  const vid2 = html2.match(/og:video" content="([^"]+)"/)?.[1] || ''
+  ok(/[?&]v=1700000999999/.test(img2) && !/v=1700000000000/.test(img2), 'updated_at 变更后 og:image 击穿串更新')
+  ok(/[?&]v=1700000999999/.test(vid2) && !/v=1700000000000/.test(vid2), 'updated_at 变更后 og:video 击穿串更新')
+
+  // 分片逐片 URL 各自带同一个 ?v= 串
+  const chunk = {
+    ...VIDEO, id: 'id_chunk2', updated_at: 1700000000000,
+    result_parts_json: JSON.stringify({ mime: 'video/webm', urls: ['videos/id_chunk2.res.part0', 'videos/id_chunk2.res.part1'] }),
+  }
+  const dbC = makeDb({ videos: [chunk], songs: [SONG] })
+  const openC = resp(await call(dbC, { method: 'POST', path: '/api/share/open', body: { videoId: chunk.id }, headers: { 'x-visitor-id': OWNER } }))
+  const pageC = resp(await call(dbC, { path: `/api/share/${openC.body.code}`, headers: { host: 'music-reel.adep.top' } }))
+  const dl = [...pageC.body.matchAll(/<a class="btn dl" href="([^"]+)"/g)].map((m) => m[1])
+  ok(dl.length === 2 && dl.every((u) => /[?&]v=1700000000000/.test(u)), `两片下载入口各自带同一击穿串（${dl.length}/2）`)
 }
 
 console.log('\n== 6. 未导出成片 → 拒绝开启 ==')
