@@ -1574,12 +1574,12 @@ async function onExport() {
 
 /** 上传已编码好的本地 blob（重试只走这里，不重编码）。 */
 async function uploadCachedBlob() {
-  if (!cachedBlob) return
+  if (!cachedBlob) return null
   exportObs.uploadRuns += 1
   exportObs.phase = 'upload'
   exportPhase.value = 'upload'
   const { blob, ext, cover } = cachedBlob
-  await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
+  const res = await api.videos.uploadResultFile(video.value.id, { blob, ext, cover }, (done, total, info) => {
     exportParts.done = done; exportParts.total = total
     exportObs.parts = done; exportObs.partsTotal = total
     if (info?.phase) exportUploadMode.value = info.phase
@@ -1587,6 +1587,7 @@ async function uploadCachedBlob() {
     if (info?.pct) exportPct.value = info.pct
     lastProgressAt = Date.now()
   }, exportCtrl?.signal)
+  return res
 }
 
 async function runExport(pcInfo, heldAttempt, isHd) {
@@ -1648,7 +1649,10 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 成片先挂上：后面上传失败也至少能下载
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
-    await uploadCachedBlob()
+    const uploaded = await uploadCachedBlob()
+    // P2-64：登记响应里带最新作品行（resultUrl/coverUrl/status=exported），合并回本地，
+    // 否则当前会话报告卡/顶栏的「分享」入口一直按旧的空 resultUrl 判隐藏，作者出片后要刷新才能分享。
+    if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
@@ -1716,7 +1720,8 @@ function retryExport() {
     exporting.value = true
     startExportElapsedTimer()
     exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
-    const p = uploadCachedBlob().then(async () => {
+    const p = uploadCachedBlob().then(async (uploaded) => {
+      if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
       if (currentHoldAttempt) {
         const settled = await settleHdHold(video.value.id, currentHoldAttempt)
         if (settled) { activeHoldAttempt = ''; heldAmount.value = 0; heldExpiresAt.value = null }
