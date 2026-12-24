@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
   </main>
 
   <footer class="footer">
-    <span class="footer-brand">Music Reel</span>
+    <span class="footer-brand" data-probe="p263-b">Music Reel</span>
     <span>© 2026 云驿柯站</span>
     <span>由 adep 驱动 · <a href="https://github.com/adep-top/music-reel" target="_blank" rel="noopener noreferrer">源码已开源</a> · <RouterLink to="/ops" data-testid="ops-entry-link">运营后台</RouterLink></span>
   </footer>
