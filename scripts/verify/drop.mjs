@@ -222,6 +222,19 @@ ok(t2?.layoutServer?.read === 'hit', '服务端读命中', `read=${t2?.layoutSer
 ok(t2?.seed === firstTiming.seed, '二次进入 seed 与首建一致', `seed=${t2?.seed} / ${firstTiming.seed}`)
 ok(t2?.layoutVersion === firstTiming.layoutVersion, '二次进入锁版号与首建一致', `version=${t2?.layoutVersion} / ${firstTiming.layoutVersion}`)
 ok(t2?.hits === firstTiming.hits, '二次进入 hits 逐字段相等', `hits=${t2?.hits} / ${firstTiming.hits}`)
+// P2-57 缓存作用语义断言（不受 iframe/GL 冷启动噪声影响）：命中走锁版 → locked=true、只跑一版、跳过 seed 比选。
+// 注意：短曲首建可能早停即 1 版，此时 used 不构成「缓存省版数」对比，只如实打印 t1/t2，不写成省了版数。
+const b1 = firstTiming.levelBuild
+const b2 = t2.levelBuild
+ok(b2?.locked === true, '命中走 plan.lockVersion（levelBuild.locked=true）', `locked=${b2?.locked}`)
+ok(b2?.used === 1, '命中只跑一版（levelBuild.used=1）', `t2 used=${b2?.used} / t1 used=${b1?.used}`)
+if (b1 && b1.used > 1) {
+  ok(b2.used < b1.used, '命中版数搜索少于首建', `used=${b2.used} < ${b1.used}`)
+} else {
+  console.log(`· 首建 used=${b1?.used}（早停即 1 版），used 不构成缓存省版数对比，如实记录 t1=${b1?.used} / t2=${b2?.used}`)
+}
+ok(t2.pickMs === 0, '命中跳过候选 seed 比选（pickMs=0）', `pickMs=${t2.pickMs}`)
+ok(Number.isFinite(firstTiming.pickMs) && firstTiming.pickMs > 0, '首建跑过候选 seed 比选（pickMs>0）', `pickMs=${firstTiming.pickMs}`)
 ok(Number.isFinite(t2?.buildMs) && t2.buildMs < firstTiming.buildMs, `二次进入 buildMs 低于首建（${t2?.buildMs}ms < ${firstTiming.buildMs}ms）`)
 
 // 2) 隔离反例：另一访客 B 读不到 A 的 entry（带 videoId → 404/未命中；不带 videoId → owner 不匹配未命中）
