@@ -85,22 +85,27 @@ export function readRepoExpectations(root) {
 
 /** 平台侧权威文件清单（adep site info --json）：返回 [{path, size, updatedAt, contentType}] */
 export function platformSiteInfo(root) {
-  // 用 PATH 上的 `adep`（node_modules/.bin 包装器），不要用 `process.execPath --bun adep`：
-  // `bun --bun adep` 会绕过 .bin 包装器直接按包的 bin 入口跑在 bun 运行时里，本机 bun 的 TLS
-  // 对 adep.top 报 unknown certificate verification error（SERVER_UNREACHABLE），而 functions 发布
-  // 那一步本来就走 `adep`（同一个包装器）是通的——两处口径必须一致。
-  const r = spawnSync('adep', ['site', 'info', '--json'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-  })
-  if (r.status !== 0) {
-    // 两路都带上：bun 包装器只把 `error: "adep" exited with code 1` 写 stderr，真正的归因
-    //（如 SERVER_UNREACHABLE / 证书错误）在 stdout 的 JSON 里，只取 stderr 会看不出原因。
-    const both = [r.stderr, r.stdout].filter(Boolean).join(' | ').trim()
-    throw new Error(`adep site info 失败（exit ${r.status ?? 'null'}）：${both.slice(-800)}`)
+  // 只读调用，失败重试 2 次（1.5s / 3s 退避）：平台网关偶发 502 / 本机对 adep.top 的连接抖动
+  // 不该让已经上传成功的发布卡在「读清单」这一步——重试仍失败才抛，错误里带最后一次归因。
+  let lastErr = null
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const r = spawnSync('adep', ['site', 'info', '--json'], {
+      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    })
+    if (r.status === 0) {
+      let env = null
+      try { env = JSON.parse(r.stdout) } catch { env = null }
+      if (env?.ok) return env.data.files || []
+      lastErr = new Error(`adep site info 返回未成功：${JSON.stringify(env ?? r.stdout).slice(-300)}`)
+    } else {
+      // 两路都带上：bun 包装器只把 `error: "adep" exited with code 1` 写 stderr，真正的归因
+      //（如 SERVER_UNREACHABLE / HTTP 502）在 stdout 的 JSON 里，只取 stderr 会看不出原因。
+      const both = [r.stderr, r.stdout].filter(Boolean).join(' | ').trim()
+      lastErr = new Error(`adep site info 失败（exit ${r.status ?? 'null'}）：${both.slice(-800)}`)
+    }
+    if (attempt < 3) spawnSync('sleep', [attempt === 1 ? '1.5' : '3'], { encoding: 'utf8' })
   }
-  const env = JSON.parse(r.stdout)
-  if (!env.ok) throw new Error(`adep site info 返回未成功：${JSON.stringify(env).slice(-300)}`)
-  return env.data.files || []
+  throw lastErr
 }
 
 export function extractAssets(html) {
