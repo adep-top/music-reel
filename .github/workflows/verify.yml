@@ -17,9 +17,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Set up Bun
+        run: |
+          curl -fsSL -o /tmp/bun.zip "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip"
+          sudo unzip -q -o /tmp/bun.zip -d /opt/bun
+          sudo ln -sf /opt/bun/bun-linux-x64/bun /usr/local/bin/bun
+          bun --version
       - name: Install deps
         run: bun install
       - name: Verify (no browser)
