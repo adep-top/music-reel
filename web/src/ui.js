@@ -61,7 +61,9 @@ export function friendlyError(err, fallback = '操作失败，请稍后重试') 
   const text = raw.trim()
   // HTTP 状态码：'HTTP 502' / '音频获取失败（HTTP 503）' / '下载失败（500）' / '502'
   const st = text.match(/\bHTTP\s*(\d{3})\b/i) || text.match(/[（(]\s*(?:HTTP\s*)?([45]\d\d)\s*[）)]/) || text.match(/^([45]\d\d)$/)
-  const status = st ? Number(st[1]) : 0
+  // 请求层已把 resp.status 挂到 err.status；5xx 服务端错误直接用该字段（4xx 业务文案保留，不据此降级）
+  const fieldStatus = Number(err && typeof err === 'object' ? err.status : 0) || 0
+  const status = st ? Number(st[1]) : (fieldStatus >= 500 ? fieldStatus : 0)
   if (status === 429) return '操作太频繁了，请稍后再试'
   if (status === 401 || status === 403) return '没有权限执行此操作，请刷新页面后重试'
   if (status === 404) return '内容不存在或已被删除'

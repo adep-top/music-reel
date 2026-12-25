@@ -1068,3 +1068,26 @@
 **口径**：CI / 账号化构建按 `runtime` 锁解释器（同 node/bun 实现 + 版本），不让 bun/shim 混进构建链；解释器漂移记环境，不据此派生代码红。
 
 **待办（随发布收口）**：线上发布后跑一次 `verify:prod-markers` 复核 runtime 行；账本历史条目无 `runtime`，首次比对记 unknown，下一条发布 entry 起带 `runtime`。
+
+## P2-67 作品库（Gallery）全生命周期 + 规模健康（v3.103）✅（2026-12-25；浏览器门禁 + 本地 sim 实测，生产不造数据）
+
+**背景**：真实资产在长（历史成片 25MB、项目存储 302M），Gallery 是唯一管理入口，删除级联此前没端到端验过——删了作品，分享码是否 404、`drop_layouts` 行清不清、`storage` 对象留不留、列表是否立刻消失，漏掉任一件就是「用户以为删了、其实还占着空间还能被访问」。
+
+**先量后改（本地 dev 基线）**：
+- 列表排序原为 `created_at desc`，卡片显示 `updatedAt`；晚编辑那条仍垫底，观感乱序 → 改 `updated_at desc` 对齐。
+- 错误面板原只有「图标 + 文案」一行，无重试入口，失败只能刷新整页 → 补重试按钮（`retrying` 防连点）。
+- 删除级联成功路径本地实测四项全绿；三处 `try/catch` 失败只 `console.warn`，不阻断响应。
+
+**落地要点**：
+- `web/src/pages/Gallery.vue`：错误态重试按钮 + 防连点；删除确认文案「删除后无法恢复，成片、封面与分享链接都会一并清除」（禁「可恢复」）。
+- `web/src/ui.js`：`friendlyError` 补读 `err.status` 字段（仅 ≥500 走服务端不可用文案；4xx 业务中文文案保留）。
+- `functions/videos.ts`：列表 `updated_at desc`。
+- `scripts/verify/verify-gallery.mjs`：空态 / 32 条列表真值 / 搜索命中与无结果 / 占位 / 排序 / 删除闭环四项 / 确认文案 / 500 与中断错误态重试 / 失败分支 mock 反证；串 `verify-all` 浏览器段 optional，`package.json` 加 `verify:gallery`。
+
+**实测真值（`output/p267/gallery.json`）**：32 条 TTI 中位 13ms（3 / 13 / 690ms，冷启首跳含 bundle 加载）；删除后 layouts 1→0、shares 1→0、存储列举 0 命中、分享码 404；≥30 条无横向溢出；未测帧率（无 FPS 仪表）。
+
+**未完成 / 取舍**：
+- 列表仍 `limit(50)`，无分页 / 加载更多，超 50 条静默截断——本轮不做分页（后续 P2 项：提高上限或加载更多/分页）。
+- 失败分支为直接调处理函数 mock 反证，未在生产注入 DB/存储故障；线上级联失败仍只 warn，需观察 `[videos] 清理…失败（已忽略）` 日志。
+- 规模只测本地 dev warm 列表渲染，未压生产弱网 / 真机；移动端 Gallery 未真机验证。
+- 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1` 维持）；不新增 npm 依赖。

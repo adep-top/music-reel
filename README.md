@@ -199,6 +199,7 @@ bun run verify:ux        # 体验/性能单测（185 项，不联网：friendlyE
 bun run verify:no-tts    # 无 TTS 单字念白回归（14 项，不联网：voice.js/tts.ts 已删，Editor/exporter 不引用念白，仅保留原声 + 瓷片叮当）
 bun run verify:prod-markers # 只读线上身份校验：8 条源码标记 + sw/level 版本 + 静态缓存头 + 账本 chunk 身份比对；硬红 exit 1，环境不可达记 unknown exit 0（已挂 patrol:prod:quick；--adopt 认领他人正常发布）
 bun run verify:wait-predicates # 等待谓词跨页残留陷阱回归（H21 / v3.68，浏览器按需：legacy→gallery + 列表接口延迟 3s；旧反例 <300ms 命中 cards=0 复现陷阱、新判据卡片数==响应条数、0 条可读红；音乐台点作品库真跳转）
+bun run verify:gallery   # 作品库全生命周期（需 bun run dev，浏览器按需：空态/多条/搜索/占位/排序 + 删除闭环四项（列表移除/分享 404/布局与分享行清空/存储列举）+ 确认文案不可恢复 + 500/中断错误态重试 + ≥30 条规模；本地 sim 造数据，不造生产）
 bun run verify:topbar    # 顶栏窄屏分层常驻断言（需 bun run dev，浏览器按需：320 纯图标 ✦ / 360·375·390 显余额数字，四档无横向溢出、五入口在视口、首链接完整可见；等 account-entry 落定后稳态取样）
 bun run verify:ops-entry  # canOps 页脚入口显隐（需 bun run dev，浏览器按需：运营态可见并直达 #/ops，非运营态链接不进 DOM）
 bun run verify:prod-markers-env # prod-markers 抓取判定离线反证（stub：取不到记 unknown 不派生「不一致」红，真缺标记才红；不联网）

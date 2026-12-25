@@ -97,6 +97,7 @@ bun run patrol:lite                        # 弱网最小判活（只读、无�
 bun run dev:worktree [--branch=<名>|--detached] [--port=5174]  # 仓库外隔离 worktree + node_modules 软链 + dev server；端口已有实例拒绝并打印占用者
 bun run verify:stickers                    # 贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解，需 dev server）
 bun run verify:wait-predicates             # 等待谓词跨页残留陷阱回归（H21：legacy→gallery + 列表接口延迟 3s，旧反例 <300ms 命中 cards=0、新判据条数一致、0 条可读红；④音乐台点作品库真跳转，需 dev server）
+bun run verify:gallery                     # P2-67 作品库全生命周期（需 dev server）：空态/多条/搜索/占位/updated_at 排序 + 删除闭环四项（列表移除双验、分享 404、布局/分享行清空、存储列举 0 命中）+ 确认文案不可恢复 + 500/中断错误态重试 + ≥30 条规模；本地 sim 造数，不造生产
 bun run verify:share                       # P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏（离线 mock DB，不联网）
 bun run verify:ai-ui                      # AI 配置弹窗 + 示例作品全流程浏览器回归（手动门禁，不纳入 verify:all 浏览器段：需静态站 bun run build && bun run serve，与 dev 5173 两套服务模型、双份 sim 库/配额；离线口径由 verify:ai 覆盖。含字段徽标/申请链接/帮助悬浮/持久化/测试连接/生成→编排台/移动端不溢出）
 bun run stickers:check                     # 贴纸整包逐块字节比对（20 主题）

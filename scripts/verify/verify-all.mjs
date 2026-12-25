@@ -117,6 +117,9 @@ if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全
 if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）', 'bun', ['scripts/verify/verify-wait-predicates.mjs'], true)) {
   console.error('\n✗ verify:all：verify:wait-predicates 失败'); process.exit(1)
 }
+if (!run('P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）', 'bun', ['scripts/verify/verify-gallery.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:gallery 失败'); process.exit(1)
+}
 if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true)) {
   console.error('\n✗ verify:all：verify:topbar 失败'); process.exit(1)
 }

@@ -103,7 +103,7 @@ export default async function videos(ctx: AdepContext) {
       return { ok: true, video: rowToVideo(row) }
     }
     if (!owner) return { ok: true, videos: [] }
-    const rows = await db.where('visitor_id', owner).orderBy('created_at', 'desc').limit(50).get()
+    const rows = await db.where('visitor_id', owner).orderBy('updated_at', 'desc').limit(50).get()
     return { ok: true, videos: rows.map(rowToVideo) }
   }
 

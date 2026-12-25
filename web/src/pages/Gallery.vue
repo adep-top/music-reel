@@ -12,6 +12,7 @@ import { playableUrl, downloadMedia } from '../mediaSource.js'
 const videos = ref([])
 const error = ref('')
 const loaded = ref(false)
+const retrying = ref(false)
 const filter = ref('all')
 const keyword = ref('')
 const pendingDelete = ref(null)
@@ -40,6 +41,8 @@ const filtered = computed(() => {
 })
 
 async function load() {
+  if (retrying.value) return
+  retrying.value = true
   try {
     error.value = ''
     videos.value = (await api.videos.list()).videos || []
@@ -49,6 +52,7 @@ async function load() {
     error.value = friendlyError(err)
   } finally {
     loaded.value = true
+    retrying.value = false
   }
 }
 
@@ -173,6 +177,13 @@ onMounted(load)
 
   <div v-if="error" class="panel error" style="padding:18px">
     <Icon name="alert" :size="16" style="vertical-align:-3px;margin-right:6px" />{{ error }}
+    <button
+      class="btn ghost"
+      style="margin-left:12px"
+      :disabled="retrying"
+      :aria-label="retrying ? '正在重新加载作品' : '重试加载作品'"
+      @click="load"
+    >{{ retrying ? '正在重试…' : '重试' }}</button>
   </div>
 
   <template v-else-if="loaded">
@@ -258,7 +269,7 @@ onMounted(load)
   <ConfirmDialog
     :open="!!pendingDelete"
     title="删除这个作品？"
-    :message="pendingDelete ? `「${pendingDelete.title}」删除后无法恢复。` : ''"
+    :message="pendingDelete ? `「${pendingDelete.title}」删除后无法恢复，成片、封面与分享链接都会一并清除。` : ''"
     confirm-text="删除"
     danger
     @confirm="confirmRemove"
