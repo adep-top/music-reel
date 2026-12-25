@@ -1084,7 +1084,7 @@
 - `functions/videos.ts`：列表 `updated_at desc`。
 - `scripts/verify/verify-gallery.mjs`：空态 / 32 条列表真值 / 搜索命中与无结果 / 占位 / 排序 / 删除闭环四项 / 确认文案 / 500 与中断错误态重试 / 失败分支 mock 反证；串 `verify-all` 浏览器段 optional，`package.json` 加 `verify:gallery`。
 
-**实测真值（`output/p267/gallery.json`）**：32 条 TTI 中位 13ms（3 / 13 / 690ms，冷启首跳含 bundle 加载）；删除后 layouts 1→0、shares 1→0、存储列举 0 命中、分享码 404；≥30 条无横向溢出；未测帧率（无 FPS 仪表）。
+**实测真值（`output/p267/gallery.json`）**：32 条 TTI 中位 9ms（3 / 9 / 689ms；另轮次中位 13ms，warm 跳 3–13ms，冷启首跳含 bundle 加载）；删除后 layouts 1→0、shares 1→0、存储列举 0 命中、分享码 404；≥30 条无横向溢出；未测帧率（无 FPS 仪表）。
 
 **未完成 / 取舍**：
 - 列表仍 `limit(50)`，无分页 / 加载更多，超 50 条静默截断——本轮不做分页（后续 P2 项：提高上限或加载更多/分页）。

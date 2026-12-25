@@ -15,7 +15,7 @@
     - **失败分支（直接调处理函数 mock 反证）**：`drop_layouts` 删除抛错、`video_shares` 读取抛错、存储 `list/remove` 抛错时，`DELETE /api/videos/:id` 仍返回 `ok:true`、不抛异常——三处级联各自 `try/catch` 只 `console.warn`，列表照样消失，失败不阻断响应。口径同导出取消：存储若留，写「无即时删除接口、随定期清理回收」，禁写「已清理」。
     - **确认文案**：二次确认弹窗写「删除后无法恢复，成片、封面与分享链接都会一并清除」，禁现「可恢复」字样。
     - **错误态**：列表 500 / 中断（abort）→ 错误面板中文可读（5xx →「服务暂时不可用，请稍后重试」，网络中断 →「网络开小差了，请检查网络后重试」），重试按钮可点不卡死；`friendlyError` 补读请求层 `err.status` 字段（仅 5xx 服务端错误，4xx 业务中文文案保留不降级）；面板无 `NaN/undefined/Infinity`、技术码不直出；点重试后恢复列表。
-    - **规模（≥30 条实测，`output/p267/gallery.json` + `gallery-list-32.png`）**：32 条草稿，TTI（gotoReady 前记 t0 → 卡片数 == 种子数）3 次导航 3 / 13 / 690 ms，中位 13 ms；冷启首跳含 dev bundle/引擎加载，warm 跳为纯列表渲染；未做 FPS 仪表，滚动卡顿如实标注「未测帧率」。
+    - **规模（≥30 条实测，`output/p267/gallery.json` + `gallery-list-32.png`）**：32 条草稿，TTI（gotoReady 前记 t0 → 卡片数 == 种子数）3 次导航逐次 3 / 9 / 689 ms、中位 9 ms（另轮次实测中位 13 ms，warm 跳 3–13 ms，冷启首跳含 dev bundle/引擎加载）；未做 FPS 仪表，滚动卡顿如实标注「未测帧率」。
     - **已知取舍（本轮不改）**：列表 `limit(50)`，无分页 / 加载更多；超 50 条静默截断，条数 chip 只反映返回条数。提高上限或分页/加载更多列为后续 P2 项；本轮不造生产数据。
 
   - **v3.101 P2-66 AI 提示词生成音乐完整闭环（2026-12-25；新建 `functions/_shared/mp3Audio.ts`、`scripts/verify/verify-mp3-duration.mjs`、`scripts/verify/verify-ai-music-flow.mjs`、`scripts/verify/verify-ai-music-e2e.mjs`；改 `functions/_shared/aiConfig.ts`、`functions/songs.ts`、`web/src/api.js`、`web/src/pages/Composer.vue`、`scripts/verify/verify-ai-config.mjs`、`scripts/verify/verify-points-music.mjs`、`scripts/verify/verify-all.mjs`、`package.json`、`.env.example`；不动 `public/marble-drop/*`、`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16`，不新增 npm 依赖 / env 密钥，不碰积分定价 / 发票）**：
