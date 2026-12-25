@@ -262,7 +262,10 @@ async function main() {
     let manifestCheck = null
     // P2-67 前序：本次构建解释器身份 vs 账本上次记录。不一致只 warn（不 fatal），记账本/身份表；
     // 同 commit 产物 md5 变了，先分清是解释器换了还是代码变了。functions-only 无前端产物，回落 currentRuntime()。
-    const localRuntime = readLocalManifest(builtDir)?.runtime ?? currentRuntime()
+    // P2-68 修：functions-only 时 builtDir 为 null，readLocalManifest(null) 会 path.join(null,…) 崩
+    // （bun 下报 "The paths[0] property must be of type string, got object"，且发生在函数已上传之后）。
+    // 前端产物不存在就回落当前解释器，不与前端身份混淆。
+    const localRuntime = (builtDir ? readLocalManifest(builtDir) : null)?.runtime ?? currentRuntime()
     const ledgerPrevRt = ledger?.latest?.runtime ?? null
     let runtimeChanged = null
     if (localRuntime && ledgerPrevRt) runtimeChanged = runtimeCanon(localRuntime) !== runtimeCanon(ledgerPrevRt)
