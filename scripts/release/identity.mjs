@@ -85,7 +85,11 @@ export function readRepoExpectations(root) {
 
 /** 平台侧权威文件清单（adep site info --json）：返回 [{path, size, updatedAt, contentType}] */
 export function platformSiteInfo(root) {
-  const r = spawnSync(process.execPath, ['--bun', 'adep', 'site', 'info', '--json'], {
+  // 用 PATH 上的 `adep`（node_modules/.bin 包装器），不要用 `process.execPath --bun adep`：
+  // `bun --bun adep` 会绕过 .bin 包装器直接按包的 bin 入口跑在 bun 运行时里，本机 bun 的 TLS
+  // 对 adep.top 报 unknown certificate verification error（SERVER_UNREACHABLE），而 functions 发布
+  // 那一步本来就走 `adep`（同一个包装器）是通的——两处口径必须一致。
+  const r = spawnSync('adep', ['site', 'info', '--json'], {
     cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   })
   if (r.status !== 0) {
