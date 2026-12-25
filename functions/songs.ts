@@ -455,6 +455,20 @@ export default async function songs(ctx: AdepContext) {
       return { __adepHttp: { status: 400, body: { ok: false, code: 'DURATION_TOO_LONG', message: `请求时长 ${requestedSec} 秒超出上限（最多 ${limits.maxSec} 秒）` } } }
     }
     const providerSeconds = clampProviderSeconds(body.durationSec)
+    // 请求期下限（P2-66 补）：下限口径同 `marbleLimits.minDurationMs`。放在预扣之前 → 低于下限当场 400，
+    // 不建任务、不预扣、不等 provider 生成完再失败（旧行为是生成完在回存阶段才判 failed，用户白等一次）。
+    if (providerSeconds !== undefined && providerSeconds < limits.minSec) {
+      return {
+        __adepHttp: {
+          status: 400,
+          body: {
+            ok: false,
+            code: 'DURATION_TOO_SHORT',
+            message: `请求时长 ${providerSeconds} 秒低于下限（最少 ${limits.minSec} 秒）：更短的成片不足以建台会被纸墙守卫拦下，请选 ${limits.minSec} 秒及以上`,
+          },
+        },
+      }
+    }
 
     if (!owner) return visitorRequiredResp()
 

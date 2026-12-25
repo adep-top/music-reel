@@ -260,6 +260,27 @@ console.log('\n== E. WAV 回归守护：45s WAV 实测落库；1s WAV + 回声 6
   }
 }
 
+console.log('\n== F. 请求期下限（P2-66 补）：durationSec < 30 当场 400，不调上游 / 不预扣 / 不落行 ==')
+{
+  const db = makeDb()
+  await applyLedgerChange({ cloud: { db }, env: {} }, { visitor: VISITOR, reason: 'grant', delta: 20, memo: '测试充值' })
+  let providerCalled = false
+  globalThis.fetch = async () => { providerCalled = true; return new Response('', { status: 500 }) }
+  const { ctx } = makeCtx({ db, body: { prompt: '太短的请求', durationSec: 5 } })
+  const res = await songs(ctx)
+  const http = res && res.__adepHttp
+  ok(http && http.status === 400, `durationSec=5 → HTTP 400（实际 ${http ? http.status : '无 __adepHttp'}）`)
+  ok(http?.body?.code === 'DURATION_TOO_SHORT', `错误码 DURATION_TOO_SHORT（实际 ${http?.body?.code ?? '无'}）`)
+  ok(/最少 30 秒/.test(String(http?.body?.message || '')), `文案含「最少 30 秒」（实际：${String(http?.body?.message || '').slice(0, 60)}）`)
+  ok(providerCalled === false, '未调用上游 provider')
+  const rowsOf = (t) => [...(db._tables.get(t)?.values() ?? [])]
+  ok(rowsOf('songs').length === 0, '不落歌曲行')
+  ok(rowsOf('points_holds').length === 0, '不写预扣单')
+  ok(rowsOf('points_ledger').filter((r) => r.reason === 'ai_music' || r.reason === 'consume').length === 0, '不写消费流水')
+  const bal = await getBalance({ cloud: { db }, env: {} }, VISITOR)
+  ok(bal === 20, `余额不变 20，实际 ${bal}`)
+}
+
 if (fails) {
   console.error(`\n✗ verify:ai-music-flow 失败 ${fails} 项`)
   process.exit(1)
