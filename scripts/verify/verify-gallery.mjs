@@ -89,7 +89,8 @@ async function main() {
       const page = await ctx.newPage()
       await ctx.addInitScript((p) => { try { localStorage.setItem(p.k, p.vid) } catch { } }, { k: VKEY, vid })
       await gotoReady(page, `${DEV_URL}/#/gallery`, { route: ROUTE.gallery })
-      await page.waitForFunction(() => document.querySelectorAll('.g-card').length === 0, null, { timeout: 10000 })
+      // 就绪信号取路由唯一的空态 h3（页面刚挂载、数据未回时卡片数天然为 0，不能拿 0 卡当就绪门槛）
+      await page.waitForSelector('.empty-state h3', { timeout: 10000 })
       const cards = await page.locator('.g-card').count()
       const emptyTitle = await page.locator('.empty-state h3').innerText().catch(() => '')
       const hasError = await page.locator('.panel.error').count()
@@ -255,11 +256,15 @@ async function main() {
     {
       const vid = newVisitor('err')
       visitors.push(vid)
+      // 先造 2 条夹具，作为「重试后恢复」的实到位证据（空访客不能拿来当恢复证明）
+      await seedVideos(vid, ['重试靶标 A', '重试靶标 B'])
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
       const page = await ctx.newPage()
       await ctx.addInitScript((p) => { try { localStorage.setItem(p.k, p.vid) } catch { } }, { k: VKEY, vid })
 
       const isList = (url) => isListVideos(url)
+      let listReqs = 0
+      page.on('request', (r) => { if (isList(r.url())) listReqs++ })
       // 500 注入
       await page.route('**/api/videos**', (route) => {
         if (isList(route.request().url())) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'INTERNAL' }) })
@@ -267,19 +272,25 @@ async function main() {
       })
       await gotoReady(page, `${DEV_URL}/#/gallery`, { route: ROUTE.gallery })
       await page.waitForSelector('.panel.error', { timeout: 10000 })
-      let errText = await page.locator('.panel.error').innerText()
-      let retryDisabled = await page.locator('.panel.error button').getAttribute('disabled')
+      const errText = await page.locator('.panel.error').innerText()
+      const retryDisabled = await page.locator('.panel.error button').getAttribute('disabled')
       ok(/服务暂时不可用|请求超时|网络开小差|稍后重试/.test(errText), '500 错误面板中文可读', errText.replace(/\s+/g, ' ').trim().slice(0, 80))
       ok(!/NaN|undefined|Infinity/.test(errText), '错误文案无 NaN/undefined/Infinity')
       ok(retryDisabled === null, '重试按钮未 disabled 卡死', `disabled=${retryDisabled}`)
 
-      // 恢复：撤掉 500，点重试
+      // 撤掉 500，点重试；等卡片实到位（DOM）后逐项断言
+      const reqsBeforeRetry = listReqs
       await page.unroute('**/api/videos**')
       await page.route('**/api/videos**', (route) => (isList(route.request().url()) ? route.continue() : route.continue()))
       await page.locator('.panel.error button').click()
-      await page.waitForFunction(() => !document.querySelector('.panel.error'), null, { timeout: 10000 })
-      const listAgain = await apiList(vid)
-      ok(true, '点重试后错误面板消失、列表恢复', `api=${listAgain.length}`)
+      await page.waitForFunction(() => document.querySelectorAll('.g-card').length === 2, null, { timeout: 10000 })
+      const cards = await page.locator('.g-card').count()
+      const chip = await page.locator('.toolbar-count').innerText().catch(() => '')
+      const errPanels = await page.locator('.panel.error').count()
+      ok(cards === 2, '重试后 2 条夹具实到位（DOM 卡片数）', `cards=${cards}`)
+      ok(/共 2 个作品/.test(chip), '条数 chip 显示「共 2 个作品」', chip.trim())
+      ok(errPanels === 0, '错误面板计数 = 0（locator count）', `panels=${errPanels}`)
+      ok(listReqs > reqsBeforeRetry && listReqs >= 2, '重试后重新请求了列表接口', `listReqs=${listReqs} before=${reqsBeforeRetry}`)
       await ctx.close()
     }
 

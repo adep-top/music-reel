@@ -1082,9 +1082,9 @@
 - `web/src/pages/Gallery.vue`：错误态重试按钮 + 防连点；删除确认文案「删除后无法恢复，成片、封面与分享链接都会一并清除」（禁「可恢复」）。
 - `web/src/ui.js`：`friendlyError` 补读 `err.status` 字段（仅 ≥500 走服务端不可用文案；4xx 业务中文文案保留）。
 - `functions/videos.ts`：列表 `updated_at desc`。
-- `scripts/verify/verify-gallery.mjs`：空态 / 32 条列表真值 / 搜索命中与无结果 / 占位 / 排序 / 删除闭环四项 / 确认文案 / 500 与中断错误态重试 / 失败分支 mock 反证；串 `verify-all` 浏览器段 optional，`package.json` 加 `verify:gallery`。
+- `scripts/verify/verify-gallery.mjs`：31 条断言（空态 3 / 列表 9 / 删除闭环 9 / 错误态 9 / 失败分支 1）；空态就绪信号取 `.empty-state h3` 可见（不拿 0 卡当门槛）；重试恢复路径先造 2 条夹具，撤注入后断言 DOM 卡片数 === 2、chip「共 2 个作品」、错误面板计数 === 0、列表请求计数较重试前增加；失败分支 mock 直调处理函数反证；串 `verify-all` 浏览器段 optional，`package.json` 加 `verify:gallery`。
 
-**实测真值（`output/p267/gallery.json`）**：32 条 TTI 中位 9ms（3 / 9 / 689ms；另轮次中位 13ms，warm 跳 3–13ms，冷启首跳含 bundle 加载）；删除后 layouts 1→0、shares 1→0、存储列举 0 命中、分享码 404；≥30 条无横向溢出；未测帧率（无 FPS 仪表）。
+**实测真值（`output/p267/gallery.json`）**：32 条 TTI 中位 5ms（3 / 5 / 679ms；另轮次中位 9–14ms，warm 跳 3–14ms，冷启首跳含 bundle 加载）；删除后 layouts 1→0、shares 1→0、存储列举 0 命中、分享码 404；≥30 条无横向溢出；未测帧率（无 FPS 仪表）。
 
 **未完成 / 取舍**：
 - 列表仍 `limit(50)`，无分页 / 加载更多，超 50 条静默截断——本轮不做分页（后续 P2 项：提高上限或加载更多/分页）。
