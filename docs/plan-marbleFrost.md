@@ -1046,4 +1046,8 @@
 
 **发布路径**：本轮 `functions/songs.ts` + `functions/_shared/aiConfig.ts` 属函数改动，须 `bun run release --only functions` 单独发（`aiConfig` 属 `_shared`，随 `songs` 入口打进入口包）；前端改动另发一次 `bun run release`。两次都走统一发布入口，记 manifest sha 与函数版本号；双推 origin + github，FF 不 force。
 
+**发布收口结果（2026-12-25，已回归官方入口）**：前端 `bun run release` 成功 → 线上 `sha=d13a9526b55b`、`index=index-BCdfJGWR.js`、`drop=Drop-B-byjUOe.js`、`sw=md-v16`、`level=1`；函数走 wrapper 同一命令 `adep publish --only functions`（wrapper 内层 `spawnSync('adep')` 命中 pnpm shim 的 node 不认代理，故单独执行一次）→ 14 函数更新、`songs v44`、DB 无漂移；`verify:prod-markers` exit 0。本机 fake-ip 域名 100% 超时（`curl --resolve` 直连真机 IP 0.1s 200），发布期用本地 CONNECT 隧道 + `HTTPS_PROXY` 注入（`adep` CLI 只有跑在 bun 下才认代理 env，`node_modules/.bin/adep` 未跟踪、临时包成 `bun --bun`，发布后还原）；未手传任何文件、未走非常规上传面。**git 双推**：`github` 成功（`d99fd95..d13a952`）；`origin` 失败——`git.a.jajabjbj.top` 解析到 tailscale peer `100.64.0.5`，该机当前 100% 丢包（`ping` 0/2、`nc 6602` 超时 75s），属外部主机不可达，网络恢复后补推 FF 即可（不 force）。
+
+**构建确定性边界（本轮新发现）**：`bun run build` 产物依赖 PATH 上的 `node` 实现——曾用 `bun --bun` 伪 node 前置时，同 commit 构建出 `index-BqPRZDn-.js`（size 同、md5 不同），移出后重建回到 `index-BCdfJGWR.js`。故「干净 worktree 逐字节一致」只在同一 node 实现下成立；后续 CI / 账号化构建必须锁 node 版本与解释器，不让 bun/shim 混进构建链。
+
 **取舍**：不动 `public/marble-drop/*`（`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持）；不新增 npm 依赖 / env 密钥；不碰积分定价 / 发票 / TTS 念白；报告不得出现 `NaN/undefined`；`output/` 不入库。
