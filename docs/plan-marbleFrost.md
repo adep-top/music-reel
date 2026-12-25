@@ -905,6 +905,9 @@
 - 真机缺口：移动端导出与触屏交互未接入；AI 生成音乐路径（提示词生成）本轮未走完整闭环，留待后续。
 
 ## P2-65（v3.99）P2-64 待定五项落地 ✅（2026-12-25；证据落 `output/p265/`，不入库）
+## P2-65 补（v3.100）余额窄屏分层 + canOps 函数级断言 ✅（2026-12-25；证据落 `output/p265/`，不入库）
+
+**目标**：①上一轮 ≤430 一刀切藏了余额数字，按线上实测几何改为 ≥360 显数字、<360 纯图标；②canOps 只验了游客态，补服务端派生逻辑的函数级常驻单测，生产侧只做只读三态取证，不造运营会话。
 
 **目标**：把 P2-64 走查记录、用户已拍板的五项一次性落地——①浮层触屏可达；②运营入口按身份显隐；③分享时长统一成片；④移动端顶栏单行；⑤编码 ETA。不再讨论要不要做。
 
@@ -912,7 +915,7 @@
 - **① RepoStar 触屏可达**（`web/src/components/RepoStar.vue`）：触发元素 `<a>` → `<button class="repo-link">`（类名与 `.repo-tip` 选择器保留，`refresh-assets.mjs` hover 断言不退步）；`expanded` 状态驱动浮层，tap 只切换不导航；浮层内独立 `<a class="repo-go" target="_blank">去 GitHub 点 Star</a>` 才跳转；保留 `.repo-wrap:hover` / `:focus-within`；Esc 收起（同时 blur 释放 focus-within）、外部 pointerdown 收起；`aria-expanded` / `aria-controls` / 浮层 `role="tooltip"`。
 - **② 运营入口按身份显隐**（`functions/auth.ts`、`web/src/account.js`、`web/src/App.vue`）：`me()` 增算 `canOps`，env `OPS_ACCOUNT_REFS`（逗号分隔 ref/邮箱，小写匹配）判定，清单空一律 false；只下发布尔，不下发清单/密钥；页脚 `RouterLink` 加 `v-if="accountState.canOps"`，未登录/非运营不进 DOM；`#/ops` 直达与 `x-ops-secret` 门禁不变。`verify:points-ops` 断言由「页脚恒显」改为「条件渲染 + 路由可直达」。
 - **③ 时长统一成片**（`web/src/pages/Drop.vue`、`functions/share.ts`）：导出登记成功后 `persistExportDuration(totalMs)` 把 `config_json.exportDurationMs` 落库（await 后再放报告/分享入口，消除快照竞态）；`snapshotMeta` 优先读成片时长，回落歌曲时长时 `durationApprox=true`、chips 标「约」；旧快照不回溯。`verify:share` 断言改同源等式 + 回落「约」分支。
-- **④ 顶栏单行**（`web/src/style.css`）：≤430 由 `flex-wrap: wrap` 改 `nowrap`，压缩导航/按钮内边距字号、隐藏积分标签与账号名、AI 窄屏只显齿轮（aria-label 保留、≥32×32）、开源保留图标 + 星数。
+- **④ 顶栏单行**（`web/src/style.css`）：≤430 由 `flex-wrap: wrap` 改 `nowrap`，压缩导航/按钮内边距字号、隐藏积分标签与账号名、AI 窄屏只显齿轮（aria-label 保留、≥32×32）、开源保留图标 + 星数。**v3.100 补**：余额 `.points-entry-balance` 断点从 ≤430 一刀切改为 `<360px` 隐藏（`@media max-width:359.98px`），≥360px 显数字；「积分」二字 `.points-entry-label` 窄屏全藏不变。
 - **⑤ 编码 ETA**（`web/src/pages/Drop.vue`）：`encodeSamples` 环形 24 点，末 8 点滑动平均帧率算 `剩余帧/fps`；样本 <3、进度 <5%、fps 非有限/≤0、ETA <1s 均不显；非有限值兜底，不出负数/NaN/倒退。
 
 **验收结果（本地 dev + 生产直连真机 47.119.137.242）**：
@@ -954,11 +957,26 @@
 - 发布状态：本轮 ④ 重做 + ① 二次 tap 收口 + ⑤/③ 常驻断言已收口上线——前端 `bun run release`（functions 未改，只发前端），线上身份 `sha=877b466417eba77c25b5314c3bbe785f2acc796a` / `index=index-PkfZd-PY.js` / `drop=Drop-CqHhTDP9.js`（md-v16 / level=1，markers 8/8）；双推 origin + github（fast-forward，未 force）；用户已在线上 `877b466` 独立复量通过（见 ④ 表）。上一轮 `3d34f464b20e`（`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`）为被打回基线。
 - 夹具：上一轮 3 访客 videos/songs 全删、复核 0/0，3 个分享码复核 404；本轮本地 sim 夹具（693 访客 / 699 videos / 693 songs / 9 分享码 / 58 孤立 drop_layouts / 898 存储文件）已按 `output/p265/cleanup-local.mjs` 口径清理复核 0/0；生产本轮未写任何字节。
 
+### v3.100 补验收结果（本地 dev 5173，真跑；生产只读）
+- **余额分层稳态实测**（headless 触屏视口，桩 `/api/auth/me` `loginEnabled:true`、`/api/repo` `stars:1`，等 `[data-testid=account-entry]` 落定后取样）：
+
+  | 档 | headerH | innerWidth / scrollWidth | nav bbox | 首链接 | 积分按钮 | balance | 五入口在视口 |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 320 | 51 | 320 / 320 | 37..143 | 40..66 | 145..177（32×32） | 隐藏（0 宽） | true |
+  | 360 | 51 | 360 / 360 | 44..150 | 47..73 | 152..204（52×32） | 可见（21px） | true |
+  | 375 | 51 | 375 / 375 | 59..165 | 62..88 | 167..219（52×32） | 可见（21px） | true |
+  | 390 | 51 | 390 / 390 | 74..180 | 77..103 | 182..234（52×32） | 可见（21px） | true |
+
+- **常驻门禁**：新增 `verify:topbar`（串入 `verify:all` 浏览器段）：320 断言 balance 隐藏 + 按钮宽 32 + 无溢出 + 首链接完整可见；360/375/390 断言 balance 可见 + 按钮宽 ≥46 + 五入口在视口 + 无溢出 + 首链接完整可见。**反证**：断点临时改 `max-width:9999px`（永远隐藏）→ exit 1，360/375/390 各 2 项红（共 6 项），320 保持绿；恢复后 exit 0 全绿。原始日志 `output/p265/topbar-red.log` / `topbar-green.log`。
+- **canOps 单测**（`verify:points-ops`，离线）：`canOpsFor` 导出后 11 项断言——env 真值邮箱命中 / 大小写不敏感 / account_ref 命中 / 逗号分隔空白第二邮箱为 true；非运营 / 空串 / 纯空白 / 缺省 env / null 会话 / email=null 未列 ref 为 false；schema 断言 `account_ref TEXT NOT NULL`；`me()` 只下发布尔不下发清单。
+- **生产只读三态（2026-12-25，直连真机 47.119.137.242，未写行）**：游客 `GET /api/auth/me` 200 `loggedIn:false canOps:false`；无效 `x-adep-session` 401 `SESSION_INVALID`；运营会话证据拿不到（无登录夹具，不在生产造会话），如实标注未实测。
+- **回归**：`verify:drop` 102 ✓ / 0 ✗、`verify:auto:e2e` 21/0、`verify:share`、`verify:points-ops`、`verify:account`、`verify:ux`、`verify:ai`、`verify:no-tts`、`verify:topbar` 全绿。
+
 **取舍与限制**：
 - 未登录 / 非运营态页脚入口不显；prod env 已只读确认配置 `OPS_ACCOUNT_REFS=ops@jajabjbj.top`（`adep env remote --environment prod`，共 15 键），但运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，保持「未实测」标注：仅离线静态断言 + 游客态 `canOps=false` 佐证，不写成已验。
 - 旧分享快照无 `exportDurationMs`，保持歌曲时长旧值、不回溯；回落「约」分支由 `verify:share` 离线断言守护，生产未再造一条无成片时长的旧分享。
 - 移动端仍为模拟视口，真机导出 / 触屏交互缺口延续；④ 线上复量视口为 headless 触屏视口（浏览器自动化直连真机），未在真机浏览器验证。
-- **顶栏取舍（如实记录，勿含糊成「顶栏已精简」）**：≤430 下积分只显 ✦ 图标、余额数字不显示（`pointsLabelShown=false`，`aria-label` 保留；用户已实测 320/390 均只剩 ✦ + aria-label，已知悉）。320 档所有入口右边界已贴到 310（右侧仅 10px padding），再腾出约 20px 放余额，只能砍导航文案或牺牲开源星数——这两项是用户点名要保的；若后续要保住积分余额数字，需导航改图标化或牺牲开源星数，**用户已知悉，另行排期拍板**。390 档同理。
+- **顶栏取舍（如实记录，勿含糊成「顶栏已精简」；v3.100 分层后口径更新）**：<360px（320 档）积分仍只显 ✦ 图标、余额数字不显示（`pointsLabelShown=false`，`aria-label` 保留；用户已实测 320 只剩 ✦ + aria-label，已知悉）；≥360px 按线上实测空间放回余额数字（按钮 32→52px，390 余量 60px 够，不动导航文案 / 开源星数）。320 档所有入口右边界已贴到 310（右侧仅 10px padding），若要在 320 保住余额数字，只能导航改图标化或牺牲开源星数——这两项是用户点名要保的；**用户已知悉，另行排期拍板**。
 - 函数发布注意：默认 `bun run release` 只发 frontend；functions 变更需 `adep publish --only functions`（本轮 auth/share 已单独部署）。
 
 

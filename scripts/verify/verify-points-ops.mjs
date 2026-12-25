@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import pointsOps, { summarizeResidueFiles } from '../../functions/points-ops.ts'
 import points from '../../functions/points.ts'
+import { canOpsFor } from '../../functions/auth.ts'
 import { hashVoucherCode, normalizeVoucherCode } from '../../functions/_shared/voucher.ts'
 
 let fails = 0
@@ -285,7 +286,33 @@ console.log('\n== 6. 环境变量旧兑换码兼容（不回归） ==')
   ok(enabled.status === 200 && enabled.body.balance === 10, 'env 兑换码开启后仍可兑换')
 }
 
-console.log('\n== 7. Schema 与前端静态约束 ==')
+console.log('\n== 7. canOps 派生（P2-65 补：env 真值命中/不命中/空 env/大小写/逗号分隔/会话字段口径） ==')
+{
+  // 生产 env 真值（只读口径，与 prod OPS_ACCOUNT_REFS 同值）；单测不连生产、不写任何会话行。
+  const OPS_ENV = 'ops@jajabjbj.top'
+  const ctx = (env) => ({ env })
+  const sess = (ref, email) => ({ account_ref: ref, email })
+  ok(canOpsFor(sess('adep_user_u-1', 'ops@jajabjbj.top'), ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === true, 'env 真值：邮箱命中 → canOps:true')
+  ok(canOpsFor(sess('adep_user_u-1', 'Ops@JAJABJBJ.top'), ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === true, '邮箱大小写不敏感 → true')
+  ok(canOpsFor(sess('ops@jajabjbj.top', 'someone@qq.com'), ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === true, 'account_ref 命中清单 → true（会话字段与 env 同口径）')
+  ok(canOpsFor(sess('adep_user_ref', 'ops@jajabjbj.top'), ctx({ OPS_ACCOUNT_REFS: 'adep_user_ops_ref, ops@jajabjbj.top' })) === true, 'account_ref（adep_user_<id>）命中清单 → true')
+  ok(canOpsFor(sess('adep_user_other', 'other@example.com'), ctx({ OPS_ACCOUNT_REFS: ' ops@jajabjbj.top , other@example.com ' })) === true, '逗号分隔 + 首尾空白，第二邮箱命中 → true')
+  ok(canOpsFor(sess('adep_user_u-9', 'someone@qq.com'), ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === false, '非运营邮箱/账号 → false')
+  ok(canOpsFor(sess('adep_user_u-9', 'someone@qq.com'), ctx({ OPS_ACCOUNT_REFS: '' })) === false, 'env 空串 → false')
+  ok(canOpsFor(sess('adep_user_u-9', 'someone@qq.com'), ctx({ OPS_ACCOUNT_REFS: '   ' })) === false, 'env 纯空白 → false')
+  ok(canOpsFor(sess('adep_user_u-9', 'someone@qq.com'), ctx({})) === false, 'env 缺省 → false')
+  ok(canOpsFor(null, ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === false, 'null 会话 → false')
+  ok(canOpsFor(sess('adep_user_u-9', null), ctx({ OPS_ACCOUNT_REFS: OPS_ENV })) === false, 'email 为 null 且 ref 未列 → false')
+  // schema：account_sessions 必须存 account_ref（NOT NULL），email 可空；canOps 同口径匹配两者。
+  const schema = read('../../database/schema.sql')
+  const sessBlock = schema.split('CREATE TABLE IF NOT EXISTS account_sessions')[1] || ''
+  ok(/account_ref\s+TEXT NOT NULL/.test(sessBlock), 'account_sessions.account_ref NOT NULL（会话归属按账号 ref，不只靠 email）')
+  // 服务端只下发布尔：me() 响应不得回显 env 清单原文。
+  const authFn = read('../../functions/auth.ts')
+  ok(authFn.includes('canOps: canOpsFor(s, ctx)'), 'me() 响应只下发布尔 canOps，不下发清单')
+}
+
+console.log('\n== 8. Schema 与前端静态约束 ==')
 {
   const schema = read('../../database/schema.sql')
   ok(schema.includes('CREATE TABLE IF NOT EXISTS points_ops_vouchers') && schema.includes('code_hash     TEXT NOT NULL UNIQUE') && schema.includes('points_ops_audit'), 'schema 新增 points_ops_vouchers（code_hash 唯一）/ points_ops_audit')
@@ -314,7 +341,7 @@ console.log('\n== 7. Schema 与前端静态约束 ==')
   ok(page.includes('@media (max-width: 760px)') && page.includes('@media (max-width: 440px)'), '运营后台移动端适配样式')
 }
 
-console.log('\n== 8. 分片残留只读观测（P2-58） ==')
+console.log('\n== 9. 分片残留只读观测（P2-58） ==')
 {
   // 纯函数：3 个 part + 1 个成片 mp4，只计数/求和 .res.part，非 part 不计入
   const files = [

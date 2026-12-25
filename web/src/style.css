@@ -1205,7 +1205,9 @@ kbd {
 /* P2-65：≤430 顶栏单行收纳（320/390 不折行、不撑宽视口）。
    稳态口径：必须等 account-entry（登录按钮/账号名）落定后再量——登录按钮是异步 me() 回来才渲染，
    早量会少算 51px 登录位，误判整行收得下。品牌文字 ≤760 已隐藏；窄屏积分/登录降为纯图标（aria-label 保留），
-   导航保留短文案，AI 图标 + aria-label + ≥32×32，开源保留图标 + 星数。 */
+   导航保留短文案，AI 图标 + aria-label + ≥32×32，开源保留图标 + 星数。
+   P2-65 补：余额数字分层——≥360px 显余额（实测 390 留 60px 余量，塞 20px 数字够，不动导航文案/开源星数），
+   <360px 只留 ✦ 图标；「积分」二字窄屏全部隐藏。 */
 @media (max-width: 430px) {
   .topbar { flex-wrap: nowrap; gap: 4px; padding-left: 10px; padding-right: 10px; }
   .brand { flex: none; gap: 0; }
@@ -1213,10 +1215,13 @@ kbd {
   .topbar-right { flex: 1; min-width: 0; justify-content: flex-end; gap: 2px; }
   .nav { flex: 0 1 auto; gap: 1px; padding: 2px; }
   .nav a { padding: 4px 3px; font-size: 10px; gap: 1px; }
-  .points-entry-label, .points-entry-balance { display: none; }
+  .points-entry-label { display: none; }
   .account-name { display: none; }
   .ai-cfg-label { display: none; }
   .repo-link { flex: none; padding: 4px 5px; }
+}
+@media (max-width: 359.98px) {
+  .points-entry-balance { display: none; }
 }
 
 /* R3-03：桌面编排台 toast 固定在顶栏下方、工作条中间空白区（不遮标题 / 导出按钮 / 舞台 / 底部状态条） */

@@ -195,6 +195,7 @@ bun run verify:ux        # 体验/性能单测（185 项，不联网：friendlyE
 bun run verify:no-tts    # 无 TTS 单字念白回归（14 项，不联网：voice.js/tts.ts 已删，Editor/exporter 不引用念白，仅保留原声 + 瓷片叮当）
 bun run verify:prod-markers # 只读线上身份校验：8 条源码标记 + sw/level 版本 + 静态缓存头 + 账本 chunk 身份比对；硬红 exit 1，环境不可达记 unknown exit 0（已挂 patrol:prod:quick；--adopt 认领他人正常发布）
 bun run verify:wait-predicates # 等待谓词跨页残留陷阱回归（H21 / v3.68，浏览器按需：legacy→gallery + 列表接口延迟 3s；旧反例 <300ms 命中 cards=0 复现陷阱、新判据卡片数==响应条数、0 条可读红；音乐台点作品库真跳转）
+bun run verify:topbar    # 顶栏窄屏分层常驻断言（需 bun run dev，浏览器按需：320 纯图标 ✦ / 360·375·390 显余额数字，四档无横向溢出、五入口在视口、首链接完整可见；等 account-entry 落定后稳态取样）
 bun run verify:ai-ui          # AI 配置弹窗 + 示例作品全流程浏览器回归（手动门禁，未纳入 verify:all：需静态站 bun run build && bun run serve，与 verify:all 的 dev 5173 是两套服务模型；BASE_URL 指向静态站点；含字段徽标/申请链接/帮助悬浮/持久化/测试连接/生成→编排台/移动端不溢出）
 bun run verify:points-mp # 免费领积分（公众号关注奖励 / 每日签到）单测（53 项，不联网：平台契约/凭据头/仅登录领取/缺分值兜底/错误口径/本地幂等/账号隔离/签到跨天/入账异常回滚重试）
 bun run verify:points    # 积分流水底座单测（44 项，不联网：迁移结构与旧数据兼容、并发消费不负余额、重复扣费/退款幂等、余额不足拒绝、流水隔离与 balance_after 对账、充值入账兼容写新字段）

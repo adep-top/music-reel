@@ -67,7 +67,7 @@ function sessionTokenOf(ctx: AdepContext): string {
 }
 
 /** 运营账号允许清单：env `OPS_ACCOUNT_REFS`（逗号分隔，账号 ref 或邮箱）。仅下发布尔 canOps，绝不下发清单 / 密钥。 */
-function opsAllowlist(ctx: AdepContext): string[] {
+export function opsAllowlist(ctx: AdepContext): string[] {
   const raw = ctx.env?.['OPS_ACCOUNT_REFS']
   return typeof raw === 'string'
     ? raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
@@ -75,7 +75,7 @@ function opsAllowlist(ctx: AdepContext): string[] {
 }
 
 /** 会话是否属于运营账号：按 account_ref / email 匹配允许清单；清单为空一律 false（不信任前端猜身份）。 */
-function canOpsFor(session: AccountSessionRow | null, ctx: AdepContext): boolean {
+export function canOpsFor(session: AccountSessionRow | null, ctx: AdepContext): boolean {
   if (!session) return false
   const allow = opsAllowlist(ctx)
   if (!allow.length) return false

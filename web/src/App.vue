@@ -191,13 +191,17 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.055); border-color: var(--line-2); color: var(--text-2);
 }
 .account-logout-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.28); }
-/* P2-65 ≤430 顶栏紧凑：积分 / 登录 / 退出降为纯图标（aria-label 保留），按钮内边距在 scoped 内覆盖以压过基础样式 */
+/* P2-65 ≤430 顶栏紧凑：积分 / 登录 / 退出降为纯图标（aria-label 保留），按钮内边距在 scoped 内覆盖以压过基础样式。
+   余额数字分层见 style.css：<360px 隐藏，≥360px 显；本块只藏「积分」二字与登录文案。 */
 @media (max-width: 430px) {
-  .points-entry-label, .points-entry-balance, .account-login-text { display: none; }
+  .points-entry-label, .account-login-text { display: none; }
   .points-entry-btn, .account-login-btn, .account-logout-btn, .ai-cfg-btn {
     padding: 6px 7px; min-width: 32px; min-height: 32px; }
   .account-logout-btn { font-size: 0; }
   .account-logout-btn::after { content: '↪'; font-size: 15px; }
+}
+@media (max-width: 359.98px) {
+  .points-entry-balance { display: none; }
 }
 @media (max-width: 720px) { .account-name { display: none; } }
 @media (max-width: 720px) {

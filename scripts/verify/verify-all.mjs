@@ -110,6 +110,9 @@ if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全
 if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）', 'bun', ['scripts/verify/verify-wait-predicates.mjs'], true)) {
   console.error('\n✗ verify:all：verify:wait-predicates 失败'); process.exit(1)
 }
+if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:topbar 失败'); process.exit(1)
+}
 if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复', 'bun', ['scripts/verify/verify-export-unsupported.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export-unsupported 失败'); process.exit(1)
 }
