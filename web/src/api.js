@@ -141,6 +141,9 @@ async function requestOnce(fn, opts = {}) {
     const err = new Error(data?.message || data?.error || `HTTP ${resp.status}`)
     err.code = data?.code || data?.error || `HTTP_${resp.status}`
     err.status = resp.status
+    // 402 等业务错误把额度/所需积分等结构化字段透传给页面（Composer 据此拼可读归因）。
+    err.needed = data?.needed
+    err.balance = data?.balance
     throw err
   }
   if (!parsed) {

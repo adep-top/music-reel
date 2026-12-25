@@ -22,6 +22,15 @@ const song = ref(null)
 // 试听地址：分片上传的大歌曲（audioParts）需先拼成 Blob URL；普通单文件记录直接用直链
 const songPlaySrc = ref('')
 const status = reactive({ text: '', kind: 'hint' })
+// AI 生成失败面板：归因正文 + 折叠诊断详情（原始错误只进折叠区）
+const genFailure = ref({ text: '', detail: '' })
+function markFailure(text, detail = '') {
+  genFailure.value = { text, detail: String(detail || '') }
+  setStatus(text, 'error')
+}
+function clearGenFailure() {
+  genFailure.value = { text: '', detail: '' }
+}
 const aiBusy = ref(false)
 const uploadBusy = ref(false)
 const uploadPct = ref(0) // R5：直传上传字节百分比（按钮显示「上传中 x%」）
@@ -101,7 +110,7 @@ const pricingHint = computed(() => {
 
 const MOODS = ['治愈', '忧伤', '空灵', '激昂', '浪漫', '怀旧']
 const STYLES = ['民谣', '流行', '电子', '古典', '国风', '爵士', 'R&B']
-const DURATIONS = [30, 60, 120, 180]
+const DURATIONS = [30, 60, 120]
 
 const ai = reactive({
   prompt: '',
@@ -199,6 +208,7 @@ function switchMode(next) {
   if (mode.value === next) return
   mode.value = next
   song.value = null
+  clearGenFailure()
   setStatus('')
 }
 
@@ -254,6 +264,7 @@ async function generate() {
   pendingAiConfig = toRequestConfig(rawCfg)
   if (!pendingRequestId) pendingRequestId = newRequestId()
   aiBusy.value = true
+  clearGenFailure()
   setStatus('正在提交生成任务…')
   try {
     const res = await api.songs.generate({
@@ -271,7 +282,11 @@ async function generate() {
     // 提交后刷新积分余额（本次扣费 / 免费口径以服务端返回为准）。
     await refreshPoints()
     if (res.song.status === 'running') poll(res.song.id)
-    else showSong(res.song)
+    else if (res.song.status === 'failed') {
+      // 服务端同步落终态失败（校验/魔数/时长下限/服务商失败）：直接出失败面板，不套成功卡片。
+      aiBusy.value = false
+      markFailure(res.song.error || '生成失败，请稍后重试', res.song.error || '')
+    } else showSong(res.song)
   } catch (err) {
     aiBusy.value = false
     pendingRequestId = ''
@@ -287,6 +302,7 @@ async function generate() {
       return
     }
     setStatus(friendlyError(err), 'error')
+    markFailure(friendlyError(err), err?.message || friendlyError(err))
   }
 }
 
@@ -328,7 +344,7 @@ function poll(id) {
         stopPoll()
         // 失败由服务端幂等退款（含失败终态自愈）；刷新余额展示退回的积分。
         await refreshPoints()
-        setStatus(current.error || '生成失败，请稍后重试', 'error')
+        markFailure(current.error || '生成失败，请稍后重试', current.error || '')
         aiBusy.value = false
         return
       }
@@ -418,10 +434,12 @@ async function upload(autoGenerate = false) {
 
 function showSong(created) {
   song.value = created
+  clearGenFailure()
   if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
   aiBusy.value = false
   uploadBusy.value = false
-  setStatus(`已就绪：${created.title}`, 'success')
+  const durText = created?.durationMs ? `（实际 ${(created.durationMs / 1000).toFixed(1)} 秒）` : ''
+  setStatus(`已就绪：${created.title}${durText}`, 'success')
   songPlaySrc.value = ''
   // v3.53：节拍/歌词就位、用户仍在音乐台时，按预测主题空闲预取贴纸整包（失败静默、不阻塞）
   // 时长口径对齐 Drop.vue：只信入库的 song.durationMs，缺省落 30000；不用本地 fileDurMs 估算顶替
@@ -549,7 +567,7 @@ onBeforeUnmount(stopPoll)
           </div>
           <div class="field-block" style="flex:1">
             <label class="f-label" for="ai-dur">时长（秒，可选）</label>
-            <input id="ai-dur" v-model="ai.duration" type="number" min="30" max="300" placeholder="30 – 300" />
+            <input id="ai-dur" v-model="ai.duration" type="number" min="5" max="120" placeholder="5 – 120" />
             <div class="chips-row dur-chips">
               <button
                 v-for="d in DURATIONS"
@@ -573,6 +591,7 @@ onBeforeUnmount(stopPoll)
             歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
           </label>
           <textarea id="ai-lyrics" v-model="ai.lyrics" class="tall" placeholder="歌词（可选，纯文本或 LRC）"></textarea>
+          <p class="hint">填写歌词通常会得到更完整的一首；纯音乐一般更短，可能不足建台所需的 30 秒。</p>
         </div>
 
         <div class="form-actions">
@@ -586,6 +605,19 @@ onBeforeUnmount(stopPoll)
             <Icon v-else-if="status.kind === 'error'" name="alert" :size="14" />
             {{ status.text }}
           </div>
+        </div>
+
+        <div v-if="genFailure.text" class="note-card gen-failure" role="alert">
+          <div class="guard-reason">{{ genFailure.text }}</div>
+          <div class="guard-actions">
+            <button type="button" class="btn sm primary" :disabled="aiBusy" @click="generate">重试生成</button>
+            <button type="button" class="btn sm" @click="switchMode('upload')">换自己上传的音频</button>
+            <button type="button" class="btn sm ghost" @click="ai.vocal = 'instrumental'">切纯音乐模式</button>
+          </div>
+          <details class="guard-detail">
+            <summary>诊断详情</summary>
+            <span>{{ genFailure.detail }}</span>
+          </details>
         </div>
 
         <div class="demo-link">

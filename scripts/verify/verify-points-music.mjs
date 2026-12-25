@@ -19,6 +19,19 @@ function ok(cond, msg) {
   else { fails++; console.error('  ✗', msg) }
 }
 
+// MPEG1 Layer III 128kbps 44.1kHz 合成 MP3（1200 帧 ≈ 31.3s，越过 30s 下限），用作音频桩。
+function buildSyntheticMp3() {
+  const n = 1200
+  const frameLen = 417
+  const out = new Uint8Array(n * frameLen)
+  for (let f = 0; f < n; f++) {
+    const o = f * frameLen
+    out[o] = 0xff; out[o + 1] = 0xfb; out[o + 2] = 0x90; out[o + 3] = 0x00
+  }
+  return out
+}
+const audioHeaders = { get: () => 'audio/mpeg' }
+
 // ---------- 内存 DB mock（按表隔离，支持事务 / 条件扣减 / upsert / 查询筛选） ----------
 function makeDb() {
   const tables = new Map()
@@ -153,19 +166,20 @@ function stubFetch(impl) {
 function successFeed(extId) {
   return async (url) => {
     if (url.endsWith('/generate')) {
-      return { ok: true, status: 200, json: async () => ({ id: extId }), arrayBuffer: async () => new ArrayBuffer(0) }
+      return { ok: true, status: 200, json: async () => ({ id: extId }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
     }
     if (url.includes(`/feed/${extId}`)) {
       return {
         ok: true, status: 200,
         json: async () => ({ status: 'completed', audio_url: `http://env-host.invalid/files/${extId}.mp3`, duration: 30, title: '夏夜' }),
+        headers: audioHeaders,
         arrayBuffer: async () => new ArrayBuffer(0),
       }
     }
     if (url.includes('/files/')) {
-      return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new Uint8Array(2048).buffer }
+      return { ok: true, status: 200, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => buildSyntheticMp3().buffer }
     }
-    return { ok: false, status: 404, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }
+    return { ok: false, status: 404, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
   }
 }
 

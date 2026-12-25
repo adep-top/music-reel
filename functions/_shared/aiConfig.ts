@@ -175,6 +175,46 @@ export function resolveMusicPricing(
   return { aiMusicCost: resolveAiMusicCost(env), siteConfigured: readEnvMusicConfig(env).enabled }
 }
 
+// ---------- 时长门槛（P2-66：按音频字节实测时长，不信服务商 feed 回显） ----------
+
+/**
+ * 实测音频最短可建台秒数。
+ * 口径必须与 `web/src/render/marbleLimits.js` 的 `minDurationMs`（30000ms）同源——
+ * AI 放行下限与纸墙守卫下限不一致时，会出现「AI 已就绪、进纸墙再被打回」的坏体验。
+ * 任一侧调整本值都必须同步另一侧；`verify:ai-music-flow` 有同源断言守护。
+ * env `AI_MUSIC_MIN_SECONDS` 可覆盖。
+ */
+export const DEFAULT_AI_MUSIC_MIN_SECONDS = 30
+/** 请求时长防御上限；env `AI_MUSIC_MAX_SECONDS` 可覆盖；超出直接拦在调用方，不下发 provider。 */
+export const DEFAULT_AI_MUSIC_MAX_SECONDS = 180
+/** 桥接 Suno 兼容形状接受的时长上下限（seconds 语义是上限，歌可提前结束）。 */
+export const PROVIDER_MIN_SECONDS = 5
+export const PROVIDER_MAX_SECONDS = 120
+
+function parseEnvSeconds(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  return n
+}
+
+/** 实测时长门槛：minSec / maxSec，env 可覆盖；非法值回落默认。 */
+export function resolveMusicDurationLimits(env: Readonly<Record<string, string>> | undefined): { minSec: number; maxSec: number } {
+  const minSec = parseEnvSeconds(env?.AI_MUSIC_MIN_SECONDS, DEFAULT_AI_MUSIC_MIN_SECONDS)
+  const maxSec = Math.max(parseEnvSeconds(env?.AI_MUSIC_MAX_SECONDS, DEFAULT_AI_MUSIC_MAX_SECONDS), minSec)
+  return { minSec, maxSec }
+}
+
+/**
+ * 把请求时长夹到 provider 可接受区间 [5,120]；未传 / 非数字返回 undefined。
+ * 注意：这里只是下发给桥接的口径；落库与建台时长一律以下载音频实测为准。
+ */
+export function clampProviderSeconds(sec: unknown): number | undefined {
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return Math.min(PROVIDER_MAX_SECONDS, Math.max(PROVIDER_MIN_SECONDS, Math.round(n)))
+}
+
 /** 把上游 HTTP 状态码翻译成用户能照着排查的中文提示（不带任何密钥）。 */
 export function friendlyMusicHttpError(status: number, action = '请求'): string {
   if (status === 401 || status === 403) {

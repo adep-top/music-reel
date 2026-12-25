@@ -33,9 +33,11 @@ async function devUp() {
 
 const steps = []
 steps.push(['AI 音乐前端配置 + 云函数解析', 'bun', ['scripts/verify/verify-ai-config.mjs']])
+steps.push(['MP3 帧解析 / 音频魔数与时长校验', 'bun', ['scripts/verify/verify-mp3-duration.mjs']])
 steps.push(['访客归属隔离 + 存储 URL 归一化', 'bun', ['scripts/verify/verify-isolation.mjs']])
 steps.push(['积分流水底座 + 原子消费幂等', 'bun', ['scripts/verify/verify-points.mjs']])
 steps.push(['PAY-02 站点统一 AI 音乐生成扣费链路', 'bun', ['scripts/verify/verify-points-music.mjs']])
+steps.push(['P2-66 AI 音乐生成闭环：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回', 'bun', ['scripts/verify/verify-ai-music-flow.mjs']])
 steps.push(['PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款', 'bun', ['scripts/verify/verify-export-pay.mjs']])
 steps.push(['PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询', 'bun', ['scripts/verify/verify-points-page.mjs']])
 steps.push(['PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁', 'bun', ['scripts/verify/verify-points-ops.mjs']])
@@ -48,6 +50,8 @@ steps.push(['PAY-09 账号登录绑定与资产归并：会话/迁移/冲突/越
 steps.push(['PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警去重/修复幂等/范围', 'bun', ['scripts/verify/verify-reconcile.mjs']])
 steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['scripts/verify/verify-ux.mjs']])
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
+// P2-65 补：prod-markers 抓取假红反证（离线 stub：取不到记 unknown 不派生「不一致」红；真缺标记才红）
+steps.push(['prod-markers 抓取判定反证（取不到≠没有，离线 stub）', 'bun', ['scripts/verify/verify-prod-markers-env.mjs']])
 // P2-49 建台确定性离线探针：假时钟/锁版复现/旧 deadlineMs 忽略（不联网）
 steps.push(['建台确定性（假时钟/锁版/旧 deadlineMs 忽略）', 'bun', ['scripts/verify/verify-determinism.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
@@ -104,6 +108,9 @@ if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['
 if (!run('小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], true)) {
   console.error('\n✗ verify:all：verify:drop:calib 失败'); process.exit(1)
 }
+if (!run('P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）', 'bun', ['scripts/verify/verify-ai-music-e2e.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:ai-music-e2e 失败'); process.exit(1)
+}
 if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）', 'bun', ['scripts/verify/verify-sticker-lazy.mjs'], true)) {
   console.error('\n✗ verify:all：verify:stickers 失败'); process.exit(1)
 }
@@ -112,6 +119,9 @@ if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数�
 }
 if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true)) {
   console.error('\n✗ verify:all：verify:topbar 失败'); process.exit(1)
+}
+if (!run('P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）', 'bun', ['scripts/verify/verify-ops-entry.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:ops-entry 失败'); process.exit(1)
 }
 if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复', 'bun', ['scripts/verify/verify-export-unsupported.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export-unsupported 失败'); process.exit(1)

@@ -335,6 +335,17 @@ async function main() {
   ok(sessions.length === 1, '会话行已创建')
   ok(sessions[0].token_hash !== callbackResp.body.token && sessions[0].token_hash.length === 64, '会话只存 sha256 摘要（不落明文 token）')
 
+  // 2.2b canOps 接线：真实会话行经 resolveIdentity → me() 派生 canOps（运营命中 true / 非运营 false）。
+  {
+    const ctxOps = makeCtx(db, { method: 'GET', path: '/api/auth/me', token: callbackResp.body.token, visitor: 'visitor-A', env: { ...ENV, OPS_ACCOUNT_REFS: ACCOUNT_A } })
+    const rOps = await call(ctxOps)
+    ok(rOps.status === 200 && rOps.body.canOps === true, '真实运营会话 me() 返回 canOps:true')
+    ok(typeof rOps.body.canOps === 'boolean', 'canOps 下发布尔（不下发清单/密钥）')
+    const ctxOther = makeCtx(db, { method: 'GET', path: '/api/auth/me', token: callbackResp.body.token, visitor: 'visitor-A', env: { ...ENV, OPS_ACCOUNT_REFS: 'other@example.com' } })
+    const rOther = await call(ctxOther)
+    ok(rOther.status === 200 && rOther.body.canOps === false, '非运营会话 me() 返回 canOps:false')
+  }
+
   // 2.3 幂等：同访客同账号再次登录，不重复迁移 / 不重复加余额 / 不重复写对账流水
   {
     const ledgerBefore = (await rows(db, 'points_ledger', {})).length

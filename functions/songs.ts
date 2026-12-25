@@ -20,10 +20,13 @@ import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/
 import {
   resolveMusicConfig,
   resolveAiMusicCost,
+  resolveMusicDurationLimits,
+  clampProviderSeconds,
   friendlyMusicHttpError,
   type MusicRuntimeConfig,
   type MusicConfigError,
 } from './_shared/aiConfig'
+import { validateAudioBuffer, type AudioMagic } from './_shared/mp3Audio'
 import {
   getBalance,
   holdPoints,
@@ -189,24 +192,70 @@ async function fetchMusicTask(ctx: AdepContext, cfg: MusicRuntimeConfig, externa
   }
 }
 
-/** 把桥接内网地址的音频下载下来，回存项目存储，返回稳定可读的项目存储 URL。 */
+/** 下载结果：回存后的项目存储 URL + 实测音频时长（秒，解析不出为 null）+ 字节数。 */
+interface DownloadedAudio {
+  url: string
+  durationSec: number | null
+  magic: AudioMagic
+  bytes: number
+}
+
+/**
+ * 把桥接内网地址的音频下载下来，校验后回存项目存储，返回稳定可读的项目存储 URL 与实测时长。
+ * 校验口径（P2-66）：content-type 必须 audio/*；魔数必须是可识别音频；MP3/WAV 要实测出时长。
+ * 超时：保底 90s，按体积 ~10KB/s 估算，但封顶在函数自身预算内（timeoutMs - 12s），不允许超过函数墙钟。
+ */
 async function downloadAudioToStorage(
   ctx: AdepContext,
   externalId: string,
   audioUrl: string,
-): Promise<string> {
+): Promise<DownloadedAudio> {
+  // 兼容两种 headers 形态：生产为 Headers（.get）；本地沙箱归一化为普通记录对象。
+  const getHeader = (h: unknown, name: string): string => {
+    const hh = h as Record<string, unknown> | undefined
+    if (!hh) return ''
+    if (typeof hh.get === 'function') return hh.get(name) || ''
+    return String(hh[name.toLowerCase()] ?? hh[name] ?? '')
+  }
+  // 先探响应头拿 content-length。桥接 /content 不支持 HEAD（404 + JSON 体），
+  // 只有 HEAD 成功且 content-type 以 audio/ 开头时才采信体积，否则一律按 0 走保底超时。
+  let contentLength = 0
+  try {
+    const head = await withTimeout(externalFetch(ctx, audioUrl, { method: 'HEAD' }), 10000)
+    const headCt = getHeader(head.headers, 'content-type')
+    if (head.ok && /^audio\//.test(headCt)) {
+      contentLength = Number(getHeader(head.headers, 'content-length')) || 0
+    }
+  } catch { /* 桥接不支持 HEAD 时忽略，按保底超时走 */ }
+
+  // 体积估算（10KB/s 保底吞吐）；超时封顶函数预算减去 12s 余量，避免被平台先杀成 502。
+  const estimateMs = contentLength > 0 ? Math.ceil(contentLength / 10000) * 1000 + 20000 : 90000
+  const downloadTimeoutMs = Math.min(Math.max(90000, estimateMs), timeoutMs - 12000)
   let resp
   try {
-    resp = await withTimeout(externalFetch(ctx, audioUrl), 90000)
+    resp = await withTimeout(externalFetch(ctx, audioUrl), downloadTimeoutMs)
   } catch (e) {
-    throw new Error(friendlyNetworkError(e, audioUrl, 90))
+    const mb = contentLength > 0 ? `${(contentLength / 1048576).toFixed(1)} MB` : '未知大小'
+    const estimateSec = contentLength > 0 ? Math.round(contentLength / 10000) : 0
+    throw new Error(
+      contentLength > 0
+        ? `音频 ${mb}，已等待 ${Math.round(downloadTimeoutMs / 1000)} 秒仍未下完（按带宽估算需要约 ${estimateSec} 秒）：桥接带宽不足，请重试或换更短的时长`
+        : `下载音频超时：已等待 ${Math.round(downloadTimeoutMs / 1000)} 秒仍未下完，请重试或换更短的时长`,
+    )
   }
   if (!resp.ok) throw new Error(friendlyMusicHttpError(resp.status, '下载音频'))
-  const buf = await resp.arrayBuffer()
+
+  const ct = getHeader(resp.headers, 'content-type')
+  const buf = new Uint8Array(await resp.arrayBuffer())
+  const v = validateAudioBuffer(ct, buf)
+  if (!v.ok) throw new Error(v.reason)
+
   const path = `songs/${externalId}.mp3`
-  await ctx.cloud.storage.upload(path, buf, { visibility: 'public', contentType: 'audio/mpeg' })
+  const storedType = /^audio\//.test(ct) ? ct : 'audio/mpeg'
+  await ctx.cloud.storage.upload(path, buf, { visibility: 'public', contentType: storedType })
   // R1-02：只落库与 origin 无关的相对路径
-  return toStoredUrl((await ctx.cloud.storage.getUrl(path)).url) as string
+  const url = toStoredUrl((await ctx.cloud.storage.getUrl(path)).url) as string
+  return { url, durationSec: v.durationSec, magic: v.magic, bytes: buf.length }
 }
 
 /** 任务完成：下载回存并落库 succeeded。标题 / 歌词仅在原条目为空、且服务端返回了内容时才补，不覆盖用户已填内容。 */
@@ -216,13 +265,28 @@ async function settleSucceeded(
   songId: string,
   externalId: string,
   info: MusicTaskInfo,
+  opts: { requestedSec: number | undefined; minSec: number },
 ) {
   if (!info.audioUrl) throw new Error('音乐服务显示已完成，但未返回音频地址（audio_url）')
   const old = await db.where('id', songId).first()
-  const audioUrl = await downloadAudioToStorage(ctx, externalId, info.audioUrl)
-  const durationMs = info.durationSec ? Math.round(info.durationSec * 1000) : null
+  const downloaded = await downloadAudioToStorage(ctx, externalId, info.audioUrl)
+
+  // 实测时长不足建台下限：判失败并落可读归因；不留 succeeded 空壳。
+  // minSec 口径同 `web/src/render/marbleLimits.js` 的 `minDurationMs`（改动两侧必须同步，
+  // 见 verify:ai-music-flow 的同源断言），避免「AI 放行、进纸墙再被打回」。
+  if (downloaded.durationSec !== null && downloaded.durationSec < opts.minSec) {
+    const reqText = opts.requestedSec ? `（请求 ${opts.requestedSec} 秒）` : ''
+    throw new Error(
+      `服务商这次只生成了 ${downloaded.durationSec.toFixed(1)} 秒${reqText}，不足建台所需（最少 ${opts.minSec} 秒）；可重试、换自己上传的音频，或改用纯音乐氛围模式`,
+    )
+  }
+  // 时长必须来自音频实测；解析不出时长一律按失败处理，绝不采用 feed 回显的回声值。
+  if (downloaded.durationSec === null) {
+    throw new Error('音频时长无法实测（文件可能已损坏），按失败处理；可重试或换自己上传的音频')
+  }
+  const durationMs = Math.round(downloaded.durationSec * 1000)
   const update: Record<string, AdepSqlValue> = {
-    audio_url: audioUrl,
+    audio_url: downloaded.url,
     duration_ms: durationMs,
     status: 'succeeded',
     error: null,
@@ -254,7 +318,8 @@ async function getSongDetail(
       const info = await fetchMusicTask(ctx, cfg, String(row.external_id))
       if (info.status === 'succeeded') {
         try {
-          await settleSucceeded(ctx, db, id, String(row.external_id), info)
+          const limits = resolveMusicDurationLimits(ctx.env)
+          await settleSucceeded(ctx, db, id, String(row.external_id), info, { requestedSec: undefined, minSec: limits.minSec })
           // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
           await settleHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id })
         } catch (e) {
@@ -382,6 +447,15 @@ export default async function songs(ctx: AdepContext) {
       return { __adepHttp: { status: 400, body: { ok: false, code: 'AI_CONFIG_INVALID', message: '缺少 API 地址（MUSIC_API_BASE / 前端 AI 配置）' } } }
     }
 
+    // 时长门槛：实测下限 / 防御上限；下发给 provider 的 seconds 夹到 [5,120]。
+    const limits = resolveMusicDurationLimits(ctx.env)
+    const requestedRaw = Number(body.durationSec)
+    const requestedSec = Number.isFinite(requestedRaw) && requestedRaw > 0 ? requestedRaw : undefined
+    if (requestedSec !== undefined && requestedSec > limits.maxSec) {
+      return { __adepHttp: { status: 400, body: { ok: false, code: 'DURATION_TOO_LONG', message: `请求时长 ${requestedSec} 秒超出上限（最多 ${limits.maxSec} 秒）` } } }
+    }
+    const providerSeconds = clampProviderSeconds(body.durationSec)
+
     if (!owner) return visitorRequiredResp()
 
     // PAY-02：仅站点统一配置（source=env）扣积分；用户自带 Key（source=user）不扣；站点未配置不扣；单价 0 为免费。
@@ -451,7 +525,7 @@ export default async function songs(ctx: AdepContext) {
       prompt,
       external_id: null,
       audio_url: null,
-      duration_ms: body.durationSec ? body.durationSec * 1000 : null,
+      duration_ms: null,
       lyrics_json: externalLyrics ? JSON.stringify({ lines: parseLyrics(externalLyrics) }) : null,
       rhythm_json: null,
       status: 'running',
@@ -465,7 +539,7 @@ export default async function songs(ctx: AdepContext) {
         prompt,
         lyrics: externalLyrics,
         makeInstrumental,
-        durationSec: body.durationSec || undefined,
+        durationSec: providerSeconds,
       })
       await db.where('id', id).update({ external_id: externalId })
 
@@ -475,7 +549,7 @@ export default async function songs(ctx: AdepContext) {
         await new Promise((r) => setTimeout(r, 1500))
         const info = await fetchMusicTask(ctx, cfg, externalId)
         if (info.status === 'succeeded') {
-          await settleSucceeded(ctx, db, id, externalId, info)
+          await settleSucceeded(ctx, db, id, externalId, info, { requestedSec, minSec: limits.minSec })
           // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
           await settleHold(ctx, { owner, bizType: POINTS_BIZ_TYPE, bizId: id })
           break

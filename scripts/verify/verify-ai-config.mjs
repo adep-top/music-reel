@@ -53,6 +53,18 @@ function makeDb() {
 
 const TEST_VISITOR = 'v_verify_ai_0001'
 
+// MPEG1 Layer III 128kbps 44.1kHz 合成 MP3；n 帧 ≈ n*1152/44100 秒。
+function buildSyntheticMp3(n = 1200) {
+  const frameLen = 417
+  const out = new Uint8Array(n * frameLen)
+  for (let f = 0; f < n; f++) {
+    const o = f * frameLen
+    out[o] = 0xff; out[o + 1] = 0xfb; out[o + 2] = 0x90; out[o + 3] = 0x00
+  }
+  return out
+}
+const audioHeaders = { get: () => 'audio/mpeg' }
+
 function makeCtx({ method = 'POST', path = '/api/songs', body = {}, env = {}, files = [], fetchImpl, cloudFetchThrows = true, visitor = TEST_VISITOR } = {}) {
   const db = makeDb()
   const uploads = []
@@ -168,15 +180,15 @@ console.log('\n== 4. 云函数 songs.ts：未配置 / 非法配置 / 用户配�
   })
   const calls = stubGlobalFetch(async (url, init) => {
     if (url.endsWith('/generate')) {
-      return { ok: true, status: 200, json: async () => ({ id: 'ext_demo' }), arrayBuffer: async () => new ArrayBuffer(0) }
+      return { ok: true, status: 200, json: async () => ({ id: 'ext_demo' }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
     }
     if (url.includes('/feed/ext_demo')) {
-      return { ok: true, status: 200, json: async () => ({ status: 'completed', audio_url: 'http://127.0.0.1:43140/files/a.mp3', duration: 30, title: '夏夜' }), arrayBuffer: async () => new ArrayBuffer(0) }
+      return { ok: true, status: 200, json: async () => ({ status: 'completed', audio_url: 'http://127.0.0.1:43140/files/a.mp3', duration: 30, title: '夏夜' }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
     }
     if (url.includes('/files/a.mp3')) {
-      return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new Uint8Array(2048).buffer }
+      return { ok: true, status: 200, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => buildSyntheticMp3().buffer }
     }
-    return { ok: false, status: 404, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }
+    return { ok: false, status: 404, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
   })
   try {
     const gen = await songs(gctx)
@@ -223,17 +235,53 @@ console.log('\n== 5. 云函数 songs.ts：provider-test / status 续查 ==')
   db._rows.set('id_running', { ...seed[0] })
   const calls = stubGlobalFetch(async (url) => {
     if (url.includes('/feed/ext_run')) {
-      return { ok: true, status: 200, json: async () => ({ status: 'succeeded', audio_url: 'https://svc.example.com/files/x.mp3', duration: 30 }), arrayBuffer: async () => new ArrayBuffer(0) }
+      return { ok: true, status: 200, json: async () => ({ status: 'succeeded', audio_url: 'https://svc.example.com/files/x.mp3', duration: 30 }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
     }
-    return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new Uint8Array(1024).buffer }
+    return { ok: true, status: 200, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => buildSyntheticMp3().buffer }
   })
   try {
     const res = await songs(sctx)
     ok(res.ok === true && res.song.status === 'succeeded', 'POST /api/songs/status 带用户配置续查成功并回存')
     ok(calls.some((c) => c.url === 'https://svc.example.com/suno/feed/ext_run' && c.init?.headers?.authorization === 'Bearer k1'), '续查请求使用用户 base 与 Key')
+    const freshRow = db._rows.get('id_running')
+    ok(freshRow && freshRow.duration_ms !== 30000 && freshRow.duration_ms != null, '落库时长按音频实测值，不采用 feed 回显的 30 秒')
   } finally {
     globalThis.fetch = realFetch
   }
+}
+
+console.log('\n== 6. 失败路径：短音频 / 非音频必须落 failed，不留 succeeded 空壳 ==')
+{
+  const aiConfig = { provider: 'suno-compatible', base: 'http://127.0.0.1:43140/suno', key: 'user-key', model: 'user-model', styleDefault: '' }
+
+  // 6a：只生成 2.6 秒（100 帧）→ 低于 30s 下限，判失败。
+  const shortCtx = makeCtx({ path: '/api/songs/generate', body: { prompt: '短曲', aiConfig, durationSec: 30 }, env: {} })
+  stubGlobalFetch(async (url) => {
+    if (url.endsWith('/generate')) return { ok: true, status: 200, json: async () => ({ id: 'ext_short' }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
+    if (url.includes('/feed/ext_short')) return { ok: true, status: 200, json: async () => ({ status: 'completed', audio_url: 'http://127.0.0.1:43140/files/s.mp3', duration: 30 }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
+    return { ok: true, status: 200, json: async () => ({}), headers: audioHeaders, arrayBuffer: async () => buildSyntheticMp3(100).buffer }
+  })
+  try {
+    const r = await songs(shortCtx.ctx)
+    const row = shortCtx.db._rows.get(r.song.id)
+    ok(row.status === 'failed', '短音频（2.6s）落 failed，不留 succeeded')
+    ok(/最少 30 秒/.test(row.error) && /2\.6/.test(row.error), '失败归因含实测秒数与下限 30 秒')
+  } finally { globalThis.fetch = realFetch }
+
+  // 6b：200 但 body 是 JSON 元数据（application/json）→ 校验闸判失败。
+  const jsonCtx = makeCtx({ path: '/api/songs/generate', body: { prompt: '假音频', aiConfig }, env: {} })
+  const meta = new TextEncoder().encode(JSON.stringify({ id: 'ext_meta', status: 'completed', seconds: '30' }))
+  stubGlobalFetch(async (url) => {
+    if (url.endsWith('/generate')) return { ok: true, status: 200, json: async () => ({ id: 'ext_meta' }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
+    if (url.includes('/feed/ext_meta')) return { ok: true, status: 200, json: async () => ({ status: 'completed', audio_url: 'http://127.0.0.1:43140/files/m.json', duration: 30 }), headers: audioHeaders, arrayBuffer: async () => new ArrayBuffer(0) }
+    return { ok: true, status: 200, json: async () => ({}), headers: { get: () => 'application/json' }, arrayBuffer: async () => meta.buffer }
+  })
+  try {
+    const r = await songs(jsonCtx.ctx)
+    const row = jsonCtx.db._rows.get(r.song.id)
+    ok(row.status === 'failed', 'JSON 元数据伪装音频 → 落 failed')
+    ok(/不是音频|audio\//.test(row.error), '失败归因指出 content-type / 非音频')
+  } finally { globalThis.fetch = realFetch }
 }
 
 if (fails) {

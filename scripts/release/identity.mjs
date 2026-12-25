@@ -19,6 +19,43 @@ function bust(url) {
   return url.includes('?') ? `${url}&v=${RUN_STAMP}` : `${url}?v=${RUN_STAMP}`
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** 判定一次抓取是否属于「环境不可达」（连不上 / 超时 / 被掐断 / 非 200），而非产物真缺。 */
+export function isFetchUnreachable(res) {
+  if (!res) return true
+  if (res.status === 0) return true
+  if (res.ok) return false
+  const msg = String(res.error || '')
+  return /aborted|timeout|fetch failed|network|econnrefused|terminated|socket hang/i.test(msg)
+}
+
+/**
+ * 带一次退避重试的 GET。关键资源（首页 / index chunk / manifest / sw / level / drop）
+ * 抓取失败先按 `backoffMs` 退避重试一次再定性；重试结果挂在 `attempts` 上进报告。
+ * `fetchImpl` 可注入便于离线反证（默认全局 fetch）。
+ */
+async function httpGetWithRetry(url, { timeoutMs = 15000, retries = 1, backoffMs = 800, fetchImpl = null, method = 'GET', headers } = {}) {
+  const impl = fetchImpl || fetch
+  let last = null
+  for (let i = 0; i <= retries; i++) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    try {
+      const res = await impl(url, { method, headers, signal: ctrl.signal, redirect: 'follow' })
+      const text = await res.text()
+      last = { ok: res.ok, status: res.status, text, headers: Object.fromEntries(res.headers), error: null, attempts: i + 1 }
+      if (res.ok) return last
+    } catch (e) {
+      last = { ok: false, status: 0, text: '', headers: {}, error: String(e?.message || e), attempts: i + 1 }
+    } finally {
+      clearTimeout(timer)
+    }
+    if (i < retries) await sleep(backoffMs)
+  }
+  return last
+}
+
 export function repoRoot() {
   const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' })
   return resolve((r.stdout || '').trim())
@@ -99,25 +136,15 @@ export function platformClosedMessage(detected) {
   return `平台进程态异常：${detected.reason}。这不是我们的产物问题，重发无用；处置：平台侧 docker restart adep-app（数据在 volume，WAL 崩溃安全），恢复后重跑本巡检。铁律：先看 body 再看状态码，healthy ≠ 能用。`
 }
 
-/** 拉取线上产物清单 release-manifest.json（P2-52）。返回 { present, status, json, text, bytes, headers, error }。 */
-export async function fetchManifest(base, timeoutMs = 15000) {
-  const url = bust(`${base}/release-manifest.json`)
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
-    const text = await res.text()
-    const headers = Object.fromEntries(res.headers)
-    const bytes = Buffer.byteLength(text)
-    if (!res.ok) return { present: false, status: res.status, json: null, text, bytes, headers, error: `HTTP ${res.status}` }
-    let json = null
-    try { json = JSON.parse(text) } catch (e) { return { present: false, status: res.status, json: null, text, bytes, headers, error: `非 JSON：${e.message}` } }
-    return { present: true, status: res.status, json, text, bytes, headers, error: null }
-  } catch (e) {
-    return { present: false, status: 0, json: null, text: '', bytes: 0, headers: {}, error: String(e?.message || e) }
-  } finally {
-    clearTimeout(timer)
-  }
+/** 拉取线上产物清单 release-manifest.json（P2-52）。返回 { present, status, json, text, bytes, headers, error, attempts }。 */
+export async function fetchManifest(base, { timeoutMs = 15000, fetchImpl = null } = {}) {
+  const res = await httpGetWithRetry(bust(`${base}/release-manifest.json`), { timeoutMs, fetchImpl, retries: 1, backoffMs: 800 })
+  const headers = res.headers || {}
+  const bytes = Buffer.byteLength(res.text || '')
+  if (!res.ok) return { present: false, status: res.status, json: null, text: res.text || '', bytes, headers, error: res.error || `HTTP ${res.status}`, attempts: res.attempts }
+  let json = null
+  try { json = JSON.parse(res.text) } catch (e) { return { present: false, status: res.status, json: null, text: res.text || '', bytes, headers, error: `非 JSON：${e.message}`, attempts: res.attempts } }
+  return { present: true, status: res.status, json, text: res.text || '', bytes, headers, error: null, attempts: res.attempts }
 }
 
 /** 读本地构建目录里的清单（release 流程本机预检/门禁比对用）。 */
@@ -131,26 +158,17 @@ function dropRefInIndex(indexJs) {
   return DROP_REF_RE.exec(indexJs)?.[1] ?? null
 }
 
-async function httpGet(url, timeoutMs = 15000) {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
-    const text = await res.text()
-    return { ok: res.ok, status: res.status, text, headers: Object.fromEntries(res.headers), error: null }
-  } catch (e) {
-    return { ok: false, status: 0, text: '', headers: {}, error: String(e?.message || e) }
-  } finally {
-    clearTimeout(timer)
-  }
+async function httpGet(url, { timeoutMs = 15000, fetchImpl = null, retries = 1 } = {}) {
+  return httpGetWithRetry(url, { timeoutMs, fetchImpl, retries, backoffMs: 800 })
 }
 
 /** HEAD 只读响应头（不拉 body）；弱网下避免为一条 immutable 头断言下载 273KB。 */
-async function httpHead(url, timeoutMs = 15000) {
+async function httpHead(url, { timeoutMs = 15000, fetchImpl = null } = {}) {
+  const impl = fetchImpl || fetch
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow', headers: { 'Accept-Encoding': 'identity' } })
+    const res = await impl(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow', headers: { 'Accept-Encoding': 'identity' } })
     return { ok: res.ok, status: res.status, headers: Object.fromEntries(res.headers), error: null }
   } catch (e) {
     return { ok: false, status: 0, headers: {}, error: String(e?.message || e) }
@@ -204,11 +222,12 @@ export function pickSiteIdentity(files) {
  * @param {boolean} [opt.assertChunkMatch] 发布后复核才比对 chunk 名（本地预检阶段线上还是旧产物，不参与比对）
  * @param {boolean} [opt.adopt] 认领模式：跳过账本比对（由调用方把当前线上身份落账）
  * @param {object} [opt.ledger] 本机发布账本（仅纯线上校验时用于比对历史身份）
+ * @param {Function} [opt.fetchImpl] 注入的 fetch 实现（离线反证用；默认全局 fetch）
  */
-export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false, simulateStaleIndexMd5 = false }) {
+export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false, simulateStaleIndexMd5 = false, fetchImpl = null }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
-  const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [] }
+  const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [], retries: [] }
 
   // 门禁反证：模拟平台不可达，全部校验项记 unknown（不发真实网络请求）。
   if (simulateUnreachable) {
@@ -234,11 +253,12 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
 
   // ---- 线上抓取 ----
   // / 入口 HTML 为 no-cache，但仍走破缓存参数，避免任何中间层返回旧副本。
-  const home = await httpGet(bust(`${base}/`))
+  const home = await httpGet(bust(`${base}/`), { fetchImpl })
   if (home.error || !home.ok) {
-    report.envMissing.push(`首页 ${base}/ 抓取失败：${home.error || `HTTP ${home.status}`}`)
+    report.envMissing.push(`首页 ${base}/ 抓取失败：${home.error || `HTTP ${home.status}`}（attempts=${home.attempts}）`)
     return report
   }
+  if (home.attempts > 1) report.retries.push({ resource: 'home', attempts: home.attempts, status: home.status })
   // P2-54-3：平台假活前置判据——先于产物判定，命中即责任在平台，跳过后续标记/清单/缓存头断言。
   const homeClosed = detectPlatformClosed({ text: home.text, bytes: Buffer.byteLength(home.text), status: home.status, kind: 'html' })
   if (homeClosed.closed) {
@@ -256,14 +276,15 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   let onlineIndexMd5 = null
   if (onlineAssets.indexJs) {
     // /assets/* 为 immutable-by-name，文件名带内容哈希，按现状不加破缓存。
-    const idx = await httpGet(`${base}/assets/${onlineAssets.indexJs}`)
+    const idx = await httpGet(`${base}/assets/${onlineAssets.indexJs}`, { fetchImpl })
     if (!idx.error && idx.ok) {
       onlineIndex = idx.text
       onlineIndexStatus = idx.status
       onlineIndexMd5 = createHash('md5').update(Buffer.from(idx.text, 'utf8')).digest('hex')
       report.online.dropJs = dropRefInIndex(onlineIndex) || onlineAssets.dropJs
+      if (idx.attempts > 1) report.retries.push({ resource: 'index-chunk', attempts: idx.attempts, status: idx.status })
     } else {
-      report.envMissing.push(`index chunk ${onlineAssets.indexJs} 抓取失败：${idx.error || `HTTP ${idx.status}`}`)
+      report.envMissing.push(`index chunk ${onlineAssets.indexJs} 抓取失败：${idx.error || `HTTP ${idx.status}`}（attempts=${idx.attempts}）`)
     }
   }
 
@@ -281,12 +302,13 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     } else {
       url = `${base}/assets/${report.online.dropJs || '?'}`
     }
-    const res = await httpGet(url)
+    const res = await httpGet(url, { fetchImpl })
     if (res.error || !res.ok) {
       onlineText[target] = null
-      report.envMissing.push(`${target} ${url} 抓取失败：${res.error || `HTTP ${res.status}`}`)
+      report.envMissing.push(`${target} ${url} 抓取失败：${res.error || `HTTP ${res.status}`}（attempts=${res.attempts}）`)
     } else {
       onlineText[target] = res.text
+      if (res.attempts > 1) report.retries.push({ resource: target, attempts: res.attempts, status: res.status })
     }
   }
 
@@ -331,7 +353,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   }
 
   // ---- P2-52 产物清单（release-manifest.json）核对 ----
-  const manifestRes = await fetchManifest(base, 15000)
+  const manifestRes = await fetchManifest(base, { fetchImpl })
   const mrep = {
     present: manifestRes.present, status: manifestRes.status, bytes: manifestRes.bytes,
     sha: null, indexName: null, dropName: null, versions: null, markers: [],
@@ -339,6 +361,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     errors: [],
   }
   report.manifest = mrep
+  if (manifestRes.attempts > 1) report.retries.push({ resource: 'manifest', attempts: manifestRes.attempts, status: manifestRes.status })
   if (!manifestRes.present) {
     // P2-54-3：清单也是平台假活信号之一（200 + 极短错误文本）；与真产物缺清单（MANIFEST_MISSING）分开。
     const mfClosed = detectPlatformClosed({ text: manifestRes.text, bytes: manifestRes.bytes, status: manifestRes.status, kind: 'manifest' })
@@ -348,8 +371,14 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
       report.errors.push(`[${PLATFORM_CLOSED_CODE}] ${platformClosedMessage(mfClosed)}`)
       return report
     }
-    mrep.errors.push(`产物未带清单（/release-manifest.json ${manifestRes.error || `HTTP ${manifestRes.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
-    report.ok = false
+    // 取不到（aborted/超时/连接失败/非 200）归环境 unknown，不得派生「清单与线上不一致」类硬红；
+    // 只有 200 但正文确实非 JSON/缺失清单，才判真产物问题。
+    if (isFetchUnreachable(manifestRes)) {
+      report.envMissing.push(`清单 /release-manifest.json 抓取失败：${manifestRes.error || `HTTP ${manifestRes.status}`}（attempts=${manifestRes.attempts}），记 unknown 不判红。`)
+    } else {
+      mrep.errors.push(`产物未带清单（/release-manifest.json ${manifestRes.error || `HTTP ${manifestRes.status}`}）：该站点不是由 bun run release 发布的 P2-52+ 产物。下一步：干净 worktree 跑 bun run release 重新发布。`)
+      report.ok = false
+    }
   } else {
     const mf = manifestRes.json
     mrep.sha = mf.builtFrom?.sha ?? null
@@ -425,6 +454,8 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
       }
       const onlineEntry = report.markers.find((x) => x.id === mm.id)
       if (onlineEntry) {
+        // 线上取不到（unknown，环境/超时/非 200）不与清单比对：禁止把「取不到」当成「没有」派生硬红。
+        if (onlineEntry.status === 'unknown') continue
         const onlineHit = onlineEntry.status === 'hit'
         if (mm.hit !== onlineHit) {
           report.errors.push(`清单与线上实际 grep 不一致：${mm.id} 清单 hit=${mm.hit}，线上 ${onlineHit ? '命中' : '未命中'}。不许只信一边。`)
@@ -484,10 +515,10 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     const useHead = chk.label.startsWith('/assets/*')
     let res
     if (useHead) {
-      res = await httpHead(url)
-      if (!res.ok || res.status === 405) res = await httpGet(url)
+      res = await httpHead(url, { fetchImpl })
+      if (!res.ok || res.status === 405) res = await httpGet(url, { fetchImpl })
     } else {
-      res = await httpGet(url)
+      res = await httpGet(url, { fetchImpl })
     }
     if (res.error || !res.ok) {
       report.headers.push({ path: chk.path, status: 'unknown', actual: null, label: chk.label, detail: res.error || `HTTP ${res.status}` })

@@ -957,20 +957,24 @@
 - 发布状态：本轮 ④ 重做 + ① 二次 tap 收口 + ⑤/③ 常驻断言已收口上线——前端 `bun run release`（functions 未改，只发前端），线上身份 `sha=877b466417eba77c25b5314c3bbe785f2acc796a` / `index=index-PkfZd-PY.js` / `drop=Drop-CqHhTDP9.js`（md-v16 / level=1，markers 8/8）；双推 origin + github（fast-forward，未 force）；用户已在线上 `877b466` 独立复量通过（见 ④ 表）。上一轮 `3d34f464b20e`（`index-C27NI8-k.js` / `Drop-BxlMOIJ7.js`）为被打回基线。
 - 夹具：上一轮 3 访客 videos/songs 全删、复核 0/0，3 个分享码复核 404；本轮本地 sim 夹具（693 访客 / 699 videos / 693 songs / 9 分享码 / 58 孤立 drop_layouts / 898 存储文件）已按 `output/p265/cleanup-local.mjs` 口径清理复核 0/0；生产本轮未写任何字节。
 
-### v3.100 补验收结果（本地 dev 5173，真跑；生产只读）
-- **余额分层稳态实测**（headless 触屏视口，桩 `/api/auth/me` `loginEnabled:true`、`/api/repo` `stars:1`，等 `[data-testid=account-entry]` 落定后取样）：
+### v3.100 补验收结果（生产实测 + 本地 dev 桩测；生产只读）
+- **余额分层生产实测（2026-12-25，用户独立复量；真机 IP 直连 + `--host-resolver-rules`，headless 触屏视口，等 `[data-testid=account-entry]` 落定 +1.2s 取样；未真机浏览器验证）**：
 
   | 档 | headerH | innerWidth / scrollWidth | nav bbox | 首链接 | 积分按钮 | balance | 五入口在视口 |
   | --- | --- | --- | --- | --- | --- | --- | --- |
-  | 320 | 51 | 320 / 320 | 37..143 | 40..66 | 145..177（32×32） | 隐藏（0 宽） | true |
-  | 360 | 51 | 360 / 360 | 44..150 | 47..73 | 152..204（52×32） | 可见（21px） | true |
-  | 375 | 51 | 375 / 375 | 59..165 | 62..88 | 167..219（52×32） | 可见（21px） | true |
-  | 390 | 51 | 390 / 390 | 74..180 | 77..103 | 182..234（52×32） | 可见（21px） | true |
+  | 320 | 51 | 320 / 320 | 37..143 | 40..66 | 145..177（32×32） | 隐藏 | true |
+  | 360 | 51 | 360 / 360 | 44..150 | 47..73 | 152..204（52×32） | 可见「0」 | true |
+  | 375 | 51 | 375 / 375 | 59..165 | 62..88 | 167..219（52×32） | 可见「0」 | true |
+  | 390 | 51 | 390 / 390 | 74..180 | 77..103 | 182..234（52×32） | 可见「0」 | true |
+
+  四档 `scrollWidth==innerWidth`、无溢出；390 ✦0 与 GitHub ★1 并存、导航三链接完整；320 纯 ✦。本地 dev 桩测数字见 `output/p265/`（不入库）。
 
 - **常驻门禁**：新增 `verify:topbar`（串入 `verify:all` 浏览器段）：320 断言 balance 隐藏 + 按钮宽 32 + 无溢出 + 首链接完整可见；360/375/390 断言 balance 可见 + 按钮宽 ≥46 + 五入口在视口 + 无溢出 + 首链接完整可见。**反证**：断点临时改 `max-width:9999px`（永远隐藏）→ exit 1，360/375/390 各 2 项红（共 6 项），320 保持绿；恢复后 exit 0 全绿。原始日志 `output/p265/topbar-red.log` / `topbar-green.log`。
 - **canOps 单测**（`verify:points-ops`，离线）：`canOpsFor` 导出后 11 项断言——env 真值邮箱命中 / 大小写不敏感 / account_ref 命中 / 逗号分隔空白第二邮箱为 true；非运营 / 空串 / 纯空白 / 缺省 env / null 会话 / email=null 未列 ref 为 false；schema 断言 `account_ref TEXT NOT NULL`；`me()` 只下发布尔不下发清单。
+- **canOps 本地夹具断言（本轮补，仅本地 `.adep/sim`，不在生产造会话）**：`verify:account` 2.2b 走真实会话行（`resolveIdentity` → `me()`）断言运营 ref 命中 `canOps:true`、非运营 `canOps:false`、只下发布尔；`verify:ops-entry` 浏览器门禁断言运营态页脚 `[data-testid=ops-entry-link]` 可见并点击直达 `#/ops`、非运营态链接不进 DOM。
 - **生产只读三态（2026-12-25，直连真机 47.119.137.242，未写行）**：游客 `GET /api/auth/me` 200 `loggedIn:false canOps:false`；无效 `x-adep-session` 401 `SESSION_INVALID`；运营会话证据拿不到（无登录夹具，不在生产造会话），如实标注未实测。
-- **回归**：`verify:drop` 102 ✓ / 0 ✗、`verify:auto:e2e` 21/0、`verify:share`、`verify:points-ops`、`verify:account`、`verify:ux`、`verify:ai`、`verify:no-tts`、`verify:topbar` 全绿。
+- **发布路径偏差（兜底非常规入口）**：本轮官方 `bun run release` 受 FlClash TUN fake-ip 约 50% 随机超时所阻，改直连真机 IP 走平台同一 `/files` 面补齐 7 文件、干净树重建 manifest `builtFrom.sha=d99fd952`、`--adopt` 对齐账本。根因：①两套 CA 缺 LE 链（`SSL_CERT_FILE` 给 bun、`NODE_EXTRA_CA_CERTS` 给 shim node）；②fake-ip 抖动为主因。常规发布仍只走 `bun run release`；P2-66 收尾必须回归官方入口（带两 CA env、幂等重试），成功后本条改「已回归官方入口」。
+- **回归**：`verify:drop` 102 ✓ / 0 ✗、`verify:auto:e2e` 21/0、`verify:share`、`verify:points-ops`、`verify:account`、`verify:ux`、`verify:ai`、`verify:no-tts`、`verify:topbar`、`verify:ops-entry`、`verify:prod-markers-env` 全绿。
 
 **取舍与限制**：
 - 未登录 / 非运营态页脚入口不显；prod env 已只读确认配置 `OPS_ACCOUNT_REFS=ops@jajabjbj.top`（`adep env remote --environment prod`，共 15 键），但运营账号登录态的页脚可见性本轮无登录夹具浏览器实测，保持「未实测」标注：仅离线静态断言 + 游客态 `canOps=false` 佐证，不写成已验。
@@ -1014,3 +1018,32 @@
 **验收**：`verify:points-page` 全绿、`verify:points` 全绿、`verify:points-bills` 全绿、`bun run build` 通过（markers 8/8）。平台侧 BILL-045 生产 `/pay/ORDERCHECK` 200、openapi 含 `returnMode`、成功文案在线上 chunk 已核对；本机无真实支付宝商户额度，真扫码闭环待启用支付宝后回归。
 
 **取舍**：不新增 env / 依赖 / 数据表；（2026-12-24 晚已清理：旧桥接页无调用方后移除，见 `docs/points-payment.md`「旧支付回跳逻辑清理」）
+
+## P2-66（v3.101）AI 提示词生成音乐完整闭环 ✅（2026-12-25；函数 + 前端 + 门禁，生产真调未实测）
+
+**目标**：AI 配置弹窗 → 提示词/歌词生成 → 真音频落库（实测时长）→ 纸墙建台 → 导出 → 分享页可播；后端按音频字节实测时长落库，卡 content-type / 魔数 / 时长下限，失败可读归因不假成功；成功 / 失败两条 stub provider 常驻门禁；生产未造会话标「未实测」。
+
+**实现要点**：
+- **音频解析（`functions/_shared/mp3Audio.ts`，新增）**：`parseMp3Duration`（Xing/VBR 帧计数优先，回退逐帧累加）、`parseWavDuration`（`dataSize/byteRate`）、`detectAudioMagic`、`validateAudioBuffer`（OGG/FLAC 只识别魔数、fail-closed 不放行）。真实样本解析器 vs ffprobe 误差 ≤0.032s（45.87/6.79/4.75s 三条 MP3 + 1s/45s WAV 基线见 requirements v3.101 表）。
+- **配置与定价（`functions/_shared/aiConfig.ts`）**：`DEFAULT_AI_MUSIC_MIN_SECONDS=30`、`DEFAULT_AI_MUSIC_MAX_SECONDS=180`、provider 下发时长夹 [5,120]；`resolveMusicDurationLimits` / `clampProviderSeconds` / `resolveMusicPricing` / `resolveMusicConfig`（source=env/user/none，BYOK 不扣积分）。
+- **生成与回存（`functions/songs.ts`）**：模块级 `timeoutMs=120000`；下载超时 `min(max(90s, 估算), timeoutMs-12000)`；`settleSucceeded` 只按实测时长落库（解析不出 → 失败；短于下限 → 失败）；`getSongDetail` 续查 + 失败自愈退款；`getHeader` 兼容 Headers 实例与平台普通记录对象（同 `invoices.ts` 旧坑，勿改回只调 `.get`）。
+- **前端（`web/src/pages/Composer.vue` / `web/src/api.js`）**：失败卡片三出口 + 实际时长标注；后端同步落 `failed` 直接出失败面板（不套成功卡片），catch 补 `markFailure`；402 抛错透传 `err.needed/err.balance`。
+- **30s 同源对齐（拍板 1）**：AI 下限 12→30，与纸墙 `marbleLimits.minDurationMs=30000` 同源；`verify:ai-music-flow` 读两侧常量断言 `AI 下限秒数×1000 === minDurationMs`，不一致即红；env `AI_MUSIC_MIN_SECONDS` 可覆盖。29.87s 真调曲目在新口径撞 30s 下限判失败。
+- **402 浏览器断言（拍板 2）**：`verify:ai-music-e2e` 失败段——fresh context 走站点 env 扣费路径，余额 0 + 单价 10 时页面出「积分余额不足：本次需要 10 积分，当前余额 0」，断言文案含真实 `10`/`0`、无 `NaN/undefined/Infinity`、生成按钮未 disabled；不落歌曲/预扣/流水。
+
+**门禁与反证**：
+- `verify:mp3-duration`（离线，MP3/WAV 帧解析 / 魔数 / 时长门槛纯函数）。
+- `verify:ai-music-flow`（离线，成功 / 失败 stub 真链路 + 实测时长落库 + 预扣退回 + 同源断言）。
+- `verify:ai-music-e2e`（需 dev server，浏览器闭环：配置→生成→实测时长→纸墙→导出→分享 + HTML 失败 + 402 断言；实测耗时 **26s**，<3min，保留在 `verify:all` 浏览器段 optional，不进每日巡检）。
+- 反证：①校验恒过 → 非音频样本本应放行，当前必红；②`duration_ms` 回退回声值 → 实测≠回声断言必红；③WAV 回 `durationSec:null` → 1s WAV 假放行必红；④任一侧 min 值改动 → 同源断言必红。
+
+**生产未实测（T5，口径如实记录）**：`POST /api/songs/generate` **未在生产实测**。前置是「一个余额 ≥30 分的访客 + 一次真生成」；本轮边界明确**不碰积分定价、不在生产造会话 / 手工发分**，故不做。能力真值：生产函数预算 ceiling `FUNCTIONS_EXEC_TIMEOUT_MAX_MS=180000`，入口声明 `timeoutMs=120000` 生效；生产→桥接实测 **17.26 KB/s**（978,308B / 56.68s）；下载超时 ≤108s，可覆盖到约 1.8MB，1.4MB/45.9s 曲在生产 120s 预算内可自动回存——**链路技术可行，缺的只是积分**。可照抄 curl：`curl -X POST 'https://music-reel.adep.top/api/songs/generate' -H 'x-visitor-id: <访客id>' -H 'content-type: application/json' -d '{"prompt":"…","lyrics":"…","durationSec":120}'`，轮询 `GET /api/songs?id=<id>` 看 `status/durationMs/audioUrl`。
+
+**已知限制登记**：
+- 本地 dev `10_000` 硬上限（`~/works/adep/packages/cli/src/dev.ts:504`，覆盖函数声明）使本地无法验证长音频自动回存；平台侧要改需 worktree + 报批，本轮只登记不动手。本地手工回存歌曲行仅作下游观测补证，**不是函数自动链路**；自动性由 e2e stub 链路守护。
+- 纯音乐（无歌词）三次实测 6.79 / 4.75 / 4.99s，通常更短易撞 30s 下限；提示词必须带歌词才有望出可建台曲目，前端文案已注明。
+- 本地 sim 直传不可用（`DIRECT_UPLOAD_UNAVAILABLE`），成片回落分片；`/api/layouts`、`/api/songs/onsets` 本地尽力而为 404，不计报错。
+
+**发布路径**：本轮 `functions/songs.ts` + `functions/_shared/aiConfig.ts` 属函数改动，须 `bun run release --only functions` 单独发（`aiConfig` 属 `_shared`，随 `songs` 入口打进入口包）；前端改动另发一次 `bun run release`。两次都走统一发布入口，记 manifest sha 与函数版本号；双推 origin + github，FF 不 force。
+
+**取舍**：不动 `public/marble-drop/*`（`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持）；不新增 npm 依赖 / env 密钥；不碰积分定价 / 发票 / TTS 念白；报告不得出现 `NaN/undefined`；`output/` 不入库。

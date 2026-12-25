@@ -29,9 +29,11 @@ class ReleaseError extends Error {
 
 function parseArgs(argv) {
   const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, status: false, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, simulateVerifyUnreachable: false, simulateAbort: null, dryRun: false }
-  for (const a of argv.slice(2)) {
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i]
     if (a.startsWith('--sha=')) out.sha = a.slice(6)
     else if (a.startsWith('--only=')) out.only = a.slice(7)
+    else if (a === '--only') out.only = argv[++i]
     else if (a.startsWith('--since=')) out.since = a.slice(8)
     else if (a.startsWith('--base=')) out.base = a.slice(7)
     else if (a === '--status') out.status = true
@@ -418,7 +420,7 @@ async function reportStatus(root, base) {
   // ④ 线上现状 vs 本地 HEAD
   const head = git(['rev-parse', 'HEAD'], root).stdout
   console.log(`④ 本地 HEAD：${head.slice(0, 12)}`)
-  const mf = await fetchManifest(base, 12000)
+  const mf = await fetchManifest(base, { timeoutMs: 12000 })
   if (!mf.present) {
     console.log(`   线上 manifest：未取到（${mf.error || `HTTP ${mf.status}`}）`)
   } else {

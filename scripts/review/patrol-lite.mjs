@@ -107,7 +107,7 @@ export async function evaluateLite({ base, budget = DEFAULT_BUDGET, timeoutMs = 
   report.chunks.indexJs = htmlAssets.indexJs
 
   // 2) 产物清单（判活唯一身份依据）
-  const mf = await fetchManifest(base, timeoutMs)
+  const mf = await fetchManifest(base, { timeoutMs })
   note('manifest', '/release-manifest.json', mf.bytes, 'GET', mf.status)
   if (!mf.present) {
     // P2-54-3：清单也是平台假活信号（200 + 极短错误文本）；真产物缺清单仍落 MANIFEST_MISSING。
