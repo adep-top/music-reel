@@ -31,6 +31,32 @@ function makeDb() {
     }
   }
   return {
+    // P2-68：分页走参数化直通 ctx.cloud.db.query（平台 CLOUD_DB_SPEC 的 directMethods，挂在 db 根上）。
+    // mock 只覆盖 videos 列表用到的两种 SQL 形状；形状一变就显式报错，避免静默走过场。
+    async query(sql, params = []) {
+      const text = String(sql).replace(/\s+/g, ' ').trim()
+      const p = params || []
+      const rowsOf = () => [...defaultRows.values()].filter((r) => r.visitor_id === p[0])
+      if (/^SELECT COUNT\(\*\) AS c FROM videos WHERE visitor_id = \?/i.test(text)) return rowsOf().length
+      const m = text.match(/^SELECT \* FROM videos WHERE visitor_id = \?(.*)$/i)
+      if (!m) throw new Error(`[mock db.query] 未覆盖的 SQL 形状：${text}`)
+      const rest = m[1].trim()
+      const limit = Number(p[p.length - 1])
+      let cond = () => true
+      if (/^AND \(updated_at < \? OR \(updated_at = \? AND id < \?\)\) ORDER BY updated_at DESC, id DESC LIMIT \?$/i.test(rest)) {
+        const [, cTs, cTs2, cId] = p
+        cond = (r) => Number(r.updated_at) < Number(cTs) || (Number(r.updated_at) === Number(cTs2) && String(r.id) < String(cId))
+      } else if (/^AND updated_at < \? ORDER BY updated_at DESC, id DESC LIMIT \?$/i.test(rest)) {
+        cond = (r) => Number(r.updated_at) < Number(p[1])
+      } else if (!/^ORDER BY updated_at DESC, id DESC LIMIT \?$/i.test(rest)) {
+        throw new Error(`[mock db.query] 未覆盖的游标/排序形状：${rest}`)
+      }
+      return rowsOf()
+        .filter(cond)
+        .sort((a, b) => (Number(b.updated_at) - Number(a.updated_at)) || (String(a.id) < String(b.id) ? 1 : String(a.id) > String(b.id) ? -1 : 0))
+        .slice(0, limit)
+        .map((r) => ({ ...r }))
+    },
     _rows: defaultRows,
     _table(name) { return name === 'videos' ? defaultRows : (tables.get(name) || tables.set(name, new Map()).get(name)) },
     table(name = 'default') {
@@ -66,6 +92,8 @@ function makeDb() {
           },
           orderBy(col, dir = 'asc') { sorts.push([col, String(dir).toLowerCase() === 'desc' ? 'desc' : 'asc']); return q },
           limit(n) { limitN = n; return q },
+          // P2-68：服务端 total 走 query builder 的 count() 终结器（与 points.ts 同口径）；count 不受 limit 影响
+          async count() { return [...rows.values()].filter((r) => filters.every((f) => cmp(r, f))).length },
           async get() { return matched().map((r) => ({ ...r })) },
           async first() { const r = matched()[0]; return r ? { ...r } : null },
           async update(patch) {
@@ -97,6 +125,7 @@ function makeDb() {
         async insert(row) { rows.set(row.id ?? row.cache_key ?? row.key ?? rows.size, { ...row }) },
         async update(patch) { return mkQuery().update(patch) },
         async delete() { return mkQuery().delete() },
+        async count() { return mkQuery().count() },
       }
     },
   }

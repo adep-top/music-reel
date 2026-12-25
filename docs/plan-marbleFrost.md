@@ -1091,3 +1091,34 @@
 - 失败分支为直接调处理函数 mock 反证，未在生产注入 DB/存储故障；线上级联失败仍只 warn，需观察 `[videos] 清理…失败（已忽略）` 日志。
 - 规模只测本地 dev warm 列表渲染，未压生产弱网 / 真机；移动端 Gallery 未真机验证。
 - 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1` 维持）；不新增 npm 依赖。
+
+## P2-68 作品库规模与删除诚实性（v3.104）✅（2026-12-25；真分页 + total 真值 + 删除告警如实告知，56 条门禁 + 四条反证）
+
+**背景**：P2-67 把「已知取舍」写成了「列表仍 `limit(50)`」与「级联失败只 warn」——评审定这两条**不是取舍是缺陷**：作品库会一直长，超 50 条静默少东西、chip 只报返回条数，用户第一反应是「我的作品丢了」且无从判断是丢了还是没加载；三处级联都打挂时仍 `ok:true`，用户以为删干净了。
+
+**先量后改（前置事实，动手前确认）**：
+- 平台链式 DB API 无 `orWhere`（`~/works/adep` `CLOUD_DB_SPEC.stepMethods` = `select/where/orderBy/limit/offset/owned`），复合游标比较只能走 `directMethods.query(sql, params[])`，**params 必须传数组**（`builder/index.ts:67`）；`count()` 终结器有先例（`points.ts`）。
+- `now()` = `Date.now()`（毫秒精度）→ 批量造数据极易同毫秒，**同 ts 游标边界是必须覆盖的用例**，不是边角。
+- 除 Gallery 外，`Home.vue` / `demo.js` / `verify-wait-predicates` 也吃 `/api/videos` 列表 → 响应加字段必须向后兼容（`total/hasMore/nextCursor` 只增不改 `videos`）。
+
+**落地要点**：
+- `functions/videos.ts`（列表）：`total = db.where('visitor_id', owner).count()`；分页 `db.query` 复合游标 `(updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?`，游标 `<updatedAt>:<id>`；脏游标回落第一页。**禁 offset**：编辑改 `updated_at` 会重排，offset 必重复/漏项。
+- `functions/videos.ts`（DELETE）：`warnings: [{scope, code}]`（同 scope 去重）+ 结构化 `console.warn({videoId, scope, code, message})`；作品行删除成功照旧 `ok:true`。
+- `functions/_shared/uploads.ts`：`removeStoragePaths(ctx, paths, onFail?)` 增加可选失败回调（additive；`songs.ts` 两参调用不受影响）——**这是本轮挖出的真根因**：该函数内部逐条 `try/catch` 吞错，异常永远冒不到 `videos.ts`，`STORAGE_CLEAN_FAILED` 此前永不触发（首轮门禁实测 `scopes=layout,share` 缺 storage）。
+- `web/src/pages/Gallery.vue`：`total/hasMore/nextCursor/loadingMore/moreError/deleteWarnings`；`countLabel`（`共 N 个作品` / 筛选态 `筛选 X 个（共 N）`）；`total` 缺失置 `null` 不伪装真值；失败提示「（还有 N 个作品没加载出来）」+ 重试；删除警告面板「作品已删除，部分关联数据…清理失败，将在后台定期回收时处理」+「知道了」，**禁「彻底」「已清理」**；警告面板必须挂在 `loaded` 分支内（插在 error 与 loaded 之间会打断 `v-if/v-else-if` 链，导致错误态与列表同渲染、有警告时列表整块消失）。
+- `web/src/api.js`：`videos.list` 透传 query；`web/src/style.css`：更多按钮/警告面板样式；`scripts/review/cleanup.mjs`：清理夹具时按游标翻完所有页（否则 62 条夹具残留）。
+
+**门禁 `verify:gallery`：31 → 56 条断言**（①空态 ②列表真值 ③删除闭环 ④错误态+重试 ⑤失败分支 ⑥分页 ⑦删除警告 ⑧规模）。⑥ 夹具 62 条跨 50 线 + 同 `updated_at` 组 5 条**压在分页线上**（`boundary===2`），实测 `total=62`、`pages=2`、`dups=0`、`ids=62/62`、`pinned=5/5`、首屏 50 张、加载更多后 62 张、`gallery-more` 消失、筛选「筛选 1 个（共 62）」、第二页失败「还有 12 个作品没加载出来」且 50 张仍在、重试补齐 62。⑦ 三 scope warnings → 面板出现且列表仍在、三 scope 中文名露出、无「彻底/已清理」、写明定期回收、「知道了」关闭 count=0。④ 增「卡片/警告/空态/网格 均为 0」。
+
+**反证（每条新断言都答得出「什么情况下会红」）**：`total` → `list.length` 4 红；拆 error/loaded 互斥 1 红（`empty=1`）；有警告时隐藏网格 1 红（`cards=0`）；去掉游标 id tiebreak → `missing=3 / ids=59/62`、`pinned=2/5` 红。**期间抓到一条自己写的恒真断言**：首版把同 ts 组压在第 58–62 名（整组落第二页），tiebreak 反证全绿 = 没验；已把夹具改到跨线并加 `boundary===2` 挡门。
+
+**顺带适配**：`verify:isolation` 的离线 mock（`makeDb`）补 `count()` 与根级 `query(sql, params)`——只覆盖列表两种 SQL 形状，形状一变显式抛错（不静默走过场），游标分支按 SQL 语义实现同 ts + id 排序；`verify:isolation` 全绿。
+
+**已评估决定不做：后台重试队列**。存储对象无删除接口（导出取消那条已确认），排队重试没有对象可删，工程量与收益不划算；失败如实告知 + 定期回收兜底即可。
+
+**未完成 / 取舍**：
+- 移动端作品库、弱网分页**未真机验证**，未测帧率（不硬凑）。
+- 分页只做「加载更多」，未做滚动到底自动加载（交互形态取舍，不做无限滚动避免误触发整页请求）。
+- chip 的 `total` 依赖 `count()` 一次全表统计；作品量级进入万级后再评估索引/近似计数。
+- 线上级联失败仍按 best-effort 处理，只是现在会**如实告知**并留结构化日志；未在生产注入故障（夹具全在本地 sim）。
+- 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1`）；不新增 npm 依赖；`output/` 不入库。

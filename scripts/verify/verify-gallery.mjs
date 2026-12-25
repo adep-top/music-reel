@@ -1,4 +1,4 @@
-// P2-67 作品库（Gallery）全生命周期 + 长期规模数据健康 · 常驻门禁（verify:gallery）。
+// P2-67 / P2-68 作品库（Gallery）全生命周期 + 规模分页与删除诚实性 · 常驻门禁（verify:gallery）。
 // 复用既有 dev server（DEV_URL，默认 5173，同 verify:drop / verify:ai-music-e2e），不另起 vite 实例；
 // 造数据只走本地 sim（本地库 + 本地 sim 存储目录），生产一个不造。
 //
@@ -10,8 +10,11 @@
 //   ③ 二次确认文案：写误删不可恢复，禁现「可恢复」。
 //   ④ 错误态：列表 500 / 中断 → 中文可读 + 重试按钮 + 无 NaN/undefined/Infinity；点重试后恢复列表。
 //   ⑤ 失败分支：直接调 videos 处理函数 mock，drop_layouts / video_shares / 存储删除抛错时，
-//      DELETE 仍返回 ok:true（三处 catch 只 console.warn，不阻断、列表照样消失——如实记为静默 best-effort）。
-//   ⑥ 规模：≥30 条下首屏到卡片渲染毫秒（3 次导航取中位）、无横向溢出；不做 FPS 仪表，卡顿如实标注。
+//      DELETE 仍返回 ok:true，且响应 warnings 带齐 layout/share/storage 三个 scope（P2-68 如实告知，不再静默吞）。
+//   ⑥ 分页（P2-68）：62 夹具跨 50 线 → 服务端 total 真值、游标翻完 id 集合无重无漏、同 updated_at 成组不串；
+//      前端首页 50、加载更多后全部到位、chip 与 total 逐字一致；第二页失败有可读面板 + 重试入口。
+//   ⑦ 删除警告提示（P2-68）：mock DELETE 带三 scope warnings，前端非阻塞面板如实提示，禁现「彻底清除/已清理」。
+//   ⑧ 规模：≥30 条下首屏到卡片渲染毫秒（3 次导航取中位）、无横向溢出；不做 FPS 仪表，卡顿如实标注。
 // 用法：先 bun run dev，再 bun run verify:gallery。浏览器 / dev server 不可用明确 skip（不静默通过）。
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -23,7 +26,7 @@ import videosHandler from '../../functions/videos.ts'
 import { cleanupVisitor } from '../review/cleanup.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
-const OUT_DIR = join(ROOT, 'output', 'p267')
+const OUT_DIR = join(ROOT, 'output', 'p268')
 const DB_PATH = join(ROOT, '.adep/data/project.sqlite')
 const STORAGE_ROOT = join(ROOT, '.adep/sim/storage/local/videos')
 mkdirSync(OUT_DIR, { recursive: true })
@@ -57,6 +60,29 @@ async function seedVideos(visitorId, titles) {
 
 async function apiList(visitorId) {
   return (await fetch(`${DEV_URL}/api/videos`, { headers: { 'x-visitor-id': visitorId } }).then((r) => r.json())).videos || []
+}
+
+// P2-68：游标翻完全部页，返回 total / id 集合 / 页数 / 重复 id（用于无重无漏比对）
+async function apiWalk(visitorId) {
+  const ids = new Set()
+  const dups = []
+  let cursor = ''
+  let total = -1
+  let pages = 0
+  for (let p = 0; p < 20; p++) {
+    const q = new URLSearchParams()
+    if (cursor) q.set('cursor', cursor)
+    const r = await fetch(`${DEV_URL}/api/videos?${q}`, { headers: { 'x-visitor-id': visitorId } }).then((x) => x.json())
+    total = r.total
+    pages++
+    for (const v of r.videos || []) {
+      if (ids.has(v.id)) dups.push(v.id)
+      ids.add(v.id)
+    }
+    cursor = r.nextCursor || ''
+    if (!r.hasMore) break
+  }
+  return { total, ids, dups, pages }
 }
 
 function storageFilesFor(vid) {
@@ -277,6 +303,16 @@ async function main() {
       ok(/服务暂时不可用|请求超时|网络开小差|稍后重试/.test(errText), '500 错误面板中文可读', errText.replace(/\s+/g, ' ').trim().slice(0, 80))
       ok(!/NaN|undefined|Infinity/.test(errText), '错误文案无 NaN/undefined/Infinity')
       ok(retryDisabled === null, '重试按钮未 disabled 卡死', `disabled=${retryDisabled}`)
+      const cardsOnError = await page.locator('.g-card').count()
+      const warnOnError = await page.locator('.panel.warn').count()
+      const emptyOnError = await page.locator('.panel.empty-state').count()
+      const gridOnError = await page.locator('.gallery-grid').count()
+      // 红的情形：错误态与列表/空态/警告同框（v-if/v-else-if 链被打断，loaded 分支跟着错误态一起渲染）
+      ok(
+        cardsOnError === 0 && warnOnError === 0 && emptyOnError === 0 && gridOnError === 0,
+        '错误态只出错误面板（卡片/警告/空态/网格 均为 0）',
+        `cards=${cardsOnError} warn=${warnOnError} empty=${emptyOnError} grid=${gridOnError}`,
+      )
 
       // 撤掉 500，点重试；等卡片实到位（DOM）后逐项断言
       const reqsBeforeRetry = listReqs
@@ -341,7 +377,165 @@ async function main() {
       let threw = false
       try { res = await videosHandler(mockCtx) } catch (e) { threw = true; res = { error: e.message } }
       ok(!threw && res?.ok === true, '级联三处抛错时 DELETE 仍返回 ok:true、不抛异常', `ok=${res?.ok}`)
-      evidence.scenarios.failureBranch = { threw, ok: res?.ok === true, note: 'drop_layouts / video_shares / 存储删除各自 catch 只 console.warn，列表照样移除；失败不阻断响应。' }
+      const warnScopes = (res?.warnings || []).map((w) => w.scope)
+      // P2-68：三处失败必须各自进 warnings；红的情形：某条 catch 吞掉未收集、或响应丢 warnings 字段
+      ok(res?.ok === true && warnScopes.length === 3, '三处失败都进响应 warnings（layout/share/storage 齐全）', `scopes=${warnScopes.join(',')}`)
+      ok(['layout', 'share', 'storage'].every((s) => warnScopes.includes(s)), 'warnings 覆盖 layout / share / storage 三个 scope', '')
+      evidence.scenarios.failureBranch = { threw, ok: res?.ok === true, warnings: res?.warnings || [], note: 'drop_layouts / video_shares / 存储删除各自 catch 收集 warnings；作品行删除成功不阻断响应，前端非阻塞如实告知。' }
+    }
+
+    // ============ ⑥ 分页（P2-68）：62 条跨 50 线 → total 真值 / 游标无重无漏 / 同 updated_at 成组 / 前端加载更多 ============
+    console.log('\n== ⑥ 分页：62 条跨 50 线 + 同 updated_at 成组 + 前端加载更多 + 第二页失败重试 ==')
+    {
+      const vid = newVisitor('page')
+      visitors.push(vid)
+      const titles = Array.from({ length: 62 }, (_, i) => `分页条目 ${String(i + 1).padStart(2, '0')}`)
+      const ids = await seedVideos(vid, titles)
+      // 造夹具（非产品路径）：显式排时间轴，让「同一毫秒的 5 条」正好压在 50 条分页线上
+      // —— 前 48 条严格更新、第 49–53 名共用同一 updated_at、其后 9 条更旧。
+      // 这样第 1 页末位与第 2 页首位同 ts，去掉 id tiebreak 就必然漏 2 条（这才是能红的夹具）。
+      // 走本地 sim 库直写，仅测试夹具用；产品代码永远走 now()。
+      const baseTs = Date.now() - 3600_000
+      const pinnedTs = baseTs - 48 * 1000
+      const pinnedIds = ids.slice(48, 53)
+      {
+        const wdb = new Database(DB_PATH)
+        try {
+          const st = wdb.query('update videos set updated_at = ? where id = ?')
+          ids.forEach((id, i) => {
+            const ts = i < 48 ? baseTs - i * 1000 : i < 53 ? pinnedTs : pinnedTs - (i - 52) * 1000
+            st.run(ts, id)
+          })
+        } finally { wdb.close() }
+      }
+      const tsCount = (() => {
+        const rdb = readDb()
+        if (!rdb) return null
+        try { return rdb.query('select count(*) c from videos where visitor_id = ? and updated_at = ?').get(vid, pinnedTs).c } finally { rdb.close() }
+      })()
+      // 边界自检：第 1 页 50 条里应刚好含该组 2 条（第 49、50 名），剩 3 条落在第 2 页
+      const boundary = (() => {
+        const rdb = readDb()
+        if (!rdb) return null
+        try {
+          const rows = rdb.query('select id from videos where visitor_id = ? order by updated_at desc, id desc limit 50').all(vid)
+          return rows.filter((r) => pinnedIds.includes(r.id)).length
+        } finally { rdb.close() }
+      })()
+
+      const walk = await apiWalk(vid)
+      // 红的情形：total 被 limit 截断成 50、或分页把同 ts 组丢弃/重复
+      ok(walk.total === 62, '服务端 total === 62（不受 limit 影响）', `total=${walk.total}`)
+      ok(tsCount === 5, '同 updated_at 成组夹具就位（5 条同一毫秒）', `tsCount=${tsCount}`)
+      // 红的情形：夹具没压在分页线上（组全落在第 1 页或全在第 2 页）→ 后面的「同 ts 不丢」变成恒真，必须挡在门口
+      ok(boundary === 2, '同 ts 组确实跨在 50 条分页线上（首屏含 2 条）', `firstPagePinned=${boundary}`)
+      ok(walk.pages >= 2, '跨 50 线确实需要 ≥2 页', `pages=${walk.pages}`)
+      ok(walk.dups.length === 0, '游标翻页无重复 id', `dups=${walk.dups.slice(0, 5).join(',') || '无'}`)
+      const missing = ids.filter((id) => !walk.ids.has(id))
+      // 红的情形：任一条夹具没被任何一页返回（漏项），或返回了非本访客的行
+      ok(missing.length === 0 && walk.ids.size === ids.length, '游标翻完 id 集合与夹具逐字相等（无漏项）', `missing=${missing.length} ids=${walk.ids.size}/${ids.length}`)
+      const pinnedSeen = pinnedIds.filter((id) => walk.ids.has(id)).length
+      ok(pinnedSeen === pinnedIds.length, '同 updated_at 成组跨页不丢（5/5 全在其中）', `pinned=${pinnedSeen}/${pinnedIds.length}`)
+      evidence.scenarios.pagination = { total: walk.total, pages: walk.pages, dups: walk.dups.length, missing: missing.length, pinnedTs, tsCount, boundary, pinnedSeen }
+
+      // 前端：首屏 50 → 加载更多 → 62；chip 报总数
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+      const page = await ctx.newPage()
+      await ctx.addInitScript((p) => { try { localStorage.setItem(p.k, p.vid) } catch { } }, { k: VKEY, vid })
+      await gotoReady(page, `${DEV_URL}/#/gallery`, { route: ROUTE.gallery })
+      await page.waitForFunction((m) => document.querySelectorAll('.g-card').length === m, 50, { timeout: 15000 })
+      const firstPage = await page.locator('.g-card').count()
+      const chipText = await page.locator('.toolbar-count').innerText()
+      ok(firstPage === 50, '首屏只加载一页（50 张）', `cards=${firstPage}`)
+      // 红的情形：chip 报的是已加载条数（50）而不是服务端总数（62）
+      ok(/共 62 个作品/.test(chipText), 'chip 报服务端真实总数（共 62 个作品）', chipText.trim())
+      await page.locator('.gallery-more button.btn.ghost').first().click()
+      await page.waitForFunction((m) => document.querySelectorAll('.g-card').length === m, 62, { timeout: 15000 })
+      const allCards = await page.locator('.g-card').count()
+      ok(allCards === 62, '点「加载更多」后 62 张全到位', `cards=${allCards}`)
+      const moreGone = await page.locator('.gallery-more').count()
+      ok(moreGone === 0, '全部加载完后「加载更多」区消失', `moreBlocks=${moreGone}`)
+      // 筛选态 chip：命中数与总数并存
+      await page.locator('.search-box input').fill('分页条目 62')
+      await page.waitForFunction(() => document.querySelectorAll('.g-card').length === 1, null, { timeout: 8000 })
+      const filteredChip = await page.locator('.toolbar-count').innerText()
+      // 红的情形：筛选态仍只报总数（看不到命中数）
+      ok(/筛选 1 个（共 62）/.test(filteredChip), '筛选态 chip 同时给命中数与总数', filteredChip.trim())
+      await page.locator('.search-box input').fill('')
+      await page.waitForFunction((m) => document.querySelectorAll('.g-card').length === m, 62, { timeout: 8000 })
+      await ctx.close()
+
+      // 第二页失败：cursor 请求 500 → 可读面板 + 剩余条数 + 重试可恢复
+      const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+      const page2 = await ctx2.newPage()
+      await ctx2.addInitScript((p) => { try { localStorage.setItem(p.k, p.vid) } catch { } }, { k: VKEY, vid })
+      const isCursorReq = (u) => isListVideos(u) && /[?&]cursor=/.test(u)
+      await page2.route('**/api/videos**', (route) => {
+        if (isCursorReq(route.request().url())) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'INTERNAL' }) })
+        return route.continue()
+      })
+      await gotoReady(page2, `${DEV_URL}/#/gallery`, { route: ROUTE.gallery })
+      await page2.waitForFunction((m) => document.querySelectorAll('.g-card').length === m, 50, { timeout: 15000 })
+      await page2.locator('.gallery-more button.btn.ghost').first().click()
+      await page2.waitForSelector('.gallery-more .panel.error', { timeout: 10000 })
+      const moreErrText = await page2.locator('.gallery-more .panel.error').innerText()
+      const cardsAfterFail = await page2.locator('.g-card').count()
+      const errDirty = /NaN|undefined|Infinity/.test(moreErrText)
+      // 红的情形：失败后把 50 张当成全部（无提示）、或提示里没有剩余条数、或脏文本
+      ok(/还有 12 个作品没加载出来/.test(moreErrText), '分页失败明确「还有 12 个没加载出来」', moreErrText.replace(/\s+/g, ' ').trim().slice(0, 80))
+      ok(cardsAfterFail === 50, '分页失败时已加载的 50 张仍在', `cards=${cardsAfterFail}`)
+      ok(!errDirty, '分页失败文案无 NaN/undefined/Infinity')
+      await page2.unroute('**/api/videos**')
+      await page2.route('**/api/videos**', (route) => route.continue())
+      await page2.locator('.gallery-more .panel.error button').click()
+      await page2.waitForFunction((m) => document.querySelectorAll('.g-card').length === m, 62, { timeout: 15000 })
+      const cardsAfterRetry = await page2.locator('.g-card').count()
+      ok(cardsAfterRetry === 62, '点重试后补齐 62 张', `cards=${cardsAfterRetry}`)
+      evidence.scenarios.paginationFail = { moreErrText: moreErrText.replace(/\s+/g, ' ').trim(), cardsAfterFail, cardsAfterRetry }
+      await ctx2.close()
+    }
+
+    // ============ ⑦ 删除警告提示（P2-68）：三 scope warnings → 前端非阻塞如实告知 ============
+    console.log('\n== ⑦ 删除警告：DELETE 带三 scope warnings → 面板如实提示（禁「彻底」） ==')
+    {
+      const vid = newVisitor('warn')
+      visitors.push(vid)
+      const [id] = await seedVideos(vid, ['警告探测 · 待删除', '警告探测 · 保留'])
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+      const page = await ctx.newPage()
+      await ctx.addInitScript((p) => { try { localStorage.setItem(p.k, p.vid) } catch { } }, { k: VKEY, vid })
+      // 注入 DELETE 响应：作品行已删（ok:true）+ 三处清理失败告警。产品路径由 ⑤ 的 mock 反证覆盖。
+      await page.route('**/api/videos/**', (route) => {
+        if (route.request().method() !== 'DELETE') return route.continue()
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, warnings: [{ scope: 'layout', code: 'LAYOUT_CLEAN_FAILED' }, { scope: 'share', code: 'SHARE_CLEAN_FAILED' }, { scope: 'storage', code: 'STORAGE_CLEAN_FAILED' }] }),
+        })
+      })
+      await gotoReady(page, `${DEV_URL}/#/gallery`, { route: ROUTE.gallery })
+      await page.waitForFunction(() => document.querySelectorAll('.g-card').length === 2, null, { timeout: 10000 })
+      await page.locator('.g-card').first().locator('.actions .del').click()
+      await page.waitForSelector('.modal-card[role=dialog]', { timeout: 5000 })
+      await page.locator('.modal-card[role=dialog] .danger-solid').click()
+      await page.waitForSelector('.panel.warn', { timeout: 10000 })
+      const warnText = await page.locator('.panel.warn').innerText()
+      const cardsWithWarn = await page.locator('.g-card').count()
+      // 红的情形：警告面板把 loaded 分支吞掉（v-else-if 链断）→ 列表整块消失、卡片 0 张
+      ok(cardsWithWarn > 0, '警告面板出现时列表仍在（v-else-if 链未被插入元素打断）', `cards=${cardsWithWarn}`)
+      // 红的情形：文案写「彻底清除 / 已清理」、或漏掉 scope 名、或面板根本没出现
+      ok(/作品已删除/.test(warnText) && /清理失败/.test(warnText), '警告面板如实说明「作品已删除 + 部分清理失败」', warnText.replace(/\s+/g, ' ').trim().slice(0, 90))
+      ok(/布局缓存/.test(warnText) && /分享记录/.test(warnText) && /存储文件/.test(warnText), '三个 scope 都以中文名露出', '')
+      ok(!/彻底|已清理/.test(warnText), '文案不含「彻底」「已清理」', '')
+      ok(/定期回收/.test(warnText), '写明后续由定期回收处理', '')
+      await page.locator('.panel.warn button').click()
+      await page.waitForFunction(() => !document.querySelector('.panel.warn'), null, { timeout: 5000 })
+      const warnAfterClose = await page.locator('.panel.warn').count()
+      // 红的情形：点「知道了」后面板仍在（count 仍为 1）
+      ok(warnAfterClose === 0, '「知道了」关闭警告面板（locator count === 0）', `panels=${warnAfterClose}`)
+      evidence.scenarios.deleteWarning = { warnText: warnText.replace(/\s+/g, ' ').trim() }
+      await page.unroute('**/api/videos/**')
+      await ctx.close()
     }
   } finally {
     for (const v of visitors) {

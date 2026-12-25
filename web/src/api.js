@@ -741,7 +741,7 @@ export const api = {
     remove: (id) => request('songs', { method: 'DELETE', query: { id } }),
   },
   videos: {
-    list: () => request('videos'),
+    list: (params) => request('videos', { query: params || {} }),
     get: (id) => request('videos', { query: { id } }),
     create: (body) => request('videos', { method: 'POST', json: body }),
     update: (id, body) => request(`videos/${id}`, { method: 'PUT', json: body }),

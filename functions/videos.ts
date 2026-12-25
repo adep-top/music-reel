@@ -102,9 +102,41 @@ export default async function videos(ctx: AdepContext) {
       if (!row) return notFoundResp()
       return { ok: true, video: rowToVideo(row) }
     }
-    if (!owner) return { ok: true, videos: [] }
-    const rows = await db.where('visitor_id', owner).orderBy('updated_at', 'desc').limit(50).get()
-    return { ok: true, videos: rows.map(rowToVideo) }
+    if (!owner) return { ok: true, videos: [], total: 0, hasMore: false, nextCursor: '' }
+    // P2-68：服务端真实总数（不受 limit 影响）+ updated_at DESC / id DESC 游标分页（禁 offset：编辑会重排，offset 翻页会重复/漏项）。
+    // 链式 DB API 无 orWhere，复合游标比较走参数化直通 db.query（绑值、不拼串）；游标编码 `<updatedAt>:<id>`。
+    const limitRaw = Number(ctx.query.limit)
+    const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(Math.floor(limitRaw), 100) : 50
+    const total = await db.where('visitor_id', owner).count()
+    const cursorRaw = typeof ctx.query.cursor === 'string' ? ctx.query.cursor : ''
+    let rows: Record<string, unknown>[] = []
+    const baseSelect = 'SELECT * FROM videos WHERE visitor_id = ?'
+    if (cursorRaw) {
+      const sep = cursorRaw.indexOf(':')
+      const cTs = Number(cursorRaw.slice(0, sep))
+      const cId = cursorRaw.slice(sep + 1)
+      if (sep > 0 && Number.isFinite(cTs) && cId) {
+        rows = await ctx.cloud.db.query(
+          `${baseSelect} AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?`,
+          [owner, cTs, cTs, cId, limit],
+        )
+      } else {
+        // 游标非法 → 回第一页（不把脏游标当过滤条件）
+        rows = await ctx.cloud.db.query(
+          `${baseSelect} ORDER BY updated_at DESC, id DESC LIMIT ?`,
+          [owner, limit],
+        )
+      }
+    } else {
+      rows = await ctx.cloud.db.query(
+        `${baseSelect} ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        [owner, limit],
+      )
+    }
+    const list = Array.isArray(rows) ? rows : []
+    const last = list[list.length - 1]
+    const nextCursor = list.length === limit && last ? `${last.updated_at}:${last.id}` : ''
+    return { ok: true, videos: list.map(rowToVideo), total, hasMore: !!nextCursor, nextCursor }
   }
 
   // ---------- 新建 ----------
@@ -365,11 +397,20 @@ export default async function videos(ctx: AdepContext) {
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
     await db.where('id', id).where('visitor_id', owner).delete()
+    // P2-68：级联清理失败不再静默吞——作品行删除成功照旧返回 ok:true（用户视角作品确实没了），
+    // 但响应体带 warnings: [{scope, code}] 供前端如实告知；日志升级为结构化字段（videoId/scope/code/message），可按 videoId 检索。
+    const warnings: Array<{ scope: 'layout' | 'share' | 'storage'; code: string }> = []
+    const recordWarn = (scope: 'layout' | 'share' | 'storage', code: string, e: unknown) => {
+      // 同一 scope 只记一条：多路径/多次失败不该刷屏，前端只需要知道「哪类没清干净」
+      if (warnings.some((w) => w.scope === scope)) return
+      warnings.push({ scope, code })
+      console.warn('[videos] cascade cleanup failed', { videoId: id, scope, code, message: (e as Error)?.message || String(e) })
+    }
     // P2-57：级联清理该作品的布局结论缓存；只删本人 owner 的行，不碰别的访客 / 账号的结论。
     try {
       await ctx.cloud.db.table('drop_layouts').where('video_id', id).where('owner', owner).delete()
     } catch (e) {
-      console.warn('[videos] 清理 drop_layouts 失败（已忽略）：', (e as Error)?.message || e)
+      recordWarn('layout', 'LAYOUT_CLEAN_FAILED', e)
     }
     // P2-59：级联清理该作品的分享行（仅本人 owner）；分享封面对象 best-effort 回收。
     try {
@@ -381,7 +422,7 @@ export default async function videos(ctx: AdepContext) {
       }
       await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).delete()
     } catch (e) {
-      console.warn('[videos] 清理 video_shares 失败（已忽略）：', (e as Error)?.message || e)
+      recordWarn('share', 'SHARE_CLEAN_FAILED', e)
     }
     // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
     try {
@@ -410,12 +451,14 @@ export default async function videos(ctx: AdepContext) {
         const up = (u as { path?: string }).path
         if (typeof up === 'string' && (up.startsWith(`videos/${id}.`) || up.startsWith(`videos/${id}-cover.`))) paths.push(up)
       }
-      await removeStoragePaths(ctx, paths)
+      // P2-68：单对象删除失败在 removeStoragePaths 内部被吞（best-effort），这里通过 onFail 收回告警，
+      // 否则「存储清理失败」永远不上报，前端会以为清干净了。
+      await removeStoragePaths(ctx, paths, (path, err) => recordWarn('storage', 'STORAGE_CLEAN_FAILED', err))
       await deleteUploadRows(ctx, uploads)
     } catch (e) {
-      console.warn('[videos] 删除存储对象失败（已忽略）：', (e as Error)?.message || e)
+      recordWarn('storage', 'STORAGE_CLEAN_FAILED', e)
     }
-    return { ok: true }
+    return { ok: true, warnings }
   }
 
   return { __adepHttp: { status: 405, body: { ok: false, error: 'METHOD_NOT_ALLOWED' } } }

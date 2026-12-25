@@ -18,6 +18,15 @@ const keyword = ref('')
 const pendingDelete = ref(null)
 const shareFor = ref(null)
 const shareOpen = ref(false)
+// P2-68：游标分页状态（total 为服务端真实总数，不受已加载条数影响；无参数第一页向后兼容旧接口）
+// total 缺失时保留 null：宁可整块不显示条数，也不把「服务端没给」伪装成「这就是全部」
+const total = ref(null)
+const hasMore = ref(false)
+const nextCursor = ref('')
+const loadingMore = ref(false)
+const moreError = ref('')
+// 删除后非阻塞警告：级联清理部分失败时如实提示，不写「已彻底清除 / 已清理」
+const deleteWarnings = ref([])
 
 function openShare(v) {
   shareFor.value = v
@@ -40,12 +49,34 @@ const filtered = computed(() => {
   })
 })
 
+function applyPage(res) {
+  const list = res?.videos || []
+  videos.value = list
+  total.value = Number.isFinite(Number(res?.total)) ? Number(res.total) : null
+  hasMore.value = !!res?.hasMore
+  nextCursor.value = res?.nextCursor || ''
+}
+
+// P2-68：条数 chip 语义——无筛选报服务端真实总数；筛选/搜索时同时给出命中数与总数，避免「1 张卡 + 共 32 个作品」的误导
+const filterActive = computed(() => filter.value !== 'all' || !!keyword.value.trim())
+// 未加载出来的条数（用于「还有 N 个没加载出来」的诚实提示）；total 缺失时为 null，不编数字
+const remainingCount = computed(() => (total.value === null ? null : Math.max(0, total.value - videos.value.length)))
+const countLabel = computed(() => {
+  const n = total.value
+  if (filterActive.value) {
+    return n === null ? `筛选 ${filtered.value.length} 个` : `筛选 ${filtered.value.length} 个（共 ${n}）`
+  }
+  return n === null ? '' : `共 ${n} 个作品`
+})
+
 async function load() {
   if (retrying.value) return
   retrying.value = true
+  moreError.value = ''
   try {
     error.value = ''
-    videos.value = (await api.videos.list()).videos || []
+    const res = await api.videos.list()
+    applyPage(res)
     // R5：直传单文件成片直接 <video src=resultUrl> 用平台存储直链流式播放（秒开，不拼 Blob、不预取字节）；
     // R4-02：旧分片成片（resultParts）不预取，只在悬停预览 / 点下载时按需组装，避免多条 28MB 成片一进作品库就并发拉整包
   } catch (err) {
@@ -53,6 +84,28 @@ async function load() {
   } finally {
     loaded.value = true
     retrying.value = false
+  }
+}
+
+// P2-68：加载下一页（游标，禁 offset）；追加时按 id 去重。失败明确提示「还有未加载」并给重试，不把残缺列表当成全部。
+async function loadMore() {
+  if (loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
+  moreError.value = ''
+  try {
+    const res = await api.videos.list({ cursor: nextCursor.value, limit: 50 })
+    const incoming = res?.videos || []
+    const seen = new Set(videos.value.map((v) => v.id))
+    for (const v of incoming) {
+      if (!seen.has(v.id)) videos.value.push(v)
+    }
+    total.value = Number.isFinite(Number(res?.total)) ? Number(res.total) : null
+    hasMore.value = !!res?.hasMore
+    nextCursor.value = res?.nextCursor || ''
+  } catch (err) {
+    moreError.value = friendlyError(err)
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -121,14 +174,27 @@ async function confirmRemove() {
   const v = pendingDelete.value
   pendingDelete.value = null
   if (!v) return
+  deleteWarnings.value = [] // 新一轮删除覆盖上一轮提示，避免旧 scope 残留
   try {
-    await api.videos.remove(v.id)
-    toast('已删除作品', 'success')
+    const res = await api.videos.remove(v.id)
+    const ws = Array.isArray(res?.warnings) ? res.warnings : []
+    if (ws.length) {
+      deleteWarnings.value = ws
+      toast('作品已删除，部分关联数据清理失败，将在后台定期回收时处理', 'error')
+    } else {
+      toast('已删除作品', 'success')
+    }
     await load()
   } catch (err) {
     toast(friendlyError(err), 'error')
   }
 }
+
+const WARNING_SCOPE_LABEL = { layout: '布局缓存', share: '分享记录', storage: '存储文件' }
+const deleteWarningText = computed(() => {
+  const scopes = [...new Set(deleteWarnings.value.map((w) => WARNING_SCOPE_LABEL[w.scope] || w.scope))]
+  return `作品已删除，部分关联数据（${scopes.join('、')}）清理失败，将在后台定期回收时处理。`
+})
 
 function downloadName(v) {
   const mime = v.resultParts?.mime || ''
@@ -187,6 +253,12 @@ onMounted(load)
   </div>
 
   <template v-else-if="loaded">
+    <!-- P2-68：级联清理部分失败时如实告知（非阻塞、可关闭）；必须挂在 loaded 分支内，不能插在 error 与 loaded 之间打断 v-if/v-else-if 链 -->
+    <div v-if="deleteWarnings.length" class="panel warn" style="padding:14px;margin-bottom:14px" role="status">
+      <Icon name="alert" :size="16" style="vertical-align:-3px;margin-right:6px" />{{ deleteWarningText }}
+      <button class="btn ghost" style="margin-left:12px" @click="deleteWarnings = []">知道了</button>
+    </div>
+
     <div v-if="videos.length" class="toolbar">
       <div class="seg sm">
         <button :class="{ active: filter === 'all' }" @click="filter = 'all'">全部 <span style="opacity:.6">{{ counts.all }}</span></button>
@@ -197,7 +269,7 @@ onMounted(load)
         <Icon name="search" :size="15" />
         <input v-model="keyword" type="search" placeholder="搜索作品标题…" aria-label="搜索作品标题" />
       </div>
-      <span class="toolbar-count">共 {{ filtered.length }} 个作品</span>
+      <span class="toolbar-count">{{ countLabel }}</span>
     </div>
 
     <!-- 空仓 -->
@@ -263,6 +335,16 @@ onMounted(load)
           <button class="btn danger del" title="删除作品" @click="askRemove(v)"><Icon name="trash" :size="14" /></button>
         </div>
       </div>
+    </div>
+
+    <div v-if="hasMore || moreError" class="gallery-more">
+      <div v-if="moreError" class="panel error" style="padding:12px;margin-bottom:10px" role="alert">
+        <Icon name="alert" :size="15" style="vertical-align:-3px;margin-right:6px" />{{ moreError }}<template v-if="remainingCount !== null">（还有 {{ remainingCount }} 个作品没加载出来）</template>
+        <button class="btn ghost" style="margin-left:12px" @click="loadMore">重试加载剩余作品</button>
+      </div>
+      <button v-if="hasMore" class="btn ghost" :disabled="loadingMore" :aria-label="loadingMore ? '正在加载更多作品' : '加载更多作品'" @click="loadMore">
+        {{ loadingMore ? '正在加载…' : '加载更多' }}
+      </button>
     </div>
   </template>
 

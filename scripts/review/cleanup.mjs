@@ -10,12 +10,20 @@ export async function cleanupVisitor(base, visitorId) {
   const headers = { 'x-visitor-id': visitorId }
   const out = { visitorId, videos: 0, songs: 0, failed: [] }
   try {
-    const vr = await fetch(`${url}/api/videos`, { headers }).then((r) => r.json())
-    for (const v of vr.videos || []) {
-      if (!v?.id) continue
-      const r = await fetch(`${url}/api/videos/${encodeURIComponent(v.id)}`, { method: 'DELETE', headers })
-      if (r.ok) out.videos++
-      else out.failed.push(`video ${v.id} HTTP ${r.status}`)
+    // P2-68：列表已改游标分页（单页 ≤50），清理必须翻完所有页，不能只删第一页残留
+    let cursor = ''
+    for (let page = 0; page < 20; page++) {
+      const q = new URLSearchParams()
+      if (cursor) q.set('cursor', cursor)
+      const vr = await fetch(`${url}/api/videos?${q}`, { headers }).then((r) => r.json())
+      for (const v of vr.videos || []) {
+        if (!v?.id) continue
+        const r = await fetch(`${url}/api/videos/${encodeURIComponent(v.id)}`, { method: 'DELETE', headers })
+        if (r.ok) out.videos++
+        else out.failed.push(`video ${v.id} HTTP ${r.status}`)
+      }
+      cursor = vr.nextCursor || ''
+      if (!vr.hasMore) break
     }
   } catch (e) {
     out.failed.push('videos: ' + (e?.message || String(e)))

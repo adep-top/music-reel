@@ -265,7 +265,11 @@ export function storagePathOfUrl(url: unknown): string | null {
 }
 
 /** best-effort 删除一批存储对象：对象不存在 / 单对象失败只 warn 不抛；返回成功调用 remove 的数量。 */
-export async function removeStoragePaths(ctx: AdepContext, paths: Array<string | null | undefined>): Promise<number> {
+export async function removeStoragePaths(
+  ctx: AdepContext,
+  paths: Array<string | null | undefined>,
+  onFail?: (path: string, err: unknown) => void,
+): Promise<number> {
   const storage = ctx.cloud.storage as unknown as { remove?: (path: string) => Promise<void> }
   const safe = (p: unknown): p is string =>
     typeof p === 'string' && /^(songs|videos|assets)\//.test(p) && !p.includes('..') && !p.startsWith('site/') && !p.startsWith('/')
@@ -278,7 +282,10 @@ export async function removeStoragePaths(ctx: AdepContext, paths: Array<string |
         removed++
       }
     } catch (e) {
+      // P2-68：单对象失败仍不阻断（best-effort），但把失败通过 onFail 上抛给调用方记录 warnings，
+      // 不再只留一句中文日志让用户以为「已彻底清除」。
       console.warn(`[uploads] 删除存储对象失败（已忽略，不阻断响应）：${p}：${(e as Error)?.message || e}`)
+      if (onFail) onFail(p, e)
     }
   }
   return removed
