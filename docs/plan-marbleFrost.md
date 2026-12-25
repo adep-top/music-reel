@@ -1116,6 +1116,12 @@
 
 **已评估决定不做：后台重试队列**。存储对象无删除接口（导出取消那条已确认），排队重试没有对象可删，工程量与收益不划算；失败如实告知 + 定期回收兜底即可。
 
+**顺带修（真跑发布才暴露的三条，与 P2-67 的 `--only functions` ReferenceError 同类）**：
+- `publish.mjs` `readLocalManifest(builtDir)` 在 functions-only 时 `builtDir=null` → bun 下 `path.join(null,…)` 崩在「函数已上传之后」；改为 `builtDir ? readLocalManifest(builtDir) : null` 回落 `currentRuntime()`。
+- `identity.mjs` `platformSiteInfo` 的 `process.execPath --bun adep` 绕过 `.bin` 包装器、跑在 bun 运行时，本机 bun TLS 对 `adep.top` 报证书错误（`SERVER_UNREACHABLE`）；改走 PATH 上的 `adep`，与 functions 发布同口径。
+- `site info` 失败只报 `exit 1`（真归因在 stdout JSON）→ stdout/stderr 都带；只读调用加 2 次重试（1.5s / 3s）。
+- 反证即真跑：改前 functions-only 上传后 exit 1，改后完整收口；前端 `index=index-DUJ5Gf41.js` / `drop=Drop-DRha1tKn.js` 上线，`verify:prod-markers` 全绿。
+
 **未完成 / 取舍**：
 - 移动端作品库、弱网分页**未真机验证**，未测帧率（不硬凑）。
 - 分页只做「加载更多」，未做滚动到底自动加载（交互形态取舍，不做无限滚动避免误触发整页请求）。
