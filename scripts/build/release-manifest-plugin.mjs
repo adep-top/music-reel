@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { currentRuntime } from '../release/identity.mjs'
 
 const MANIFEST_NAME = 'release-manifest.json'
 
@@ -97,9 +98,10 @@ export default function releaseManifestPlugin() {
       const branch = branchRef === 'HEAD' ? null : branchRef
 
       const manifest = {
-        schema: 1,
+        schema: 2,
         builtFrom: { sha: sha.stdout, dirty, branch },
         builtAt: new Date().toISOString(),
+        runtime: currentRuntime(),
         chunks,
         others,
         versions,

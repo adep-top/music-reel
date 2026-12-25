@@ -72,6 +72,19 @@ async function main() {
     }
   }
 
+  // 运行时比对（P2-67 前序）：不一致只 warn、exit 0；任一侧缺记录记 unknown 不判红。
+  if (report.runtimeCheck) {
+    const rc = report.runtimeCheck
+    if (rc.match === null) {
+      console.log(`? 运行时：${rc.missing === 'ledger' ? '账本无 runtime 记录' : '线上清单无 runtime 记录（旧 schema）'}，不判红。`)
+    } else if (rc.match) {
+      console.log(`✓ 运行时一致：${JSON.stringify(rc.online)}`)
+    } else {
+      console.warn(`⚠ 运行时不一致：线上 ${JSON.stringify(rc.online)}，账本 ${JSON.stringify(rc.ledger)}；产物 md5 变化可能来自解释器，不是代码。`)
+    }
+  }
+  for (const w of report.warnings) console.warn(`⚠ ${w}`)
+
   if (report.envMissing.length) {
     console.warn(`\n? 环境不可达（记 unknown，不算红）：`)
     for (const e of report.envMissing) console.warn(`  - ${e}`)

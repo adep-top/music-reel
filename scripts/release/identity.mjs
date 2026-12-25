@@ -6,7 +6,7 @@
 // - 所有红都给可读归因：哪个 chunk / 哪条标记 / 期望 vs 实际 / 下一步。
 import { spawnSync } from 'node:child_process'
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, resolve, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 
 const ASSET_RE = /assets\/(index-[A-Za-z0-9_-]+\.js|Drop-[A-Za-z0-9_-]+\.js)/g
@@ -55,6 +55,14 @@ async function httpGetWithRetry(url, { timeoutMs = 15000, retries = 1, backoffMs
   }
   return last
 }
+
+/** 本次构建进程的解释器身份（manifest `runtime` 字段的唯一来源）。 */
+export function currentRuntime() {
+  return { exec: basename(process.execPath), node: process.versions.node ?? null, bun: process.versions.bun ?? null }
+}
+
+/** runtime 签名规范化：用于两侧相等比对；缺记录返回 null（未知，不判红）。 */
+export function runtimeCanon(x) { return x ? JSON.stringify(x) : null }
 
 export function repoRoot() {
   const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' })
@@ -227,7 +235,7 @@ export function pickSiteIdentity(files) {
 export async function evaluateIdentity({ root, base, builtDir, simulateMissingMarker = null, simulateStaleOnlineChunk = false, assertChunkMatch = false, adopt = false, ledger = null, simulateUnreachable = false, simulateStaleManifest = false, simulateStaleIndexMd5 = false, fetchImpl = null }) {
   const markers = JSON.parse(readFileSync(join(root, 'scripts/release/markers.json'), 'utf8')).markers
   const expected = readRepoExpectations(root)
-  const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [], retries: [] }
+  const report = { ok: true, expected, platformClosed: false, local: { indexJs: null, dropJs: null }, online: { indexJs: null, dropJs: null, swVersion: null, levelVersion: null }, chunkCheck: { indexMatch: null, dropMatch: null }, manifest: null, markers: [], headers: [], errors: [], envMissing: [], warnings: [], runtimeCheck: null, retries: [] }
 
   // 门禁反证：模拟平台不可达，全部校验项记 unknown（不发真实网络请求）。
   if (simulateUnreachable) {
@@ -356,7 +364,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
   const manifestRes = await fetchManifest(base, { fetchImpl })
   const mrep = {
     present: manifestRes.present, status: manifestRes.status, bytes: manifestRes.bytes,
-    sha: null, indexName: null, dropName: null, versions: null, markers: [],
+    sha: null, indexName: null, dropName: null, versions: null, runtime: null, markers: [],
     checks: { indexMatch: null, dropMatch: null, versionsMatch: null, shaMatch: null, markersConsistent: null, indexMd5Match: null },
     errors: [],
   }
@@ -385,6 +393,7 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
     mrep.indexName = mf.chunks?.index?.name ?? null
     mrep.dropName = mf.chunks?.drop?.name ?? null
     mrep.versions = mf.versions ?? null
+    mrep.runtime = mf.runtime ?? null
     mrep.markers = Array.isArray(mf.markers) ? mf.markers : []
 
     const idxMatch = mrep.indexName != null && mrep.indexName === report.online.indexJs
@@ -437,6 +446,21 @@ export async function evaluateIdentity({ root, base, builtDir, simulateMissingMa
       if (!shaMatch) {
         report.errors.push(`清单 sha 与账本不符：清单 ${mrep.sha?.slice(0, 12)}，账本 ${ledger.latest.sha.slice(0, 12)}。可能被并行线/其它机器绕过 release 覆盖；确认是他人正常发布则 --adopt 认领。`)
         report.ok = false
+      }
+    }
+    // 运行时比对（P2-67 前序）：同 commit 产物 md5 若变了，先分清是解释器换了还是代码变了。
+    // 不一致只记 warn + 记账，绝不 fatal / 不进 errors；任一侧缺记录（旧 schema=1 / 旧账本）记 unknown 不判红。
+    if (!builtDir && ledger) {
+      const ledgerRt = ledger.latest?.runtime ?? null
+      const onlineRt = mrep.runtime ?? null
+      if (ledgerRt == null || onlineRt == null) {
+        report.runtimeCheck = { online: onlineRt, ledger: ledgerRt, match: null, missing: ledgerRt == null ? 'ledger' : 'manifest' }
+      } else {
+        const match = runtimeCanon(ledgerRt) === runtimeCanon(onlineRt)
+        report.runtimeCheck = { online: onlineRt, ledger: ledgerRt, match }
+        if (!match) {
+          report.warnings.push(`运行时不一致：线上清单 ${JSON.stringify(onlineRt)}，账本 ${JSON.stringify(ledgerRt)}；同 commit 产物 md5 变化可能来自解释器，不是代码变更。`)
+        }
       }
     }
     const repoIds = markers.map((m) => m.id)

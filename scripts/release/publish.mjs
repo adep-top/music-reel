@@ -13,6 +13,7 @@ import { tmpdir, hostname } from 'node:os'
 import {
   repoRoot, git, readRepoExpectations, platformSiteInfo,
   evaluateIdentity, readLedger, appendLedger, pickSiteIdentity, readLocalManifest, fetchManifest,
+  currentRuntime, runtimeCanon,
 } from './identity.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
@@ -259,6 +260,12 @@ async function main() {
     let online = null
     let verificationComplete = null
     let manifestCheck = null
+    // P2-67 前序：本次构建解释器身份 vs 账本上次记录。不一致只 warn（不 fatal），记账本/身份表；
+    // 同 commit 产物 md5 变了，先分清是解释器换了还是代码变了。functions-only 无前端产物，回落 currentRuntime()。
+    const localRuntime = readLocalManifest(builtDir)?.runtime ?? currentRuntime()
+    const ledgerPrevRt = ledger?.latest?.runtime ?? null
+    let runtimeChanged = null
+    if (localRuntime && ledgerPrevRt) runtimeChanged = runtimeCanon(localRuntime) !== runtimeCanon(ledgerPrevRt)
     const verifyAttempts = []
     if (args.only === 'frontend') {
       const VERIFY_TRIES = 3
@@ -295,6 +302,10 @@ async function main() {
         }
       }
 
+      if (runtimeChanged === true) {
+        console.warn(`⚠ 运行时与上次发布不一致：本次 ${JSON.stringify(localRuntime)}，账本上次 ${JSON.stringify(ledgerPrevRt)}；产物 md5 变化可能来自解释器，不是代码变更。`)
+      }
+
       if (!postBaseline.indexJs) fatal('平台清单未找到线上 index 产物。')
       if (!postBaseline.dropJs) fatal('平台清单未找到线上 Drop 产物。')
     }
@@ -304,6 +315,7 @@ async function main() {
     const entry = {
       sha, at: new Date().toISOString(), indexJs: localReport?.local.indexJs ?? null, dropJs: localReport?.local.dropJs ?? null,
       swVersion: exp.swVersion, levelVersion: exp.levelVersion,
+      runtime: localRuntime, runtimeChanged,
     }
     const ledgerOk = args.only === 'frontend' && !args.dryRun && verificationComplete !== false
     if (ledgerOk) appendLedger(root, entry)
@@ -318,6 +330,7 @@ async function main() {
       online: online?.online ?? null,
       chunkCheck: online?.chunkCheck ?? null,
       manifestCheck,
+      runtimeCheck: { local: localRuntime, ledger: ledgerPrevRt, changed: runtimeChanged },
       verificationComplete,
       unknownItems: verificationComplete === false ? unknownItems(online) : [],
       verifyAttempts,

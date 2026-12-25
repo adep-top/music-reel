@@ -24,9 +24,11 @@ function buildBodies({ stripSw = false } = {}) {
   return { swBody, levelBody, indexBody, dropBody }
 }
 
-function manifestFor(bodies) {
+function manifestFor(bodies, runtime) {
   return {
+    schema: 2,
     builtFrom: { sha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' },
+    runtime: runtime === undefined ? { exec: 'bun', node: process.versions.node ?? null, bun: process.versions.bun ?? null } : runtime,
     chunks: {
       index: { name: INDEX_NAME, md5: md5(bodies.indexBody) },
       drop: { name: DROP_NAME, md5: md5(bodies.dropBody) },
@@ -35,6 +37,11 @@ function manifestFor(bodies) {
     markers: markers.map((m) => ({ id: m.id, hit: true })),
   }
 }
+
+// 账本最近一条：runtime 与 chunk/sha 都对齐桩，避免被其它比对项打断。
+const ledgerWith = (runtime) => ({ latest: { sha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', indexJs: INDEX_NAME, dropJs: DROP_NAME, swVersion: expected.swVersion, levelVersion: expected.levelVersion, runtime } })
+const RT_BUN = { exec: 'bun', node: '22.0.0', bun: '1.1.0' }
+const RT_NODE = { exec: 'node', node: '20.0.0', bun: null }
 
 function res(status, text, headers = {}) {
   return { ok: status >= 200 && status < 300, status, headers: new Map(Object.entries(headers)), text: async () => text }
@@ -46,13 +53,13 @@ const CC = {
   noCache: 'no-cache',
   manifest: 'public, max-age=60',
 }
-function makeFetchImpl({ stripSw = false, fail = false } = {}) {
+function makeFetchImpl({ stripSw = false, fail = false, runtime } = {}) {
   return async (url) => {
     if (fail) throw new Error('The operation was aborted.')
     const bodies = buildBodies({ stripSw })
     const u = String(url)
     if (u.endsWith('/') || u.includes('/?')) return res(200, `<!doctype html><html><head><title>music-reel</title></head><body><script src="/assets/${INDEX_NAME}"></script></body></html>`, { 'cache-control': CC.noCache })
-    if (u.includes('/release-manifest.json')) return res(200, JSON.stringify(manifestFor(bodies)), { 'cache-control': CC.manifest })
+    if (u.includes('/release-manifest.json')) return res(200, JSON.stringify(manifestFor(bodies, runtime)), { 'cache-control': CC.manifest })
     if (u.includes('/sw.js')) return res(200, bodies.swBody, { 'cache-control': CC.noCache })
     if (u.includes('/marble-drop/js/level.js')) return res(200, bodies.levelBody)
     if (u.includes(`/assets/${INDEX_NAME}`) || u.includes(`/assets/${DROP_NAME}`)) return res(200, bodies.dropBody === undefined ? bodies.indexBody : (u.includes(DROP_NAME) ? bodies.dropBody : bodies.indexBody), { 'cache-control': CC.immutable })
@@ -63,9 +70,9 @@ function makeFetchImpl({ stripSw = false, fail = false } = {}) {
 let fails = 0
 const ok = (c, m) => { if (c) console.log('  ✓', m); else { fails++; console.error('  ✗', m) } }
 
-async function run(label, fetchImpl, expect) {
+async function run(label, fetchImpl, expect, ledger = null) {
   console.log(`\n[${label}]`)
-  const report = await evaluateIdentity({ root, base: 'https://stub.local', fetchImpl })
+  const report = await evaluateIdentity({ root, base: 'https://stub.local', fetchImpl, ledger })
   expect(report)
   return report
 }
@@ -93,6 +100,30 @@ await run('③ 健康 stub 对照 → 全绿', makeFetchImpl({}), (report) => {
   const swEntry = report.markers.find((m) => m.id === 'sw-cache-version')
   ok(swEntry?.status === 'hit', `sw-cache-version 命中（status=${swEntry?.status}）`)
 })
+
+// ④ 运行时不一致（线上 node vs 账本 bun）→ 只 warn、不红、exit 0
+await run('④ 运行时不一致 → warn 不判红', makeFetchImpl({ runtime: RT_NODE }), (report) => {
+  ok(report.runtimeCheck?.match === false, `runtimeCheck.match=false（实际 ${JSON.stringify(report.runtimeCheck)}）`)
+  ok(report.warnings.length > 0, 'warnings 非空（不一致已记 warn）')
+  ok(report.errors.length === 0, `errors 为空（实际 ${report.errors.length}）`)
+  ok(report.ok === true, 'report.ok=true（不一致不导致非零退出）')
+}, ledgerWith(RT_BUN))
+
+// ⑤ 运行时一致 → 无 warn
+await run('⑤ 运行时一致 → 无 warn', makeFetchImpl({ runtime: RT_BUN }), (report) => {
+  ok(report.runtimeCheck?.match === true, `runtimeCheck.match=true（实际 ${JSON.stringify(report.runtimeCheck)}）`)
+  ok(report.warnings.length === 0, 'warnings 为空（一致不出 warn）')
+  ok(report.errors.length === 0, `errors 为空（实际 ${report.errors.length}）`)
+  ok(report.ok === true, 'report.ok=true')
+}, ledgerWith(RT_BUN))
+
+// ⑥ 旧 schema：清单/账本缺 runtime 记录 → 记 unknown 不判红
+await run('⑥ 缺 runtime 记录 → unknown 不判红', makeFetchImpl({ runtime: null }), (report) => {
+  ok(report.runtimeCheck?.match === null, `runtimeCheck.match=null（实际 ${JSON.stringify(report.runtimeCheck)}）`)
+  ok(report.runtimeCheck?.missing === 'ledger', `缺记来源=ledger（实际 ${report.runtimeCheck?.missing}）`)
+  ok(report.errors.length === 0, `errors 为空（实际 ${report.errors.length}）`)
+  ok(report.ok === true, 'report.ok=true')
+}, ledgerWith(null))
 
 console.log(fails === 0 ? '\nprod-markers 反证全绿' : `\nprod-markers 反证失败 ${fails} 项`)
 process.exit(fails === 0 ? 0 : 1)

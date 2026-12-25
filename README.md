@@ -177,7 +177,8 @@ bun run patrol:lite              # 弱网最小判活（只读、无浏览器、
 bun run dev:worktree            # 仓库外隔离 worktree 起 dev server（--branch / --detached / --port），端口被占拒绝并打印占用者
 ```
 
-- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。`bun run release` 默认发当前 HEAD，`--sha=` 仅用于补发历史 commit。发布后门禁复核最多 3 轮退避重试，仍有 unknown 非零退出（meta 记 `verificationComplete:false` + `unknownItems`；`--only functions` 为 `null`），复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）/ index chunk md5 与清单一致。身份表落 `output/release/<时间戳>/meta.json`。发布锁按进程启动时间 + 命令指纹判活（pid 复用不误判、只探活不 kill），中断后 `--status` 可查停在哪一步。口径详见 `docs/research/release-pipeline.md` 与 `docs/research/release-atomicity.md`。
+- 禁止并行 agent / 多条线裸跑 `adep publish` / `adep site deploy`：最后发布者会静默覆盖他人产物。`bun run release` 默认发当前 HEAD，`--sha=` 仅用于补发历史 commit。发布后门禁复核最多 3 轮退避重试，仍有 unknown 非零退出（meta 记 `verificationComplete:false` + `unknownItems`；`--only functions` 为 `null`），复核线上标记命中 / sw·level 版本一致 / 缓存头正确 / **线上 index·Drop chunk 名 == 本次 worktree 构建名**（确定性打包）/ index chunk md5 与清单一致。身份表落 `output/release/<时间戳>/meta.json`。发布锁按进程启动时间 + 命令指纹判活（pid 复用不误判、只探活不 kill），中断后 `--status` 可查停在哪一步。
+- **runtime 可追溯**：`release-manifest.json` 记构建解释器身份 `runtime={exec,node,bun}`（schema 2）；本次发布与账本上次记录不一致只打 warn + 记账（`runtimeChanged`），**不 fatal、不拦截**；`verify:prod-markers` 不一致只 warn、exit 0，旧清单/账本缺 `runtime` 记 unknown 不判红。CI / 账号化构建按该字段锁解释器（同 node/bun 实现 + 版本），不让 bun/shim 混进构建链。口径详见 `docs/research/release-pipeline.md` 与 `docs/research/release-atomicity.md`。
 
 ### 验证（marbleFrost）
 

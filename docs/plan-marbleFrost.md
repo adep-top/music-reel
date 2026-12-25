@@ -1053,3 +1053,18 @@
 **构建确定性边界（本轮新发现）**：`bun run build` 产物依赖 PATH 上的 `node` 实现——曾用 `bun --bun` 伪 node 前置时，同 commit 构建出 `index-BqPRZDn-.js`（size 同、md5 不同），移出后重建回到 `index-BCdfJGWR.js`。故「干净 worktree 逐字节一致」只在同一 node 实现下成立；后续 CI / 账号化构建必须锁 node 版本与解释器，不让 bun/shim 混进构建链。
 
 **取舍**：不动 `public/marble-drop/*`（`LEVEL_VERSION=1`、`CACHE_VERSION=md-v16` 维持）；不新增 npm 依赖 / env 密钥；不碰积分定价 / 发票 / TTS 念白；报告不得出现 `NaN/undefined`；`output/` 不入库。
+
+## P2-67-前序 runtime 可追溯（v3.102）✅（2026-12-25；构建清单 + 发布比对 + 门禁 warn，离线反证绿）
+
+**目标**：同 commit 产物 md5 变了能分清「解释器换了」还是「代码变了」；显式 warn + 记账，不是红、不 fatal。
+
+**实现要点**：
+- `release-manifest.json` 增 `runtime={exec,node,bun}`，`schema` 1→2；旧 schema=1 读到无 `runtime` 记 unknown 不报错。
+- `publish.mjs`：本次构建 `runtime` 与 `ledger.latest.runtime` 比对，不一致 warn（两侧值 + 「可能来自解释器，不是代码」），entry/meta 记 `runtime` + `runtimeChanged`；一致 `runtimeChanged:false`；缺记录 `null`；不拦截发布。
+- `verify-prod-markers.mjs`：不一致只 warn 行、exit 0；一致 ✓；缺记录 unknown 不判红；`patrol:lite` 不受新字段影响。
+
+**门禁与反证**：`verify:prod-markers-env` 六例——抓取失败 unknown / 缺 sw 标记指名字段红 / 健康桩全绿 / node-vs-bun 不一致 warn 不红 / 一致无 warn / 缺记录 unknown。
+
+**口径**：CI / 账号化构建按 `runtime` 锁解释器（同 node/bun 实现 + 版本），不让 bun/shim 混进构建链；解释器漂移记环境，不据此派生代码红。
+
+**待办（随发布收口）**：线上发布后跑一次 `verify:prod-markers` 复核 runtime 行；账本历史条目无 `runtime`，首次比对记 unknown，下一条发布 entry 起带 `runtime`。
