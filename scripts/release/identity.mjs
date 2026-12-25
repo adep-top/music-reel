@@ -88,7 +88,12 @@ export function platformSiteInfo(root) {
   const r = spawnSync(process.execPath, ['--bun', 'adep', 'site', 'info', '--json'], {
     cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   })
-  if (r.status !== 0) throw new Error(`adep site info 失败（exit ${r.status ?? 'null'}）：${(r.stderr || r.stdout || '').slice(-500)}`)
+  if (r.status !== 0) {
+    // 两路都带上：bun 包装器只把 `error: "adep" exited with code 1` 写 stderr，真正的归因
+    //（如 SERVER_UNREACHABLE / 证书错误）在 stdout 的 JSON 里，只取 stderr 会看不出原因。
+    const both = [r.stderr, r.stdout].filter(Boolean).join(' | ').trim()
+    throw new Error(`adep site info 失败（exit ${r.status ?? 'null'}）：${both.slice(-800)}`)
+  }
   const env = JSON.parse(r.stdout)
   if (!env.ok) throw new Error(`adep site info 返回未成功：${JSON.stringify(env).slice(-300)}`)
   return env.data.files || []
