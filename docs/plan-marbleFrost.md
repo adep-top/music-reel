@@ -1180,7 +1180,7 @@
 - `scripts/release/publish.mjs`：precheck 阶段、**upload 之前** `assertHygiene(builtDir)`，违例 `fatal(...,{violations})`。
 - `scripts/verify/verify-static-hygiene.mjs`（新，`bun run verify:static-hygiene`）：本地 `site/` 必 0 违例 + 线上 20 条路径逐条分类，`leak` → exit 1。**当前 red：`leak=18 / ok-spa-fallback=1 / ok-blocked=1 / unknown=0`，这是线上现状，不是误报**；清理后必须转绿。
 
-**反证（都真跑过）**：`--self-test` 规则命中 5/5、保留文件 6/6 不误伤、分类器 5 态各一例；`public/src/x.vue` → `bun run release --dry-run --only frontend` 在 **precheck 上传前** fatal，干净树同条件 dry-run 通过；探针重试 1 次 → 3 次（初版 `/src/main.js` 间歇 `unknown 0B` = `leak=17`，**抖一下就少一条红 = 给门禁开后门**）。
+**反证（都真跑过）**：`--self-test` 规则命中 5/5、保留文件 6/6 不误伤、分类器 5 态各一例；`public/src/x.vue`（一次性提交 `2ddc85d` 后 `git reset --hard`）→ `bun run release --dry-run --only frontend` 在 **precheck 上传前** fatal `violations:[src/x.vue legacy-src-dir]` exit 1；干净树 `b4f9bdb` 同条件 dry-run「本地预检通过」（随后因 dry-run 未上传而在清单 sha 比对中止，非卫生门禁）。**主树 `site/` 塞夹具是无效反证**——build 在仓库外 detached worktree 里跑；探针重试 1 次 → 3 次（初版 `/src/main.js` 间歇 `unknown 0B` = `leak=17`，**抖一下就少一条红 = 给门禁开后门**）。
 
 **待点头后执行**：18 个对象 / 96,163B 逐条 `adep storage rm`（无批量/glob），删一条复测一条，目标 `ok-404` 或 `ok-spa-fallback`；`site/.hosting.json`（31B，private）不删。账本 `output/p270/delete-ledger.json`（本地未跟踪，可复算）。
 
