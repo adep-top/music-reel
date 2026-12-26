@@ -401,12 +401,24 @@ function fetchInventoryLive() {
         },
       }
     } catch (e) {
+      // 归因要带全：execFileSync 的 stderr/stdout 里才是真原因（平台 JSON 错误体写在 stdout），
+      // 只报 "Command failed" 等于没写（P2-68 修 `adep site info` 时踩过同一个坑）。
       lastErr = e
-      console.error(`[P2-69] 清单拉取第 ${i + 1}/${attempts.length} 次失败：${String(e.message || e).slice(0, 200)}`)
+      const detail = [e?.stderr, e?.stdout]
+        .map((x) => (x ? String(x).trim() : ''))
+        .filter(Boolean)
+        .join(' | ')
+      console.error(
+        `[P2-69] 清单拉取第 ${i + 1}/${attempts.length} 次失败：${String(e.message || e).slice(0, 160)}` +
+          (detail ? `｜stderr/stdout: ${detail.slice(0, 400)}` : '｜（无 stderr/stdout）'),
+      )
     }
   }
   console.error('[P2-69] 清单拉取失败（已重试 3 次），停手。离线重放请显式传 --from-file=<snapshot>：')
-  console.error('  ' + String(lastErr?.message || lastErr).slice(0, 400))
+  console.error('  ' + String(lastErr?.message || lastErr).slice(0, 200))
+  for (const [k, v] of [['stderr', lastErr?.stderr], ['stdout', lastErr?.stdout]]) {
+    if (v && String(v).trim()) console.error(`  ${k}: ` + String(v).trim().slice(0, 800))
+  }
   process.exit(1)
 }
 

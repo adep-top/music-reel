@@ -37,6 +37,8 @@
 > - **fatal（exit 1，停手不算闭包）**：本地产物缺失 / `dirty !== false` / 任一 chunk 名或 md5 与线上清单不一致；反证实测：把线上快照里 `chunks.index.md5` 改一个字 → 脚本 exit 1 不出报告。
 > - **warn（不拦，如实记账）**：`builtFrom.sha` 与线上不同但**全部 chunk 名 + md5 一致**（线上发版后又提交了纯文档/脚本改动，或本地构建来自未发布提交）。此时闭包等价，脚本照常出报告并把 warn 记进证据 `meta.assertion.warnings`。
 > - 未发布产物仍强制要求 `dirty=false`——Dirty 构建连「哪次提交」都不确定，直接停手。
+>
+> **三条反证都真跑过（不是口头承诺）**：①线上快照 `chunks.index.md5` 改末位一个字 → `exit 1`（「停手不计算闭包：chunks.index.md5 不一致」）；②往 `web/src/App.vue` 加一行注释后重建（`dirty=true`）→ `exit 1`（「本地 dirty !== false（实际 true），产物不干净」），还原后重建 `dirty=false`；③只提交文档/脚本改动后重建 → 只出 warn（`本地 7ad0fd3… / 线上 8d2f468…`）且照常出报告、`exit 0`，四张表数字与发版时逐字一致。
 > 本地 `builtAt` 是本次重新构建时间，与线上 `14:37:36Z` 不同属正常；内容一致性由上面的 name/md5 逐条保证。
 
 ### 0.4 闭包算法（真递归，不是「默认全保留」）
@@ -325,3 +327,5 @@ PASS [f] videos 登记为 protected，不进删除桶
 - minified JS 里 `import"){...` 这类串会让引用正则跨引号吞出垃圾路径；已加 token 字符集 + 静态扩展名双重过滤，`closureMissing` 归零。
 - 真机清单上动态 import 关闭后闭包不收缩：所有 JS chunk 都被 manifest 枚举，动态解析是双保险；动态解析有效性由夹具反证证明。
 - 本机网络偶发 `fetch failed`（10.6s 超时后重试成功）；报告内所有 RTT 均标注为实测基准或估算，不与平台 SLA 混用。
+- **复核时改掉的一处设计缺陷**：脚本初版默认吃 `output/p269/storage-ls.json` 这个未跟踪快照——换台机器直接 ENOENT，重复跑还会静默复用过期清单（「可重复跑」变成「可重复读旧数」）。现改为**默认现拉**（`adep storage ls --json`）、拉到即落快照、失败重试 3 次后 `exit 1`，`--from-file` 才是显式离线重放；失败分支实测：假 CLI 注入 → 3 次失败 → `exit 1` 且不写快照。
+- **失败归因也补过一次**：`execFileSync` 抛出的 `Command failed` 里没有真原因（平台错误 JSON 在 stdout、bun 包装器在 stderr），初版只打 message 等于只说「失败了」——与 P2-68 修 `adep site info` 同属一类坑。现在 stderr/stdout 都带（截断 400/800 字符）。
