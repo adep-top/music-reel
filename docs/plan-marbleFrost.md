@@ -1128,3 +1128,32 @@
 - chip 的 `total` 依赖 `count()` 一次全表统计；作品量级进入万级后再评估索引/近似计数。
 - 线上级联失败仍按 best-effort 处理，只是现在会**如实告知**并留结构化日志；未在生产注入故障（夹具全在本地 sim）。
 - 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1`）；不新增 npm 依赖；`output/` 不入库。
+
+## P2-69 项目存储治理——旧 hashed bundle 引用闭包盘点（v3.105）✅ 干跑（2026-12-26；只读脚本 + 四张表，**0 删除**）
+
+**背景**：生产存储 312.95MB 里旧 hashed bundle 占大半（`site/assets/` 868 个 / 139.1MB，`distinct index-*.js` 107 个版本，6 天累积）。此前「不许动」的理由是「删错即白屏 + 无可靠引用判据」；现在判据齐了（`release-manifest.json` 产物身份 + 递归引用闭包），先用只读盘点把对象分成「保留 / 候选 / 算不出」，再让人拍批次。**本轮口径：只出报告，不删一个对象，不加删除接口。**
+
+**先量后改（动手前确认的前置事实）**：
+- `adep storage ls --json` **无分页参数**（`storageList` 只收 `prefix`/`environment`，`node_modules/@adep/cli/dist/index.js:10897`）→ 一次全量 1352 对象 / 328,149,021B / 385KB，端到端 **2272ms**。
+- `adep storage rm <path>` 是**单文件** DELETE（`10931`），CLI 无批量/glob；`adep site deploy` 增量只传变更、**不 prune**——这就是旧 bundle 累积的机制根因。
+- 线上 `index.html` 由平台注入 `window.__ADEP_ENV__`（本地 631B vs 线上 1054B），chunk 引用一致；`sw.js` **无 precache 清单**（runtime cache-first，`MAX_ENTRIES=120`）。
+- `/assets/*` immutable 一年、`/index.html` no-cache、`/release-manifest.json` max-age=60、`/marble-drop/*` max-age=600。
+
+**落地要点**：
+- `scripts/research/storage-inventory.mjs`（新，`bun run report:storage`）：默认**现拉**清单并落快照；`--from-file` 显式离线重放；拉不到重试 3 次后 `exit 1`（绝不静默用旧快照，失败分支用假 CLI 实测过）。
+- 闭包：线上真身 `index.html` 起步 → 静态 `import`/`from"./x.js"`/副作用 import → 动态 `import()` → 并入 manifest `chunks`+`others[]`；CSS `@import`/`url()`；非 import 资源靠 `/assets/…` 字符串命中。闭包 **26 个 assets**，逐条记引用者链。
+- 分类：候选 = 不在闭包 **且** `updatedAt` 早于 7 天 **且** 指纹名（`<name>-<hash8>.ext`）；`site/marble-drop/**` 整前缀保留；黑名单 `videos/ songs/ shares/ uploads/ marble-drop/` 命中即 `exit 2`；非 `assets/` 前缀直接抛错。
+- 产物一致性断言改为**内容优先**：chunk 名/md5/`others[]` 不一致或 `dirty` → `exit 1`；仅 `sha` 不同而 chunk 全等 → warn（发版后的纯文档提交不会让盘点失效）。
+
+**实测真值（两遍跑 + 离线重放逐字一致）**：keep 30 / 3.35MB（1.07%）；**candidate 0 / 0B**；uncertain 861 / 135.84MB（43.41%）；keepPrefix 441 / 27.05MB（8.64%）；protected 20 / 146.70MB（46.88%）；全量 1352 / 312.95MB。**候选为 0 的原因是全部对象 `updatedAt` 最早 2026-12-20（≤6 天），无一跨过 7 天线**；放宽 0 天宽限的规划池 840 个 / 132.19MB（js 745 / 127.53MB、css 95 / 4.66MB），只作规划不入候选。uncertain 另含非指纹音频 2 个 / 3.56MB、历史误部署残渣 19 个 / 0.09MB（`site/src/` 15 + 根级 4），`closureMissing=[]`。
+
+**反证 / 自检**：`--self-test` 6 例全绿（被引用 chunk 必须有非空引用者链 / 8 天前指纹名未引用 → 候选 / `videos/` 注入 → exit 2 / 悬空引用 → 不确定 / 宽限期内与非指纹 → 不确定 / videos 登记 protected）；动态 import 反证在夹具上闭包 7→5、keep 6→5（真机清单上不收缩，因为 manifest 已枚举全部 chunk，动态解析是双保险，报告如实写明）。产物断言反证：改线上快照 `chunks.index.md5` 一个字 → exit 1。
+
+**白屏论证与兜底**：当前版本 26 个 assets 全在闭包内，删未引用对象不影响当前加载；最坏情况 = 旧 HTML 被浏览器/代理/爬虫持有、长开标签页懒加载旧 route chunk、SW 淘汰后回源、历史分享快照内嵌旧资源；`no-cache` 只能削弱不能消除。兜底：分批 + 每批观察 24–72h 并抽样 `verify:prod-markers`；保留最近 N 版（≥当前 + 上一版）入口 chunk；删除前确认备份口径（`site/` 只有 HEAD 产物，删了不可从仓库重建，**不写「可恢复」**）。
+
+**未做 / 取舍**：
+- 本轮 **0 删除**：等用户看报告后拍「删多少、分几批」；批次建议只是排期建议，不是授权。
+- 不做批量删除能力 / 后台清理任务（平台无批量原语，`rm` 单文件，逐条估算 101s~672s）。
+- `site/src/` 残渣与非指纹音频（`demo.m4a` 未被 prod chunk 引用、`long-180s.m4a` 只被 `verify:long` 取用）待人工决策，不进自动链路。
+- 不加任何删除接口到项目代码；真删走平台 CLI 人工执行、有审计。
+- 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1`）；不新增 npm 依赖；`output/` 不入库。

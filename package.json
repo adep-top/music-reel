@@ -77,7 +77,8 @@
     "verify:topbar": "bun scripts/verify/verify-topbar.mjs",
     "verify:share": "bun scripts/verify/verify-share.mjs",
     "verify:export-unsupported": "bun scripts/verify/verify-export-unsupported.mjs",
-    "verify:ai-ui": "bun scripts/verify/verify-ai-config-ui.mjs"
+    "verify:ai-ui": "bun scripts/verify/verify-ai-config-ui.mjs",
+    "report:storage": "node scripts/research/storage-inventory.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
