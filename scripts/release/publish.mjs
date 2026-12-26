@@ -15,6 +15,7 @@ import {
   evaluateIdentity, readLedger, appendLedger, pickSiteIdentity, readLocalManifest, fetchManifest,
   currentRuntime, runtimeCanon,
 } from './identity.mjs'
+import { assertHygiene } from './static-hygiene.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
 const DEFAULT_BASE = 'https://music-reel.adep.top'
@@ -231,6 +232,12 @@ async function main() {
 
       // 8) 本地预检：标记必须在本地产物命中（此阶段线上仍是旧产物，不参与 chunk 名比对）
       setPhase(lock, 'precheck'); abortAt('precheck')
+      // 产物卫生硬拦：site/ 里出现源码/配置/噪声文件，上传前 fatal，不降级 warn。
+      try {
+        assertHygiene(builtDir)
+      } catch (e) {
+        fatal('静态产物卫生未通过：site/ 里出现了会被公开可读的源码/配置（详见 docs/p270-static-hygiene.md）', { violations: e.violations })
+      }
       localReport = await evaluateIdentity({ root, base: args.base, builtDir, simulateMissingMarker: args.simulateMissingMarker })
       const localMissing = localReport.markers.filter((m) => m.localHit === false)
       if (localMissing.length) fatal('本地标记预检未通过：本地产物里找不到标记。', { missing: localMissing.map((m) => m.id) })

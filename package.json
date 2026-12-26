@@ -25,6 +25,7 @@
     "verify:prod-markers": "bun scripts/verify/verify-prod-markers.mjs",
     "verify:prod-markers-env": "bun scripts/verify/verify-prod-markers-env.mjs",
     "verify:ops-entry": "bun scripts/verify/verify-ops-entry.mjs",
+    "verify:static-hygiene": "bun scripts/verify/verify-static-hygiene.mjs",
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",

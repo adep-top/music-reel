@@ -1157,3 +1157,31 @@
 - `site/src/` 残渣与非指纹音频（`demo.m4a` 未被 prod chunk 引用、`long-180s.m4a` 只被 `verify:long` 取用）待人工决策，不进自动链路。
 - 不加任何删除接口到项目代码；真删走平台 CLI 人工执行、有审计。
 - 不碰扣费/积分/发票；不动 `public/marble-drop/*`（`CACHE_VERSION=md-v16`、`LEVEL_VERSION=1`）；不新增 npm 依赖；`output/` 不入库。
+
+## P2-70 线上静态产物卫生 + 源码泄露审计（v3.106）✅ 审计+门禁（2026-12-26；**0 删除**）
+
+**这一轮不是清理轮，是「先证明它有多严重 + 把复发门禁装上」**：用户把 P2-69 里那 19 个「误部署残渣」重新定性为源码泄露风险，优先级提到 bundle 清理之前（bundle A 批正好等 12-27 到期）。
+
+**取证（先取证再动手，判据是 content-type + 首字节，不是状态码）**：
+| 路径 | 码 | content-type | bytes | 判定 |
+| --- | --- | --- | --- | --- |
+| `/src/render/engine.js` 等 15 个 | 200 | `text/javascript` / `text/css` | 89,011 合计 | **源码可读** |
+| `/package.json`、`/tsconfig.json` | 200 | `application/json` | 739 / 265 | **配置可读**（`package.json` 无敏感键命中） |
+| `/.DS_Store` | 200 | `application/octet-stream` | 6,148 | 噪声文件可读（`Bud1`） |
+| `/.hosting.json` | 404 | `application/json` | 188 | `ok-blocked`：平台 `FN_NOT_FOUND` 拦掉，**无配置泄露** |
+| `/src/` | 200 | `text/html` | 1,054 | `ok-spa-fallback`：SPA 壳，**不是目录列举** |
+
+**溯源（逐字节，不猜）**：15 个 `site/src/*` 与 `ad78607^:web/src/*` **全部逐字节相同**（`ad78607` = 迁移提交「前端迁移到 Vue 3 + Vite」，2026-12-20 14:30 +08）；迁移前根 `package.json` 原文 `"site:deploy": "adep site deploy web --spa"` → 当时部署**整个源码目录 `web/`**。`site/package.json`/`tsconfig.json` 与**仓库根** blob 逐字节相同（首提交 `25bb645` 起），而 `ad78607^:web` 树只有 `assets/ index.html src/` → 属更早一次根目录级上传残留（命令不可考，无审计日志，如实记账）。时间线 `03:08:27Z` 根两配置 → `06:17Z` src+DS_Store → `06:30:58Z` 迁移 → `06:33:23Z` 首批 Vite assets。
+
+**根因**：发布对象从「源码目录」换成「构建产物 `site/`」，但 `adep site deploy` **只增量、不 prune**（P2-69 已读 CLI 源码），旧对象永久留在 `site/` 前缀下继续公开可读。**`site/` 不是随便放的目录。**
+
+**门禁（硬拦，不降级 warn）**：
+- `scripts/release/static-hygiene.mjs`（新，单一规则源）：`HYGIENE_RULES`（`^src/`、`\.vue$`、`.DS_Store`、`.hosting.json`、`^tsconfig\.json$`、`^package\.json$`、`.env`、`^node_modules/`）+ `scanBuiltDir` + `assertHygiene` + `PROBE_PATHS` + `classifyProbe` 五态。
+- `scripts/release/publish.mjs`：precheck 阶段、**upload 之前** `assertHygiene(builtDir)`，违例 `fatal(...,{violations})`。
+- `scripts/verify/verify-static-hygiene.mjs`（新，`bun run verify:static-hygiene`）：本地 `site/` 必 0 违例 + 线上 20 条路径逐条分类，`leak` → exit 1。**当前 red：`leak=18 / ok-spa-fallback=1 / ok-blocked=1 / unknown=0`，这是线上现状，不是误报**；清理后必须转绿。
+
+**反证（都真跑过）**：`--self-test` 规则命中 5/5、保留文件 6/6 不误伤、分类器 5 态各一例；`public/src/x.vue` → `bun run release --dry-run --only frontend` 在 **precheck 上传前** fatal，干净树同条件 dry-run 通过；探针重试 1 次 → 3 次（初版 `/src/main.js` 间歇 `unknown 0B` = `leak=17`，**抖一下就少一条红 = 给门禁开后门**）。
+
+**待点头后执行**：18 个对象 / 96,163B 逐条 `adep storage rm`（无批量/glob），删一条复测一条，目标 `ok-404` 或 `ok-spa-fallback`；`site/.hosting.json`（31B，private）不删。账本 `output/p270/delete-ledger.json`（本地未跟踪，可复算）。
+
+**未做 / 边界**：0 删除、0 远端写入；P2-69 A 批 8 个 bundle 押到 12-27 后；未评估平台侧「部署前清空前缀 / prune」能力（写进后续建议，不在本轮）；不碰 `videos/`、`songs/`、`shares/`、`public/marble-drop/*`、扣费/积分/发票；`output/` 不入库。
