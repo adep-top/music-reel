@@ -211,9 +211,19 @@ violations: 1
 
 2. 删除临时夹具后复扫，本地 `site/` 违例恢复 **0**（`scanBuiltDir("site").length === 0`）。
 
-3. **publish 流程对照**：本轮 `publish.mjs` 改动未提交，发布器 baseline 拒绝在脏工作树发布（`主工作树有未提交改动`），因此未跑成 `--dry-run` 构建。门禁调用点已在代码核对：`assertHygiene(builtDir)` 位于 `setPhase(lock, 'precheck')` 块内（`scripts/release/publish.mjs:237`），在 `setPhase(lock, 'upload')`（`:248`）之前；违例即 `fatal(..., { violations })`，不进入上传阶段。
-   - **加入前**：precheck 只做 `evaluateIdentity` 标记/chunk 比对，产物里混入 `src/` 源码不拦，会随 `adep site deploy` 增量上传到线上。
-   - **加入后**：precheck 先过产物卫生硬拦，违例直接 fatal，upload 阶段不进入；`assertHygiene` 模块级抛错已在上面第 1 步实测。
+3. **发布链路端到端反证（真跑，两次 dry-run 对照）**：
+   - 先说清一个容易造假的地方：`publish.mjs` 的构建在**仓库外 detached worktree（`git worktree add --detach <sha>`）** 里做，**主工作树 `site/` 里的临时文件根本不进构建**。所以「往主树 `site/` 塞 `src/x.vue` 再 dry-run」是**无效反证**（precheck 看不到它）。有效做法是让夹具进入被提交的源码树：`public/src/x.vue`（Vite 会把 `public/` 原样拷进产物根）。
+   - **A（干净树，`b4f9bdb`）**：`bun run release --dry-run --only frontend` → 构建 `index=index-DUJ5Gf41.js drop=Drop-DRha1tKn.js sha=b4f9bdb2b82f` → **`本地预检通过`**（卫生门禁未报违例）。随后在「发布后清单门禁」处中止（`shaMatch=false / chunksMatch=true / versionsMatch=true`）——原因是 dry-run 不上传、线上 manifest 仍是上次发布的 `8d2f468`，属 dry-run 既有行为，**不是卫生门禁**。
+   - **B（一次性提交 `2ddc85d`，加 `public/src/x.vue`）**：同命令 → 构建成功后立即
+     ```
+     ✗ 发布中止：静态产物卫生未通过：site/ 里出现了会被公开可读的源码/配置（详见 docs/p270-static-hygiene.md）
+     { "violations": [ { "path": "src/x.vue", "rule": "legacy-src-dir",
+                         "why": "迁移前前端源码目录残留，部署后会被公开可读" } ] }
+     error: script "release" exited with code 1
+     ```
+     **中止点在 upload 之前**（没有 `--dry-run：跳过实际上传` 那行之前的任何上传动作），exit 1。
+   - 跑完立即 `git reset --hard b4f9bdb` 并删掉 `public/src/`，工作树干净、`git log` 无夹具提交残留、`public/` 只剩 `_headers / assets / marble-drop / sw.js`。
+   - **加入前**：precheck 只有 `evaluateIdentity` 标记/chunk 比对，产物里混进 `src/` 源码不拦，会随 `adep site deploy` 增量上传到线上（本轮那 18 个对象就是这么来的）。
 
 ## 6. 根因与复发防护
 
