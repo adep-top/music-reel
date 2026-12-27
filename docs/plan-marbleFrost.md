@@ -1185,3 +1185,32 @@
 **待点头后执行**：18 个对象 / 96,163B 逐条 `adep storage rm`（无批量/glob），删一条复测一条，目标 `ok-404` 或 `ok-spa-fallback`；`site/.hosting.json`（31B，private）不删。账本 `output/p270/delete-ledger.json`（本地未跟踪，可复算）。
 
 **未做 / 边界**：0 删除、0 远端写入；P2-69 A 批 8 个 bundle 押到 12-27 后；未评估平台侧「部署前清空前缀 / prune」能力（写进后续建议，不在本轮）；不碰 `videos/`、`songs/`、`shares/`、`public/marble-drop/*`、扣费/积分/发票；`output/` 不入库。
+
+## P2-71 GitHub Actions 每日巡检链路修复（v3.107）✅ 修复+发布+复跑（2026-12-27；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票）
+
+**背景**：用户报「GitHub CI/CD 报错」。`patrol` 工作流自 12-25 起每日必红、12-22~24 的红因不同；`verify` 工作流绿。
+
+**取证（逐条读日志，不猜）**：
+| 时间 | run | 红在哪 | 根因 |
+| --- | --- | --- | --- |
+| 12-25 起每日 | patrol | `Install Chromium (playwright-core)` exit 127 | 396b390 把 `actions/setup-bun` 换成手解压 `bun-linux-x64.zip` 只软链了 `bun`，**发行包内只有 `bun` 没有 `bunx`** |
+| 12-22~24 | patrol | `Prod patrol (quick)` | ①`MANIFEST_STALE [index]`（部署滞后，12-26 发布 `8d2f468` 后已消散，`verify:prod-markers` 全绿）；②functional A4/A5 红（视频保存配置请求失败，旧包/网关 503 叠加）；③prod-e2e：`ffprobe 异常 {"error":""}` + functional/capture 等 |
+| 12-27 手动触发 52094102390 | patrol | functional 31/2 + D2 fatal；prod-e2e 2 项 | ①CI 基础链路已通（Chromium 安装、verify:all、smoke、prod-markers 全过）；②functional 35 项里：**B1** 移动端路由切换 `scrollY=600`（停在上页滚动位置，复现截图）；**D2** 顶栏 AI 入口 `aiText:""`（P2-65 ④ 已改窄屏只显图标，测试仍按旧文案断言）；**D2/D4 块 fatal**：legacy 编辑器 `.insp-tab:has-text("画面")` `.click()` 30s 超时（`visible, enabled and stable` 的 stable 等 rAF，被渲染循环饿死）；③prod-e2e：成片 `ffprobe {"error":""}`（runner 无 `ffprobe`，`spawnSync` 缺二进制时 `status=null`、`stderr` 空，旧封装只看 status）；悬停首播 10.3s（12-24 同路径 0.2s） |
+
+**落地要点**：
+- `.github/workflows/patrol.yml` / `verify.yml`：手装 bun 步骤补 `sudo ln -sf /opt/bun/bun-linux-x64/bun /usr/local/bin/bunx` + `bunx --version` 自检；patrol 的 apt 安装补 `ffmpeg`（`fonts-noto-cjk ffmpeg`）。
+- `web/src/router.js` + `web/src/App.vue`：新增 `resetScrollTopInstant()`（`window.scrollTo({top:0,left:0,behavior:'instant'})`；实测只有 `instant` 能同步取消在途 smooth 动画——临时改 `style.scrollBehavior='auto'` 再 `scrollTo(0,0)` 不中断动画，`afterInstant=565`）；`<Transition @after-enter="onPageEntered">` 在新页挂载后立即回顶（hash 锚点跳过）；`afterEach` 加 260ms 兜底（路由已变则不碰）。本地复测 374ms `scrollY=0`（旧实现 578–679ms），`verify:topbar` 全绿。
+- `scripts/review/functional.mjs`：D2 改断言 `aria-label` 匹配 /AI/i + 按钮 ≥32×32 + 完整在视口内 + 无横向溢出（对齐 P2-65 ④）；legacy 画面 tab 与 `.seg button` 改 `dispatchEvent('click')`（与既有「声音」tab 同口径）；**GET 接口平台网关 5xx 复探**：只读 GET 的 502/503/504 先挂起，收尾同 URL 同请求头 `fetch` 复探最多 3 次，2xx → `transient{kind:'api-gateway-5xx',probeStatus}`，仍失败 → `errors`（POST/PUT 非幂等请求不适用，保持严格）。
+- `scripts/review/prod-e2e.mjs`：ffprobe 封装先看 `r.error`（缺二进制报「无法执行 ffprobe：ENOENT」）；悬停首播计时从 `hover()` 落定后起算、等待谓词 `polling: 50`（默认 rAF 轮询被软渲染饿死），门槛 ≤5s 不变。
+
+**本地验证**：`verify:topbar` 全绿；`functional.mjs --base=http://127.0.0.1:5173 --cleanup` 35/35 PASS errors 0（B1 `scrollY=0`、D1/D2/D3/D4 全过）；`verify:prod-markers` 发布后通过。
+
+**生产发布**：`bun run release`（本机 FlClash fake-ip 下走既有本地 CONNECT 隧道 + `HTTPS_PROXY` + `adep` 临时 bun 包装，发布后还原 shim）→ 线上 `sha=661c2bf06413`、`index=index-EHntbpnZ.js`、`drop=Drop-DQl8Fuh7.js`、`verify:prod-markers` exit 0。
+
+**CI 复跑**：
+- run 52094102390（修复前基线）：Chromium 安装 / verify:all / smoke / prod-markers 过；functional 31 PASS / 2 FAIL + 1 fatal；prod-e2e 2 错。
+- run 52097300908（verify push）：success。
+- run 52097642682（修复发布后）：**prod-markers / lite / capture / prod-e2e-export 全过**，functional **35/35 PASS** 但 `errors` 1 条背景 `GET /api/videos/:id` 平台网关 502（15 个步骤全过、清理 8 访客 7 videos/7 songs 完成）；`prod-e2e` 复验：成片 ffprobe `572,421B / 32.54s / vp9 1080×1920 / opus`，悬停首播 **0.1s**。→ 补 GET 5xx 收尾复探口径后再跑（见下）。
+- run 52100172999（GET 复探头 + 推送 446b7aa）：**success（总时长约 24 分钟）**——prod-markers 3.3s ok、lite 8.3s ok、**functional 35/35 PASS errors 0**（664.5s，清理 8 访客 7 videos/7 songs）、capture 210.9s ok、prod-e2e-export 118.6s ok（ffprobe `600,114B / 33.02s / vp9 1080×1920 / opus`、悬停首播 0.1s）；`transient=[]`（本轮没再撞上网关 5xx，GET 复探分支只在上一轮 502 现场与本地 `node --check` 层面验证过，未在 CI 实触发）。**每日巡检恢复绿色。**
+
+**未做 / 边界**：不改 `functions/`、不碰 `public/marble-drop/*`（`CACHE_VERSION=md-v16`）、不碰扣费/积分/发票、不新增 npm 依赖；`output/` 不入库；未做平台网关 5xx 的单文件/单请求重试客户端（只在巡检侧判定，不弱化产品断言：非幂等请求与复探仍失败的 GET 一律计 errors）。
