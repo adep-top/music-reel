@@ -27,6 +27,7 @@ const ROOT = resolve(import.meta.dir, '../..')
 const results = []
 const errors = []
 const transient = [] // 基础设施瞬态（如静态资源被平台网关偶发 502），单独记录不判失败
+const suspectApi = [] // 挂起待复探的 GET 接口 5xx（收尾 resolveSuspectApi 复探 2xx 才转瞬态）
 const add = (name, ok, detail) => results.push({ name, ok: !!ok, detail })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -67,9 +68,39 @@ async function newPage(ctx, scope, opts = {}) {
       transient.push({ scope, status: r.status(), url: r.url(), at: new Date().toISOString() })
       return
     }
+    // 只读 GET 接口撞上平台网关 5xx：先挂起，收尾时用同一组请求头直接复探——复探 2xx 证伪「应用接口坏了」才记瞬态，
+    // 复探仍失败照旧进 errors（POST/PUT 等非幂等请求不在此列，一律严格计入 errors）
+    if ([502, 503, 504].includes(r.status()) && r.request().method() === 'GET' && /\/api\//.test(r.url())) {
+      suspectApi.push({ scope, status: r.status(), url: r.url(), at: new Date().toISOString(), headers: r.request().headers() })
+      return
+    }
     errors.push(`[${scope}][http ${r.status()}] ${r.url()}`)
   })
   return page
+}
+
+// 收尾复核挂起的「GET 接口 5xx」：同 URL 同请求头最多探 3 次，2xx 记瞬态（平台网关抖动），否则回填 errors
+async function resolveSuspectApi() {
+  for (const s of suspectApi.splice(0)) {
+    let ok = false
+    let lastStatus = 0
+    let lastErr = ''
+    for (let i = 0; i < 3 && !ok; i++) {
+      if (i) await sleep(400)
+      try {
+        const headers = {}
+        for (const [k, v] of Object.entries(s.headers || {})) {
+          if (/^(host|content-length|connection|accept-encoding)$/i.test(k)) continue
+          headers[k] = v
+        }
+        const res = await fetch(s.url, { headers, signal: AbortSignal.timeout(15000) })
+        lastStatus = res.status
+        ok = res.status >= 200 && res.status < 300
+      } catch (e) { lastErr = e?.message || String(e) }
+    }
+    if (ok) transient.push({ ...s, kind: 'api-gateway-5xx', probeStatus: lastStatus })
+    else errors.push(`[${s.scope}][http ${s.status}] ${s.url}（同头复探 3 次仍失败：${lastStatus || lastErr || 'error'}）`)
+  }
 }
 
 // 慢速 CI / 软件渲染环境：等编辑器画布挂载 + 状态文案就绪，避免在加载中途继续点击/导航（导致 init 晚到拿不到 canvas）
@@ -939,6 +970,7 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
 }
 
 await browser.close()
+await resolveSuspectApi()
 let cleanup = null
 if (CLEANUP) {
   cleanup = await cleanupVisitors(BASE, [...trackedVisitors])
