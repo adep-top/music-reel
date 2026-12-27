@@ -22,7 +22,9 @@ jobs:
           curl -fsSL -o /tmp/bun.zip "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip"
           sudo unzip -q -o /tmp/bun.zip -d /opt/bun
           sudo ln -sf /opt/bun/bun-linux-x64/bun /usr/local/bin/bun
-          bun --version
+          # 发行包只有 bun 本体没有 bunx；不建这个软链，后续 bunx 步骤会 exit 127
+          sudo ln -sf /opt/bun/bun-linux-x64/bun /usr/local/bin/bunx
+          bun --version && bunx --version
       - name: Install deps
         run: bun install
       - name: Verify (no browser)
