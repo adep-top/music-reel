@@ -10,6 +10,7 @@ import Icon from './components/Icon.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
 import { pointsState } from './points.js'
 import { accountState, initAccount, loginWithAdep, logoutAndReset } from './account.js'
+import { resetScrollTopInstant } from './router.js'
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 
@@ -17,6 +18,11 @@ const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
 const route = useRoute()
 const router = useRouter()
 function goPoints() { if (route.path !== '/points') router.push('/points') }
+// 新页入场过渡结束（已挂载）后立即回顶：不依赖 afterEach 里的平滑滚动动画跑完（B1 慢机停在中段）
+function onPageEntered() {
+  if (route.hash) return
+  resetScrollTopInstant()
+}
 const isEditor = computed(() => route.path.startsWith('/editor'))
 watchEffect(() => {
   if (typeof document !== 'undefined') document.body.classList.toggle('app-editor', isEditor.value)
@@ -141,7 +147,7 @@ onBeforeUnmount(() => {
   <main class="page">
     <!-- 以完整路径为 key：同一页面间切换参数（如 /editor/A → /editor/B）时重建组件，等价旧版 hashchange 整页重挂载 -->
     <RouterView v-slot="{ Component, route }">
-      <Transition name="page" mode="out-in">
+      <Transition name="page" mode="out-in" @after-enter="onPageEntered">
         <component :is="Component" v-bind="route.params" :key="route.fullPath" />
       </Transition>
     </RouterView>

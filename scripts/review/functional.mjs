@@ -588,7 +588,7 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
 
 // ---------- D. 第 3 轮 UI 细节回归（R3-03..R3-07） ----------
 {
-  // D1/D2：移动端首页 —— 浮签不压曲名、顶栏 AI 配置带短标签且不溢出（R3-04 / R3-05）
+  // D1/D2：移动端首页 —— 浮签不压曲名、顶栏 AI 配置入口可读可点（P2-65 ④ 后窄屏只显图标 + aria-label）
   const mctx2 = await newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
   const mp2 = await newPage(mctx2, 'D1')
   try {
@@ -604,17 +604,21 @@ await cp.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
       const coversCaption = !!cap && chips.some((r) => hit(r, cap))
       const coversSub = !!sub && chips.some((r) => hit(r, sub))
       const aiBtn = document.querySelector('.ai-cfg-btn')
-      const aiText = aiBtn?.innerText.trim() || ''
+      // P2-65 ④：≤430 窄屏顶栏单行，AI 入口只显图标（短标签「AI」隐藏），语义靠 aria-label + ≥32×32 热区
+      const aiLabel = aiBtn?.getAttribute('aria-label') || ''
       const aiRect = aiBtn?.getBoundingClientRect()
       return {
-        c2Visible, coversCaption, coversSub, aiText,
+        c2Visible, coversCaption, coversSub, aiLabel,
+        aiW: aiRect ? Math.round(aiRect.width) : 0,
+        aiH: aiRect ? Math.round(aiRect.height) : 0,
         aiFullyVisible: !!aiRect && aiRect.width > 0 && aiRect.left >= 0 && aiRect.right <= window.innerWidth,
         overflowX: document.documentElement.scrollWidth - window.innerWidth,
       }
     })
     await mp2.screenshot({ path: join(OUT, `${TAG}-d1-mobile-home-topbar.png`) })
     add('D1 移动端首页浮签不再压住样机曲名 / 副标题（R3-04）', !mh.c2Visible && !mh.coversCaption && !mh.coversSub, mh)
-    add('D2 移动端顶栏 AI 配置入口带「AI」短标签、完整在视口内且无横向溢出（R3-05）', /AI/.test(mh.aiText) && mh.aiFullyVisible && mh.overflowX <= 1, mh)
+    add('D2 移动端顶栏 AI 配置入口为 ≥32×32 图标按钮、aria-label 可读、完整在视口内且无横向溢出（R3-05 / P2-65 ④）',
+      /AI/i.test(mh.aiLabel) && mh.aiW >= 32 && mh.aiH >= 32 && mh.aiFullyVisible && mh.overflowX <= 1, mh)
   } catch (e) {
     errors.push('[D1][fatal] ' + (e.stack || e.message))
   }
@@ -632,15 +636,17 @@ await dp2.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
     await waitEditorReady(dp2)
     await dp2.locator('.insp-tab').first().waitFor({ state: 'visible', timeout: 60000 })
     await sleep(600)
-    await dp2.locator('.insp-tab:has-text("画面")').click({ noWaitAfter: true, timeout: 30000 })
+    // 慢速软件渲染下 Playwright 的「stable」等 rAF 判定可能被渲染循环饿死（30s 超时，2026-12-27 CI 实测），
+    // 与下方「声音」tab 同口径：直接派发 click，Vue 处理器等价触发
+    await dp2.locator('.insp-tab:has-text("画面")').dispatchEvent('click')
     await sleep(500)
     const gradRow = await dp2.locator('.file-row').count()
     await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-gradient.png`) })
-    await dp2.locator('.seg button:has-text("上传背景图")').click({ noWaitAfter: true })
+    await dp2.locator('.seg button:has-text("上传背景图")').dispatchEvent('click')
     await sleep(500)
     const imgRow = await dp2.locator('.file-row').count()
     await dp2.screenshot({ path: join(OUT, `${TAG}-d3-scene-image.png`) })
-    await dp2.locator('.seg button:has-text("渐变底色")').click({ noWaitAfter: true })
+    await dp2.locator('.seg button:has-text("渐变底色")').dispatchEvent('click')
     await sleep(300)
     add('D3 画面 tab 渐变模式不重复显示「上传背景图」行，切到图片模式才出现选图行（R3-06）', gradRow === 0 && imgRow === 1, { gradRow, imgRow })
 

@@ -48,7 +48,9 @@ function ffprobe(file) {
       ['-v', 'error', '-show_entries', 'format=duration,size,format_name:stream=codec_name,width,height,codec_type', '-of', 'json', file],
       { encoding: 'utf8' }
     )
-    if (r.status !== 0) return { error: (r.stderr || '').trim() }
+    // 二进制缺失/不可执行时 r.status 为 null、r.stderr 为空，旧写法只回 {error:''} 看不出原因
+    if (r.error) return { error: `无法执行 ffprobe：${r.error.message || r.error}` }
+    if (r.status !== 0) return { error: (r.stderr || '').trim() || `ffprobe exit ${r.status}` }
     const j = JSON.parse(r.stdout)
     const v = (j.streams || []).find((s) => s.codec_type === 'video') || {}
     const a = (j.streams || []).find((s) => s.codec_type === 'audio') || {}
@@ -349,14 +351,16 @@ async function runExport(isDemo, expectedTitle, opts = {}) {
   const vidHandle = await card.locator('video').elementHandle({ timeout: 20000 })
   if (!vidHandle) throw new Error(`作品库卡片未渲染 <video>：${expectedTitle}`)
   // 悬停即播：<video> 原生 Range 流式播放，不再拼 Blob；记录悬停→首帧/播放就绪耗时（应为秒级）
-  const tG = Date.now()
+  // 计时从 hover 动作落定后开始（Playwright 内部 actionability 的 rAF 稳定性检查受 runner 负载影响，不是播放耗时）；
+  // 等待谓词用 50ms 间隔轮询而非默认 rAF —— 软件渲染 + 视频解码把帧率压低时 rAF 轮询会把判定拖到 10s+（2026-12-27 CI 实测 10.3s / 12-24 同路径 0.2s）
   await card.locator('.thumb').hover()
+  const tG = Date.now()
   let hoverReadyMs = null
   try {
     await page.waitForFunction((el) => {
       if (!el) return false
       return el.readyState >= 2 && el.currentTime > 0 && !el.paused
-    }, vidHandle, { timeout: 20000 })
+    }, vidHandle, { timeout: 20000, polling: 50 })
     hoverReadyMs = Date.now() - tG
   } catch { fail('悬停 20s 内未进入播放（直链流式播放未就绪）') }
   await sleep(900)

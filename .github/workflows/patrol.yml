@@ -36,8 +36,8 @@ jobs:
       - name: Install deps
         run: bun install
 
-      - name: Install CJK fonts (readable screenshots / stable layout)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Install CJK fonts + ffmpeg (readable screenshots / stable layout / prod-e2e ffprobe)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg
 
       - name: Install Chromium (playwright-core)
         run: bunx --bun playwright-core install chromium

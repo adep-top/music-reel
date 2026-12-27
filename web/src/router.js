@@ -38,6 +38,23 @@ const router = createRouter({
   ],
 })
 
+// 立即回顶（绕过 html { scroll-behavior: smooth }）：
+// smooth 滚动动画会和 RouterView 的 out-in 过渡（旧页卸载 / 新页挂载改布局）竞争，
+// 慢机上动画可能被打断，页面停在上一个页面的滚动位置（巡检 B1：移动端 scrollY=600）。
+export function resetScrollTopInstant() {
+  if (typeof window === 'undefined') return
+  try {
+    // behavior:'instant' 会同步取消进行中的平滑滚动并直接跳到 0（实测：改 style.scrollBehavior='auto' 再 scrollTo 不会中断在途 smooth 动画）
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  } catch {
+    const root = document.documentElement
+    const prev = root.style.scrollBehavior
+    root.style.scrollBehavior = 'auto'
+    window.scrollTo(0, 0)
+    root.style.scrollBehavior = prev
+  }
+}
+
 // R1-03 / R1-11：路由切换后回到页面顶部，并清理上一页遗留的轻提示（带 hash 锚点的跳转交给浏览器默认行为）
 router.afterEach((to, _from, failure) => {
   if (failure) return
@@ -49,6 +66,12 @@ router.afterEach((to, _from, failure) => {
   requestAnimationFrame(() => {
     if (!to.hash) window.scrollTo(0, 0)
   })
+  // 过渡（0.18s）结束、新页真正挂载后再做一次立即回顶（兜动画被打断的情况；路由已变则不碰）
+  window.setTimeout(() => {
+    if (to.hash) return
+    if (router.currentRoute.value.fullPath !== to.fullPath) return
+    resetScrollTopInstant()
+  }, 260)
 })
 
 export default router
