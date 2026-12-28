@@ -108,11 +108,17 @@ console.log('\n== 4. NODE_OPTIONS 注入幂等 ==')
   ok(opt6.includes('--trace-warnings') && opt6.includes(PATCH), '既有其它 flag 与新增补丁共存')
   ok((opt6.match(/--require/g) || []).length === 2, '既有 require + 本补丁共 2 个')
 
-  const env = childEnv(process.env, { enabled: true, reason: 'fake-ip', target: '203.0.113.10', hosts: ['adep.top'] }, PATCH)
+  // 基线 env 先清掉本进程可能已被 release 注入的 NODE_OPTIONS / RELEASE_DNS_PATCH*，
+  // 否则从 fullgate（DNS 兜底启用态）里跑这个门禁时，「未启用不注入」会被父进程环境误伤。
+  const baseEnv = { ...process.env, NODE_OPTIONS: '' }
+  delete baseEnv.RELEASE_DNS_PATCH
+  delete baseEnv.RELEASE_DNS_PATCH_TARGET
+  delete baseEnv.RELEASE_DNS_PATCH_HOSTS
+  const env = childEnv(baseEnv, { enabled: true, reason: 'fake-ip', target: '203.0.113.10', hosts: ['adep.top'] }, PATCH)
   ok(env.RELEASE_DNS_PATCH === '1', '启用时子进程开关置 1（补丁脚本直接安装，不再二次探测）')
   ok(env.RELEASE_DNS_PATCH_TARGET === '203.0.113.10', '启用时子进程继承目标 IP 覆盖')
   ok(env.RELEASE_DNS_PATCH_HOSTS === 'adep.top', '启用时子进程继承域名集')
-  const envOff = childEnv(process.env, { enabled: false, reason: 'not-fake-ip', target: DEFAULT_TARGET, hosts: DEFAULT_HOSTS }, PATCH)
+  const envOff = childEnv(baseEnv, { enabled: false, reason: 'not-fake-ip', target: DEFAULT_TARGET, hosts: DEFAULT_HOSTS }, PATCH)
   ok(!('NODE_OPTIONS' in envOff) || !envOff.NODE_OPTIONS.includes('dns-patch'), '未启用时子进程不注入补丁 require')
   ok(envOff.RELEASE_DNS_PATCH === undefined, '未启用时子进程不置兜底开关')
 }
