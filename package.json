@@ -29,6 +29,8 @@
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",
     "verify:drop-hits": "node scripts/verify/verify-drop-hits.mjs",
+    "verify:drop-styles": "node scripts/verify/verify-drop-styles.mjs",
+    "verify:card-templates": "node scripts/verify/verify-card-templates.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",
     "marble:snapshot": "bun scripts/build/snapshot-250.mjs",
     "verify:probe": "bun scripts/verify/probe-layout.mjs",

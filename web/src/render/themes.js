@@ -22,12 +22,15 @@ export const PALETTES = {
   },
 }
 
-// 视觉模板（v3.20 收敛）：主推 marbleFrost，其余 6 套卡面模板各有独立视觉语言；
+// 视觉模板（v3.110 扩到 9 套卡面模板）：主推 marbleFrost，卡面模板各有独立视觉语言；
 // 旧版 marble / marbleGlass 已并入 marbleFrost，旧作品加载时自动迁移。
 export const TEMPLATES = {
   marbleFrost: { name: '弹珠落片 · 霜玻风铃', marble: true, glass: true, frost: true, featured: true, desc: '一字一片的弹珠机关：玻璃球沿轨道下落，撞亮悬在墙上的霜玻拨片，片片必被撞、不丢字。' },
   mist: { name: '雾感毛玻璃', desc: '毛玻璃歌词卡：主题色雾气与缓慢流动的柔光，当前句随进度逐字点亮。' },
   wind: { name: '风铃挂卡', desc: '弧形黄铜挂杆吊起逐字小卡，随风轻摆；气泡球与节拍同步泛光。' },
+  aurora: { name: '极光星轨', desc: '深空底上三层极光缓慢流动，星点按各自相位闪；歌词是发光的星座字，下方星轨跟着唱到的字亮起。' },
+  candy: { name: '糖果甜系', desc: '奶油底色上漂浮软糖与彩点，歌词写在会轻轻摇晃的糖果药丸卡上，逐字变成深色。' },
+  bloom: { name: '花信手账', desc: '纸纹底配水彩晕染与压花标本，歌词是一张带和纸胶带的纸笺，衬线墨字随进度扫过高亮。' },
   neon: { name: '霓虹描边', desc: '合成波夜色与透视网格，霓虹灯管字入场闪烁，配底部进度灯管。' },
   film: { name: '胶片怀旧', desc: '暖棕胶片齿孔框、漏光与颗粒，衬线字幕以打字机逐字显现。' },
   stage: { name: '舞台聚光', desc: '三束追光扫过舞台与浮尘，聚光池里的衬线大字带扫光与进度金线。' },

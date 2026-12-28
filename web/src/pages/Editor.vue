@@ -33,6 +33,7 @@ const DEFAULT_NESTED = {
 const TEMPLATE_ICONS = {
   marbleFrost: 'star', mist: 'layers', wind: 'music',
   neon: 'zap', film: 'film', stage: 'moon', clean: 'layout',
+  aurora: 'sparkles', candy: 'heart', bloom: 'image',
 }
 const INSP_TABS = [
   { key: 'look', label: '风格', icon: 'palette' },

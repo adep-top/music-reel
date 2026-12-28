@@ -16,6 +16,7 @@ import { DropStage, asExportEngine } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
+  DROP_STYLES, normalizeDropStyle, dropStyle,
 } from '../render/mdPlan.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
 import { manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
@@ -137,7 +138,25 @@ const lyricsSource = ref('song')   // song | lrclib | import
 const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
+  style: 'auto',
 })
+
+// 画风模板（v3.110 / P2-74）：auto 保持歌词驱动主题，其余锁定一套贴纸/道具/色板/氛围。
+// 切换走整台重建（道具与贴纸都变了），但拍点与碰撞数不变。
+const styleKey = computed(() => normalizeDropStyle(cfg.style))
+const currentStyle = computed(() => dropStyle(cfg.style))
+function styleSwatch(s) {
+  const cols = s.palette?.length ? s.palette : ['#f7c6dd', '#d9c6f7', '#c6dcf7', '#f7e2c6']
+  return `linear-gradient(135deg, ${cols[0]} 0%, ${cols[1] || cols[0]} 45%, ${cols[2] || cols[3] || cols[0]} 100%)`
+}
+function setStyle(key) {
+  const k = normalizeDropStyle(key)
+  if (k === styleKey.value) return
+  cfg.style = k
+  const s = dropStyle(k)
+  toast(`已切换画风模板：${s.name}`, 'success')
+  scheduleRebuild(0)
+}
 
 let stage = null
 let ctx = null
@@ -538,7 +557,9 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
     .join('|')
   const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
   const sig = manifestSignature(manifest, pics)
-  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits, align, sig }
+  // 画风模板会换掉整组道具（外形占位不同）→ 必须进布局缓存键，否则会拿旧模板的入选版号套新道具
+  const style = styleKey.value
+  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}`, align, sig, style }
 }
 
 function readLayoutCache(key) {
@@ -630,7 +651,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const layoutIdent = props.id || song.value?.id || ''
   const layoutKey = layoutCacheKey(fp, levelVer, layoutIdent)
   // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
-  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}`
+  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}:${styleKey.value}`
   let layoutEntry = null
   let layoutSource = 'build'
   let layoutMiss = 'none'
@@ -677,6 +698,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     lineShifts: cfg.lineShifts,
     align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
     sectionEdits: cfg.sections,
+    style: styleKey.value,
   })
   // 纯数学比选（短曲几毫秒级、长曲用粗预算几秒）；失败（老浏览器/取不到模块）就退化成直接建第一版
   let picked = null
@@ -829,7 +851,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
-      lyricsCount: cfg.lyrics ? cfg.lyrics.length : null, sections: cfg.sections,
+      lyricsCount: cfg.lyrics ? cfg.lyrics.length : null, sections: cfg.sections, style: cfg.style,
       onsetsSource: onsetsSource.value,
     }))
   }
@@ -908,7 +930,7 @@ function applyOnsets(list, peaks, source, ms) {
   const built = buildDropData({
     title: title.value, artist: song.value?.artist || '', durationMs,
     lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
-    offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections,
+    offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections, style: styleKey.value,
   })
   const est = estimateGlobalOffset(built.lyrics?.lines || [], onsets.value, { maxMs: MAX_SHIFT_MS })
   suggested.value = est.offsetMs
@@ -1247,6 +1269,8 @@ async function clearLyrics() {
 
 // ── 分段编辑 ──────────────────────────────────────────────────────
 function themeOfSection(s) {
+  // 显式画风模板：所有段锁定到模板主题（段名括号里写的是模板名，不是主题键）
+  if (styleKey.value !== 'auto') return dropStyle(styleKey.value).theme
   const m = /（([a-z]+)）\s*$/.exec(String(s?.name || ''))
   return m ? m[1] : 'music'
 }
@@ -1374,6 +1398,7 @@ function loadCfgFrom(videoRow) {
   if (typeof d.ambient === 'boolean') cfg.ambient = d.ambient
   if (typeof d.ignorePrecheck === 'boolean') cfg.ignorePrecheck = d.ignorePrecheck
   if (typeof d.lyricsOff === 'boolean') cfg.lyricsOff = d.lyricsOff
+  cfg.style = normalizeDropStyle(d.style)
   cfgLoaded = true
 }
 
@@ -1387,6 +1412,7 @@ function saveCfg() {
       lyrics: cfg.lyrics, lyricsSource: lyricsSource.value,
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
+      style: styleKey.value,
     }
     // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
     api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
@@ -2204,6 +2230,31 @@ onBeforeUnmount(() => {
           <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句</div>
         </div>
 
+        <div class="card style-card" data-testid="style-card">
+          <div class="row between">
+            <h2>画风模板</h2>
+            <span class="dim" data-testid="style-current">{{ currentStyle.name }}</span>
+          </div>
+          <div class="style-grid" role="radiogroup" aria-label="画风模板">
+            <button
+              v-for="s in DROP_STYLES" :key="s.key" type="button"
+              class="style-chip" :class="{ active: styleKey === s.key }"
+              :aria-checked="styleKey === s.key" role="radio"
+              :disabled="loading || exporting"
+              :data-style="s.key" :data-testid="`style-${s.key}`"
+              :title="s.desc"
+              @click="setStyle(s.key)"
+            >
+              <span class="sw" :style="s.key === 'auto' ? null : { background: styleSwatch(s) }">
+                <Icon v-if="s.key === 'auto'" name="wand" :size="14" />
+              </span>
+              <b>{{ s.name }}</b>
+            </button>
+          </div>
+          <p class="hint tight">{{ currentStyle.desc }}</p>
+          <p class="hint tight">换模板只改贴纸 / 道具 / 墙色 / 氛围，拍点和碰撞次数不变；分段里手动改过的墙色、道具仍然优先。</p>
+        </div>
+
         <div class="card">
           <h2>相位与对位校准</h2>
           <div class="row wrap tight">
@@ -2547,6 +2598,23 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 .thumbs figure { margin: 0; }
 .thumbs img { display: block; width: 100%; border-radius: 6px; border: 1px solid rgba(255,255,255,.12); }
 .thumbs figure.bad img { border-color: #ff8f8f; box-shadow: 0 0 0 1px rgba(255,120,120,.5); }
+
+/* 画风模板（v3.110 / P2-74）：2 列小卡，色板做主视觉，手机上单手可点 */
+.style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0 6px; }
+.style-chip {
+  display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 6px 8px;
+  border-radius: 12px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .16s, background .16s, transform .12s;
+}
+.style-chip:active { transform: scale(.98); }
+.style-chip b { font-size: 12.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.style-chip .sw {
+  flex: 0 0 26px; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+  background: linear-gradient(135deg, rgba(255,255,255,.24), rgba(255,255,255,.08));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+}
+.style-chip.active { border-color: rgba(143,212,255,.65); background: rgba(143,212,255,.14); box-shadow: 0 0 0 1px rgba(143,212,255,.25); }
+.style-chip:disabled { opacity: .55; cursor: default; }
 .thumbs figcaption { font-size: 9px; opacity: .6; margin-top: 2px; text-align: center; }
 .good { color: #b6f2d2; }
 .spin { animation: spin 1s linear infinite; }

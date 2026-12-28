@@ -1455,6 +1455,543 @@ function neonOverlay(ctx, ms, env) {
   ctx.restore()
 }
 
+
+// ============================================================
+// aurora 极光星轨（v3.110 / P2-74）
+// 深空底 + 三层极光带 + 星点；歌词是发光的星座字，下方一串点连成星轨。
+// ============================================================
+
+function auroraBackdrop(ctx, ms, env) {
+  const { W, H, palette } = env
+  const { a, b, cols, warm } = templateAccents(palette)
+  ctx.save()
+  const sky = ctx.createLinearGradient(0, 0, 0, H)
+  sky.addColorStop(0, mixHex('#070b1e', cols[0], 0.14))
+  sky.addColorStop(0.55, '#0a1129')
+  sky.addColorStop(1, mixHex('#090f22', cols[2] || cols[0], 0.1))
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, W, H)
+  // 星点：位置固定，亮度按各自相位闪
+  for (let i = 0; i < 120; i++) {
+    const x = prand(i + 3) * W
+    const y = prand(i + 71) * H * 0.88
+    const tw = 0.5 + 0.5 * Math.sin(ms / (900 + prand(i + 5) * 1400) + i * 1.7)
+    ctx.fillStyle = hexA('#ffffff', 0.18 + 0.55 * tw * (0.35 + prand(i + 11) * 0.65))
+    ctx.beginPath(); ctx.arc(x, y, 0.8 + prand(i + 31) * 1.9, 0, Math.PI * 2); ctx.fill()
+  }
+  // 极光带：三条模糊的宽幅波浪（像发光的雾），再叠几条细亮丝
+  ctx.globalCompositeOperation = 'lighter'
+  const tints = [a, mixHex(b, '#7fe7ff', 0.35), warm]
+  const waveY = (x, k, amp) => H * (0.3 + k * 0.075)
+    + Math.sin(x / (190 + k * 52) + ms / (3000 + k * 820) + k * 1.9) * amp
+    + Math.sin(x / 63 - ms / (4600 + k * 600)) * amp * 0.32
+  for (let k = 0; k < 3; k++) {
+    const amp = H * (0.05 + k * 0.016)
+    const tint = tints[k]
+    const baseY = H * (0.3 + k * 0.075)
+    const g = ctx.createLinearGradient(0, baseY - amp * 4, 0, baseY + amp * 10)
+    g.addColorStop(0, hexA(tint, 0))
+    g.addColorStop(0.3, hexA(tint, 0.2))
+    g.addColorStop(0.6, hexA(mixHex(tint, '#9ff2ff', 0.45), 0.1))
+    g.addColorStop(1, hexA(tint, 0))
+    ctx.fillStyle = g
+    ctx.filter = 'blur(26px)'
+    ctx.beginPath()
+    ctx.moveTo(-12, H)
+    for (let x = -12; x <= W + 12; x += 16) ctx.lineTo(x, waveY(x, k, amp))
+    ctx.lineTo(W + 12, H)
+    ctx.closePath(); ctx.fill()
+    ctx.filter = 'none'
+    // 细亮丝：同一波形的极高光
+    ctx.strokeStyle = hexA(mixHex(tint, '#ffffff', 0.55), 0.5)
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    for (let x = -12; x <= W + 12; x += 16) {
+      const y = waveY(x, k, amp) + amp * 0.55
+      if (x === -12) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+    }
+    ctx.stroke()
+  }
+  ctx.globalCompositeOperation = 'source-over'
+  // 地平线光晕
+  const hg = ctx.createRadialGradient(W * 0.5, H * 0.83, 8, W * 0.5, H * 0.83, H * 0.4)
+  hg.addColorStop(0, hexA(mixHex(a, '#ffffff', 0.3), 0.2))
+  hg.addColorStop(1, 'rgba(0,0,0,0)')
+  ctx.fillStyle = hg
+  ctx.fillRect(0, H * 0.58, W, H * 0.42)
+  ctx.restore()
+}
+
+function auroraLyrics(ctx, ms, env) {
+  const { W, H, cfg, palette } = env
+  const st = lyricState(env, ms)
+  if (!st) return
+  const { a, b, cols } = templateAccents(palette)
+  const fam = '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif'
+  const size = clamp((cfg.text?.size || 44) + 26, 50, 86)
+  const lineH = size * 1.3
+  const maxW = W * 0.74
+  ctx.save()
+  ctx.font = `700 ${size}px ${fam}`
+  const wrapped = wrapText(ctx, st.lines[st.idx].text, maxW)
+  let bw = 0
+  for (const l of wrapped) bw = Math.max(bw, widthOf(ctx, l))
+  const cx = W / 2
+  const cy = H * 0.6
+  const totalChars = Math.max(1, wrapped.join('').length)
+  const lit = Math.floor(st.progress * totalChars + 0.0001)
+  const enter = easeOutCubic(clamp01(st.elapsed / 420))
+  ctx.globalAlpha = enter
+  // 文字底衬：一块被压暗的夜空，保证极光再亮歌词也读得清
+  const scrimTop = cy - size * 2.2
+  const scrimH = size * 5.4
+  const scrim = ctx.createLinearGradient(0, scrimTop, 0, scrimTop + scrimH)
+  scrim.addColorStop(0, 'rgba(5,10,24,0)')
+  scrim.addColorStop(0.2, 'rgba(5,10,24,0.46)')
+  scrim.addColorStop(0.62, 'rgba(5,10,24,0.46)')
+  scrim.addColorStop(1, 'rgba(5,10,24,0)')
+  ctx.fillStyle = scrim
+  ctx.fillRect(0, scrimTop, W, scrimH)
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  // 星座连线（字下方）：亮点数量跟着唱到的字走
+  const railY = cy + ((wrapped.length - 1) * lineH) / 2 + size * 0.92
+  const x0 = cx - bw / 2, x1 = cx + bw / 2
+  ctx.strokeStyle = hexA(mixHex(a, '#ffffff', 0.25), 0.4)
+  ctx.lineWidth = 1.6
+  ctx.beginPath(); ctx.moveTo(x0, railY); ctx.lineTo(x1, railY); ctx.stroke()
+  const dots = 18
+  for (let i = 0; i < dots; i++) {
+    const px = x0 + ((x1 - x0) * i) / (dots - 1)
+    const on = i / (dots - 1) <= st.progress + 0.02
+    const rad = on ? 2.6 + 1.4 * Math.sin(ms / 240 + i) : 1.5
+    if (on) {
+      ctx.shadowColor = hexA(mixHex(b, '#bfe9ff', 0.4), 0.9)
+      ctx.shadowBlur = 14
+    }
+    ctx.fillStyle = hexA(on ? mixHex(b, '#ffffff', 0.35) : '#8ea0c8', on ? 0.95 : 0.3)
+    ctx.beginPath(); ctx.arc(px, railY, rad, 0, Math.PI * 2); ctx.fill()
+    ctx.shadowBlur = 0
+  }
+  // 正文：发光白字，逐字点亮
+  let ci = 0
+  wrapped.forEach((wl, li) => {
+    let px = cx - bw / 2
+    const ty = cy - ((wrapped.length - 1) * lineH) / 2 + li * lineH
+    for (const ch of Array.from(wl)) {
+      const isLit = ci < lit
+      ctx.shadowColor = hexA(cols[0] || a, isLit ? 0.7 : 0.25)
+      ctx.shadowBlur = isLit ? 28 : 8
+      ctx.fillStyle = hexA(isLit ? '#ffffff' : '#c2d3f4', isLit ? 1 : 0.62)
+      ctx.fillText(ch, px, ty)
+      px += widthOf(ctx, ch)
+      ci++
+    }
+  })
+  ctx.shadowBlur = 0
+  // 上一句 / 下一句
+  ctx.textAlign = 'center'
+  ctx.font = `500 ${Math.round(size * 0.46)}px ${fam}`
+  if (st.idx > 0) {
+    ctx.fillStyle = 'rgba(160,180,220,0.34)'
+    ctx.fillText(st.lines[st.idx - 1].text, cx, cy - ((wrapped.length - 1) * lineH) / 2 - size * 0.86)
+  }
+  if (st.idx + 1 < st.lines.length) {
+    ctx.fillStyle = 'rgba(190,210,245,0.46)'
+    ctx.fillText(st.lines[st.idx + 1].text, cx, railY + size * 0.86)
+  }
+  ctx.restore()
+}
+
+function auroraOverlay(ctx, ms, env) {
+  const { W, H } = env
+  ctx.save()
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.28, W / 2, H / 2, H * 0.78)
+  vg.addColorStop(0, 'rgba(0,0,0,0)')
+  vg.addColorStop(1, 'rgba(2,4,14,0.55)')
+  ctx.fillStyle = vg
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+}
+
+// ============================================================
+// candy 糖果甜系（v3.110 / P2-74）
+// 奶油底色 + 彩色圆点与软糖；歌词写在会轻微摇晃的糖果药丸卡上。
+// ============================================================
+
+function candyBackdrop(ctx, ms, env) {
+  const { W, H, palette } = env
+  const { cols, a, b, warm } = templateAccents(palette)
+  ctx.save()
+  const bg = ctx.createLinearGradient(0, 0, W * 0.35, H)
+  bg.addColorStop(0, mixHex(cols[1] || cols[0], '#fffaf2', 0.4))
+  bg.addColorStop(0.55, mixHex(cols[0], '#fff2f7', 0.34))
+  bg.addColorStop(1, mixHex(cols[3] || cols[0], '#fff6e4', 0.32))
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, W, H)
+  // 大块柔光
+  for (const [gx, gy, gr, c, al] of [[W * 0.16, H * 0.14, W * 0.46, a, 0.34], [W * 0.88, H * 0.3, W * 0.4, b, 0.28], [W * 0.46, H * 0.9, W * 0.55, warm, 0.3]]) {
+    const g = ctx.createRadialGradient(gx, gy, 4, gx, gy, gr)
+    g.addColorStop(0, hexA(c, al))
+    g.addColorStop(1, hexA(c, 0))
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+  }
+  // 圆点阵（缓慢漂移）
+  const dotCols = [a, b, warm, cols[2] || a]
+  for (let r = 0; r < 14; r++) {
+    for (let c = 0; c < 9; c++) {
+      const off = (r % 2) * 32
+      const x = ((c * (W / 8) + off + ms / 120) % (W + 120)) - 60
+      const y = 60 + r * 62 + Math.sin(ms / 1500 + r + c) * 6
+      ctx.fillStyle = hexA(dotCols[(r + c) % dotCols.length], 0.3)
+      ctx.beginPath(); ctx.arc(x, y, 6 + ((r + c) % 3) * 2.4, 0, Math.PI * 2); ctx.fill()
+    }
+  }
+  // 漂浮软糖：椭圆 + 高光 + 糖霜点
+  for (let i = 0; i < 10; i++) {
+    const x = prand(i + 21) * W
+    const y = prand(i + 57) * H
+    const rot = (prand(i + 9) - 0.5) * 0.7 + Math.sin(ms / 1600 + i) * 0.08
+    const rw = 26 + prand(i + 3) * 26, rh = rw * 0.58
+    const col = cols[i % cols.length]
+    ctx.save()
+    ctx.translate(x, y + Math.sin(ms / 900 + i) * 8)
+    ctx.rotate(rot)
+    ctx.globalAlpha = 0.95
+    ctx.shadowColor = hexA(col, 0.5)
+    ctx.shadowBlur = 22
+    ctx.shadowOffsetY = 10
+    const gg = ctx.createLinearGradient(0, -rh, 0, rh)
+    gg.addColorStop(0, mixHex(col, '#ffffff', 0.18))
+    gg.addColorStop(1, mixHex(col, '#7d2f5c', 0.28))
+    ctx.fillStyle = gg
+    roundRect(ctx, -rw / 2, -rh / 2, rw, rh, rh / 2)
+    ctx.fill()
+    ctx.shadowBlur = 0
+    ctx.shadowOffsetY = 0
+    ctx.fillStyle = 'rgba(255,255,255,0.78)'
+    roundRect(ctx, -rw * 0.3, -rh * 0.34, rw * 0.3, rh * 0.18, rh * 0.09)
+    ctx.fill()
+    // 糖针
+    for (let k = 0; k < 5; k++) {
+      const sx = -rw * 0.2 + prand(i * 7 + k) * rw * 0.44
+      const sy = -rh * 0.1 + prand(i * 11 + k) * rh * 0.34
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'
+      ctx.beginPath(); ctx.arc(sx, sy, 1.6, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
+function candyLyrics(ctx, ms, env) {
+  const { W, H, cfg, palette } = env
+  const st = lyricState(env, ms)
+  if (!st) return
+  const { cols, a } = templateAccents(palette)
+  const mode = cfg.lyricMode || 'cards'
+  const fam = '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif'
+  const size = clamp((cfg.text?.size || 44) + 18, 44, 72)
+  const lineH = size * 1.52
+  const maxW = W * 0.7
+  ctx.save()
+  ctx.font = `800 ${size}px ${fam}`
+  const wrapped = wrapText(ctx, st.lines[st.idx].text, maxW)
+  let bw = 0
+  for (const l of wrapped) bw = Math.max(bw, widthOf(ctx, l))
+  const cy = H * 0.47
+  const enter = easeOutCubic(clamp01(st.elapsed / 360))
+  const totalChars = Math.max(1, wrapped.join('').length)
+  const lit = Math.floor(st.progress * totalChars + 0.0001)
+  const ink = '#43243c'
+  let ci = 0
+  wrapped.forEach((wl, li) => {
+    const ty = cy + (li - (wrapped.length - 1) / 2) * lineH
+    const cardW = Math.max(bw + 96, 320)
+    const cardH = size * 1.3 + 34
+    const rot = Math.sin(ms / 1400 + li * 1.1) * 0.012
+    const col = cols[li % cols.length]
+    ctx.save()
+    ctx.globalAlpha = enter
+    ctx.translate(W / 2, ty)
+    ctx.rotate(rot)
+    if (mode === 'cards') {
+      ctx.save()
+      ctx.shadowColor = hexA(col, 0.5)
+      ctx.shadowBlur = 34
+      ctx.shadowOffsetY = 14
+      const g = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2)
+      g.addColorStop(0, mixHex(col, '#ffffff', 0.42))
+      g.addColorStop(0.55, mixHex(col, '#ffffff', 0.16))
+      g.addColorStop(1, mixHex(col, '#7b3f6b', 0.1))
+      ctx.fillStyle = g
+      roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, cardH / 2)
+      ctx.fill()
+      ctx.restore()
+      // 高光 + 左侧糖纸拧结
+      ctx.fillStyle = 'rgba(255,255,255,0.5)'
+      roundRect(ctx, -cardW / 2 + 26, -cardH / 2 + 9, cardW * 0.24, cardH * 0.13, cardH * 0.07)
+      ctx.fill()
+      ctx.fillStyle = hexA(mixHex(col, '#ffffff', 0.15), 0.85)
+      ctx.beginPath()
+      ctx.moveTo(-cardW / 2 - 2, -12); ctx.lineTo(-cardW / 2 - 26, -26); ctx.lineTo(-cardW / 2 - 26, 2); ctx.closePath(); ctx.fill()
+      ctx.beginPath()
+      ctx.moveTo(cardW / 2 + 2, -12); ctx.lineTo(cardW / 2 + 26, -26); ctx.lineTo(cardW / 2 + 26, 2); ctx.closePath(); ctx.fill()
+      // 糖霜小点
+      for (let k = 0; k < 7; k++) {
+        ctx.fillStyle = hexA('#ffffff', 0.6)
+        ctx.beginPath(); ctx.arc(-cardW / 2 + 18 + prand(k + 40) * (cardW - 36), -cardH / 2 + 10 + prand(k + 61) * 10, 1.6, 0, Math.PI * 2); ctx.fill()
+      }
+    }
+    // 逐字：未唱到的字半透明
+    ctx.font = `800 ${size}px ${fam}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    let px = -bw / 2
+    for (const ch of Array.from(wl)) {
+      const isLit = ci < lit
+      ctx.fillStyle = hexA(ink, isLit ? 1 : 0.42)
+      ctx.fillText(ch, px, 0)
+      px += widthOf(ctx, ch)
+      ci++
+    }
+    ctx.restore()
+  })
+  // 上一句 / 下一句
+  ctx.globalAlpha = 1
+  ctx.textAlign = 'center'
+  ctx.font = `700 ${Math.round(size * 0.5)}px ${fam}`
+  if (st.idx > 0) {
+    ctx.fillStyle = hexA(ink, 0.28)
+    ctx.fillText(st.lines[st.idx - 1].text, W / 2, cy - (wrapped.length * lineH) / 2 - 26)
+  }
+  if (st.idx + 1 < st.lines.length) {
+    ctx.fillStyle = hexA(ink, 0.4)
+    ctx.fillText(st.lines[st.idx + 1].text, W / 2, cy + (wrapped.length * lineH) / 2 + 30)
+  }
+  // 底部糖果进度条
+  const barW = W * 0.5, barY = H * 0.9
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'
+  roundRect(ctx, W / 2 - barW / 2, barY, barW, 9, 4.5); ctx.fill()
+  const pg = ctx.createLinearGradient(W / 2 - barW / 2, 0, W / 2 + barW / 2, 0)
+  pg.addColorStop(0, hexA(a, 0.95))
+  pg.addColorStop(1, hexA(cols[2] || a, 0.95))
+  ctx.fillStyle = pg
+  roundRect(ctx, W / 2 - barW / 2, barY, Math.max(10, barW * st.progress), 9, 4.5); ctx.fill()
+  ctx.restore()
+}
+
+function candyOverlay(ctx, ms, env) {
+  const { W, H } = env
+  ctx.save()
+  const vg = ctx.createRadialGradient(W / 2, H * 0.45, H * 0.3, W / 2, H * 0.5, H * 0.85)
+  vg.addColorStop(0, 'rgba(0,0,0,0)')
+  vg.addColorStop(1, 'rgba(120,70,90,0.16)')
+  ctx.fillStyle = vg
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+}
+
+// ============================================================
+// bloom 花信手账（v3.110 / P2-74）
+// 纸张底 + 水彩晕染 + 压花标本；歌词是一张撕边纸笺，末尾盖一枚小花章。
+// ============================================================
+
+function bloomBackdrop(ctx, ms, env) {
+  const { W, H, palette } = env
+  const { cols, a, b, warm } = templateAccents(palette)
+  ctx.save()
+  const bg = ctx.createLinearGradient(0, 0, W * 0.2, H)
+  bg.addColorStop(0, mixHex(warm, '#fdfaf3', 0.6))
+  bg.addColorStop(0.55, mixHex(cols[1] || cols[0], '#fdfaf1', 0.68))
+  bg.addColorStop(1, mixHex(cols[0], '#fbf6ea', 0.66))
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, W, H)
+  // 水彩晕染
+  for (let i = 0; i < 5; i++) {
+    const gx = prand(i + 13) * W
+    const gy = prand(i + 47) * H
+    const gr = W * (0.22 + prand(i + 5) * 0.2)
+    const c = [a, b, warm, cols[2] || a][i % 4]
+    const g = ctx.createRadialGradient(gx, gy, gr * 0.1, gx, gy, gr)
+    g.addColorStop(0, hexA(c, 0.14))
+    g.addColorStop(0.7, hexA(c, 0.05))
+    g.addColorStop(1, hexA(c, 0))
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+  }
+  // 压花：细茎 + 两片叶 + 小花（左上、右下各一株）
+  const drawSprig = (x, y, s, rot, col) => {
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(rot)
+    ctx.strokeStyle = hexA(mixHex(col, '#6d7a4e', 0.5), 0.55)
+    ctx.lineWidth = 2.2 * s
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(8 * s, -40 * s, 4 * s, -92 * s); ctx.stroke()
+    for (const [lx, ly, ang] of [[2, -28, -0.7], [5, -52, 0.9], [4, -72, -0.5]]) {
+      ctx.save()
+      ctx.translate(lx * s, ly * s)
+      ctx.rotate(ang)
+      ctx.fillStyle = hexA(col, 0.5)
+      ctx.beginPath(); ctx.ellipse(14 * s, 0, 16 * s, 7 * s, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.restore()
+    }
+    ctx.fillStyle = hexA(mixHex(col, '#f1b7c8', 0.4), 0.6)
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2 + Math.sin(ms / 2400) * 0.03
+      ctx.beginPath(); ctx.ellipse(4 * s + Math.cos(ang) * 8 * s, -96 * s + Math.sin(ang) * 8 * s, 7 * s, 4.4 * s, ang, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.restore()
+  }
+  drawSprig(W * 0.14, H * 0.3, 1.15, -0.25, a)
+  drawSprig(W * 0.87, H * 0.74, 1.35, Math.PI + 0.2, b)
+  // 纸纹横线（很淡的稿纸感）
+  ctx.strokeStyle = 'rgba(90,74,52,0.05)'
+  ctx.lineWidth = 1.4
+  for (let y = H * 0.16; y < H * 0.9; y += 58) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function bloomLyrics(ctx, ms, env) {
+  const { W, H, cfg, palette } = env
+  const st = lyricState(env, ms)
+  if (!st) return
+  const { cols, a, warm } = templateAccents(palette)
+  const mode = cfg.lyricMode || 'cards'
+  const fam = '"Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif'
+  const size = clamp((cfg.text?.size || 44) + 16, 42, 70)
+  const lineH = size * 1.42
+  const maxW = W * 0.62
+  ctx.save()
+  ctx.font = `600 ${size}px ${fam}`
+  const wrapped = wrapText(ctx, st.lines[st.idx].text, maxW)
+  let bw = 0
+  for (const l of wrapped) bw = Math.max(bw, widthOf(ctx, l))
+  const padX = 64, padY = 56
+  const cardW = Math.max(bw + padX * 2, 420)
+  const cardH = wrapped.length * lineH + padY * 2
+  const cx = W / 2
+  const cy = H * 0.47
+  const enter = easeOutCubic(clamp01(st.elapsed / 420))
+  const ink = '#3c352a'
+  const totalChars = Math.max(1, wrapped.join('').length)
+  const lit = Math.floor(st.progress * totalChars + 0.0001)
+  ctx.globalAlpha = enter
+  if (mode === 'cards') {
+    ctx.save()
+    ctx.translate(cx, cy + (1 - enter) * 26)
+    // 纸笺阴影
+    ctx.save()
+    ctx.shadowColor = 'rgba(60,45,30,0.28)'
+    ctx.shadowBlur = 46
+    ctx.shadowOffsetY = 18
+    ctx.fillStyle = mixHex(cols[3] || cols[0], '#fffdf7', 0.72)
+    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 6)
+    ctx.fill()
+    ctx.restore()
+    // 纸面渐变 + 撕边（底边小锯齿）
+    const pg = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2)
+    pg.addColorStop(0, 'rgba(255,255,252,0.96)')
+    pg.addColorStop(1, hexA(mixHex(cols[2] || cols[0], '#fdf7ea', 0.7), 0.96))
+    ctx.fillStyle = pg
+    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 6)
+    ctx.fill()
+    // 顶部和纸胶带
+    ctx.save()
+    ctx.translate(-cardW * 0.26, -cardH / 2 - 4)
+    ctx.rotate(-0.11)
+    ctx.fillStyle = hexA(mixHex(a, '#ffffff', 0.2), 0.55)
+    ctx.fillRect(-70, -13, 140, 26)
+    ctx.fillStyle = hexA('#ffffff', 0.35)
+    for (let i = -60; i < 70; i += 18) ctx.fillRect(i, -13, 6, 26)
+    ctx.restore()
+    // 高亮扫过的底色（跟着进度）
+    const hlW = (cardW - padX * 2) * st.progress
+    if (hlW > 14) {
+      ctx.fillStyle = hexA(warm, 0.34)
+      roundRect(ctx, -cardW / 2 + padX, -size * 0.72, hlW, cardH - padY * 2 + size * 0.5, 8)
+      ctx.fill()
+    }
+    // 左下角小花章
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2
+      ctx.fillStyle = hexA(a, 0.32)
+      ctx.beginPath(); ctx.ellipse(-cardW / 2 + 42 + Math.cos(ang) * 9, cardH / 2 - 34 + Math.sin(ang) * 9, 8, 5, ang, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.fillStyle = hexA(warm, 0.6)
+    ctx.beginPath(); ctx.arc(-cardW / 2 + 42, cardH / 2 - 34, 3.4, 0, Math.PI * 2); ctx.fill()
+    // 正文逐字
+    ctx.font = `600 ${size}px ${fam}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    let ci = 0
+    wrapped.forEach((wl, li) => {
+      let px = -bw / 2
+      const ty = -cardH / 2 + padY + size * 0.7 + li * lineH
+      for (const ch of Array.from(wl)) {
+        const on = ci < lit
+        ctx.fillStyle = hexA(ink, on ? 1 : 0.42)
+        ctx.fillText(ch, px, ty)
+        px += widthOf(ctx, ch)
+        ci++
+      }
+    })
+    // 底部细进度线
+    ctx.fillStyle = hexA(ink, 0.12)
+    roundRect(ctx, -cardW / 2 + padX, cardH / 2 - 34, cardW - padX * 2, 4, 2); ctx.fill()
+    ctx.fillStyle = hexA(mixHex(a, '#8b6a3f', 0.3), 0.9)
+    roundRect(ctx, -cardW / 2 + padX, cardH / 2 - 34, Math.max(6, (cardW - padX * 2) * st.progress), 4, 2); ctx.fill()
+    ctx.restore()
+  } else {
+    // 纯文字：纸面不画卡，直接衬线字 + 高亮
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `600 ${size}px ${fam}`
+    wrapped.forEach((wl, li) => {
+      const ty = cy + (li - (wrapped.length - 1) / 2) * lineH
+      const tw = widthOf(ctx, wl)
+      ctx.fillStyle = hexA(warm, 0.35)
+      roundRect(ctx, cx - tw / 2 - 10, ty - size * 0.7, (tw + 20) * st.progress, size * 1.4, 6); ctx.fill()
+      ctx.fillStyle = hexA(ink, 0.95)
+      ctx.fillText(wl, cx, ty)
+    })
+  }
+  // 上一句 / 下一句
+  ctx.globalAlpha = 1
+  ctx.textAlign = 'center'
+  ctx.font = `500 ${Math.round(size * 0.52)}px ${fam}`
+  if (st.idx > 0) {
+    ctx.fillStyle = hexA(ink, 0.3)
+    ctx.fillText(st.lines[st.idx - 1].text, cx, cy - cardH / 2 - 38)
+  }
+  if (st.idx + 1 < st.lines.length) {
+    ctx.fillStyle = hexA(ink, 0.4)
+    ctx.fillText(st.lines[st.idx + 1].text, cx, cy + cardH / 2 + 44)
+  }
+  ctx.restore()
+}
+
+function bloomOverlay(ctx, ms, env) {
+  const { W, H } = env
+  ctx.save()
+  // 纸面颗粒（固定位置，不闪）
+  for (let i = 0; i < 260; i++) {
+    const x = prand(i + 101) * W
+    const y = prand(i + 211) * H
+    ctx.fillStyle = `rgba(90,74,52,${(0.02 + prand(i + 7) * 0.03).toFixed(3)})`
+    ctx.fillRect(x, y, 1.2, 1.2)
+  }
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.34, W / 2, H / 2, H * 0.82)
+  vg.addColorStop(0, 'rgba(0,0,0,0)')
+  vg.addColorStop(1, 'rgba(70,52,30,0.2)')
+  ctx.fillStyle = vg
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+}
+
 const RENDERERS = {
   mist: { backdrop: mistBackdrop, lyrics: mistLyrics, overlay: null },
   neon: { backdrop: neonBackdrop, lyrics: neonLyrics, overlay: neonOverlay },
@@ -1462,6 +1999,9 @@ const RENDERERS = {
   stage: { backdrop: stageBackdrop, lyrics: stageLyrics, overlay: stageOverlay },
   clean: { backdrop: cleanBackdrop, lyrics: cleanLyrics, overlay: null },
   wind: { backdrop: windBackdrop, lyrics: windLyrics, overlay: windOverlay },
+  aurora: { backdrop: auroraBackdrop, lyrics: auroraLyrics, overlay: auroraOverlay },
+  candy: { backdrop: candyBackdrop, lyrics: candyLyrics, overlay: candyOverlay },
+  bloom: { backdrop: bloomBackdrop, lyrics: bloomLyrics, overlay: bloomOverlay },
 }
 
 export const CARD_TEMPLATE_KEYS = Object.keys(RENDERERS)

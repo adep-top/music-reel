@@ -56,6 +56,7 @@ steps.push(['prod-markers 抓取判定反证（取不到≠没有，离线 stub�
 steps.push(['建台确定性（假时钟/锁版/旧 deadlineMs 忽略）', 'bun', ['scripts/verify/verify-determinism.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
 steps.push(['P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍）', 'bun', ['scripts/verify/verify-drop-hits.mjs']])
+steps.push(['P2-74 纸墙画风模板（9 档锁主题/球色/墙色，拍点不变）', 'bun', ['scripts/verify/verify-drop-styles.mjs']])
 // 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s）。
 // 基线在 output/ 下不入库（.gitignore）：CI/新克隆没有基线时跳过，本地有基线照旧强制跑；
 // --with-snapshot 可强制跑（无基线会 exit 2，属预期）。
@@ -129,5 +130,8 @@ if (!run('P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非
 }
 if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复', 'bun', ['scripts/verify/verify-export-unsupported.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export-unsupported 失败'); process.exit(1)
+}
+if (!run('P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）', 'bun', ['scripts/verify/verify-card-templates.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:card-templates 失败'); process.exit(1)
 }
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')

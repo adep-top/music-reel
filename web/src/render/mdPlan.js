@@ -61,6 +61,68 @@ const PROPS_INDEX = '/marble-drop/props/index.json'
 let iconsIndexP = null
 let propsIndexP = null
 
+// ---- 画风模板（v3.110 / P2-74）------------------------------------------------
+// 纸墙原本只按歌词关键词自动换主题（贴纸 + 道具 + 墙色 + 光效）。这里把「一整套画风」抽成
+// 用户可选的模板：锁定一个主题的贴纸/道具，再配一套道具色板、球色与氛围粒子，全曲统一不吃歌词漂移。
+// 模板只改外观（sections 的 theme/palette/wall/light/fx），不改拍点、不改碰撞数量：
+// 选点与几何仍由 selectHits / buildLevel 决定，v3.109 的「每个碰撞对应一个真实拍点」在任意模板下都成立。
+// 手工在分段里改过的墙色 / 道具仍按时间锚点覆盖模板（见 applySectionEdits）。
+export const DROP_STYLES = [
+  { key: 'auto', name: '自动', desc: '按歌词关键词自动选主题：唱到海就换海浪贴纸，唱到雪就落雪，全曲不重样。' },
+  {
+    key: 'cosmic', name: '星轨漫游', theme: 'dream', fx: 'star', fxAmt: 0.9, light: 1.02,
+    palette: ['#cfc9ff', '#a9c8ff', '#ffd0f4', '#fff0c2'], accent: '#8b7bff', ball: '#7e6bff',
+    desc: '整面墙落满星点与行星，弹珠像在银河里穿行；紫蓝道具配一轮月亮，适合dream-pop / 电子 / 夜空题材。',
+  },
+  {
+    key: 'moon', name: '月面静海', theme: 'night', fx: 'star', fxAmt: 0.7, light: 0.92,
+    palette: ['#b9c6ff', '#dfe3ff', '#c9b8ff', '#9fe8f7'], accent: '#5d6fe0', ball: '#4a63d8',
+    desc: '低亮度月光墙 + 稀疏星屑，安静克制；适合慢歌、清唱、睡前歌单，画面不抢歌词。',
+  },
+  {
+    key: 'sweets', name: '甜点小屋', theme: 'food', fx: 'spark', fxAmt: 0.5, light: 1.05,
+    palette: ['#ffd7e6', '#ffe9c9', '#fff3b0', '#e6d4ff'], accent: '#ff9ec4', ball: '#ff8fb1',
+    desc: '奶油色墙配甜甜圈、马卡龙、草莓道具，暖光闪烁；适合甜歌、情歌、日常 vlog 配乐。',
+  },
+  {
+    key: 'candy', name: '糖果玩具', theme: 'toys', fx: 'bubble', fxAmt: 0.6, light: 1.04,
+    palette: ['#ffd0e0', '#c9f2e2', '#ffe9b0', '#d6d0ff'], accent: '#ffa8cf', ball: '#ff9ec7',
+    desc: '泡泡与糖果色玩具满墙飘，弹性感最强；适合童趣、元气、生日与可爱风内容。',
+  },
+  {
+    key: 'spring', name: '春日花信', theme: 'spring', fx: 'petal', fxAmt: 0.85, light: 1.06,
+    palette: ['#d8f5c8', '#ffe3ef', '#fff0c2', '#c9ecff'], accent: '#7ed6a5', ball: '#6fce9b',
+    desc: '花瓣持续飘落，嫩绿墙配花朵与小兔道具；适合民谣、治愈、春天与告白。',
+  },
+  {
+    key: 'autumn', name: '秋日信笺', theme: 'autumn', fx: 'leaf', fxAmt: 0.85, light: 1.0,
+    palette: ['#ffd9b0', '#ffe9c2', '#e8c7a0', '#ffcfc2'], accent: '#d98a4b', ball: '#e08a4a',
+    desc: '暖棕纸墙、落叶与书页道具，像一封旧信；适合怀旧、民谣、故事感歌词。',
+  },
+  {
+    key: 'winter', name: '冬雪铃音', theme: 'winter', fx: 'snow', fxAmt: 0.95, light: 0.98,
+    palette: ['#dcecff', '#e8f7ff', '#dfe3ff', '#fff3f7'], accent: '#7fb6e8', ball: '#7fb6e8',
+    desc: '细雪一直落，冷白墙配铃铛与雪片；适合冬日、圣诞、安静的情歌。',
+  },
+  {
+    key: 'ocean', name: '深海漫游', theme: 'sea', fx: 'bubble', fxAmt: 0.75, light: 1.03,
+    palette: ['#c2ecf7', '#b9e0ff', '#d6f7ef', '#fff0c9'], accent: '#3fb7d8', ball: '#3fb7d8',
+    desc: '气泡上浮、蓝绿墙配鱼群与荷叶道具；适合夏日、海边、轻快流行。',
+  },
+]
+
+const DROP_STYLE_MAP = Object.fromEntries(DROP_STYLES.map((s) => [s.key, s]))
+
+/** 归一化画风模板键：未知 / 旧作品缺字段一律回落到 auto（保持原有歌词驱动主题）。 */
+export function normalizeDropStyle(key) {
+  return key && key !== 'auto' && DROP_STYLE_MAP[key] ? key : 'auto'
+}
+
+/** 取模板定义（含 auto），UI 展示名称 / 描述 / 色板用。 */
+export function dropStyle(key) {
+  return DROP_STYLE_MAP[normalizeDropStyle(key)] || DROP_STYLE_MAP.auto
+}
+
 /** 内置贴纸图库（参考项目 assets/icons，20 主题 × 16 张）：只取用到的主题，返回 scene 需要的 manifest。 */
 export async function loadStickerManifest(themes = Object.keys(THEMES)) {
   try {
@@ -392,8 +454,11 @@ export function dropVariants(beatCount = 0, requested = 5) {
 
 export function buildDropData({
   title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
-  offsetMs = 0, lineShifts = null, align = null, sectionEdits = null,
+  offsetMs = 0, lineShifts = null, align = null, sectionEdits = null, style = 'auto',
 }) {
+  // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
+  const styleKey = normalizeDropStyle(style)
+  const styleDef = styleKey === 'auto' ? null : DROP_STYLE_MAP[styleKey]
   const offset = Math.max(-1000, Math.min(1000, Number(offsetMs) || 0))
   const shiftedRhythm = shiftRhythm(rhythm, offset)
   const shiftedLines = (lines || []).map((l, i) => ({
@@ -439,6 +504,8 @@ export function buildDropData({
       }
       theme = memo.get(key)
     }
+    // 模板锁定主题：整曲用同一套贴纸/道具，不让天气或歌词把画风带跑
+    if (styleDef) theme = styleDef.theme
     const th = THEMES[theme] || THEMES.music
 
     // 道具：主歌/副歌按主题内的顺序轮换（同一句重复唱沿用同一个道具），间奏尾奏用乐器道具
@@ -455,15 +522,28 @@ export function buildDropData({
     lastProp = prop
 
     // 歌词里明说天气的，氛围盖一层；下雨/暴风雨统一换成灰蓝墙 + 阴雨光线（参考项目同一规则）
+    // 选了画风模板时以模板的氛围为准：用户明确要「雪」「星」，不该被一句「下雨」改掉。
     let fx = th.fx
     let amt = th.amt
-    for (const [re, f, a2] of WEATHER) if (text && re.test(text)) { fx = f; amt = a2; break }
+    if (!styleDef) for (const [re, f, a2] of WEATHER) if (text && re.test(text)) { fx = f; amt = a2; break }
     let wall = th.wall
     let light = th.light
-    if (typeof fx === 'string' && (fx.includes('rain') || fx === 'storm')) { wall = '#cfd6de'; light = 0.85 }
+    if (!styleDef && typeof fx === 'string' && (fx.includes('rain') || fx === 'storm')) { wall = '#cfd6de'; light = 0.85 }
+    if (styleDef) {
+      fx = styleDef.fx ?? th.fx
+      amt = styleDef.fxAmt ?? th.amt
+      wall = styleDef.wall ?? th.wall
+      light = styleDef.light ?? th.light
+    }
 
     const name = sg.name || text.replace(/\s+/g, ' ').slice(0, 16)
-    const sec = { t: sg.t, name: `${name}（${theme}）`, prop, wall, light, fx, fxAmt: amt, stickers: [theme] }
+    const sec = {
+      t: sg.t, name: `${name}（${styleDef ? styleDef.name : theme}）`, prop, wall, light, fx, fxAmt: amt, stickers: [theme],
+    }
+    if (styleDef) {
+      sec.palette = styleDef.palette
+      sec.accent = styleDef.accent || styleDef.palette[3]
+    }
     // 轨道只放在大段落开头：前面隔了一段没人声的（主歌/副歌进来），或者间奏/尾奏；两条轨道至少隔 20 秒
     const prevRail = sections.reduce((m, x) => (x.rail ? Math.max(m, x.t) : m), -99)
     if (n > 0 && sg.t - prevRail >= 20 && (sg.afterGap || !sg.vocal)) sec.rail = true
@@ -471,7 +551,13 @@ export function buildDropData({
   })
 
   if (!sections.length) {
-    sections.push({ t: 0, name: '第 1 段（music）', prop: 'bar', wall: THEMES.music.wall, light: 1.0, fx: 'note', fxAmt: 0.6, stickers: ['music'] })
+    const th = styleDef ? THEMES[styleDef.theme] || THEMES.music : THEMES.music
+    const sec = {
+      t: 0, name: `第 1 段（${styleDef ? styleDef.name : 'music'}）`, prop: th.props[0], wall: styleDef?.wall ?? th.wall,
+      light: styleDef?.light ?? th.light, fx: styleDef?.fx ?? 'note', fxAmt: styleDef?.fxAmt ?? 0.6, stickers: [styleDef?.theme || 'music'],
+    }
+    if (styleDef) { sec.palette = styleDef.palette; sec.accent = styleDef.accent || styleDef.palette[3] }
+    sections.push(sec)
   }
 
   applySectionEdits(sections, sectionEdits)
@@ -479,7 +565,8 @@ export function buildDropData({
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     stickerEvery: 1.5,
-    ball: { color: BALLS[sd % BALLS.length] },
+    style: styleKey,
+    ball: { color: styleDef?.ball || BALLS[sd % BALLS.length] },
     sections,
     // 版数预算随曲长缩放：短曲 24 版（挑得细，实测 0.14s×24 也不到 1s）；长曲（≥160 拍）单版就 1s 以上，
     // 而 violations 常常停在同一数上不再下降 → 只给 8 版 + 6s 硬预算，避免「正在搭建 3D 舞台」卡到分钟级。
