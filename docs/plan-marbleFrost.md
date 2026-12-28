@@ -1240,4 +1240,8 @@
 
 **本地验证**：`verify:topbar` 全绿（320/360/375/390 单行、五入口在视口、`headerH=51`）；`verify:points`、`verify:share` 全绿；`verify:drop` **102 ✓ / 0 ✗**（含编码失败归因、重试、取消与退款提示）；`verify:ai-ui` 前两段（弹窗开合、保存、回显）通过，第三段「真实 AI 生成」本地无 key 超时属预期；复跑审计：320/360/390 + 844×390 横屏无横向溢出、无 <16px 输入、无脚本错误。构建 `bun run build` 通过。
 
+**生产发布（2026-12-28）**：`bun run release` → 线上 `sha=e003dbd3f10e`、`index=index-WhOh7pjI.js`、`drop=Drop-DEnziUab.js`、`verify:prod-markers` exit 0（8 标记 + 四项缓存头 + chunk 身份 + `indexMd5` 全过）；`adep publish --only functions` → `share v8`（其余 13 函数未变、DB 无漂移）。本机 fake-ip 下发布走临时本地 CONNECT 代理 + `HTTPS_PROXY` + `node_modules/.bin/adep` 临时 bun 包装（发布后已还原 shim，未改仓库）。
+
+**生产实测（390×844，真 Chrome + 代理直连）**：首页输入字号 16px、`scrollWidth-innerWidth=0`、`headerH=51`；进示例作品纸墙：导出栏 104 高、9:16 预览 265.9 宽、按钮 40 高、控件字号 16px、无横向溢出；`/api/share/<code>` 线上 HTML 命中 `theme-color #171424`、四边 `safe-area-inset-*`、`100dvh`、`-webkit-tap-highlight-color`、`.btn min-height:46px`（用不存在 code 的 404 页验收，样式块与 active 页同源）。
+
 **未做 / 边界**：只有 Playwright 模拟，**没有 iOS/Android 真机浏览器验证**（无真机接入，iOS 聚焦缩放按 16px 阈值 + 模拟判断）；本地 adep runtime 0.5.18 不含 ADR-0049 HTML 透传补丁，`GET /api/share/<code>` 本地返回 JSON 包壳，分享页真实视觉只能生产验；素材不动、扣费/积分/发票逻辑不动。
