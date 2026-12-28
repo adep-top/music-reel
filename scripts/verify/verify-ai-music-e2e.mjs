@@ -115,13 +115,15 @@ async function main() {
         errors.push('[success] REQFAIL ' + r.url() + ' :: ' + fail)
       })
       page.on('response', async (r) => {
-        // 本地环境下布局缓存回写 / 起音缓存回写是尽力而为的 404（线上有对应路由），不计入报错。
-        if (/\/api\/layouts$/.test(r.url()) || /\/api\/songs\/onsets/.test(r.url())) return
-        if (r.status() >= 400) {
-          let body = ''
-          try { body = (await r.text()).slice(0, 160) } catch { /* 忽略 */ }
-          errors.push(`[success] HTTP ${r.status()} ${r.method()} ${r.url()} :: ${body}`)
-        }
+        try {
+          // 本地环境下布局缓存回写 / 起音缓存回写是尽力而为的 404（线上有对应路由），不计入报错。
+          if (/\/api\/layouts$/.test(r.url()) || /\/api\/songs\/onsets/.test(r.url())) return
+          if (r.status() >= 400) {
+            let body = ''
+            try { body = (await r.text()).slice(0, 160) } catch { /* 忽略 */ }
+            errors.push(`[success] HTTP ${r.status()} ${r.request().method()} ${r.url()} :: ${body}`)
+          }
+        } catch { /* 页面卸载/导航导致取响应失败，忽略（错误由 errors 数组外的断言路径兜底） */ }
       })
 
       await gotoReady(page, DEV_URL + '/#/composer', { route: ROUTE.composer })
