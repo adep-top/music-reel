@@ -1270,3 +1270,23 @@
 **运行时实测（390×844，`__debugLevel.hits`）**：51 次碰撞、`level` 全 0、最小间隔 0.2s、无 <0.12s 连击；比选点 52 少的那 1 次在 19.53s，是既有 `bandMerge`（快段给人声歌词让出 0.36–1.0s 横带）按规则去掉的一次，51 次全部贴真实拍（偏移 0ms）。
 
 **取舍**：碰撞数 82 → 52（等于拍点数），慢歌空碰归零；快段密度仍跟随真实连击，不人为拉稀。拍点检测本身的漏/多属音频侧口径（`verify:auto:e2e` 守护），本轮不改编排算法。**未做真机浏览器验证**，节奏主观感受以用户手机复测为准。
+
+
+## P2-74 模板扩充：纸墙 8 套画风 + 卡面 3 套新模板（v3.110）✅（2026-12-28；不改 `functions/`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**用户诉求**：「再多来点模板」（纸墙 + 卡面两种都要；纸墙方向：梦幻宇宙 / 甜系可爱 / 自然四季）。
+
+**纸墙（本批重点）**：
+- `web/src/render/mdPlan.js`：新增 `DROP_STYLES`（`auto` + 8 套显式模板）、`normalizeDropStyle`、`dropStyle`；`buildDropData` 支持 `style`：显式模板锁 `theme`、跳过歌词天气覆盖、统一 `wall/light/fx/fxAmt`、写段 `palette/accent`、段名括号标模板名、球色取模板色；无段兜底段同样模板化；`auto` 路径零行为变化。
+- `web/src/pages/Drop.vue`：`cfg.style` + 侧栏「画风模板」卡（9 chip、色板圆点、desc、切换 toast 与整台重建）；`layoutFingerprint` / seed 缓存键带 style；`themeOfSection` 显式模板直接返回模板 theme；`__dropCfg` 可读 style。
+
+**卡面第二批**：
+- `web/src/render/cardTemplates.js` 新增 `aurora` / `candy` / `bloom` 三套 backdrop+lyrics+overlay，并注册进 `RENDERERS`；`themes.js` 补名称/描述；`Editor.vue` 补图标；Home 文案 7→10。
+- 第一版截图复核后修了三处真实可读性问题：极光歌词压在亮带上（下移至 0.6H + 上下渐隐压暗衬 + 未唱字提亮）、糖果药丸卡过白（纸面少兑白、墨色加深、未唱字 0.26→0.42）、花信墨字在米纸上看不清（0.24→0.42、高亮块 <14px 不画）。
+
+**门禁**：
+- 新增 `verify:drop-styles`（`node`，54 项）接在 `verify:drop-hits` 后进 `verify:all` 无浏览器段。
+- 新增 `verify:card-templates`（浏览器内 import 渲染层，23 项）进 `verify:all` 浏览器段。
+- 390×844 实测：纸墙 9 chip 各 148 宽，切 cosmic/spring 后墙色/贴纸/球色/段名全对，碰撞 51 次全 level 0；卡面 10 张模板卡各 161 宽，三套新模板点击后 active/canvas/desc 正确，无 pageerror。
+
+**取舍**：模板不改拍点/碰撞/分词；卡面浅色模板对比度只按截图人工核对，未做逐 palette 自动门禁；卡面模板入口仍在旧编排台，未搬进纸墙侧栏。
