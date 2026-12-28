@@ -60,6 +60,7 @@
     "verify:rhythm": "bun scripts/verify/rhythm-samples.mjs",
     "verify:auto": "bun scripts/verify/verify-auto-lyrics.mjs",
     "verify:fast-song-guard": "bun scripts/verify/verify-fast-song-guard.mjs",
+    "verify:drop-lyrics": "node scripts/verify/verify-drop-lyrics.mjs",
     "verify:auto:e2e": "bun scripts/verify/auto-mv-e2e.mjs",
     "verify:long:real": "bun scripts/verify/verify-long.mjs --audio=/assets/audio/long-180s.m4a",
     "verify:all": "bun scripts/verify/verify-all.mjs",

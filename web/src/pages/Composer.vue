@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { friendlyError, toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, guardVerdict, autoRepairLines, GUARD_ACTION } from '../render/marbleLimits.js'
+import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
 import Icon from '../components/Icon.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
@@ -44,6 +45,7 @@ const uploadNotice = ref('') // R7-04：重打包 / 回退提示（「无损大�
 // R8：选音频后本地并行预分析节拍（随上传入库，编辑器打开秒出节拍、零整段下载）；失败 / 超时静默，不阻断上传
 const preRhythmState = ref('idle') // idle | analyzing | ok | failed
 const preRhythmBeats = ref(0)
+const preRhythm = ref(null) // 预分析成功后的节拍表：上传页的自动精简也按真实节奏校验，避免到纸墙再被拦
 let preRhythmPromise = null
 let preRhythmToken = 0
 const preRhythmLabel = computed(() => {
@@ -56,11 +58,13 @@ function startPreRhythm(f) {
   const token = ++preRhythmToken
   preRhythmState.value = 'analyzing'
   preRhythmBeats.value = 0
+  preRhythm.value = null
   const p = preanalyzeAudioFile(f).then((r) => {
     if (token === preRhythmToken) {
       if (r?.beats?.length) {
         preRhythmState.value = 'ok'
         preRhythmBeats.value = r.beats.length
+        preRhythm.value = r
       } else {
         preRhythmState.value = 'failed' // 失败 / 超时 / 无节拍：静默，编辑器回退旧链路
       }
@@ -124,6 +128,10 @@ const ai = reactive({
 // 上传后的歌词默认策略（v3.17）：纯音乐默认「不自动生成歌词、不渲染歌词」，除非用户明确开启；
 // 用户自己填了歌词时自动打开「渲染歌词」（仍可手动关掉）。
 const up = reactive({ title: '', lyrics: '', genLyrics: false, renderLyrics: false })
+// 两个开关联动（v3.116）：打开「自动生成歌词」必然要渲染歌词；关掉「渲染歌词」则自动生成也失去意义。
+// 避免出现「生成开了、渲染没开」的互相矛盾配置（旧版进入纸墙后只看 renderLyrics，会静默不显示歌词）。
+watch(() => up.genLyrics, (v) => { if (v) up.renderLyrics = true })
+watch(() => up.renderLyrics, (v) => { if (!v) up.genLyrics = false })
 let pendingVideoConfig = null
 watch(() => up.lyrics, (v, old) => {
   const has = !!String(v || '').trim()
@@ -167,6 +175,32 @@ function applyAutoSplit() {
   if (!rep.changed) { toast('当前歌词没有可自动拆分的长句', 'error'); return }
   up.lyrics = rep.lines.map((l) => l.text).join('\n')
   toast(`已把 ${rep.repairs.length} 句长句拆成短句，可再检查一遍`, 'success')
+}
+// 一键精简（v3.116）：超 150 字时按时间轴均匀选句 + 句内分段，写回歌词框；原 LRC 保持 LRC 形态
+async function applyAutoFit() {
+  // 预分析还在跑就等它落定（通常 <1s），用真实节拍算精简结果，避免精选完到纸墙又被节奏校验拦下
+  if (preRhythmState.value === 'analyzing' && preRhythmPromise) {
+    try { await preRhythmPromise } catch { /* 预分析失败则按无节拍规则保守精简 */ }
+  }
+  const rep = fitLyricsToGuard({
+    durationMs: fileDurMs.value,
+    lines: parseLyricLines(up.lyrics, fileDurMs.value),
+    rhythm: preRhythm.value,
+  })
+  if (!rep.ok || !rep.changed) {
+    toast(rep.ok ? '当前歌词无需精简' : '当前歌词无法自动精简，请手动删减或切纯音乐模式', rep.ok ? 'success' : 'error')
+    return
+  }
+  const hasStamp = /\[\d+:\d+/.test(up.lyrics)
+  up.lyrics = rep.lines.map((l) => {
+    if (!hasStamp) return l.text
+    const total = Math.max(0, Math.round(Number(l.startMs) || 0))
+    const mm = String(Math.floor(total / 60000)).padStart(2, '0')
+    const ss = String(Math.floor((total % 60000) / 1000)).padStart(2, '0')
+    const cs = String(Math.floor((total % 1000) / 10)).padStart(2, '0')
+    return `[${mm}:${ss}.${cs}]${l.text}`
+  }).join('\n')
+  toast(`已自动精简：${fitSummary(rep)}`, 'success')
 }
 function toPureMusic() {
   up.genLyrics = false
@@ -250,6 +284,7 @@ function clearFile() {
   preRhythmPromise = null
   preRhythmState.value = 'idle'
   preRhythmBeats.value = 0
+  preRhythm.value = null
   if (fileInput.value) fileInput.value.value = ''
 }
 
@@ -417,7 +452,7 @@ async function upload(autoGenerate = false) {
       },
     )
     // 上传页的歌词开关随作品配置入库：默认两项都关（纯音乐：不生成歌词、不渲染歌词）
-    pendingVideoConfig = { renderLyrics: !!up.renderLyrics, genLyrics: !!up.genLyrics, autoLyrics: false, stage: 'drop' }
+    pendingVideoConfig = { renderLyrics: !!up.renderLyrics || !!up.genLyrics, genLyrics: !!up.genLyrics, autoLyrics: false, stage: 'drop' }
     showSong(created)
     if (autoGenerate) {
       // 一键生成：上传完成直接新建作品并进入编排台生成实时预览；不再自动导出/自动上传，用户确认效果后自己点「导出并保存」
@@ -684,6 +719,9 @@ onBeforeUnmount(stopPoll)
               <button v-if="frostVerdict.action === 'split-lines'" type="button" class="btn sm primary" @click="applyAutoSplit">
                 <Icon name="wand" :size="14" /> 自动拆成短句
               </button>
+              <button v-if="frostVerdict.action === 'fit-lines'" type="button" class="btn sm primary" data-testid="composer-auto-fit" @click="applyAutoFit">
+                <Icon name="wand" :size="14" /> 自动精简到 {{ MARBLE_LIMITS.maxChars }} 字
+              </button>
               <button type="button" class="btn sm" @click="focusLyrics">去改歌词</button>
               <button type="button" class="btn sm ghost" @click="toPureMusic">切纯音乐模式</button>
             </div>
@@ -691,7 +729,10 @@ onBeforeUnmount(stopPoll)
               <summary>诊断详情</summary>
               <span v-if="frostVerdict.detail">码：{{ frostVerdict.detail.code }}<template v-if="frostVerdict.detail.chars"> · 句长 {{ frostVerdict.detail.chars }} 字</template><template v-if="frostVerdict.detail.gapMs"> · 字间隔 {{ (frostVerdict.detail.gapMs / 1000).toFixed(2) }}s</template></span>
             </details>
-            <p class="hint" style="margin-top:6px">仍可上传用于其它模板；霜玻风铃不会进入排布。节拍就绪后还会在编排台再核一次。</p>
+            <p class="hint" style="margin-top:6px">
+              <template v-if="frostVerdict.action === 'fit-lines'">仍可一键生成：进入编排台后会自动精简到 {{ MARBLE_LIMITS.maxChars }} 字以内并展示精简说明；也可先在这里点「自动精简」。</template>
+              <template v-else>仍可上传用于其它模板；霜玻风铃不会进入排布。节拍就绪后还会在编排台再核一次。</template>
+            </p>
           </div>
         </div>
 

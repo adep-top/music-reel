@@ -30,6 +30,7 @@ export const MARBLE_LIMITS = {
 /** 可执行动作枚举：拆句 / 删字降密 / 放缓节拍 / 切纯音乐模式。 */
 export const GUARD_ACTION = {
   SPLIT: 'split-lines',
+  FIT: 'fit-lines',
   SHORTEN: 'shorten',
   SLOW: 'slow-down',
   PURE: 'pure-music',
@@ -265,8 +266,8 @@ function decorate(e, rhythm) {
       e.suggestion = `曲长需在 ${L.minDurationMs / 1000}–${L.maxDurationMs / 1000}s；可截取到 ${L.maxDurationMs / 1000}s 以内，或改用纯音乐模式`
       break
     case 'E_TOTAL_CHARS':
-      e.action = GUARD_ACTION.SHORTEN
-      e.suggestion = `歌词需 ≤${L.maxChars} 字，可删减长句，或改用纯音乐模式`
+      e.action = GUARD_ACTION.FIT
+      e.suggestion = `歌词需 ≤${L.maxChars} 字；可点「自动精简到 ${L.maxChars} 字」按时间轴均匀保留不超过 ${L.maxChars} 字（未改字序），或改用纯音乐模式`
       break
     case 'E_LINE_CHARS':
       e.action = GUARD_ACTION.SPLIT

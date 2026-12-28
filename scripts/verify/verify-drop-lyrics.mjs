@@ -1,0 +1,172 @@
+// 纸墙歌词链路回归（v3.116 / P2-80）：
+// 1) 纯函数：超长歌词自动适配（fitLyricsToGuard）——不放宽阈值、守字序/时间轴、确定性、不可修回曲长错误如实返回 ok=false；
+// 2) 浏览器（需 dev server 5173）：上传页顶层 config.renderLyrics/genLyrics 生效、
+//    - 纯音乐：0 句 / 无 E_TOTAL_CHARS 守卫 / 顶部说明卡可一键启用并自动精简；
+//    - 自动生成歌词：开关联动 renderLyrics，纸墙按节拍生成氛围短句并显示说明；
+//    - 超长歌词：自动精简到 ≤150 字、无守卫、刷新后保持。
+// 用法：node scripts/verify/verify-drop-lyrics.mjs [--unit|--browser]
+import { join } from 'node:path'
+import { fitLyricsToGuard, fitSummary } from '../../web/src/lyricFit.js'
+import { validateMarbleInput, MARBLE_LIMITS, countLineChars } from '../../web/src/render/marbleLimits.js'
+
+const args = process.argv.slice(2)
+const unitOnly = args.includes('--unit')
+const browserOnly = args.includes('--browser')
+let pass = 0, fail = 0
+const ok = (cond, msg, extra = '') => {
+  if (cond) { pass++; console.log(`  ✓ ${msg}${extra ? `（${extra}）` : ''}`) }
+  else { fail++; console.log(`  ✗ ${msg}${extra ? `（${extra}）` : ''}`) }
+}
+const isSubseq = (small, big) => {
+  let i = 0
+  for (const ch of big) if (ch === small[i]) i++
+  return i === small.length
+}
+const charsOfLines = (lines) => lines.map((l) => String(l.text || '').replace(/\s/g, '')).join('')
+
+const pool = ['晚风吹过旧窗台', '月光落在你眉间', '街灯把影子拉长', '心事写进夜色里', '云散开星光落下来']
+if (!browserOnly) {
+  console.log('\n== 1) fitLyricsToGuard 纯函数 ==')
+  const beats = [], fast = []
+  for (let t = 300; t < 89862 - 300; t += 330) { beats.push(Math.round(t)); fast.push(1) }
+  const rhythm = { version: 2, beats, fast, beatPeriod: 330 }
+  const lines = Array.from({ length: 41 }, (_, i) => ({ startMs: i * 2000, text: pool[i % 5] }))
+  const r = fitLyricsToGuard({ durationMs: 89862, lines, rhythm })
+  ok(r.ok && r.changed, '超长歌词自动适配成功', `${r.originalChars}→${r.keptChars} 字 / ${r.keptLines} 句`)
+  ok(r.keptChars <= MARBLE_LIMITS.maxChars && r.keptLines <= 20, '保留字数 ≤150、句数受控')
+  ok(r.coverage >= 0.9, '按时间轴均匀选句，覆盖全曲', `覆盖率 ${r.coverage}`)
+  ok(r.lines.every((l) => countLineChars(l.text) <= MARBLE_LIMITS.maxLineChars), '单句仍 ≤20 字')
+  ok(validateMarbleInput({ durationMs: 89862, lines: r.lines, rhythm }).ok, '适配结果通过 validateMarbleInput（未放宽阈值）')
+  ok(isSubseq(charsOfLines(r.lines), charsOfLines(lines)), '守原字序（保留内容是原歌词子序列）')
+  ok(r.lines.every((l, i) => i === 0 || l.startMs >= r.lines[i - 1].startMs), '时间轴单调不减')
+  const rAgain = fitLyricsToGuard({ durationMs: 89862, lines, rhythm })
+  ok(JSON.stringify(rAgain.lines) === JSON.stringify(r.lines), '同输入结果确定')
+  ok(/未改字序/.test(fitSummary(r)), '提示文案说明未改字序/保留时间轴')
+
+  const long = Array.from({ length: 30 }, (_, i) => ({ startMs: i * 2800, text: '月光落在你眉间星光不眠' }))
+  const r2 = fitLyricsToGuard({ durationMs: 89862, lines: long, rhythm })
+  ok(r2.ok && r2.splitCount > 0 && r2.keptChars <= 150, '长句超域可句内分段并守 150 字上限', `拆 ${r2.splitCount} 处 / 留 ${r2.keptChars} 字`)
+  ok(isSubseq(charsOfLines(r2.lines), charsOfLines(long)), '分段不丢字序')
+  ok(r2.lines.every((l) => countLineChars(l.text) <= MARBLE_LIMITS.maxLineChars), '分段后单句 ≤20 字')
+
+  const valid = lines.slice(0, 5).map((l) => ({ ...l }))
+  const rv = fitLyricsToGuard({ durationMs: 30000, lines: valid.map((l, i) => ({ ...l, startMs: 1000 + i * 5000, text: pool[i] })), rhythm: null })
+  ok(rv.ok && !rv.changed, '合法歌词不做改动')
+  const rShort = fitLyricsToGuard({ durationMs: 12000, lines: lines.slice(0, 5), rhythm })
+  ok(!rShort.ok && rShort.errors.some((e) => e.code === 'E_DURATION_OUT'), '曲长超域无法靠精简修回：如实返回 ok=false + E_DURATION_OUT')
+}
+
+if (!unitOnly) {
+  console.log('\n== 2) 纸墙歌词浏览器回归（30s 样板音频夹具） ==')
+  const { DEV_URL, launchBrowser, assertDevServer } = await import('./browser.mjs')
+  await assertDevServer()
+  const browser = await launchBrowser()
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+  await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
+  const visitorId = await page.evaluate(() => localStorage.getItem('music-reel-visitor-id') || '')
+  if (!visitorId) throw new Error('未取到访客 id')
+  const AUDIO = '/assets/audio/piano-slow-fast.m4a'
+  const makeSong = (title, lines) => page.evaluate(async ({ visitorId, title, lines, audio }) => {
+    const headers = { 'content-type': 'application/json', 'x-visitor-id': visitorId }
+    const r = await fetch('/api/songs', {
+      method: 'POST', headers,
+      body: JSON.stringify({ title, audioUrl: audio, durationMs: 30000, source: 'upload', lyrics: { lines } }),
+    }).then((x) => x.json())
+    if (!r?.song?.id) throw new Error('创建夹具歌曲失败：' + JSON.stringify(r).slice(0, 160))
+    return r.song.id
+  }, { visitorId, title, lines, audio: AUDIO })
+  const makeVideo = (songId, config) => page.evaluate(async ({ visitorId, songId, config }) => {
+    const headers = { 'content-type': 'application/json', 'x-visitor-id': visitorId }
+    const r = await fetch('/api/videos', {
+      method: 'POST', headers,
+      body: JSON.stringify({ title: '歌词链路夹具', songId, config }),
+    }).then((x) => x.json())
+    if (!r?.video?.id) throw new Error('创建夹具作品失败：' + JSON.stringify(r).slice(0, 160))
+    return r.video.id
+  }, { visitorId, songId, config })
+
+  const waitStable = async (vid) => {
+    await page.goto(`${DEV_URL}/#/drop/${vid}`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
+    await page.waitForTimeout(600)
+    for (let i = 0; i < 4; i++) {
+      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
+      await page.waitForFunction(() => { const b = document.querySelector('.export-btn'); return !!b && !b.disabled && !document.querySelector('.stage-mask') }, null, { timeout: 30000 }).catch(() => {})
+      await page.waitForTimeout(600)
+    }
+    return page.evaluate(() => ({
+      timing: window.__dropTiming,
+      guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
+      fitNote: (document.querySelector('[data-testid=lyric-fit-note]')?.innerText || '').replace(/\s+/g, ' ').trim(),
+      pureNote: (document.querySelector('[data-testid=lyric-pure-note]')?.innerText || '').replace(/\s+/g, ' ').trim(),
+      exportDisabled: !!document.querySelector('.export-btn')?.disabled,
+      sideText: document.querySelector('.drop-side')?.innerText || '',
+    }))
+  }
+  const longLines = Array.from({ length: 25 }, (_, i) => ({ startMs: 500 + i * 1150, text: pool[i % 5] }))
+
+  // A. 上传页顶层 genLyrics=true → 纸墙按节拍生成氛围歌词（不再 0 句）
+  {
+    const sid = await makeSong('歌词夹具-自动生成', [])
+    const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: true, autoLyrics: false, stage: 'drop' })
+    const r = await waitStable(vid)
+    ok(r.timing?.lyrics > 0, '顶层 genLyrics=true：纸墙生成歌词（不再 0 句）', `${r.timing?.lyrics} 句`)
+    ok(r.timing?.lyricsSource === 'auto', '歌词来源标记 auto')
+    ok(!r.guard && /已按节拍生成/.test(r.fitNote), '显示自动生成说明卡且无守卫')
+    ok(!r.exportDisabled, '导出按钮可用')
+    ok(!/NaN|undefined|Infinity/.test(r.sideText), '侧栏无 NaN/undefined')
+  }
+
+  // B. 顶层 renderLyrics=false → 纯音乐模式（不读歌词、不触发 E_TOTAL_CHARS），可一键启用并自动精简
+  {
+    const sid = await makeSong('歌词夹具-纯音乐', longLines)
+    const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: false, genLyrics: false, autoLyrics: false, stage: 'drop' })
+    const r = await waitStable(vid)
+    ok(r.timing?.lyrics === 0 && !r.guard, '纯音乐：0 句且不触发 E_TOTAL_CHARS 守卫')
+    ok(/当前为纯音乐模式/.test(r.pureNote), '顶部显示纯音乐说明卡与启用入口')
+    ok(!r.exportDisabled, '纯音乐模式导出可用')
+    await page.getByTestId('enable-lyrics').click()
+    await page.waitForFunction(() => (window.__dropTiming?.lyrics || 0) > 0, null, { timeout: 60000 })
+    for (let i = 0; i < 3; i++) {
+      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
+      await page.waitForTimeout(500)
+    }
+    const r2 = await page.evaluate(() => ({
+      timing: window.__dropTiming,
+      guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
+      fitNote: (document.querySelector('[data-testid=lyric-fit-note]')?.innerText || '').replace(/\s+/g, ' ').trim(),
+    }))
+    ok(r2.timing?.lyrics > 0 && r2.timing?.lyricsSource === 'song', '纯音乐点「启用歌词」后恢复歌词', `${r2.timing?.lyrics} 句`)
+    ok(!r2.guard && /歌词已自动适配/.test(r2.fitNote), '启用时自动精简并显示适配说明')
+  }
+
+  // C. 超长歌词 + renderLyrics=true → 自动精简、无守卫、刷新保持
+  {
+    const sid = await makeSong('歌词夹具-超长', longLines)
+    const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' })
+    const r = await waitStable(vid)
+    const t = r.timing
+    ok(t?.lyrics > 0 && t?.lyricsFit?.fitted, '超长歌词进入纸墙自动精简', `${t?.lyricsFit?.originalChars}→${t?.lyricsFit?.keptChars} 字 / ${t?.lyrics} 句`)
+    ok(t?.lyricsFit?.keptChars <= 150 && !r.guard, '精简后 ≤150 字且无 E_TOTAL_CHARS 守卫')
+    ok(/歌词已自动适配/.test(r.fitNote), '显示适配说明卡')
+    ok(!r.exportDisabled, '自动精简后导出可用')
+    const before = JSON.stringify(t?.lyricsFit?.keptChars)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
+    await page.waitForTimeout(900)
+    const r2 = await page.evaluate(() => ({
+      fit: window.__dropTiming?.lyricsFit,
+      note: (document.querySelector('[data-testid=lyric-fit-note]')?.innerText || '').replace(/\s+/g, ' '),
+      guard: !!document.querySelector('.frost-guard'),
+    }))
+    ok(JSON.stringify(r2.fit?.keptChars) === before && /歌词已自动适配/.test(r2.note) && !r2.guard, '刷新后精简结果与说明仍在')
+  }
+  ok(errors.length === 0, '无页面/控制台异常', errors.slice(0, 2).join(' | '))
+  await browser.close()
+}
+
+console.log(`\n${fail ? '✗' : '✓'} 纸墙歌词链路：${pass} 通过 / ${fail} 失败`)
+if (fail) process.exit(1)

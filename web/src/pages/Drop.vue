@@ -30,7 +30,9 @@ import { exportVideo, exportFormats, EXPORT_CANCELLED } from '../render/exporter
 import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
-import { validateMarbleInput, guardVerdict, autoRepairLines } from '../render/marbleLimits.js'
+import { MARBLE_LIMITS, validateMarbleInput, guardVerdict, autoRepairLines, formatInputErrors } from '../render/marbleLimits.js'
+import { buildAutoLyrics } from '../autoLyrics.js'
+import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
 import Icon from '../components/Icon.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
@@ -134,7 +136,10 @@ const precheck = reactive({ items: [], loopDiff: null, ok: true, at: 0, running:
 const lyricPanel = reactive({ open: false, query: '', results: [], busy: false, text: '', err: '' })
 // 一键自动对位：歌词 → 起音 → 相位 → 吸附 → 预检，跑完留一份报告给用户核对（并支持 A/B 试听）
 const autoAlign = reactive({ running: false, report: null, prevOffsetMs: 0, ab: false, abRuns: 0 })
-const lyricsSource = ref('song')   // song | lrclib | import
+const lyricsSource = ref('song')   // song | lrclib | import | auto
+// 歌词自动适配记录（v3.116）：超长歌词精简 / 按节拍自动生成后落一份可读说明，并随 drop 配置持久化
+const lyricsFit = ref(null)
+let wantAutoLyrics = false
 const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
@@ -331,20 +336,101 @@ const frostGuard = computed(() => {
   return { ok: v.ok, verdict: guardVerdict(v), errors: v.errors, stats: v.stats }
 })
 
-// 一键缓解：把可拆句长句按拍点拆成 6–9 字短句（守字序、不丢字、不改文字），写回歌词并重建
+// 歌词来源 / 自动适配说明（v3.116）：所有精简数字来自 fitLyricsToGuard 真值，不写笼统文案
+const lyricsSourceLabel = computed(() => ({
+  song: '歌曲自带歌词', lrclib: 'lrclib 同步歌词', import: '本地导入', auto: '自动生成（按节拍）',
+}[lyricsSource.value] || '本地导入'))
+const lyricsFitText = computed(() => {
+  const m = lyricsFit.value
+  if (!m) return ''
+  if (m.auto) return `已按节拍生成 ${m.keptLines} 句 / ${m.keptChars} 字氛围歌词，可继续换歌词或切纯音乐。`
+  const bits = [`原歌词 ${m.originalChars} 字`, `保留 ${m.keptChars} 字 / ${m.keptLines} 句`]
+  if (m.droppedChars > 0) bits.push(`精简 ${m.droppedChars} 字`)
+  if (m.splitCount > 0) bits.push(`句内分段 ${m.splitCount} 处`)
+  bits.push('未改字序，保留原时间轴')
+  if (m.coverage != null && m.coverage < 1) bits.push(`覆盖曲长约 ${Math.round(m.coverage * 100)}%`)
+  return bits.join(' · ')
+})
+function setLyricsFitMeta(rep, { auto = false } = {}) {
+  if (!rep) { lyricsFit.value = null; return }
+  lyricsFit.value = {
+    auto: !!auto,
+    fitted: !!rep.changed,
+    originalChars: rep.originalChars ?? rep.keptChars,
+    keptChars: rep.keptChars,
+    originalLines: rep.originalLines ?? rep.keptLines,
+    keptLines: rep.keptLines,
+    droppedChars: rep.droppedChars ?? 0,
+    splitCount: rep.splitCount ?? 0,
+    coverage: rep.coverage ?? 1,
+  }
+}
+/** 一键缓解：把可拆句长句按拍点拆成 6–9 字短句（守字序、不丢字、不改文字），写回歌词并重建 */
 function applyAutoSplitDrop() {
   const rep = autoRepairLines({ durationMs, lines: originLines.value, rhythm: rhythmCache })
   if (!rep.changed) { toast('当前歌词没有可自动拆分的长句', 'error'); return }
+  cfg.lyricsOff = false
   cfg.lyrics = rep.lines
+  cfg.lineShifts = []
+  lyricsFit.value = null
   readOriginLines()
   toast(`已拆 ${rep.repairs.length} 句长句，正在重建舞台…`, 'success')
+  scheduleRebuild(0)
+}
+/** 一键精简：优先按时间轴均匀选句 + 句内分段，守 ≤150 字 / ≤20 字 / 节奏门槛，绝不放宽校验 */
+function applyAutoFitDrop() {
+  const rep = fitLyricsToGuard({ durationMs, lines: originLines.value, rhythm: rhythmCache })
+  if (!rep.changed) {
+    toast(rep.ok ? '当前歌词无需精简' : '当前歌词无法自动精简，请换歌词或切纯音乐模式', rep.ok ? 'success' : 'error')
+    return
+  }
+  cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+  cfg.lineShifts = []
+  cfg.lyricsOff = false
+  setLyricsFitMeta(rep)
+  readOriginLines()
+  if (rep.ok) toast(`已自动精简：${fitSummary(rep)}`, 'success')
+  else toast(`已自动精简，但仍有超范围项：${formatInputErrors(rep.errors)}`, 'error')
   scheduleRebuild(0)
 }
 function toPureMusicDrop() {
   cfg.lyricsOff = true
   cfg.lyrics = []
+  cfg.lineShifts = []
+  lyricsFit.value = null
   readOriginLines()
   toast('已切到纯音乐模式（不渲染歌词 / 拨片）', 'success')
+  scheduleRebuild(0)
+}
+/** 从纯音乐模式切回歌词：有歌/已存歌词就恢复并自动适配；没有就按节拍生成氛围短句 */
+function enableLyricsFromPure() {
+  cfg.lyricsOff = false
+  let cur = readOriginLines()
+  if (!cur.length) {
+    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache })
+    if (rep.ok && rep.lines?.length) {
+      cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+      cfg.lineShifts = []
+      lyricsSource.value = 'auto'
+      lyricsFit.value = { auto: true, fitted: false, originalChars: rep.chars, keptChars: rep.chars, originalLines: rep.lines.length, keptLines: rep.lines.length, droppedChars: 0, splitCount: 0, coverage: 1 }
+      readOriginLines()
+      toast(`已启用歌词并生成 ${rep.lines.length} 句氛围短句`, 'success')
+      scheduleRebuild(0)
+      return
+    }
+    toast('这首暂时生成不了歌词，可点「换歌词 / 自动获取」', 'error')
+    return
+  }
+  const v = validateMarbleInput({ durationMs, lines: cur, rhythm: rhythmCache })
+  if (!v.ok && v.errors.some((e) => e.code === 'E_TOTAL_CHARS')) {
+    const rep = fitLyricsToGuard({ durationMs, lines: cur, rhythm: rhythmCache })
+    if (rep.changed) {
+      cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+      setLyricsFitMeta(rep)
+      readOriginLines()
+    }
+  }
+  toast('已启用歌词渲染', 'success')
   scheduleRebuild(0)
 }
 
@@ -880,6 +966,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       bpm: Math.round(bestData.beats.bpm * 10) / 10, hits: best.hits, secs: best.secs,
       T0: best.T0, T1: best.T1, camShift: Math.round(best.camShift * 100) / 100,
       sections: bestData.plan.sections.length, lyrics: bestData.lyrics?.lines?.length || 0,
+      lyricsSource: lyricsSource.value, lyricsOff: cfg.lyricsOff, lyricsFit: lyricsFit.value ? { ...lyricsFit.value } : null,
       size: `${size.w}x${size.h}`, buildSeq: window.__dropBuildSeq,
       offsetMs: offMs(), snapped: bestData.alignStats?.snapped || 0,
       onsets: onsets.value.length, lineShifts: (cfg.lineShifts || []).filter((v) => v).length,
@@ -1216,11 +1303,21 @@ async function runAutoAlign() {
         const best = list.find((r) => r.synced)
         if (best) {
           const { lines } = linesFromResult(best)
-          if (lines?.length) {
-            cfg.lyrics = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+          const raw = (lines || []).map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+          if (raw.length) {
+            const fitted = fitLyricsToGuard({ durationMs, lines: raw, rhythm: rhythmCache })
+            cfg.lyrics = fitted.ok && fitted.changed ? fitted.lines : raw
             cfg.lineShifts = []
+            cfg.lyricsOff = false
             lyricsSource.value = 'lrclib'
-            notes.push(`lrclib 取到 ${cfg.lyrics.length} 句同步歌词`)
+            if (fitted.ok && fitted.changed) {
+              setLyricsFitMeta(fitted)
+              notes.push(`lrclib 取到 ${raw.length} 句，自动精简为 ${fitted.lines.length} 句 / ${fitted.keptChars} 字`)
+            } else {
+              lyricsFit.value = null
+              notes.push(`lrclib 取到 ${cfg.lyrics.length} 句同步歌词`)
+            }
+            readOriginLines()
           }
         } else notes.push('lrclib 没有同步歌词，沿用现有歌词')
       } catch { notes.push('lrclib 不可用，沿用现有歌词') }
@@ -1310,12 +1407,21 @@ async function applyResult(item) {
 }
 
 async function applyImported(lines, from = 'import') {
-  cfg.lyrics = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+  const raw = lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })).filter((l) => l.text.trim())
+  const fitted = fitLyricsToGuard({ durationMs, lines: raw, rhythm: rhythmCache })
+  // 曲长等硬范围救不回时仍套用原文（由守卫卡说明原因）；字数/句长/节奏可修时自动适配，不让用户卡在 E_TOTAL_CHARS
+  cfg.lyrics = fitted.ok && fitted.changed ? fitted.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') })) : raw
   cfg.lineShifts = []
+  cfg.lyricsOff = false
   lyricsSource.value = from
+  if (fitted.ok && fitted.changed) setLyricsFitMeta(fitted)
+  else lyricsFit.value = null
   lyricPanel.open = false
   lyricPanel.text = ''
-  toast(`已套用 ${cfg.lyrics.length} 句歌词（${from === 'lrclib' ? 'lrclib' : '本地导入'}）`, 'success')
+  readOriginLines()
+  const fromLabel = from === 'lrclib' ? 'lrclib 同步歌词' : from === 'auto' ? '自动生成歌词' : '本地导入'
+  if (fitted.ok && fitted.changed) toast(`已套用 ${fromLabel}并自动精简：${fitSummary(fitted)}`, 'success')
+  else toast(`已套用 ${cfg.lyrics.length} 句歌词（${fromLabel}）`, 'success')
   await rebuildLevel()
 }
 
@@ -1346,8 +1452,11 @@ function onLyricFile(ev) {
 async function clearLyrics() {
   cfg.lyrics = null
   cfg.lineShifts = []
+  cfg.lyricsOff = false
   lyricsSource.value = 'song'
+  lyricsFit.value = null
   lyricPanel.open = false
+  readOriginLines()
   await rebuildLevel()
 }
 
@@ -1475,6 +1584,7 @@ async function toggleAmbient() {
 // ── 初始化 ────────────────────────────────────────────────────────
 function loadCfgFrom(videoRow) {
   const d = videoRow?.config?.drop || {}
+  const top = videoRow?.config || {}
   if (Number.isFinite(Number(d.offsetMs))) cfg.offsetMs = Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, Number(d.offsetMs)))
   if (Array.isArray(d.lineShifts)) cfg.lineShifts = d.lineShifts.map((v) => Number(v) || 0)
   if (typeof d.snap === 'boolean') cfg.snap = d.snap
@@ -1482,12 +1592,17 @@ function loadCfgFrom(videoRow) {
     cfg.lyrics = d.lyrics.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
     lyricsSource.value = d.lyricsSource || 'import'
   }
+  if (d.lyricsFit && typeof d.lyricsFit === 'object') lyricsFit.value = { ...d.lyricsFit }
   if (Array.isArray(d.sections)) cfg.sections = d.sections.map((s) => ({ ...s }))
   if (typeof d.safe === 'boolean') cfg.safe = d.safe
   if (typeof d.loop === 'boolean') cfg.loop = d.loop
   if (typeof d.ambient === 'boolean') cfg.ambient = d.ambient
   if (typeof d.ignorePrecheck === 'boolean') cfg.ignorePrecheck = d.ignorePrecheck
+  // v3.116：上传页写入的是顶层 config.renderLyrics / genLyrics（不是 drop 里的），此前 Drop 完全没读：
+  // 纯音乐默认关被忽略 → 照样渲染歌词并可能撞 E_TOTAL_CHARS；自动生成歌词开关被忽略 → 0 句。
+  wantAutoLyrics = top.genLyrics === true || top.autoLyrics === true
   if (typeof d.lyricsOff === 'boolean') cfg.lyricsOff = d.lyricsOff
+  else if (typeof top.renderLyrics === 'boolean') cfg.lyricsOff = !top.renderLyrics && !wantAutoLyrics
   cfg.style = normalizeDropStyle(d.style)
   cfgLoaded = true
 }
@@ -1499,7 +1614,7 @@ function saveCfg() {
     saveTimer = 0
     const drop = {
       offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
-      lyrics: cfg.lyrics, lyricsSource: lyricsSource.value,
+      lyrics: cfg.lyrics, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
       style: styleKey.value,
@@ -1512,6 +1627,44 @@ function saveCfg() {
 }
 
 watch(cfg, saveCfg, { deep: true })
+
+// 初始化歌词（v3.116）：在拿到节拍后、建台前统一处理三件事——
+// 1) 上传页开了「自动生成歌词」→ 按真实节拍生成合法氛围短句（不再 0 句）；
+// 2) 已存/歌曲自带歌词总字数超限（含 AI 生成长歌词、上一版遗留的 485 字歌词）→ 自动精简并落说明；
+// 3) 纯音乐模式（renderLyrics=false 且未存 drop.lyricsOff）→ 不读歌词、不进守卫。
+function prepareLyricsOnInit() {
+  if (cfg.lyricsOff) { readOriginLines(); return null }
+  const top = video.value?.config || {}
+  const wantAuto = top.genLyrics === true || top.autoLyrics === true || wantAutoLyrics
+  const hasCfg = Array.isArray(cfg.lyrics) && cfg.lyrics.length > 0
+  const songLines = (song.value?.lyrics?.lines || []).filter((l) => String(l?.text || '').trim())
+  if (!hasCfg && !songLines.length && wantAuto) {
+    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache })
+    if (rep.ok && rep.lines?.length) {
+      cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+      cfg.lineShifts = []
+      lyricsSource.value = 'auto'
+      lyricsFit.value = { auto: true, fitted: false, originalChars: rep.chars, keptChars: rep.chars, originalLines: rep.lines.length, keptLines: rep.lines.length, droppedChars: 0, splitCount: 0, coverage: 1 }
+      readOriginLines()
+      return { kind: 'auto', lines: rep.lines.length, chars: rep.chars }
+    }
+    return null
+  }
+  const cur = readOriginLines()
+  if (!cur.length) return null
+  const v = validateMarbleInput({ durationMs, lines: cur, rhythm: rhythmCache })
+  if (v.ok) return null
+  const hasTotal = v.errors.some((e) => e.code === 'E_TOTAL_CHARS')
+  const autoOrigin = lyricsSource.value === 'lrclib' || lyricsSource.value === 'auto' || (!hasCfg && song.value?.source === 'ai')
+  if (!(hasTotal || autoOrigin)) return null
+  const rep = fitLyricsToGuard({ durationMs, lines: cur, rhythm: rhythmCache })
+  if (!rep.changed) return null
+  cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+  cfg.lineShifts = []
+  setLyricsFitMeta(rep)
+  readOriginLines()
+  return { kind: 'fit', ok: rep.ok, originalChars: rep.originalChars, keptChars: rep.keptChars, keptLines: rep.keptLines, droppedChars: rep.droppedChars, splitCount: rep.splitCount }
+}
 
 async function init() {
   try {
@@ -1540,6 +1693,7 @@ async function init() {
       rhythmResolveMs.value = Math.round(performance.now() - rhythmT0)
       rhythmResolvedAt = performance.now()
     }
+    prepareLyricsOnInit()
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
     audio.preload = 'auto'
@@ -2363,6 +2517,9 @@ onBeforeUnmount(() => {
             <button v-if="frostGuard.verdict.action === 'split-lines'" type="button" class="btn sm primary" @click="applyAutoSplitDrop">
               <Icon name="wand" :size="14" /> 自动拆成短句
             </button>
+            <button v-if="frostGuard.verdict.action === 'fit-lines'" type="button" class="btn sm primary" data-testid="auto-fit-lyrics" @click="applyAutoFitDrop">
+              <Icon name="wand" :size="14" /> 自动精简到 {{ MARBLE_LIMITS.maxChars }} 字
+            </button>
             <button type="button" class="btn sm" @click="openLyrics">换歌词</button>
             <button type="button" class="btn sm ghost" @click="toPureMusicDrop">切纯音乐模式</button>
           </div>
@@ -2370,6 +2527,28 @@ onBeforeUnmount(() => {
             <summary>诊断详情</summary>
             <span v-if="frostGuard.verdict.detail">码：{{ frostGuard.verdict.detail.code }}<template v-if="frostGuard.verdict.detail.chars"> · 句长 {{ frostGuard.verdict.detail.chars }} 字</template><template v-if="frostGuard.verdict.detail.gapMs"> · 字间隔 {{ (frostGuard.verdict.detail.gapMs / 1000).toFixed(2) }}s</template></span>
           </details>
+        </div>
+        <div v-if="cfg.lyricsOff" class="card lyric-pure-note" data-testid="lyric-pure-note">
+          <div class="fit-title">
+            <span class="fit-ico pure"><Icon name="music" :size="12" /></span>
+            <b>当前为纯音乐模式</b>
+          </div>
+          <p class="fit-text">不生成、不渲染歌词，只输出纯音乐氛围画面；可随时启用歌词，或先换歌词再开启。</p>
+          <div class="fit-actions">
+            <button type="button" class="btn sm" data-testid="enable-lyrics" @click="enableLyricsFromPure">启用歌词</button>
+            <button type="button" class="btn ghost sm" @click="openLyrics">换歌词 / 自动获取</button>
+          </div>
+        </div>
+        <div v-if="lyricsFit" class="card lyric-fit-note" data-testid="lyric-fit-note">
+          <div class="fit-title">
+            <span class="fit-ico"><Icon name="check" :size="12" /></span>
+            <b>{{ lyricsFit.auto ? '已按节拍生成歌词' : '歌词已自动适配' }}</b>
+          </div>
+          <p class="fit-text">{{ lyricsFitText }}</p>
+          <div class="fit-actions">
+            <button type="button" class="btn ghost sm" @click="openLyrics">换歌词</button>
+            <button type="button" class="btn ghost sm" @click="toPureMusicDrop">切纯音乐模式</button>
+          </div>
         </div>
         <div class="card">
           <div class="row">
@@ -2479,8 +2658,7 @@ onBeforeUnmount(() => {
             <button class="btn ghost sm" @click="openLyrics">{{ lyricPanel.open ? '收起' : '换歌词 / 自动获取' }}</button>
           </div>
           <div class="meta">
-            当前：{{ lyricsSource === 'song' ? '歌曲自带歌词' : lyricsSource === 'lrclib' ? 'lrclib 同步歌词' : '本地导入' }}
-            · {{ originLines.length }} 句
+            当前：{{ lyricsSourceLabel }} · {{ originLines.length }} 句<template v-if="cfg.lyricsOff"> · 纯音乐模式</template>
           </div>
           <div v-if="lyricPanel.open" class="lyric-panel">
             <div class="row">
@@ -2736,6 +2914,16 @@ onBeforeUnmount(() => {
 .drop-side.locked { opacity: .5; pointer-events: none; user-select: none; }
 .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
 .frost-guard { border-color: rgba(255,120,140,.32); color: #ffc9d0; }
+.lyric-fit-note { border-color: rgba(120,220,170,.28); background: rgba(80,190,140,.06); }
+.lyric-pure-note { border-color: rgba(160,180,220,.28); background: rgba(130,150,200,.06); }
+.lyric-pure-note .fit-title { color: #d5dff2; }
+.fit-ico.pure { background: rgba(150,170,220,.2); color: #c7d4f0; }
+.fit-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #c9f3dc; }
+.fit-ico { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(100,220,160,.2); color: #9be7c4; flex: none; }
+.fit-text { margin: 6px 0 0; font-size: 11.5px; line-height: 1.55; color: #b7d8c7; }
+.fit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.lyric-pure-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 8px 10px; border: 1px dashed rgba(160,180,220,.28); border-radius: 10px; font-size: 11.5px; line-height: 1.5; color: #b9c6dd; }
+.lyric-pure-box .btn { flex: none; }
 .guard-title { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
 .guard-reason { font-size: 12.5px; line-height: 1.55; }
 .guard-suggest { font-size: 12px; line-height: 1.55; margin-top: 4px; opacity: .92; }

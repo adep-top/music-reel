@@ -775,14 +775,14 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   }
   const db = makeDb()
   const req = makeClient(db, storage)
-  const RHYTHM_A = { version: 1, beats: [100, 350, 600, 880, 1120], fast: [0, 1, 1, 0, 1], beatPeriod: 260 }
+  const RHYTHM_A = { version: 2, beats: [100, 350, 600, 880, 1120], fast: [0, 1, 1, 0, 1], beatPeriod: 260 }
   const eqBeats = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i])
 
   // 10.1 直传单文件：带合法 rhythm → 落库 rhythm_json、响应 / 详情 / 列表均返回；beatPeriod / fast 完整保留
   const si = await songs(req({ method: 'POST', path: '/api/songs/upload-url', visitor: V_A, body: { filename: '节拍直传.wav' } }))
   objs.set(si.path, { size: 100 })
   const sDirect = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: si.uploadId, path: si.path, filename: '节拍直传.wav', title: '节拍直传', durationMs: 30000, rhythm: RHYTHM_A } }))
-  ok(sDirect.ok === true && sDirect.song.rhythm && sDirect.song.rhythm.version === 1 && eqBeats(sDirect.song.rhythm.beats, RHYTHM_A.beats) && eqBeats(sDirect.song.rhythm.fast, RHYTHM_A.fast) && sDirect.song.rhythm.beatPeriod === 260, '直传登记带 rhythm → 响应 song.rhythm 完整返回（beats/fast/beatPeriod/version）')
+  ok(sDirect.ok === true && sDirect.song.rhythm && sDirect.song.rhythm.version === 2 && eqBeats(sDirect.song.rhythm.beats, RHYTHM_A.beats) && eqBeats(sDirect.song.rhythm.fast, RHYTHM_A.fast) && sDirect.song.rhythm.beatPeriod === 260, '直传登记带 rhythm → 响应 song.rhythm 完整返回（beats/fast/beatPeriod/version）')
   ok(JSON.parse(db._table('songs').get(sDirect.song.id).rhythm_json).beats.length === 5, '直传登记带 rhythm → 落库 rhythm_json')
   const gDirect = await songs(req({ method: 'GET', path: '/api/songs', query: { id: sDirect.song.id }, visitor: V_A }))
   ok(gDirect.ok === true && gDirect.song.rhythm && eqBeats(gDirect.song.rhythm.beats, RHYTHM_A.beats), 'GET /api/songs?id= 详情返回完整 rhythm')
@@ -791,7 +791,7 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   ok(!!listed && listed.rhythm && eqBeats(listed.rhythm.beats, RHYTHM_A.beats), 'GET /api/songs 列表同样返回 rhythm（对象）且不破坏其它字段')
   ok(listed.title === '节拍直传' && listed.audioUrl === sDirect.song.audioUrl && listed.audioParts === null && Array.isArray(listed.lyrics?.lines), '列表 rhythm 不破坏现有字段（title/audioUrl/audioParts/lyrics）')
   // 已消费凭证重放：不覆盖 rhythm / 标题
-  const replay = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: si.uploadId, path: si.path, title: '改名', rhythm: { version: 1, beats: [1], fast: [0], beatPeriod: 100 } } }))
+  const replay = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: si.uploadId, path: si.path, title: '改名', rhythm: { version: 2, beats: [1], fast: [0], beatPeriod: 100 } } }))
   ok(replay.already === true && eqBeats(replay.song.rhythm.beats, RHYTHM_A.beats) && replay.song.title === '节拍直传', '幂等重放不覆盖已入库 rhythm 与标题')
   // 直传幂等恢复（凭证已用但产物不存在）：重新登记可带 rhythm
   const orphanId = 'rhythmorphan000000000001'
@@ -807,7 +807,7 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
     const r = await songs(req({ method: 'POST', path: '/api/songs/upload-chunk', visitor: V_A, body: { uploadId: CUID, index: String(i), total: '2' }, files: [{ name: 'c', type: 'application/octet-stream', data: new Uint8Array(6) }] }))
     ok(r.ok === true, `准备：分片 ${i} 上传成功`)
   }
-  const RHYTHM_B = { version: 1, beats: [10, 20, 30], fast: [1, 0, 1], beatPeriod: 160 }
+  const RHYTHM_B = { version: 2, beats: [10, 20, 30], fast: [1, 0, 1], beatPeriod: 160 }
   const sChunk = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: CUID, total: 2, filename: '节拍分片.wav', title: '节拍分片', rhythm: RHYTHM_B } }))
   ok(sChunk.ok === true && sChunk.song.rhythm && eqBeats(sChunk.song.rhythm.beats, RHYTHM_B.beats) && sChunk.song.audioParts?.urls?.length === 2, '分片 complete 带 rhythm → 落库并返回，audioParts 2 片不变')
 
@@ -818,15 +818,15 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   // 10.4 非法 rhythm 静默忽略（上传仍成功，rhythm=null）
   const badCases = [
     ['版本不匹配', { ...RHYTHM_A, version: 99 }],
-    ['beats 为空', { version: 1, beats: [], fast: [], beatPeriod: 650 }],
-    ['beats 含非有限数', { version: 1, beats: [10, null, 30], fast: [0, 0, 0] }],
-    ['beats 含字符串', { version: 1, beats: ['10', '20'], fast: [0, 0] }],
-    ['beats 非递增', { version: 1, beats: [100, 50, 200], fast: [0, 0, 0] }],
-    ['beats 超上限（负）', { version: 1, beats: [-1, 20], fast: [0, 0] }],
-    ['beats 超上限（>30min）', { version: 1, beats: [20, 30 * 60 * 1000 + 1], fast: [0, 0] }],
-    ['fast 长度不一致', { version: 1, beats: [10, 20, 30], fast: [0, 1] }],
-    ['fast 含非法值', { version: 1, beats: [10, 20], fast: [0, 2] }],
-    ['超过 32KB', { version: 1, beats: Array.from({ length: 5000 }, (_, i) => i * 10), fast: new Array(5000).fill(0) }],
+    ['beats 为空', { version: 2, beats: [], fast: [], beatPeriod: 650 }],
+    ['beats 含非有限数', { version: 2, beats: [10, null, 30], fast: [0, 0, 0] }],
+    ['beats 含字符串', { version: 2, beats: ['10', '20'], fast: [0, 0] }],
+    ['beats 非递增', { version: 2, beats: [100, 50, 200], fast: [0, 0, 0] }],
+    ['beats 超上限（负）', { version: 2, beats: [-1, 20], fast: [0, 0] }],
+    ['beats 超上限（>30min）', { version: 2, beats: [20, 30 * 60 * 1000 + 1], fast: [0, 0] }],
+    ['fast 长度不一致', { version: 2, beats: [10, 20, 30], fast: [0, 1] }],
+    ['fast 含非法值', { version: 2, beats: [10, 20], fast: [0, 2] }],
+    ['超过 32KB', { version: 2, beats: Array.from({ length: 5000 }, (_, i) => i * 10), fast: new Array(5000).fill(0) }],
     ['非对象（数组）', [1, 2, 3]],
     ['非对象（字符串）', 'not-json'],
   ]
@@ -843,7 +843,7 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   const sBad = await songs(req({ method: 'POST', path: '/api/songs/upload-complete', visitor: V_A, body: { uploadId: siBad.uploadId, path: siBad.path, filename: '非法直传.wav', rhythm: { version: 7, beats: [1, 2] } } }))
   ok(sBad.ok === true && sBad.song.rhythm === null && db._table('songs').get(sBad.song.id).rhythm_json === null, '直传登记带非法 rhythm → 上传仍成功、rhythm=null（不报错）')
   // 合法但缺 fast → 补零；beatPeriod 非法 → 650；beats 非整数（10ms 整数）原样保留
-  const sLoose = await songs(req({ method: 'POST', path: '/api/songs', visitor: V_A, body: { title: '宽松归一', audioUrl: '/assets/audio/demo.m4a', rhythm: { version: 1, beats: [100, 250.5, 250.5], beatPeriod: 'x' } } }))
+  const sLoose = await songs(req({ method: 'POST', path: '/api/songs', visitor: V_A, body: { title: '宽松归一', audioUrl: '/assets/audio/demo.m4a', rhythm: { version: 2, beats: [100, 250.5, 250.5], beatPeriod: 'x' } } }))
   ok(sLoose.ok === true && eqBeats(sLoose.song.rhythm.fast, [0, 0, 0]) && sLoose.song.rhythm.beatPeriod === 650 && eqBeats(sLoose.song.rhythm.beats, [100, 250.5, 250.5]), '缺 fast 补零、beatPeriod 非法回落 650、beats 原样保留（不四舍五入）')
 
   // 10.5 老数据 / AI 歌无 rhythm → null（不破坏现有字段）
@@ -855,14 +855,14 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   ok(gLegacy.ok === true && gLegacy.song.rhythm === null && gLegacy.song.title === '无列老歌', '旧库无 rhythm_json 列的行：详情 rhythm=null，其余字段正常')
 
   // 10.6 POST /api/songs/rhythm 回写缓存：归属 / 校验 / 版本覆盖 / 不越权改其它字段
-  const RHYTHM_C = { version: 1, beats: [5, 105, 205, 305], fast: [0, 0, 1, 1], beatPeriod: 100 }
+  const RHYTHM_C = { version: 2, beats: [5, 105, 205, 305], fast: [0, 0, 1, 1], beatPeriod: 100 }
   const w1 = await songs(req({ method: 'POST', path: '/api/songs/rhythm', visitor: V_A, body: { id: legacy.song.id, rhythm: RHYTHM_C, audioUrl: 'https://evil/x', visitorId: V_B, title: '改标题' } }))
-  ok(w1.ok === true && w1.rhythm && eqBeats(w1.rhythm.beats, RHYTHM_C.beats) && w1.rhythm.version === 1, '归属访客回写自己的歌：返回更新后的 rhythm（版本匹配）')
+  ok(w1.ok === true && w1.rhythm && eqBeats(w1.rhythm.beats, RHYTHM_C.beats) && w1.rhythm.version === 2, '归属访客回写自己的歌：返回更新后的 rhythm（版本匹配）')
   const gW1 = await songs(req({ method: 'GET', path: '/api/songs', query: { id: legacy.song.id }, visitor: V_A }))
   const rowW1 = db._table('songs').get(legacy.song.id)
   ok(eqBeats(gW1.song.rhythm.beats, RHYTHM_C.beats) && rowW1.audio_url === '/assets/audio/demo.m4a' && rowW1.visitor_id === V_A && rowW1.title === '老数据', '回写只更新 rhythm_json：audio_url / visitor_id / title 等字段不被越权修改')
   // 覆盖旧缓存（模拟算法版本升级后重算覆盖）
-  const RHYTHM_D = { version: 1, beats: [7, 77, 177], fast: [1, 1, 0], beatPeriod: 700 }
+  const RHYTHM_D = { version: 2, beats: [7, 77, 177], fast: [1, 1, 0], beatPeriod: 700 }
   const w2 = await songs(req({ method: 'POST', path: '/api/songs/rhythm', visitor: V_A, body: { id: legacy.song.id, rhythm: RHYTHM_D } }))
   ok(w2.ok === true && eqBeats(w2.rhythm.beats, RHYTHM_D.beats) && w2.rhythm.beatPeriod === 700, '再次回写覆盖旧 rhythm（beats/fast/beatPeriod 全部更新）')
   // 跨访客 → 404 且数据不变
@@ -876,7 +876,7 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   const wNoId = await songs(req({ method: 'POST', path: '/api/songs/rhythm', visitor: V_A, body: { rhythm: RHYTHM_A } }))
   ok(wNoId.__adepHttp?.status === 400 && wNoId.__adepHttp.body.error === 'ID_REQUIRED', '缺 id 回写 → 400 ID_REQUIRED')
   // 非法 rhythm → 400 BAD_RHYTHM 且不变
-  for (const bad of [{ version: 2, beats: [1] }, { version: 1, beats: [] }, { version: 1, beats: 'x' }, null, { version: 1, beats: [1], fast: [0, 1] }, { version: 1, beats: Array.from({ length: 5000 }, (_, i) => i * 10), fast: new Array(5000).fill(0) }]) {
+  for (const bad of [{ version: 1, beats: [1] }, { version: 2, beats: [] }, { version: 2, beats: 'x' }, null, { version: 2, beats: [1], fast: [0, 1] }, { version: 2, beats: Array.from({ length: 5000 }, (_, i) => i * 10), fast: new Array(5000).fill(0) }]) {
     const wb = await songs(req({ method: 'POST', path: '/api/songs/rhythm', visitor: V_A, body: { id: legacy.song.id, rhythm: bad } }))
     ok(wb.__adepHttp?.status === 400 && wb.__adepHttp.body.error === 'BAD_RHYTHM' && eqBeats(JSON.parse(db._table('songs').get(legacy.song.id).rhythm_json).beats, RHYTHM_D.beats), '非法 rhythm 回写 → 400 BAD_RHYTHM，原缓存不变（版本/空/非数组/fast 长度/超 32KB）')
   }

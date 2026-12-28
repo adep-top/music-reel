@@ -70,6 +70,7 @@ if (existsSync(snapshotBaseline) || args.includes('--with-snapshot')) {
 }
 steps.push(['无歌词自动歌词（一键生成兜底）', 'bun', ['scripts/verify/verify-auto-lyrics.mjs']])
 steps.push(['快歌长句拦截可读提示 + 一键拆句', 'bun', ['scripts/verify/verify-fast-song-guard.mjs']])
+steps.push(['纸墙歌词链路（超长自动精简/自动生成/纯音乐切换）', 'node', ['scripts/verify/verify-drop-lyrics.mjs', '--unit']])
 steps.push(['小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）', 'bun', ['scripts/verify/align.mjs']])
 if (spawnSync('ffmpeg', ['-version']).status === 0) {
   steps.push(['T3 真实歌曲节拍回归', 'bun', ['scripts/verify/rhythm-samples.mjs', '--strict']])
@@ -103,6 +104,9 @@ if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/veri
 }
 if (!run('纸墙预览播完自动回开头循环（直到点暂停）', 'node', ['scripts/verify/verify-preview-loop.mjs'], true)) {
   console.error('\n✗ verify:all：verify:preview-loop 失败'); process.exit(1)
+}
+if (!run('纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）', 'node', ['scripts/verify/verify-drop-lyrics.mjs', '--browser'], true)) {
+  console.error('\n✗ verify:all：verify-drop-lyrics 失败'); process.exit(1)
 }
 if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export 失败'); process.exit(1)
