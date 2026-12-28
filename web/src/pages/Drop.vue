@@ -2028,14 +2028,14 @@ onBeforeUnmount(() => {
           <span class="vsep" />
           <label class="fmt-field quality-field">
             <span class="lab">画质</span>
-            <select v-model="exportQuality" class="quality" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
+            <select v-model="exportQuality" class="quality" aria-label="画质" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
               <option value="standard">标准（免费）</option>
               <option value="hd">{{ hdLabel }}</option>
             </select>
           </label>
-          <label class="fmt-field">
+          <label class="fmt-field format-field">
             <span class="lab">格式</span>
-            <select v-model="exportFormat" class="fmt" :disabled="exporting || exportDisabled">
+            <select v-model="exportFormat" class="fmt" aria-label="格式" :disabled="exporting || exportDisabled">
               <option v-for="f in fmtOptions" :key="f.key" :value="f.key" :disabled="!f.supported">
                 {{ f.key.toUpperCase() }}{{ f.supported ? '' : '（不支持）' }}
               </option>
@@ -2410,7 +2410,7 @@ onBeforeUnmount(() => {
 .export-bar .amb:disabled { opacity: .5; cursor: not-allowed; }
 .export-bar .amb .dot { width: 6px; height: 6px; border-radius: 50%; background: #6b657f; }
 .export-bar .amb.on .dot { background: #b9a6ff; box-shadow: 0 0 6px rgba(185,166,255,.85); }
-.export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
+.export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; margin: 0; }
 .export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; }
 /* P2-62：能力不足时的可读降级——格式受限说明 + 全不可用面板，禁止静默置灰 */
 .fmt-note { margin: 0; font-size: 11.5px; color: #e6c9a6; text-align: right; max-width: 420px; }
@@ -2550,4 +2550,63 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 .thumbs figcaption { font-size: 9px; opacity: .6; margin-top: 2px; text-align: center; }
 .good { color: #b6f2d2; }
 .spin { animation: spin 1s linear infinite; }
+
+/* ============================================================
+   v3.108 手机编排台：预览按屏高收紧（不再一屏装不下预览+操作）、
+   去掉侧栏内层滚动（手机上嵌套滚动很难受）、触控控件加高加大
+   ============================================================ */
+@media (max-width: 760px) {
+  .drop-page { min-height: 100dvh; padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); }
+  .drop-head { gap: 10px; margin-bottom: 12px; }
+  /* 9:16 预览按屏高收紧：844 高约 265×472，568 矮屏保底 210 宽，先把操作区带回首屏附近 */
+  .stage-box { width: min(100%, 340px); width: clamp(210px, calc(56dvh * 9 / 16), 340px); }
+  .stage-hint { font-size: 12px; max-width: 100%; opacity: .62; }
+  .stage-mask { padding: 18px; }
+  .drop-side { max-height: none; overflow: visible; padding-right: 0; gap: 12px; }
+  .card { padding: 16px; }
+  h2 { font-size: 14px; }
+  .meta, .slider-row, .check, .secs li, .results .link { font-size: 13px; }
+  .report { font-size: 12.5px; }
+  .hint { font-size: 12px; opacity: .68; }
+  .btn { min-height: 40px; padding: 9px 12px; font-size: 13px; }
+  .btn.sm { min-height: 38px; padding: 8px 10px; font-size: 12.5px; }
+  .sel { height: 40px; font-size: 16px; }
+  .color { height: 40px; }
+  .seek { height: 34px; margin-top: 6px; }
+  .wave { height: 110px; }
+  .txt { min-height: 40px; font-size: 16px; padding: 9px 10px; }
+  .check input { width: 20px; height: 20px; }
+  .results .link { padding: 10px; }
+  .results .link b { font-size: 13.5px; }
+  .results .link span { font-size: 12px; }
+  .export-bar { padding: 6px; gap: 6px; }
+  .export-bar .btn, .export-bar .amb { height: 42px; }
+  .export-bar .fmt, .export-bar .quality { height: 42px; font-size: 16px; }
+  .export-bar .amb { font-size: 13px; }
+  .export-bar .lab { font-size: 12px; }
+  .fmt-note, .fmt-unsupported { max-width: 100%; }
+}
+
+/* 360–430：给导出栏留出「画质 + 格式」两行空间，靠 select 自身取值（标准（免费）/ MP4）表达含义，
+   标签做视觉隐藏（aria-label 保留），避免 16px 字号把「画质」挤成竖排、下拉值被裁切。 */
+@media (min-width: 360px) and (max-width: 430px) {
+  .export-bar .fmt-field { min-width: 0; }
+  .export-bar .fmt-field .lab {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .export-bar .fmt, .export-bar .quality { min-width: 0; }
+}
+
+/* ≤359：同样隐藏字段标签，再把间距收紧 2px，320 宽也能保持「氛围底 + 画质」同一行 */
+@media (max-width: 359.98px) {
+  .export-bar { gap: 4px; }
+  .export-bar .vsep { display: none; }
+  .export-bar .fmt-field { min-width: 0; }
+  .export-bar .fmt-field .lab {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .export-bar .fmt, .export-bar .quality { min-width: 0; }
+}
 </style>

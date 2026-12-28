@@ -2529,5 +2529,13 @@ onBeforeUnmount(() => {
   .points-panel.is-pay { width: 96vw; height: 96dvh; max-height: 96dvh; padding: 10px; }
   .pay-iframe { height: 58vh; }
   .points-panel.is-pay .pay-iframe { height: auto; }
+
+  /* v3.108 手机积分中心：表单字号 ≥16px 防 iOS 聚焦缩放，可点区域加高 */
+  .redeem-row input, .filter-field select, .filter-field input,
+  .invoice-note-input, .invoice-title-pick select { font-size: 16px; min-height: 42px; }
+  .filter-chip { min-height: 38px; padding: 8px 13px; font-size: 12.5px; }
+  .btn-buy { min-height: 44px; font-size: 14px; }
+  .btn-mini, .btn-ghost { min-height: 36px; padding: 8px 12px; font-size: 12.5px; }
+  .invoice-select-all, .invoice-order-pick, .order-main { min-height: 40px; }
 }
 </style>

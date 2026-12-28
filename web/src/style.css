@@ -1352,3 +1352,76 @@ kbd {
 @keyframes bootWave { to { stroke-dashoffset: -44; } }
 @keyframes bootTwinkle { from { opacity: 0.25; } to { opacity: 0.95; } }
 @keyframes bootDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-38px, -38px, 0); } }
+
+/* ============================================================
+   移动端 / 触屏体验（v3.108）
+   手机浏览器是主要入口：防 iOS 聚焦缩放、触控目标 ≥40、按下反馈、
+   刘海/底部手势条安全区、顶栏点击热区扩展（不改布局宽度）。
+   ============================================================ */
+html { -webkit-text-size-adjust: 100%; }
+
+@media (hover: none) and (pointer: coarse) {
+  /* 触屏点击：去掉双击缩放的等待，统一按压反馈 */
+  .btn, .chip, .seg button, .nav a, .points-entry-btn, .ai-cfg-btn, .repo-link,
+  .toggle-row, .icon-btn, .g-card, .footer a, .tab, .btn-buy, .btn-mini, .btn-ghost { touch-action: manipulation; }
+
+  /* iOS Safari 聚焦时字号 <16px 会自动放大整页（输入一半页面被顶飞）：触屏上统一 ≥16px */
+  input[type="text"], input[type="number"], input[type="search"], input[type="email"],
+  input[type="tel"], input[type="date"], input[type="password"], input[type="url"], textarea { font-size: 16px; }
+  select { font-size: 16px; }
+
+  /* 最小触控目标：主按钮 42、次按钮 / 胶囊 40 */
+  .btn { min-height: 42px; }
+  .btn.sm { min-height: 36px; padding: 8px 12px; font-size: 13px; }
+  .chip { min-height: 40px; padding: 8px 13px; font-size: 13px; }
+  .seg button { min-height: 40px; }
+  .toggle-row { min-height: 40px; }
+  .btn:active, .chip:active, .seg button:active, .g-card:active, .btn-buy:active,
+  .btn-mini:active, .btn-ghost:active { transform: scale(0.97); }
+
+  /* 滑杆热区与拇指加大（默认 16px 拇指在手机上很难拖准） */
+  input[type="range"] { height: 34px; }
+  .range-track-wrap { height: 34px; }
+  input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -8.5px; }
+  input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; }
+}
+
+/* 顶栏点击热区：视觉尺寸不变（保住 320 单行），热区扩到 44px */
+@media (max-width: 760px) {
+  .brand, .nav a, .points-entry-btn, .ai-cfg-btn, .repo-link { position: relative; }
+  .brand::after, .nav a::after, .points-entry-btn::after, .ai-cfg-btn::after, .repo-link::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px;
+    transform: translateY(-50%);
+  }
+  .footer a { display: inline-flex; align-items: center; min-height: 40px; }
+
+  /* 刘海与底部手势条安全区（viewport-fit=cover 已开；竖屏为 0，横屏刘海才生效） */
+  .topbar {
+    padding-top: max(9px, env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  .page {
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .footer {
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+  .toast-host { bottom: calc(14px + env(safe-area-inset-bottom)); right: max(12px, env(safe-area-inset-right)); }
+}
+
+@media (min-width: 761px) and (max-width: 980px) {
+  .topbar {
+    padding-left: max(clamp(16px, 3vw, 34px), env(safe-area-inset-left));
+    padding-right: max(clamp(16px, 3vw, 34px), env(safe-area-inset-right));
+  }
+  .page, .footer {
+    padding-left: max(clamp(16px, 3vw, 34px), env(safe-area-inset-left));
+    padding-right: max(clamp(16px, 3vw, 34px), env(safe-area-inset-right));
+  }
+  .footer { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .toast-host { bottom: calc(18px + env(safe-area-inset-bottom)); }
+}

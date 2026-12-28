@@ -290,24 +290,29 @@ ${ogVideo ? `<meta property="og:video" content="${ogVideo}">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { min-height: 100vh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
+  body { min-height: 100vh; min-height: 100dvh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-    display: flex; justify-content: center; padding: 20px 14px; }
+    display: flex; justify-content: center;
+    padding: max(20px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   .wrap { width: 100%; max-width: 420px; }
   .brand { font-size: 13px; opacity: .65; letter-spacing: .08em; margin-bottom: 14px; }
   h1 { font-size: 20px; line-height: 1.4; margin-bottom: 10px; word-break: break-word; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-  .chip { font-size: 12px; opacity: .8; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 3px 10px; }
-  .player { width: 100%; border-radius: 16px; background: #000; aspect-ratio: 390 / 844; max-height: 62vh; object-fit: contain; }
+  .chip { font-size: 12.5px; opacity: .8; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 4px 10px; }
+  .player { width: 100%; border-radius: 16px; background: #000; aspect-ratio: 390 / 844; max-height: 62vh; max-height: 62dvh; object-fit: contain; }
   .note { font-size: 13px; opacity: .8; margin: 12px 0; line-height: 1.6; }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px;
-    padding: 10px 16px; font-size: 14px; text-decoration: none; color: #fff; background: #6c5ce7; }
+    padding: 12px 18px; min-height: 46px; font-size: 15px; text-decoration: none; color: #fff; background: #6c5ce7;
+    touch-action: manipulation; }
+  .btn:active { transform: scale(.98); filter: brightness(.94); }
   .btn.dl { margin-top: 14px; }
   .parts { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
   .parts .btn { margin-top: 0; }
   .foot { margin-top: 22px; font-size: 12px; opacity: .55; text-align: center; }
-  .foot a { color: inherit; }
+  .foot a { color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; }
 </style>
+<meta name="theme-color" content="#171424">
 </head>
 <body>
   <div class="wrap">
@@ -337,15 +342,20 @@ function renderStatusPage(status: 410 | 404, origin: string): string {
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { min-height: 100vh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
+  body { min-height: 100vh; min-height: 100dvh; background: linear-gradient(160deg, #2b2740, #171424 70%); color: #f5f3ff;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-    display: flex; justify-content: center; align-items: center; padding: 20px 14px; }
+    display: flex; justify-content: center; align-items: center;
+    padding: max(20px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   .wrap { width: 100%; max-width: 420px; text-align: center; }
   .head { font-size: 20px; margin-bottom: 10px; }
   .note { font-size: 14px; opacity: .8; line-height: 1.6; margin-bottom: 22px; }
   .btn { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px;
-    padding: 10px 16px; font-size: 14px; text-decoration: none; color: #fff; background: #6c5ce7; }
+    padding: 12px 18px; min-height: 46px; font-size: 15px; text-decoration: none; color: #fff; background: #6c5ce7;
+    touch-action: manipulation; }
+  .btn:active { transform: scale(.98); filter: brightness(.94); }
 </style>
+<meta name="theme-color" content="#171424">
 </head>
 <body>
   <div class="wrap">

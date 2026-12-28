@@ -1214,3 +1214,30 @@
 - run 52100172999（GET 复探头 + 推送 446b7aa）：**success（总时长约 24 分钟）**——prod-markers 3.3s ok、lite 8.3s ok、**functional 35/35 PASS errors 0**（664.5s，清理 8 访客 7 videos/7 songs）、capture 210.9s ok、prod-e2e-export 118.6s ok（ffprobe `600,114B / 33.02s / vp9 1080×1920 / opus`、悬停首播 0.1s）；`transient=[]`（本轮没再撞上网关 5xx，GET 复探分支只在上一轮 502 现场与本地 `node --check` 层面验证过，未在 CI 实触发）。**每日巡检恢复绿色。**
 
 **未做 / 边界**：不改 `functions/`、不碰 `public/marble-drop/*`（`CACHE_VERSION=md-v16`）、不碰扣费/积分/发票、不新增 npm 依赖；`output/` 不入库；未做平台网关 5xx 的单文件/单请求重试客户端（只在巡检侧判定，不弱化产品断言：非幂等请求与复探仍失败的 GET 一律计 errors）。
+
+## P2-72 手机浏览器（移动端）体验优化（v3.108）✅ 审计+落地+门禁（2026-12-28；不改业务逻辑、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**背景**：这个应用以后主要靠手机浏览器访问。此前只有桌面口径的验收入口（`verify:*` 全走 1440 桌面视口），移动端只剩 P2-64 / P2-65 的局部补丁（顶栏单行、AI 入口只留图标、分享页 390 走查那一条）。本轮把「手机上是主入口」当默认前提，先量后改。
+
+**审计（`output/mobile-audit/`，脚本与截图不入库）**：`audit.mjs`（各页横向溢出 / 小点击目标 / 输入字号 / 固定条）在 320×568、360×800、390×844 与 844×390 横屏跑首页、音乐台、作品库、积分、纸墙、`#/share`、AI 配置弹窗；`drop-audit.mjs`/`drop-shots.mjs`/`drop-scroll.mjs` 走「一键体验示例作品」进纸墙，`points-tabs.mjs`/`modals.mjs`/`landscape.mjs` 覆盖页签、弹窗与横屏。
+
+| 位置 | 改造前实测（390，除注明） | 结论 |
+| --- | --- | --- |
+| 输入框 | 13.5px（纸墙 `.txt/.sel`）、AI 弹窗 13px、积分筛选 13px | iOS Safari 聚焦即整页放大 |
+| 触控目标 | 胶囊/分段 26–31px、纸墙控件 30–31px、作品库按钮 292×42 | 低于 40px 触控线，误触多 |
+| 纸墙侧栏 | `.drop-side` 264px 宽且内层 `overflow` 滚动，390 下 scrollH 1812 | 手机上「页面 + 面板」双滚动，滑到一半卡在面板里 |
+| 纸墙导出栏 | 320 宽被 16px 下拉挤成 4 行、字段标签竖排（全局 `label` 有 14/7px 外边距） | 导出前最关键的按钮被压扁 |
+| 纸墙预览 | 9:16 预览固定偏大，844 高首屏看不到对位卡 | 首屏信息层级失效 |
+| AI 弹窗 | 320 下高 536、top 16，保存按钮在滚动底部 | 保存需滚到底才找得到 |
+| 横向溢出 | 仅 `aria-hidden` 装饰 orb 超界，页面 `scrollWidth == innerWidth` | 无真实溢出，不需要改布局宽度 |
+
+**落地要点**：
+- `web/src/style.css`（末尾 v3.108 区块）：`html{-webkit-text-size-adjust:100%}`；`@media (hover:none) and (pointer:coarse)` 把文本/数字/搜索/日期/url/password、`textarea`、`select` 统一到 16px（桌面不变）；`.btn` 42 / `.btn.sm` 36 / `.chip`·`.seg button`·`.toggle-row` 40；滑杆轨 34 高、拇指 22px；`:active` 轻缩放 + `touch-action: manipulation`；≤760 顶栏 brand/nav/积分/AI/开源入口用 `::after` 把热区扩到 44px 高而**不动布局宽度**（320 单行与「五入口在视口」口径不变）；`.footer a` 40px；顶栏/页面/页脚/Toast 适配 `env(safe-area-inset-*)`。
+- `web/src/pages/Drop.vue`：≤760 编排台 `100dvh` + 安全区，预览 `.stage-box` 改 `clamp(210px, calc(56dvh*9/16), 340px)`（844 高约 265×472，568 矮屏保底 210 宽），`.drop-side` 去 `max-height/overflow` 回归单层页面滚动；控件 40–42px、`.sel/.txt` 16px；导出栏下拉 16px、`.export-bar .fmt-field{margin:0}`（根因是全局 `label` 的 14/7px 外边距）→ 320 三行（氛围底 / 画质 / MP4+导出，bar 高 148）、360/390 两行（104）；≤560 字段标签视觉隐藏但补 `aria-label="画质"/"格式"`。
+- `web/src/components/AiConfigDialog.vue`：≤560 改底部抽屉（遮罩贴底、`100dvh`、顶部圆角、手势条 padding），输入 16px/44 高，关闭与眼睛 40、帮助 32，`.ai-foot` 吸底常驻（实心 `#141026` + 上阴影）。
+- `web/src/components/PointsCenter.vue`：≤640 兑换码/筛选/发票备注/抬头输入 16px + 42 高，筛选 chip 38、购买 44、小按钮 36、勾选与订单行 40。
+- `functions/share.ts`（只有样式，无逻辑变更）：`theme-color #171424`、`100dvh`、四边安全区、`-webkit-tap-highlight-color: transparent`、`.player` 62dvh、按钮 ≥46/15px + `:active`、`.foot a` 44 热区。
+
+**本地验证**：`verify:topbar` 全绿（320/360/375/390 单行、五入口在视口、`headerH=51`）；`verify:points`、`verify:share` 全绿；`verify:drop` **102 ✓ / 0 ✗**（含编码失败归因、重试、取消与退款提示）；`verify:ai-ui` 前两段（弹窗开合、保存、回显）通过，第三段「真实 AI 生成」本地无 key 超时属预期；复跑审计：320/360/390 + 844×390 横屏无横向溢出、无 <16px 输入、无脚本错误。构建 `bun run build` 通过。
+
+**未做 / 边界**：只有 Playwright 模拟，**没有 iOS/Android 真机浏览器验证**（无真机接入，iOS 聚焦缩放按 16px 阈值 + 模拟判断）；本地 adep runtime 0.5.18 不含 ADR-0049 HTML 透传补丁，`GET /api/share/<code>` 本地返回 JSON 包壳，分享页真实视觉只能生产验；素材不动、扣费/积分/发票逻辑不动。

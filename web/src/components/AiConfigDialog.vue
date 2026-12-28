@@ -362,7 +362,13 @@ select.ai-input option { background: #17122b; color: var(--text); }
 .ai-demo-btn:disabled { opacity: 0.6; cursor: wait; }
 
 @media (max-width: 560px) {
-  .ai-dialog { padding: 16px 14px 14px; border-radius: 20px; }
+  /* 手机当底部抽屉：贴底、满宽、留出手势条安全区，滚动区更大 */
+  .ai-mask { padding: 0; align-items: end; }
+  .ai-dialog {
+    max-height: 100dvh; padding: 18px 14px max(14px, env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0; border-bottom: none;
+  }
+  .ai-head-text p { font-size: 12.5px; }
   .ai-field-head { align-items: flex-start; position: relative; }
   .ai-tools { gap: 6px; }
   .ai-apply { font-size: 11px; }
@@ -370,7 +376,22 @@ select.ai-input option { background: #17122b; color: var(--text); }
   .ai-help { position: static; }
   .ai-tip { left: 0; right: 0; width: auto; top: calc(100% + 4px); transform: translateY(-4px); }
   .ai-tip::before { display: none; }
+  /* 避免 iOS 聚焦输入框时整页放大 */
+  .ai-input { font-size: 16px; min-height: 44px; }
+  .ai-help-btn { width: 32px; height: 32px; }
+  .ai-close { width: 40px; height: 40px; margin: -4px -4px 0 0; }
+  .ai-key-input { padding-right: 46px; }
+  .ai-eye { width: 40px; height: 40px; }
+  /* 保存配置不再滚到最底部才能点：底栏吸底常驻 */
+  .ai-foot {
+    position: sticky; bottom: 0; z-index: 3;
+    margin: 8px -14px 0; padding: 10px 14px calc(6px + env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(20, 16, 38, 0.98), #141026 40%);
+    box-shadow: 0 -14px 28px rgba(0, 0, 0, 0.38); border-top: 1px solid var(--line);
+  }
+  .ai-foot .btn { min-height: 42px; }
   .ai-foot-right { width: 100%; }
-  .ai-save { width: 100%; justify-content: center; }
+  .ai-save { width: 100%; justify-content: center; min-height: 46px; font-size: 15px; }
+  .ai-demo-row { padding-bottom: 8px; }
 }
 </style>
