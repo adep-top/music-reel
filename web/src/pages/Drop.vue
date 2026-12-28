@@ -1776,7 +1776,6 @@ function saveCfg() {
     }
     // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
     api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
-      .then((res) => { if (res?.video) video.value = res.video })
       .catch(() => { /* 保存失败不打断编辑 */ })
   }, 700)
 }
