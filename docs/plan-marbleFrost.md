@@ -1452,6 +1452,18 @@
 **边界**：自动回绕走 `restartPreview()` 与按下播放同一条路径（`audio` 从 `max(0, stageTimeAt(stageT0))` 开始，片头预卷负时间不单独等待）；无音频 / 音频 seek 失败时由时钟驱动继续回绕。
 
 
+## P2-8 固定 485 字 / 41 句真实口径歌词夹具（v3.119）✅（2026-12-28；不改 `web/src/*`、不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**背景**：Round 9 线上真实用例为 485 字 / 41 句（hx）与 586 字 / 41 句；此前 `verify:drop-lyrics` 纯函数段只用 41×5 字合成短句池（293 字），缺一个仓库内、可复跑、字数/句数零容差的真实口径夹具，夹具被静默改写也无守护。
+
+**落地**：
+- 新增 `scripts/verify/fixtures/lyrics-485-41.lrc`：41 行、恰好 485 个有效字符（`parseLrc` → `countLineChars` 求和，不含时间戳/空白）；时间戳 `[mm:ss.00]` 每 2s 递增、末行 `[01:20.00]`；单句最长 13 字；正文取自 `output/review-r9/audit.mjs` 的 20 条短句池；入库提交，不依赖桌面 `hx.mp3` / 网络。
+- `scripts/verify/verify-drop-lyrics.mjs` 纯函数段复用既有 `parseLrc` / `countLineChars` / `fitLyricsToGuard`，新增 16 条断言：sha256 字节指纹、41 句 / 485 字零容差、时间戳 2s 递增与末行 01:20、夹具单句 ≤20、进入适配路径、keptChars ≤150、保留句数受控、coverage ≥0.9、适配后单句 ≤20、子序列不改字序、时间轴单调、`validateMarbleInput` 通过、同输入确定性、`fitSummary` 含「未改字序」。
+
+**实测（本地，89.9s / beats=300）**：夹具 485 字 / 41 句 → 适配后 **146 字 / 26 句**、**覆盖率 1.0**、分段 12 处、保留句最长 7 字、丢字 339；`validateMarbleInput` 通过；两次运行逐字一致。反证：多 1 字 → 2 失败（sha256 + 486 字）exit 1；删 1 行 → 5 失败（sha256 / 40 句 / 473 字 / 时间戳断档 / 覆盖率 0.85）exit 1，记录后恢复。`verify:drop-lyrics` 49 项（30 纯函数 + 19 浏览器）；浏览器段复用既有 30s 音频夹具，未新增音频文件。
+
+**回归**：`verify:drop-lyrics` 49/0、`verify:drop` 110/0、`bun run build` 通过（线上复测身份见发布记录）。
+
 ## P2-81 纸墙体验补丁：二次重建遮罩 / 歌词精简可逆 / 纸墙 toast / 门禁修红（v3.117）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
 
 **背景**：Round 9 上线后按评审建议继续优化；其中「分享页首屏黑屏」复查为截图过早误判（`functions/share.ts` 已有 `<video poster>` 且与 `og:image` 同源，线上封面 200 jpeg），本轮不改分享页代码，仅在评审文档纠正。

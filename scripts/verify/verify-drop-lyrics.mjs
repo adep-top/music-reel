@@ -6,8 +6,18 @@
 //    - 超长歌词：自动精简到 ≤150 字、无守卫、刷新后保持。
 // 用法：node scripts/verify/verify-drop-lyrics.mjs [--unit|--browser]
 import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { fitLyricsToGuard, fitSummary } from '../../web/src/lyricFit.js'
 import { validateMarbleInput, MARBLE_LIMITS, countLineChars } from '../../web/src/render/marbleLimits.js'
+import { parseLrc } from '../../web/src/lyricsSources.js'
+
+// P2-8 固定夹具：仓库内 LRC（不依赖桌面 hx.mp3 / 网络），41 行 / 恰好 485 个有效字符（不含时间戳与空白）。
+// 指纹守护：夹具字节被任何改动都会让 sha256 断言变红；字数/句数另作零容差断言。
+const FIXTURE_LRC = join(import.meta.dirname, 'fixtures/lyrics-485-41.lrc')
+const FIXTURE_LINES = 41
+const FIXTURE_CHARS = 485
+const FIXTURE_SHA256 = '1af0cb5d968f56aff4a25b873ad2029261d72f607022c60b40f7868ce4e6b1e0'
 
 const args = process.argv.slice(2)
 const unitOnly = args.includes('--unit')
@@ -54,6 +64,35 @@ if (!browserOnly) {
   ok(rv.ok && !rv.changed, '合法歌词不做改动')
   const rShort = fitLyricsToGuard({ durationMs: 12000, lines: lines.slice(0, 5), rhythm })
   ok(!rShort.ok && rShort.errors.some((e) => e.code === 'E_DURATION_OUT'), '曲长超域无法靠精简修回：如实返回 ok=false + E_DURATION_OUT')
+
+  // ---- P2-8：固定 485 字 / 41 句真实口径夹具（LRC 解析 → fitLyricsToGuard 全路径） ----
+  console.log('\n== 1b) 485 字 / 41 句固定夹具（真实口径全路径） ==')
+  const fixtureRaw = readFileSync(FIXTURE_LRC, 'utf8')
+  const fixtureSha = createHash('sha256').update(readFileSync(FIXTURE_LRC)).digest('hex')
+  ok(fixtureSha === FIXTURE_SHA256, '夹具字节指纹未被静默改写（sha256）', fixtureSha.slice(0, 12))
+  const fx = parseLrc(fixtureRaw)
+  const fxChars = fx.lines.reduce((a, l) => a + countLineChars(l.text), 0)
+  ok(fx.lines.length === FIXTURE_LINES, `夹具恰好 ${FIXTURE_LINES} 句（零容差）`, `实测 ${fx.lines.length} 句`)
+  ok(fxChars === FIXTURE_CHARS, `夹具恰好 ${FIXTURE_CHARS} 字（不含时间戳/空白，零容差）`, `实测 ${fxChars} 字`)
+  ok(fx.lines.every((l, i) => i === 0 || l.startMs === fx.lines[i - 1].startMs + 2000), '夹具时间戳每 2s 递增')
+  ok(fx.lines[fx.lines.length - 1].startMs === 80000, '夹具末行时间戳 ≈01:20', `${(fx.lines[fx.lines.length - 1].startMs / 1000).toFixed(0)}s`)
+  ok(fx.lines.every((l) => countLineChars(l.text) <= MARBLE_LIMITS.maxLineChars), '夹具单句 ≤20 字')
+
+  const fxBeats = [], fxFast = []
+  for (let t = 300; t < 89862 - 300; t += 330) { fxBeats.push(Math.round(t)); fxFast.push(1) }
+  const fxRhythm = { version: 2, beats: fxBeats, fast: fxFast, beatPeriod: 330 }
+  const fxr = fitLyricsToGuard({ durationMs: 89862, lines: fx.lines, rhythm: fxRhythm })
+  ok(fxr.ok && fxr.changed, '夹具进入自动适配路径', `${fxr.originalChars}→${fxr.keptChars} 字 / ${fxr.keptLines} 句`)
+  ok(fxr.keptChars <= MARBLE_LIMITS.maxChars, '适配后保留字数 ≤150', `${fxr.keptChars} 字`)
+  ok(fxr.keptLines > 0 && fxr.keptLines <= fxr.originalLines, '保留句数受控', `${fxr.keptLines} 句（原 ${fxr.originalLines} 句）`)
+  ok(fxr.coverage >= 0.9, '按时间轴均匀选句，覆盖率 ≥0.9', `覆盖率 ${fxr.coverage}`)
+  ok(fxr.lines.every((l) => countLineChars(l.text) <= MARBLE_LIMITS.maxLineChars), '适配后单句仍 ≤20 字')
+  ok(isSubseq(charsOfLines(fxr.lines), charsOfLines(fx.lines)), '保留内容是原歌词子序列（未改字序）')
+  ok(fxr.lines.every((l, i) => i === 0 || l.startMs >= fxr.lines[i - 1].startMs), '适配后时间轴单调不减')
+  ok(validateMarbleInput({ durationMs: 89862, lines: fxr.lines, rhythm: fxRhythm }).ok, '适配结果通过 validateMarbleInput（未放宽阈值）')
+  const fxrAgain = fitLyricsToGuard({ durationMs: 89862, lines: fx.lines, rhythm: fxRhythm })
+  ok(JSON.stringify(fxrAgain.lines) === JSON.stringify(fxr.lines), '同输入适配结果确定')
+  ok(/未改字序/.test(fitSummary(fxr)), '适配文案说明未改字序', fitSummary(fxr))
 }
 
 if (!unitOnly) {
