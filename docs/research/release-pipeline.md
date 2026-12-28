@@ -170,6 +170,8 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 - bun 运行时 fetch 不经 `node:dns.lookup`（探针实测 bun 忽略 NODE_OPTIONS `--require`：marker 文件未写），故补丁不拦截 bun 自身 fetch；发布链路中的 bun 子进程（build / verify:all）不访问 `adep.top`，注入对 bun 为无害空操作。`verify:prod-markers` 走 bun fetch，环境不可达按既有口径记 unknown 不判红。
 - 离线门禁 `verify:dns-patch`（`bun run verify:dns-patch`，47 项，串入 `verify:all` 无浏览器段）：fake-ip 边界 / 决策矩阵 / env 解析 / NODE_OPTIONS 幂等注入 / node 子进程映射固定与 all 形态 / 非映射 localhost 透传 / 反证。
 
+**实测记录（2026-12-28，commit `b064a9672407`）**：不加 NODE_OPTIONS 直接 `bun run release`；本机探测三域均为公网 `47.119.137.242`，决策 `not-fake-ip`，`dnsPatch.applied=false`、`reason=not-fake-ip`，未注入 NODE_OPTIONS、未置兜底 env；fullgate 46 步 / 273,328ms / exitCode 0（浏览器段 run，端口 5199），新 DNS 兜底步 64ms ok；`verify:prod-markers` 全绿；线上冒烟首页与 `/drop/test-smoke` 200 `text/html` 1054B、0 处 `NaN/undefined/Infinity`。`dnsPatch` 记录：`{applied:false, reason:"not-fake-ip", target:"47.119.137.242", hosts:["adep.top","music-reel.adep.top","www.adep.top"], ips:{"adep.top":["47.119.137.242"],"music-reel.adep.top":["47.119.137.242"],"www.adep.top":["47.119.137.242"]}}`；身份表 `output/release/2026-12-28T10-26-27-838Z/meta.json`。本轮本机未命中 fake-ip 段，启用路径（`reason=fake-ip/forced`、映射返回目标 IP）由离线门禁决策矩阵 + 真实 node 子进程断言覆盖，未在真实 release 中触发。
+
 ## 7. 残余边界（如实写明）
 
 - **平台不回版本号 / sha**：身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。

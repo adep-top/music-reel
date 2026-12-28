@@ -354,7 +354,11 @@
 **取舍与边界**：
 - bun 运行时 fetch 不经 `node:dns.lookup`（探针实测 bun 忽略 NODE_OPTIONS `--require`），补丁覆盖 node 子进程（`adep` CLI 为 node shim）与进程内 node 风格 DNS；bun 子进程（build / verify:all）发布链路中不访问 `adep.top`，注入对 bun 为无害空操作。`verify:prod-markers` 走 bun fetch，不可达按既有口径记 unknown 不判红。
 - 解析失败 / 探测无结果一律不劫持（`resolve-error`），安全侧回落；默认公网解析正常时行为与现状逐字节一致（不改 NODE_OPTIONS、不置兜底 env）。
-- 未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽既有门禁阈值。完整 `bun run release` 不加 NODE_OPTIONS 的自动兜底实测与线上复测见本轮发布记录（下文回填）。
+- 未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽既有门禁阈值。
+
+**发布与线上复测（2026-12-28，commit `b064a9672407`）**：不加 NODE_OPTIONS 直接 `bun run release`；启动探测三域均为公网 `47.119.137.242`，决策 `not-fake-ip` 未启用兜底（未注入 NODE_OPTIONS、未置兜底 env）；fullgate 独立 dev server 5199 跑完整 `verify:all` **46 步 / 273,328ms / exitCode 0 / 浏览器段 run**，新 DNS 兜底步 64ms ok；`index=index-ChBDkmER.js`、`drop=Drop-CtJ2u4BE.js`、sw `md-v17`、level `2`，`verificationComplete=true`、`unknownItems=[]`；`verify:prod-markers` 全绿；线上冒烟首页与 `/drop/test-smoke` 200 `text/html` 1054B、0 处脏文本，index/drop chunk 200 `text/javascript`。账本/meta `dnsPatch={applied:false, reason:"not-fake-ip", target:"47.119.137.242", hosts:[三域], ips:{三域→47.119.137.242}}`；身份表 `output/release/2026-12-28T10-26-27-838Z/meta.json`，日志 `output/r11/release-r13.log`。
+
+**对照边界（如实写明）**：本轮本机解析为公网 IP，fake-ip 启用路径未在真实 release 触发；`RELEASE_DNS_PATCH=0` 关闭、fake-ip 启用返回目标 IP、`all` 形态、非映射透传由离线门禁 47 项（决策矩阵 + 真实 node 子进程语义 + 反证 3 条）覆盖；完整 fake-ip 环境 release 自动兜底待下次 Clash TUN 命中 198.18.0.0/15 时观测。
 
 ## P2-53（v3.78 / 第 80 轮）纸墙建台「可感知 + 可恢复」 ✅（2026-12-24）
 
