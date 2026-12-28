@@ -4,7 +4,7 @@
 - 线上地址：https://music-reel.adep.top
 - 代码提交：`939b6c3`（`fix(drop): 后台对位静默重建 + 歌词精简可逆 + 纸墙 toast 上移，修复二次遮挡与门禁（v3.117 / P2-81）`）；本次构建基线 `6a7afee`（含 round 10 评审文档）。
 - 发布身份：`index=index-C4zyQcRQ.js`、`drop=Drop-l12k_qvg.js`、`sw=md-v17`、`level=2`；线上 `release-manifest.json` `builtFrom.sha=6a7afeeaddee9dfe1cdee1da7b17dece58f76d1e`、`dirty=false`、`runtime={"exec":"node","node":"22.23.2","bun":null}`（与上次一致）。
-- 发布过程记录：`bun run release` 上传成功、线上 HTML 已切换 `index-C4zyQcRQ.js`；但发布器「发布后清单核对」阶段报 `onlineManifestPresent` 缺失而中止、未自动写账本（本机 Clash fake-ip 环境下线后首个校验窗口的瞬态取数问题，非站点缺陷）。随后 `curl --resolve` 实测 `/release-manifest.json` 200（4551B、内容与本次构建一致）、`bun run verify:prod-markers --adopt` 确认清单 sha/index/drop/versions 全一致并补记账本，再跑 `bun run verify:prod-markers` 全绿。
+- 发布过程记录：`bun run release` 上传成功、线上 HTML 已切换 `index-C4zyQcRQ.js`；但发布器「发布后清单核对」阶段报 `onlineManifestPresent` 缺失而中止、未自动写账本（具体原因未完全定位；随后实测线上 manifest 正常且与构建一致，非站点缺陷）。随后 `curl --resolve` 实测 `/release-manifest.json` 200（4551B、内容与本次构建一致）、`bun run verify:prod-markers --adopt` 确认清单 sha/index/drop/versions 全一致并补记账本，再跑 `bun run verify:prod-markers` 全绿。
 - 线上复测脚本（不入库）：`output/review-r10/online.mjs`（R10 专项 12 项）、`output/review-r9/online-check.mjs`（37 项）、`output/review-r9/online-share.mjs`（6 项）；截图：`docs/reviews/round-10/online/`。
 
 ## 1. 总结论
