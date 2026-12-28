@@ -101,6 +101,13 @@ console.log('\n== 4. NODE_OPTIONS 注入幂等 ==')
   const opt5 = buildNodeOptions('', spaced)
   ok(opt5.includes(`"${spaced}"`), '路径含空格时双引号包裹')
 
+  // 回归（v3.126）：既有 NODE_OPTIONS 自带含空格、带引号的 --require（如宿主 shim），注入后必须原样保留
+  const quotedExisting = '--require="/Applications/CodeBuddy CN.app/Resources/shim.cjs" --trace-warnings'
+  const opt6 = buildNodeOptions(quotedExisting, PATCH)
+  ok(opt6.includes('--require="/Applications/CodeBuddy CN.app/Resources/shim.cjs"'), '既有带引号含空格 --require 原样保留（不丢引号）')
+  ok(opt6.includes('--trace-warnings') && opt6.includes(PATCH), '既有其它 flag 与新增补丁共存')
+  ok((opt6.match(/--require/g) || []).length === 2, '既有 require + 本补丁共 2 个')
+
   const env = childEnv(process.env, { enabled: true, reason: 'fake-ip', target: '203.0.113.10', hosts: ['adep.top'] }, PATCH)
   ok(env.RELEASE_DNS_PATCH === '1', '启用时子进程开关置 1（补丁脚本直接安装，不再二次探测）')
   ok(env.RELEASE_DNS_PATCH_TARGET === '203.0.113.10', '启用时子进程继承目标 IP 覆盖')

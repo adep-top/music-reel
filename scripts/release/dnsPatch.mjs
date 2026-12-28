@@ -134,6 +134,13 @@ export function buildNodeOptions(existing, patchFile) {
         i++
         continue
       }
+    } else if (t.startsWith('--require=')) {
+      const raw = t.slice('--require='.length)
+      if (resolvePath(unquote(raw)) === target) {
+        hasRequire = true
+        kept.push(t)
+        continue
+      }
     }
     kept.push(t)
   }
@@ -148,17 +155,17 @@ function quote(s) {
   return /\s/.test(s) ? `"${s}"` : s
 }
 
-/** NODE_OPTIONS 分词：按空白切，尊重双引号包裹（内部空格不拆词）。 */
+/** NODE_OPTIONS 分词：按空白切，尊重双引号包裹；**保留原始引号**，回拼时不破坏既有含空格路径。 */
 function tokenizeNodeOptions(s) {
   const out = []
-  let cur = '', inQ = false
+  let cur = '', inQ = false, started = false
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]
-    if (ch === '"') { inQ = !inQ; continue }
-    if (/\s/.test(ch) && !inQ) { if (cur) { out.push(cur); cur = '' } continue }
-    cur += ch
+    if (ch === '"') { inQ = !inQ; cur += ch; started = true; continue }
+    if (/\s/.test(ch) && !inQ) { if (started) { out.push(cur); cur = ''; started = false } continue }
+    cur += ch; started = true
   }
-  if (cur) out.push(cur)
+  if (started) out.push(cur)
   return out
 }
 
