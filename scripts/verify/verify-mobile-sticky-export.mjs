@@ -51,6 +51,7 @@ function sample() {
     const cs = (el) => (el ? getComputedStyle(el) : null)
     // env(safe-area-inset-bottom) 规则存在性：扫内嵌 <style> 文本（dev SFC 样式全在内联）；
     // 外部样式表（生产构建）再递归走 cssRules（含 @media 嵌套）兜底。
+    // 注意：普通样式规则（type=1）的 cssRules 也是空真值，不能按 r.cssRules 真值判断媒体规则，必须按 type 判定。
     let hasSafeRule = false
     for (const s of document.querySelectorAll('style')) {
       const t = s.textContent || ''
@@ -58,8 +59,9 @@ function sample() {
     }
     const walk = (rules) => {
       for (const r of rules) {
-        if (r.cssRules) { walk(Array.from(r.cssRules)); continue }
-        if (r.selectorText && r.selectorText.includes('sticky-export') && /safe-area-inset-bottom/.test(r.cssText)) hasSafeRule = true
+        if (r.type === CSSRule.MEDIA_RULE) { walk(Array.from(r.cssRules)); continue }
+        if (r.type !== CSSRule.STYLE_RULE) continue
+        if (/sticky-export/.test(r.cssText || '') && /safe-area-inset-bottom/.test(r.cssText)) hasSafeRule = true
       }
     }
     for (const sheet of document.styleSheets) {

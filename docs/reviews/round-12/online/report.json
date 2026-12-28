@@ -1,0 +1,192 @@
+{
+  "pass": 32,
+  "fail": 0,
+  "checks": [
+    {
+      "name": "390 首屏 fixed",
+      "pass": true,
+      "detail": "{\"pos\":\"fixed\",\"bar\":{\"x\":0,\"y\":719,\"top\":719,\"right\":390,\"bottom\":844,\"w\":390,\"h\":125}}"
+    },
+    {
+      "name": "390 首屏贴底",
+      "pass": true,
+      "detail": "{\"x\":0,\"y\":719,\"top\":719,\"right\":390,\"bottom\":844,\"w\":390,\"h\":125}"
+    },
+    {
+      "name": "390 首屏无溢出",
+      "pass": true,
+      "detail": "{\"scroll\":390,\"inner\":390}"
+    },
+    {
+      "name": "390 首屏按钮可见未禁",
+      "pass": true,
+      "detail": "{\"btn\":{\"x\":182,\"y\":785,\"top\":785,\"right\":371,\"bottom\":827,\"w\":189,\"h\":42},\"disabled\":false}"
+    },
+    {
+      "name": "390 含安全区规则",
+      "pass": true,
+      "detail": "{\"padBottom\":\"10px\"}"
+    },
+    {
+      "name": "390 toast 层级更高",
+      "pass": true,
+      "detail": "{\"toastZ\":\"130\",\"barZ\":\"30\"}"
+    },
+    {
+      "name": "390 滚底仍 fixed",
+      "pass": true,
+      "detail": "\"fixed\""
+    },
+    {
+      "name": "390 滚底仍在视口",
+      "pass": true,
+      "detail": "{\"x\":0,\"y\":719,\"top\":719,\"right\":390,\"bottom\":844,\"w\":390,\"h\":125}"
+    },
+    {
+      "name": "390 滚底无溢出",
+      "pass": true,
+      "detail": "{\"scroll\":390,\"inner\":390}"
+    },
+    {
+      "name": "390 滚底按钮可见未禁",
+      "pass": true,
+      "detail": "{\"btn\":{\"x\":182,\"y\":785,\"top\":785,\"right\":371,\"bottom\":827,\"w\":189,\"h\":42},\"disabled\":false}"
+    },
+    {
+      "name": "390 末尾不遮挡",
+      "pass": true,
+      "detail": "{\"lastBottom\":561,\"barTop\":719,\"lastTag\":\"P.hint\"}"
+    },
+    {
+      "name": "390 遮罩取消按钮存在",
+      "pass": true,
+      "detail": null
+    },
+    {
+      "name": "390 遮罩取消在视口",
+      "pass": true,
+      "detail": "{\"top\":476,\"bottom\":516,\"h\":40}"
+    },
+    {
+      "name": "390 遮罩取消不被条压",
+      "pass": true,
+      "detail": "{\"cancel\":{\"top\":476,\"bottom\":516,\"h\":40},\"barTop\":719}"
+    },
+    {
+      "name": "360 首屏 fixed",
+      "pass": true,
+      "detail": "{\"pos\":\"fixed\",\"bar\":{\"x\":0,\"y\":675,\"top\":675,\"right\":360,\"bottom\":800,\"w\":360,\"h\":125}}"
+    },
+    {
+      "name": "360 首屏贴底",
+      "pass": true,
+      "detail": "{\"x\":0,\"y\":675,\"top\":675,\"right\":360,\"bottom\":800,\"w\":360,\"h\":125}"
+    },
+    {
+      "name": "360 首屏无溢出",
+      "pass": true,
+      "detail": "{\"scroll\":360,\"inner\":360}"
+    },
+    {
+      "name": "360 首屏按钮可见未禁",
+      "pass": true,
+      "detail": "{\"btn\":{\"x\":167,\"y\":741,\"top\":741,\"right\":341,\"bottom\":783,\"w\":174,\"h\":42},\"disabled\":false}"
+    },
+    {
+      "name": "360 含安全区规则",
+      "pass": true,
+      "detail": "{\"padBottom\":\"10px\"}"
+    },
+    {
+      "name": "360 toast 层级更高",
+      "pass": true,
+      "detail": "{\"toastZ\":\"130\",\"barZ\":\"30\"}"
+    },
+    {
+      "name": "360 滚底仍 fixed",
+      "pass": true,
+      "detail": "\"fixed\""
+    },
+    {
+      "name": "360 滚底仍在视口",
+      "pass": true,
+      "detail": "{\"x\":0,\"y\":675,\"top\":675,\"right\":360,\"bottom\":800,\"w\":360,\"h\":125}"
+    },
+    {
+      "name": "360 滚底无溢出",
+      "pass": true,
+      "detail": "{\"scroll\":360,\"inner\":360}"
+    },
+    {
+      "name": "360 滚底按钮可见未禁",
+      "pass": true,
+      "detail": "{\"btn\":{\"x\":167,\"y\":741,\"top\":741,\"right\":341,\"bottom\":783,\"w\":174,\"h\":42},\"disabled\":false}"
+    },
+    {
+      "name": "360 末尾不遮挡",
+      "pass": true,
+      "detail": "{\"lastBottom\":517,\"barTop\":675,\"lastTag\":\"P.hint\"}"
+    },
+    {
+      "name": "360 遮罩取消按钮存在",
+      "pass": true,
+      "detail": null
+    },
+    {
+      "name": "360 遮罩取消在视口",
+      "pass": true,
+      "detail": "{\"top\":464,\"bottom\":504,\"h\":40}"
+    },
+    {
+      "name": "360 遮罩取消不被条压",
+      "pass": true,
+      "detail": "{\"cancel\":{\"top\":464,\"bottom\":504,\"h\":40},\"barTop\":627}"
+    },
+    {
+      "name": "桌面非 fixed",
+      "pass": true,
+      "detail": "\"static\""
+    },
+    {
+      "name": "桌面条留头部原位",
+      "pass": true,
+      "detail": "{\"x\":829,\"y\":112,\"top\":112,\"right\":1366,\"bottom\":158,\"w\":538,\"h\":46}"
+    },
+    {
+      "name": "桌面按钮可见未禁",
+      "pass": true,
+      "detail": "{\"btn\":{\"x\":1238,\"y\":118,\"top\":118,\"right\":1360,\"bottom\":152,\"w\":122,\"h\":34},\"disabled\":false}"
+    },
+    {
+      "name": "桌面无溢出",
+      "pass": true,
+      "detail": "{\"scroll\":1440,\"inner\":1440}"
+    }
+  ],
+  "cleanup": {
+    "visitors": 3,
+    "videosDeleted": 3,
+    "songsDeleted": 3,
+    "failed": [],
+    "detail": [
+      {
+        "visitorId": "v_79372295e4fb652b724480df",
+        "videos": 1,
+        "songs": 1,
+        "failed": []
+      },
+      {
+        "visitorId": "v_6782a3c4a0e966a9c95aed95",
+        "videos": 1,
+        "songs": 1,
+        "failed": []
+      },
+      {
+        "visitorId": "v_781461e91cc74ca477fa6941",
+        "videos": 1,
+        "songs": 1,
+        "failed": []
+      }
+    ]
+  }
+}

@@ -332,6 +332,7 @@
 - 桌面 1440×900：条 `position=static`、top=112、w=538 / h=46，按钮原位；`scrollWidth==innerWidth==1440`。
 - 门禁：`verify:mobile-sticky-export` **32 项**全绿（390 / 360 各 14 + 桌面 4）；串入 `verify:all` 浏览器段。回归 `verify:topbar` 全绿、`verify:drop-lyrics` 61 项全绿、`verify:drop` 全绿、`verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`bun run build` 通过。
 - 反证：移动端 `.sticky-export` 去 `fixed` 改 `static` → 两档 14 项红（定位 / 常驻 / 滚底按钮 / 末尾遮挡 / 遮罩不压），恢复后 32/0。
+- **发布与线上复测（2026-12-28，commit `7e2e512`）**：fullgate 45 步 / 266,229ms / exitCode 0 / 端口 5199；线上 `index=index-ChBDkmER.js`、`drop=Drop-CtJ2u4BE.js`、sw `md-v17`、level `2`，`verify:prod-markers` 全绿；线上专项 **32/32**（390 14 + 360 14 + 桌面 4）：两档 fixed 贴底、按钮稳态未禁、`scrollWidth==innerWidth`、滚底末块 ≤ 条顶、遮罩 cancel ≤ 条顶、toast z=130 高于条 z=30；桌面 static 留头部原位。夹具清理：脚本自建 3 访客自动删除；探针残留 5 组匿名草稿（5 作品 / 5 歌曲 / 10 布局行）已在生产项目库删除复核为 0，备份 `/tmp/music-reel-r12-backup-*.db`。身份表 `output/release/2026-12-28T09-43-18-055Z/meta.json`，结果与截图 `docs/reviews/round-12-result.md`、`docs/reviews/round-12/online/`。
 
 **取舍与限制**：吸底仅 ≤760px 生效，平板 761–980px 保持流式头部布局；首屏舞台未就绪过渡期按钮可能仍置灰（既有守卫行为，门禁断言稳态 enabled）；iOS Safari / Android Chrome 真机未接入，真机验证沿用既有待补测口径。未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽阈值。评审记录 `docs/reviews/round-12/round-12-review.md`；线上复测结果 `docs/reviews/round-12-result.md`。
 
