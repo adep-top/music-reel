@@ -175,9 +175,11 @@ docker compose up --build     # http://localhost:8108
 ### 发布（统一入口）
 
 ```bash
-bun run release                 # 统一发布入口：隔离 worktree 构建 → 发布锁互斥 → 上传 → 线上身份复核 → 账本/身份表
-bun run release --only functions # 只发布云函数
+bun run release                 # 统一发布入口：隔离 worktree 构建 → 发布锁互斥 → 前置完整 verify:all 门禁（独立 dev server 跑含浏览器段的 verify:all，失败中止不上传）→ 上传 → 线上身份复核 → 账本/身份表
+bun run release --only functions # 只发布云函数（不跑前端门禁，账本/meta 记 fullGate=skipped）
 bun run release --dry-run       # 只在隔离 worktree 构建 + 本地预检，不实际上传
+bun run release --skip-full-gate # 逃生开关：跳过前置完整 verify:all 门禁（日志 warn + 账本/meta 留 fullGate=skipped 痕迹，不静默）；env RELEASE_FULL_GATE=0 同效
+bun run release --simulate-gate-fail # 反证开关：强制门禁失败，验证 upload 前中止、无线上部署、锁/worktree 已清理
 bun run release --status        # 只读诊断：锁持有者判活 / worktree 残留 / 上次发布结果与中止阶段 / 线上 manifest vs HEAD（不取锁、不建 worktree、不上传）
 bun run verify:prod-markers      # 只读核对线上标记 / 版本 / 缓存头 / index chunk md5 完整性（发布后复核、巡检常驻）
 bun run patrol:lite              # 弱网最小判活（只读、无浏览器、预算 50,000B）：以 release-manifest.json 清单为准，chunk HEAD 探活 + 版本 + 8 标记 + 缓存头；任一失败 exit 1

@@ -4,7 +4,7 @@
 // （CI/新克隆不再 6 分钟白跑后必红），本地有基线照旧强制跑；--with-snapshot 可强制跑。
 // 用法：bun run verify:all [-- --fast | --no-browser | --with-snapshot]
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -13,13 +13,33 @@ const args = process.argv.slice(2)
 const noBrowser = args.includes('--no-browser') || args.includes('--fast')
 const DEV_URL = process.env.DEV_URL || 'http://127.0.0.1:5173'
 
-function run(label, cmd, argv, optional = false) {
+// 可选机器可读报告（发布门禁 P1-6 用）：VERIFY_ALL_REPORT=<path> 时把每步真实耗时/结果落 JSON，
+// 未设置时行为与之前完全一致（不写盘、不新增输出）。
+const REPORT_FILE = process.env.VERIFY_ALL_REPORT || ''
+const report = { startedAt: new Date().toISOString(), devUrl: DEV_URL, browserSegment: 'pending', steps: [], exitCode: null }
+function writeReport() {
+  if (!REPORT_FILE) return
+  try {
+    mkdirSync(dirname(REPORT_FILE), { recursive: true })
+    writeFileSync(REPORT_FILE, JSON.stringify(report, null, 2))
+  } catch { /* 报告落盘失败不影响门禁判定 */ }
+}
+function finish(code) {
+  report.exitCode = code
+  writeReport()
+  process.exit(code)
+}
+
+function run(label, cmd, argv, optional = false, browser = false) {
   process.stdout.write(`\n━━━ ${label} ━━━\n`)
+  const t0 = Date.now()
   const r = spawnSync(cmd, argv, { stdio: 'inherit', env: process.env })
   const code = r.status ?? 1
+  const ms = Date.now() - t0
+  report.steps.push({ label, cmd, argv, optional, browser, ms, ok: code === 0 })
   if (code !== 0 && !optional) {
     console.error(`\n✗ ${label} 失败（exit ${code}）`)
-    process.exit(code)
+    finish(code)
   }
   return code === 0
 }
@@ -85,60 +105,65 @@ for (const [label, cmd, argv] of steps) {
   if (cmd === null) {
     // 缺基线时的跳过提示：按步骤顺序打印，不当作失败、不占退出码
     process.stdout.write(`\n━━━ ${label} ━━━\n${argv[0]}\n`)
+    report.steps.push({ label, cmd: null, argv, optional: true, browser: false, ms: 0, ok: true, skipped: true })
     continue
   }
   run(label, cmd, argv)
 }
 
 if (noBrowser) {
+  report.browserSegment = 'disabled'
   console.log('\n✓ verify:all（--no-browser）通过：已跑完无浏览器门槛')
-  process.exit(0)
+  finish(0)
 }
 if (!(await devUp())) {
+  report.browserSegment = 'skipped-dev-down'
   console.log(`\n（dev server ${DEV_URL} 未启动，跳过浏览器段：verify:render / verify:export；先 bun run dev 再跑可覆盖）`)
   console.log('\n✓ verify:all 通过：无浏览器门槛全部通过')
-  process.exit(0)
+  finish(0)
 }
-if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/verify/render-frames.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:render 失败'); process.exit(1)
+report.browserSegment = 'run'
+if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/verify/render-frames.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:render 失败'); finish(1)
 }
-if (!run('纸墙预览播完自动回开头循环（直到点暂停）', 'node', ['scripts/verify/verify-preview-loop.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:preview-loop 失败'); process.exit(1)
+if (!run('纸墙预览播完自动回开头循环（直到点暂停）', 'node', ['scripts/verify/verify-preview-loop.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:preview-loop 失败'); finish(1)
 }
-if (!run('纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）', 'node', ['scripts/verify/verify-drop-lyrics.mjs', '--browser'], true)) {
-  console.error('\n✗ verify:all：verify-drop-lyrics 失败'); process.exit(1)
+if (!run('纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）', 'node', ['scripts/verify/verify-drop-lyrics.mjs', '--browser'], true, true)) {
+  console.error('\n✗ verify:all：verify-drop-lyrics 失败'); finish(1)
 }
-if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:export 失败'); process.exit(1)
+if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:export 失败'); finish(1)
 }
-if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:export2 失败'); process.exit(1)
+if (!run('同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:export2 失败'); finish(1)
 }
-if (!run('小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:drop:calib 失败'); process.exit(1)
+if (!run('小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:drop:calib 失败'); finish(1)
 }
-if (!run('P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）', 'bun', ['scripts/verify/verify-ai-music-e2e.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:ai-music-e2e 失败'); process.exit(1)
+if (!run('P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）', 'bun', ['scripts/verify/verify-ai-music-e2e.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:ai-music-e2e 失败'); finish(1)
 }
-if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）', 'bun', ['scripts/verify/verify-sticker-lazy.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:stickers 失败'); process.exit(1)
+if (!run('贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）', 'bun', ['scripts/verify/verify-sticker-lazy.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:stickers 失败'); finish(1)
 }
-if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）', 'bun', ['scripts/verify/verify-wait-predicates.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:wait-predicates 失败'); process.exit(1)
+if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）', 'bun', ['scripts/verify/verify-wait-predicates.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:wait-predicates 失败'); finish(1)
 }
-if (!run('P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）', 'bun', ['scripts/verify/verify-gallery.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:gallery 失败'); process.exit(1)
+if (!run('P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）', 'bun', ['scripts/verify/verify-gallery.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:gallery 失败'); finish(1)
 }
-if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:topbar 失败'); process.exit(1)
+if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:topbar 失败'); finish(1)
 }
-if (!run('P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）', 'bun', ['scripts/verify/verify-ops-entry.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:ops-entry 失败'); process.exit(1)
+if (!run('P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）', 'bun', ['scripts/verify/verify-ops-entry.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:ops-entry 失败'); finish(1)
 }
-if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复', 'bun', ['scripts/verify/verify-export-unsupported.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:export-unsupported 失败'); process.exit(1)
+if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复', 'bun', ['scripts/verify/verify-export-unsupported.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:export-unsupported 失败'); finish(1)
 }
-if (!run('P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）', 'bun', ['scripts/verify/verify-card-templates.mjs'], true)) {
-  console.error('\n✗ verify:all：verify:card-templates 失败'); process.exit(1)
+if (!run('P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）', 'bun', ['scripts/verify/verify-card-templates.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:card-templates 失败'); finish(1)
 }
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')
+finish(0)

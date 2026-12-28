@@ -285,6 +285,20 @@
 - 锁只覆盖本机单 host 并发。
 - 本轮不改前端产物 / 引擎 / 云函数，未升 `CACHE_VERSION`。
 
+## P1-6（v3.118）完整浏览器 verify:all 纳入 release 发布前置门禁 ✅（2026-12-28）
+
+**背景**：登记于 `docs/reviews/round-10.md` 的建议项——此前发布前只做本地标记预检，完整 `verify:all`（含浏览器段）需手动跑；发布门禁覆盖不到浏览器端到端回归。
+
+**做法**：
+- `scripts/release/publish.mjs` 在 precheck 后、upload 前插入 `fullgate` 阶段：worktree 内独立 dev server（空闲端口 5199–5206、strictPort、`127.0.0.1`，detached 进程组；sim 数据在 worktree 内随 worktree 回收），`DEV_URL` 指向该端口跑完整 `bun run verify:all`（含浏览器段）；失败 `fatal` 中止，不上传，锁/worktree 由 `finally` 清理。
+- 留痕：账本条目与身份表 `meta.json` 增 `fullGate:{status, ms, port, browserSegment, reason, steps, exitCode, ...}`，ms 为真实 wall-clock 观测；`verify-all.mjs` 加可选 `VERIFY_ALL_REPORT` 机器可读逐步耗时报告（未设置时行为不变）。
+- 逃生开关：`--skip-full-gate` / env `RELEASE_FULL_GATE=0` 跳过，日志 warn + 账本/meta 记 `skipped`，不静默。
+- 反证开关：`--simulate-gate-fail` 强制门禁失败，实测 upload 前中止、无线上部署、锁/worktree 已清理。
+
+**实测**：（随本轮发布回填——门禁总耗时与浏览器段结果、反证中止结论、发布身份、线上复测）。
+
+**取舍与限制**：functions-only 发布不跑前端门禁，记 `skipped`（口径不适用）；门禁复用 worktree 内 `bun run verify:all`，其非浏览器硬门槛/浏览器 optional 口径与手动跑完全一致，未放宽任何既有阈值；本轮不改 `public/marble-drop/*`、未升 `CACHE_VERSION`。
+
 ## P2-53（v3.78 / 第 80 轮）纸墙建台「可感知 + 可恢复」 ✅（2026-12-24）
 
 **背景**：现状 Drop.vue 只有静态文案（「正在搭建 3D 舞台…」「正在比选镜头最稳的一版…」），全仓没有「第 n / N 版」也没有硬编码 3；`host.build` 一次 await 无中间进度、无超时，可无限挂；失败遮罩只有「回作品库」链接，没有重试、没有换纯音乐、没有归因折叠。

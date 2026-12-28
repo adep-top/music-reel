@@ -4,11 +4,15 @@
 // --status：纯只读诊断（不改锁、不建 worktree、不上传）：锁持有者判活 / 本发布器 worktree 残留 / 上次发布结果 / 线上 vs HEAD。
 // 反证：--simulate-missing-marker=<id> 只在本地预检/线上复核环节把该标记判缺失；--simulate-stale-online-chunk 强制 chunk 身份不符；
 //       --simulate-build-fail 模拟构建失败，验证锁与 worktree 被 finally 清理；--simulate-verify-unreachable 模拟平台不可达，验证门禁失败路径；
-//       --simulate-abort=<phase> 在指定阶段抛错中断（baseline|worktree|build|precheck|upload|verify），验证中断后锁/worktree 可恢复。
+//       --simulate-abort=<phase> 在指定阶段抛错中断（baseline|worktree|build|precheck|fullgate|upload|verify），验证中断后锁/worktree 可恢复。
+// P1-6 完整 verify:all 前置门禁（默认开启）：precheck 后、upload 前在 worktree 内起独立 dev server（空闲端口、
+//       sim 数据随 worktree 回收）跑完整 verify:all（DEV_URL 指向该端口，含浏览器段），失败 fatal 中止发布。
+// 逃生开关：--skip-full-gate 或 env RELEASE_FULL_GATE=0 跳过门禁，日志/账本/meta 均记 fullGate.status='skipped' 并显式 warn。
+// 反证：--simulate-gate-fail 强制门禁失败，验证 upload 前中止、无线上部署、锁/worktree 由 finally 清理。
 //       反证均不留生产脏改动、不重复真发布。
-import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { spawnSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync, readdirSync, statSync } from 'node:fs'
+import { join, dirname } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import {
   repoRoot, git, readRepoExpectations, platformSiteInfo,
@@ -23,14 +27,28 @@ const LOCK_DIR = join(tmpdir(), 'music-reel-release', 'locks')
 const LOCK_FILE = join(LOCK_DIR, 'release.lock')
 const ATTEMPT_FILE = join(LOCK_DIR, 'last-attempt.json')
 const WT_PARENT = join(tmpdir(), 'music-reel-release', 'worktrees')
-const ABORT_PHASES = ['baseline', 'worktree', 'build', 'precheck', 'upload', 'verify']
+// P1-6 完整 verify:all 前置门禁：独立 dev server 候选端口（避开主 dev 5173 与 dev:worktree 5174）
+const FULL_GATE_PORTS = [5199, 5200, 5201, 5202, 5203, 5204, 5205, 5206]
+const FULL_GATE_DIR = join(tmpdir(), 'music-reel-release', 'full-gate')
+// 门禁在隔离 worktree 内跑 verify:all；output/ 是 gitignored 本地状态，worktree 里没有。
+// 这里只同步「测试夹具」白名单（不含参考基线/证据产物），让浏览器 e2e 拿到与本机主树相同的夹具；
+// 250 关快照基线（output/bench/snapshot-baseline.json）按 CI 口径不播种——基线 gitignored、
+// 缺失时 verify:all 自动跳过该步（与 CI/新克隆一致），避免把本机陈旧基线带进门禁。
+// 证据产物（截图/视频/报告）仍落在 worktree 内随 worktree 回收。
+const GATE_TEST_INPUTS = [
+  'output/p266/fixtures',
+]
+const ABORT_PHASES = ['baseline', 'worktree', 'build', 'precheck', 'fullgate', 'upload', 'verify']
 
 class ReleaseError extends Error {
   constructor(msg, meta) { super(msg); this.meta = meta }
 }
 
 function parseArgs(argv) {
-  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, status: false, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, simulateVerifyUnreachable: false, simulateAbort: null, dryRun: false }
+  const out = { sha: 'HEAD', only: 'frontend', since: null, base: DEFAULT_BASE, status: false, simulateMissingMarker: null, simulateStaleOnlineChunk: false, simulateBuildFail: false, simulateVerifyUnreachable: false, simulateAbort: null, dryRun: false, skipFullGate: false, simulateGateFail: false }
+  // 逃生开关：env RELEASE_FULL_GATE=0/false/no 视为跳过；CLI --skip-full-gate 显式覆盖 env。
+  const envGate = /^(0|false|no|off)$/i.test(process.env.RELEASE_FULL_GATE || '')
+  out.skipFullGate = envGate
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]
     if (a.startsWith('--sha=')) out.sha = a.slice(6)
@@ -45,6 +63,8 @@ function parseArgs(argv) {
     else if (a === '--simulate-verify-unreachable') out.simulateVerifyUnreachable = true
     else if (a.startsWith('--simulate-abort=')) out.simulateAbort = a.slice(17)
     else if (a === '--dry-run') out.dryRun = true
+    else if (a === '--skip-full-gate') out.skipFullGate = true
+    else if (a === '--simulate-gate-fail') out.simulateGateFail = true
   }
   if (!['frontend', 'functions'].includes(out.only)) throw new Error(`--only 只支持 frontend|functions，收到 ${out.only}`)
   if (out.simulateAbort && !ABORT_PHASES.includes(out.simulateAbort)) throw new Error(`--simulate-abort 阶段只支持 ${ABORT_PHASES.join('|')}，收到 ${out.simulateAbort}`)
@@ -161,6 +181,151 @@ function run(cmd, args, cwd, opt = {}) {
   return r
 }
 
+/** 端口是否已有监听（lsof 为准）。 */
+function portInUse(port) {
+  const r = spawnSync('lsof', [`-iTCP:${port}`, '-sTCP:LISTEN', '-n', '-P'], { encoding: 'utf8' })
+  return r.status === 0 && r.stdout.trim().length > 0
+}
+
+/** 从候选端口里挑第一个空闲的；都占用则 fatal。 */
+function pickFreePort() {
+  for (const p of FULL_GATE_PORTS) if (!portInUse(p)) return p
+  fatal(`完整门禁找不到空闲端口（候选 ${FULL_GATE_PORTS.join(', ')} 均被占用）。`)
+}
+
+/** 同步单个测试输入（文件或目录）到 worktree；返回是否已播种。 */
+function seedOneInput(root, wtDir, rel) {
+  const src = join(root, rel)
+  if (!existsSync(src)) return false
+  const dst = join(wtDir, rel)
+  if (statSync(src).isDirectory()) {
+    mkdirSync(dst, { recursive: true })
+    for (const f of readdirSync(src)) copySeedEntry(join(src, f), join(dst, f))
+  } else {
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(src, dst)
+  }
+  return true
+}
+function copySeedEntry(src, dst) {
+  if (statSync(src).isDirectory()) {
+    mkdirSync(dst, { recursive: true })
+    for (const f of readdirSync(src)) copySeedEntry(join(src, f), join(dst, f))
+  } else {
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(src, dst)
+  }
+}
+
+/** 门禁前把主树缓存的测试输入/参考基线同步进 worktree（白名单，不含证据产物）。 */
+function seedGateTestInputs(root, wtDir) {
+  const seeded = []
+  for (const rel of GATE_TEST_INPUTS) if (seedOneInput(root, wtDir, rel)) seeded.push(rel)
+  return seeded
+}
+
+/** 等 dev server 就绪（HTTP 200/可访问）；超时返回 false。 */
+async function waitGateReady(url, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const ctrl = new AbortController()
+      const t = setTimeout(() => ctrl.abort(), 1500)
+      const res = await fetch(url + '/', { signal: ctrl.signal })
+      clearTimeout(t)
+      if (res.ok) return true
+    } catch { /* 还在启动，继续轮询 */ }
+    await sleep(500)
+  }
+  return false
+}
+
+/** 可靠回收 dev server 进程组：先 SIGTERM 整组，宽限 5s 后 SIGKILL 整组。 */
+function killGateGroup(child) {
+  if (!child || child.pid == null) return
+  const pid = child.pid
+  try { process.kill(-pid, 'SIGTERM') } catch { /* 进程可能已退出 */ }
+  const grace = Date.now() + 5000
+  while (Date.now() < grace) {
+    if (child.killed) break
+    try { process.kill(pid, 0) } catch { break }
+    spawnSync('sleep', ['0.2'])
+  }
+  try { process.kill(-pid, 'SIGKILL') } catch { /* 已退出 */ }
+  try { child.kill('SIGKILL') } catch { /* 已退出 */ }
+}
+
+/**
+ * P1-6 发布前完整 verify:all 门禁。
+ * 在 worktree 内起独立 dev server（空闲端口、sim 数据落在 worktree 内随 worktree 回收），
+ * DEV_URL 指向该端口，跑完整 `bun run verify:all`（含浏览器段）；真实耗时逐步进机器可读报告。
+ * @returns {object} fullGate 记录：{ status: 'passed'|'skipped'|'failed', ms, port, url, browserSegment, steps, exitCode, reason, reportFile }
+ */
+async function runFullGate({ root, wtDir, args, shortSha }) {
+  const skippedReason = args.simulateGateFail
+    ? null
+    : args.skipFullGate
+      ? (process.env.RELEASE_FULL_GATE ? `env RELEASE_FULL_GATE=${process.env.RELEASE_FULL_GATE}` : '--skip-full-gate')
+      : null
+  if (args.simulateGateFail) {
+    console.warn('\n--simulate-gate-fail：反证开关，强制完整门禁失败（不上传、锁/worktree 由 finally 清理）。')
+    return { status: 'failed', ms: 0, port: null, url: null, browserSegment: 'not-run', steps: [], exitCode: 1, reason: '--simulate-gate-fail', reportFile: null }
+  }
+  if (skippedReason) {
+    console.warn(`\n⚠ 完整 verify:all 门禁已跳过（${skippedReason}）：未跑浏览器段，发布门禁口径以既有本地预检 + 发布后线上复核为准。`)
+    return { status: 'skipped', ms: 0, port: null, url: null, browserSegment: 'skipped', steps: [], exitCode: null, reason: skippedReason, reportFile: null, at: new Date().toISOString() }
+  }
+
+  const port = pickFreePort()
+  const url = `http://127.0.0.1:${port}`
+  const reportDir = join(FULL_GATE_DIR, shortSha)
+  mkdirSync(reportDir, { recursive: true })
+  const reportFile = join(reportDir, 'verify-all-report.json')
+
+  const seeded = seedGateTestInputs(root, wtDir)
+  console.log(`\n━━━ P1-6 发布前完整门禁（verify:all，含浏览器段） ━━━`)
+  console.log(`独立 dev server：${url}/（worktree：${wtDir}；sim 数据落在 worktree 内，随 worktree 回收）`)
+  if (seeded.length) console.log(`测试输入已从主树同步：${seeded.join(', ')}`)
+
+  const t0 = Date.now()
+  let child = null
+  let code = 1
+  let ready = false
+  try {
+    child = spawn(process.execPath, ['run', 'dev', '--', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+      cwd: wtDir, detached: true, stdio: 'inherit',
+    })
+    ready = await waitGateReady(url)
+    if (!ready) {
+      return { status: 'failed', ms: Date.now() - t0, port, url, browserSegment: 'dev-down', steps: [], exitCode: 1, reason: `dev server ${url} 30s 内未就绪`, reportFile }
+    }
+    const gateEnv = { ...process.env, DEV_URL: url, VERIFY_ALL_REPORT: reportFile }
+    const r = spawnSync(process.execPath, ['run', 'verify:all'], { cwd: wtDir, stdio: 'inherit', env: gateEnv })
+    code = r.status ?? 1
+  } finally {
+    killGateGroup(child)
+  }
+
+  const ms = Date.now() - t0
+  let report = null
+  if (existsSync(reportFile)) {
+    try { report = JSON.parse(readFileSync(reportFile, 'utf8')) } catch { report = null }
+  }
+  const steps = (report?.steps || []).map((s) => ({ label: s.label, ms: s.ms, ok: s.ok, browser: !!s.browser, optional: !!s.optional, skipped: !!s.skipped }))
+  const fullGate = {
+    status: code === 0 ? 'passed' : 'failed',
+    ms, port, url,
+    browserSegment: report?.browserSegment || 'unknown',
+    steps, exitCode: code,
+    reason: code === 0 ? null : `verify:all 退出码 ${code}`,
+    reportFile,
+    at: new Date().toISOString(),
+  }
+  if (code !== 0) fatal('发布前完整 verify:all 门禁未通过：中止发布（未上传，锁/worktree 由 finally 清理）。', { fullGate })
+  console.log(`\n✓ 完整门禁通过：verify:all exit 0，耗时 ${(ms / 1000).toFixed(1)}s，浏览器段 ${fullGate.browserSegment}。`)
+  return fullGate
+}
+
 async function main() {
   const args = parseArgs(process.argv)
   const root = repoRoot()
@@ -244,6 +409,19 @@ async function main() {
       console.log(`本地预检通过：index=${localReport.local.indexJs} drop=${localReport.local.dropJs}`)
     }
 
+    // 8.5) P1-6 发布前完整门禁：worktree 内独立 dev server 跑完整 verify:all（含浏览器段），upload 之前拦截。
+    // functions-only 不碰前端产物，前端门禁口径不适用，记 skipped（不静默：日志 + 账本 + meta 均留痕）。
+    setPhase(lock, 'fullgate'); abortAt('fullgate')
+    let fullGate
+    if (args.only === 'frontend') {
+      fullGate = await runFullGate({ root, wtDir, args, shortSha })
+    } else {
+      fullGate = { status: 'skipped', ms: 0, port: null, url: null, browserSegment: 'n/a-functions-only', steps: [], exitCode: null, reason: '--only functions 不跑前端门禁', reportFile: null, at: new Date().toISOString() }
+    }
+    if (fullGate.status === 'failed') {
+      fatal('发布前完整 verify:all 门禁未通过：中止发布（未上传，锁/worktree 由 finally 清理）。', { fullGate })
+    }
+
     // 9) 上传（反证开关不二次真实部署）
     setPhase(lock, 'upload'); abortAt('upload')
     if (args.only === 'functions') {
@@ -322,10 +500,14 @@ async function main() {
 
     // 11) 账本 + 身份表（账本只记前端 chunk 身份；functions 发布不覆盖；dry-run 不落账；门禁未完成不记账本）
     const exp = readRepoExpectations(root)
+    const fullGateLedger = fullGate
+      ? { status: fullGate.status, ms: fullGate.ms, port: fullGate.port ?? null, browserSegment: fullGate.browserSegment ?? null, reason: fullGate.reason ?? null, steps: (fullGate.steps || []).length, exitCode: fullGate.exitCode ?? null }
+      : null
     const entry = {
       sha, at: new Date().toISOString(), indexJs: localReport?.local.indexJs ?? null, dropJs: localReport?.local.dropJs ?? null,
       swVersion: exp.swVersion, levelVersion: exp.levelVersion,
       runtime: localRuntime, runtimeChanged,
+      fullGate: fullGateLedger,
     }
     const ledgerOk = args.only === 'frontend' && !args.dryRun && verificationComplete !== false
     if (ledgerOk) appendLedger(root, entry)
@@ -348,6 +530,7 @@ async function main() {
       headers: online?.headers ?? [],
       junkFiles: postBaseline.junkFiles,
       envMissing: online?.envMissing ?? [],
+      fullGate,
       config: { base: args.base },
     }
     if (!args.dryRun) writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta, null, 2))

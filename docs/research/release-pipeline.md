@@ -109,6 +109,32 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 
 **⑥ 长曲线上 e2e（带宽受限，skipped-by-env）**：本轮 `wav-repack-e2e --case=big --expectBeats=312` 未跑。实测关键资源 `three.module.min.js` 691,648B 下载 37.9s ≈ **18.2 KB/s**（受限线 8s），51.8MB 长曲样本上传/回放不可行；记 `skipped-by-env`，**不记 PASS**。带宽恢复后补跑 `layoutSource`（首建 build / 后续 cache）与 `levelBuild.ms`。
 
+## 6.1 P1-6 完整 verify:all 前置门禁（v3.118 落地）
+
+**位置**：`bun run release` 流程在「worktree 构建 → 跟踪文件改动检测 → 本地标记预检（assertHygiene + evaluateIdentity 本地标记）」之后、「`adep site deploy` 上传」之前，插入 `fullgate` 阶段；锁 `phase=fullgate`，`--status` 可诊断。
+
+**跑法**：
+- 从候选端口 `5199, 5200, …, 5206` 经 `lsof -iTCP:LISTEN` 挑第一个空闲端口（`--strictPort --host 127.0.0.1`），不占主 dev 5173 / `dev:worktree` 5174。
+- dev server 以 `detached` 进程组在 worktree 内启动；HTTP 轮询最长 30s 就绪后才开跑。sim 库与模拟存储都在 worktree 的 `.adep/`（gitignored，随 worktree 回收），不写主工作树、不触达生产数据。
+- 在 worktree 内 `spawnSync` 跑 `bun run verify:all`，环境注入 `DEV_URL=http://127.0.0.1:<port>` 与 `VERIFY_ALL_REPORT=<报告路径>`；门禁 verdict = verify:all 退出码。
+- 回收：`finally` 先 SIGTERM 整组，宽限 5s 后 SIGKILL 整组；即使 verify 抛错也保证进程组被清。
+
+**观测与留痕**：
+- `verify-all.mjs` 新增可选报告（`VERIFY_ALL_REPORT` 未设置时行为/输出完全不变）：逐步 `{label, ms, ok, browser, optional, skipped}` + `browserSegment`（`disabled` / `skipped-dev-down` / `run`）+ `exitCode`；ms 为该步真实 wall-clock。
+- 账本 `output/release/ledger.json` 条目：`fullGate:{status, ms, port, browserSegment, reason, steps, exitCode}`（steps 为报告步骤条数）。
+- 身份表 `output/release/<ts>/meta.json`：完整 `fullGate` 对象（含逐步骤耗时数组、`reportFile` 路径、`url`）。
+- `ms` 为门禁阶段真实 wall-clock 差值（`Date.now()`），不估算。
+
+**逃生开关**：
+- `--skip-full-gate` 或 env `RELEASE_FULL_GATE=0|false|no|off`：跳过门禁；CLI 显式覆盖 env。跳过显式 `warn` 打印原因，账本/meta 记 `status:'skipped'`，不静默。
+- `--only functions` 不跑前端门禁，记 `skipped`（原因 `--only functions 不跑前端门禁`）。
+
+**反证开关**：`--simulate-gate-fail` 强制 `status:'failed'`（不启 dev server、不跑 verify），用于验证：发布在 upload 前中止、线上无新部署、锁文件与 worktree 由 `finally` 清理、退出非零。
+
+**口径约束**：未放宽任何既有门禁阈值；verify:all 的非浏览器硬门槛、浏览器段 optional 失败口径与手动跑一致；本轮不改 `public/marble-drop/*`、未升 `CACHE_VERSION`、不碰扣费/积分/发票、`functions/` 未动、无新增 npm 依赖。
+
+**实测记录**：（随本轮发布回填：门禁总耗时、浏览器段、各步骤 ms、反证中止结论、发布身份、线上复测）。
+
 ## 7. 残余边界（如实写明）
 
 - **平台不回版本号 / sha**：身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。
