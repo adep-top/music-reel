@@ -313,6 +313,7 @@
 - 浏览器段：默认套 chip 激活；切夜色星河 → 文本整组替换、无守卫、导出可用；刷新后 `lyricsStyle=night` 且歌词逐字一致；390px 无横向溢出。
 - 门禁：`verify:auto` 150/0；`verify:drop-lyrics` 61 项（30 纯函数 + 31 浏览器）；回归 `verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`verify:determinism`、`verify:auto:e2e` 26/26、`verify:drop` 全绿、`bun run build` 通过。
 - 反证：夜色星河词池挂到默认池 → 2 项红（文本互异 + 独有句），恢复后 150/0。
+- **发布与线上复测（2026-12-28，commit `e5d5ad9`）**：fullgate 44 步 / 256,177ms / exitCode 0；线上 `index=index-B_WZwryX.js`、`drop=Drop-CytNHat4.js`、sw `md-v17`、level `2`，`verify:prod-markers` 全绿；线上专项 **27/27**（默认套 10 句/40 字、切夜色星河与海风海岸文本整组替换、无守卫、导出可用、刷新保持 sea 且歌词逐字一致、390px 无溢出）。身份表 `output/release/2026-12-28T09-07-39-266Z/meta.json`，结果与截图 `docs/reviews/round-11-result.md`、`docs/reviews/round-11/online/`。
 
 **取舍与限制**：切套不改句数/字数；极端短曲某套排不下时回退原套、不丢字不静默换套；风格只作用于自动生成歌词，导入/歌曲自带/lrclib 来源不受影响；不改 `functions/`、不碰 `public/marble-drop/*`（未升 `CACHE_VERSION`）、不碰扣费/积分/发票、不新增 npm 依赖、不放宽阈值。评审记录 `docs/reviews/round-11/`。
 
