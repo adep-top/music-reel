@@ -101,6 +101,9 @@ if (!(await devUp())) {
 if (!run('浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/verify/render-frames.mjs'], true)) {
   console.error('\n✗ verify:all：verify:render 失败'); process.exit(1)
 }
+if (!run('纸墙预览播完自动回开头循环（直到点暂停）', 'node', ['scripts/verify/verify-preview-loop.mjs'], true)) {
+  console.error('\n✗ verify:all：verify:preview-loop 失败'); process.exit(1)
+}
 if (!run('端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], true)) {
   console.error('\n✗ verify:all：verify:export 失败'); process.exit(1)
 }

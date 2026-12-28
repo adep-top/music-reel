@@ -162,7 +162,7 @@ let stage = null
 let ctx = null
 let audio = null
 let disposed = false
-let playing = false
+const playing = ref(false)
 let clockStart = 0
 let clockT0 = 0
 let audioStarted = false
@@ -480,7 +480,7 @@ function drawAt(t) {
   if (!stage || !ctx) return
   currentT.value = t
   stage.drawTo(ctx, stageTimeAt(t), EXPORT.w, EXPORT.h)
-  if (playing) scheduleWave()
+  if (playing.value) scheduleWave()
 }
 
 // ── 播放 ──────────────────────────────────────────────────────────
@@ -489,12 +489,40 @@ function stopLoop() {
   rafId = 0
 }
 
+// 播放到头（自然播完或到时间轴末尾）时回到第一帧继续播放，直到用户点暂停
+function restartPreview() {
+  if (disposed || !playing.value || !stage) return
+  stopLoop()
+  const t0 = stageT0.value
+  clockT0 = t0
+  clockStart = performance.now()
+  audioStarted = false
+  drawAt(t0)
+  if (audio) {
+    const a = Math.max(0, stageTimeAt(t0))
+    try { audio.currentTime = a } catch { /* 元数据未就绪 */ }
+    // 音频没回到开头（seek 失败）就交给时钟驱动，避免停在原地不循环
+    const after = audio.currentTime + offSec()
+    if (Number.isFinite(after) && after < stageT1.value - 0.01) {
+      audioStarted = true
+      const p = audio.play()
+      if (p && typeof p.catch === 'function') p.catch(() => { audioStarted = false })
+    }
+  }
+  rafId = requestAnimationFrame(loop)
+}
+
+// 音频先于时间轴播完（T1 含尾奏，比音频长）也要回第一帧继续，不能停住
+function onAudioEnded() {
+  if (disposed || !playing.value || !stage) return
+  restartPreview()
+}
+
 function loop() {
-  if (disposed || !playing || !stage) return
+  if (disposed || !playing.value || !stage) return
   const t = audioStarted && audio ? audio.currentTime + offSec() : clockT0 + (performance.now() - clockStart) / 1000
   if (t >= stageT1.value) {
-    pause()
-    drawAt(stageT0.value)
+    restartPreview()
     return
   }
   if (!audioStarted && audio) {
@@ -516,9 +544,9 @@ function exportCancelledError() {
 }
 
 function play() {
-  if (!stage || playing || exporting.value) return
+  if (!stage || playing.value || exporting.value) return
   if (currentT.value >= stageT1.value - 0.05) drawAt(stageT0.value)
-  playing = true
+  playing.value = true
   clockT0 = currentT.value
   clockStart = performance.now()
   audioStarted = false
@@ -532,21 +560,21 @@ function play() {
 }
 
 function pause() {
-  playing = false
+  playing.value = false
   stopLoop()
   if (audio) audio.pause()
 }
 
 function togglePlay() {
   if (exporting.value || loading.value) return
-  if (playing) pause()
+  if (playing.value) pause()
   else play()
 }
 
 function seekTo(value) {
   const t = Number(value)
   if (!Number.isFinite(t) || !stage || exporting.value) return
-  const wasPlaying = playing
+  const wasPlaying = playing.value
   pause()
   if (audio) {
     const a = Math.max(0, stageTimeAt(t))
@@ -920,7 +948,7 @@ function scheduleRebuild(delay = 260) {
 
 async function rebuildLevel() {
   if (exporting.value || !stage) return
-  const wasPlaying = playing
+  const wasPlaying = playing.value
   pause()
   loading.value = true
   loadingText.value = '正在按新的对位重建…'
@@ -1515,6 +1543,7 @@ async function init() {
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
     audio.preload = 'auto'
+    audio.addEventListener('ended', onAudioEnded)
     if (song.value?.audioUrl) {
       audioSrcUrl = await playableUrl(song.value.audioUrl, song.value.audioParts).catch(() => song.value.audioUrl)
       audio.src = audioSrcUrl
@@ -2115,7 +2144,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
   if (cachedBlob) { cachedBlob.blob?.close?.(); cachedBlob = null }
-  if (audio) { audio.pause(); audio.src = '' }
+  if (audio) { audio.removeEventListener('ended', onAudioEnded); audio.pause(); audio.src = '' }
   disposeAmbient()
   destroyStage()
 })
@@ -2344,7 +2373,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="card">
           <div class="row">
-            <button class="btn primary wide" data-testid="play-btn" :disabled="loading || exporting || !stage" @click="togglePlay">
+            <button class="btn primary wide" data-testid="play-btn" title="播完会自动回到第一帧继续播放，直到点暂停" :disabled="loading || exporting || !stage" @click="togglePlay">
               <Icon :name="playing ? 'pause' : 'play'" :size="16" />{{ playing ? '暂停' : '播放' }}
             </button>
             <button class="btn ghost" :disabled="loading || exporting" @click="rebuild">换一套</button>
@@ -2354,7 +2383,7 @@ onBeforeUnmount(() => {
             :value="pct * 10" :disabled="loading || exporting || !stage"
             @input="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)"
           >
-          <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句</div>
+          <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句 · 播完自动回到开头循环</div>
         </div>
 
         <div class="card style-card" data-testid="style-card">

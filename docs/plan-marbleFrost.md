@@ -1416,3 +1416,23 @@
 **取舍与边界**：
 - 一键生成仍会先在作品表建一条 `status=draft` 草稿（纸墙页需要 `videoId` 持久化配置与歌曲归属），但成片只留在本机内存、不上传存储、不登记 `resultUrl`；未点「导出并保存」前作品库只有草稿，不是成片。
 - 用户若希望连草稿也不进作品库，需要改成先本地生成/暂存作品，属另一个量级改动，本轮不做。
+
+## 预览播完自动回到第一帧循环（v3.115）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**需求**：纸墙预览界面播放结束后自动回到第一帧继续播放，直到用户按暂停为止。
+
+**根因**：
+- `Drop.vue` `loop()` 到 `stageT1` 直接 `pause()` 停在首帧，没有回绕续播。
+- 关卡 `T1` 含尾奏（`Tend = max(最后碰撞+1.5s, 曲长)`）比音频长 0.6–1.5s，音频先 `ended` 后 `audio.currentTime` 停在 `duration` 不再增长，时间达不到 `T1`，画面停在结尾（既不循环也不暂停）。
+- `playing` 原为非响应式普通变量，暂停后按钮文案不会及时变回「播放」。
+
+**落地（`web/src/pages/Drop.vue`）**：
+- 新增 `restartPreview()`：`stopLoop()` → `clockT0/clockStart` 复位到 `stageT0` → `drawAt(stageT0)` → `audio.currentTime = max(0, stageTimeAt(stageT0))` + `audio.play()`（seek 失败退回时钟驱动）→ 续订 rAF。
+- `loop()` 到 `stageT1` 改为 `restartPreview()` 而非 `pause()`；`audio` 监听 `ended` → `onAudioEnded()` → `restartPreview()`（音频先播完也回第一帧继续），卸载时移除监听。
+- `playing` 改 `ref(false)`，脚本内引用同步 `.value`；暂停后按钮立即显示「播放」，再点从暂停点续播。
+- 播放按钮加 `title` 提示；时间信息追加「播完自动回到开头循环」。导出前本来就 `pause()`，导出链路不变。
+
+**门禁（`scripts/verify/verify-preview-loop.mjs`，`bun run verify:preview-loop`，串 `verify:all` 浏览器段 optional）**：
+- 拖到结尾前 1.5s 播放 → 音频播完自动回绕 `0:00` 且仍为「暂停」态；回绕后时间继续前进；点暂停按钮变「播放」且时间冻结；再点播放从暂停点继续；无页面异常。本轮实测 **7/7 通过**，`bun run build` 通过。
+
+**边界**：自动回绕走 `restartPreview()` 与按下播放同一条路径（`audio` 从 `max(0, stageTimeAt(stageT0))` 开始，片头预卷负时间不单独等待）；无音频 / 音频 seek 失败时由时钟驱动继续回绕。
