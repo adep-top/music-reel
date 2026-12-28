@@ -53,6 +53,8 @@ const song = ref(null)
 const title = ref('')
 const loading = ref(true)
 const loadingText = ref('正在读取作品…')
+// v3.117 / P0-1：后台对位重建（人声起音回来后）不再拉整屏遮罩：旧舞台继续可见可播，新舞台就绪后无缝切换
+const silentBuilding = ref(false)
 const errorText = ref('')
 // P2-53 真实建台进度（版次/预算/单版耗时来自引擎逐版上报，N 取 plan.tries 真值，禁硬编码）
 const progress = reactive({ active: false, version: 0, tries: 0, used: 0, locked: false, versionMs: [], startedAt: 0 })
@@ -141,7 +143,7 @@ const lyricsSource = ref('song')   // song | lrclib | import | auto
 const lyricsFit = ref(null)
 let wantAutoLyrics = false
 const cfg = reactive({
-  offsetMs: 0, lineShifts: [], snap: true, lyrics: null, sections: [],
+  offsetMs: 0, lineShifts: [], snap: true, lyrics: null, lyricsOrig: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
   style: 'auto',
 })
@@ -377,6 +379,12 @@ function applyAutoSplitDrop() {
   toast(`已拆 ${rep.repairs.length} 句长句，正在重建舞台…`, 'success')
   scheduleRebuild(0)
 }
+function rememberOriginalLyrics(lines) {
+  const raw = (Array.isArray(lines) && lines.length ? lines : originLines.value)
+    .map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+    .filter((l) => l.text.trim())
+  if (raw.length) cfg.lyricsOrig = raw
+}
 /** 一键精简：优先按时间轴均匀选句 + 句内分段，守 ≤150 字 / ≤20 字 / 节奏门槛，绝不放宽校验 */
 function applyAutoFitDrop() {
   const rep = fitLyricsToGuard({ durationMs, lines: originLines.value, rhythm: rhythmCache })
@@ -384,6 +392,7 @@ function applyAutoFitDrop() {
     toast(rep.ok ? '当前歌词无需精简' : '当前歌词无法自动精简，请换歌词或切纯音乐模式', rep.ok ? 'success' : 'error')
     return
   }
+  rememberOriginalLyrics(originLines.value)
   cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
   cfg.lineShifts = []
   cfg.lyricsOff = false
@@ -391,6 +400,18 @@ function applyAutoFitDrop() {
   readOriginLines()
   if (rep.ok) toast(`已自动精简：${fitSummary(rep)}`, 'success')
   else toast(`已自动精简，但仍有超范围项：${formatInputErrors(rep.errors)}`, 'error')
+  scheduleRebuild(0)
+}
+/** v3.117 / P2-7：精简可逆——把自动精简前的完整歌词原样放回（若仍超门槛会给守卫与再次自动精简入口） */
+function restoreOriginalLyrics() {
+  const orig = Array.isArray(cfg.lyricsOrig) ? cfg.lyricsOrig : []
+  if (!orig.length) return
+  cfg.lyrics = orig.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+  cfg.lyricsOrig = null
+  cfg.lineShifts = []
+  lyricsFit.value = null
+  readOriginLines()
+  toast(`已恢复完整歌词（${cfg.lyrics.length} 句），如仍超门槛可再次自动精简或手动修改`, 'success')
   scheduleRebuild(0)
 }
 function toPureMusicDrop() {
@@ -425,6 +446,7 @@ function enableLyricsFromPure() {
   if (!v.ok && v.errors.some((e) => e.code === 'E_TOTAL_CHARS')) {
     const rep = fitLyricsToGuard({ durationMs, lines: cur, rhythm: rhythmCache })
     if (rep.changed) {
+      rememberOriginalLyrics(cur)
       cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
       setLyricsFitMeta(rep)
       readOriginLines()
@@ -784,12 +806,12 @@ async function buildStage(...args) {
   }
 }
 
-async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false } = {}) {
+async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants = 3, adoptSeed = true, useCache = false, keepVisible = false } = {}) {
   const buildT0 = performance.now()
   const __dropPhase = (window.__dropPhase = [])
   const mark = (label) => __dropPhase.push({ label, at: Math.round(performance.now() - buildT0) })
   mark('start')
-  loadingText.value = '正在搭建 3D 舞台…'
+  if (!keepVisible) loadingText.value = '正在搭建 3D 舞台…'
   // P2-53 进度状态复位（版次单调不减由 applyProgress 守）
   progress.active = true
   progress.version = 0
@@ -886,8 +908,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   if (layoutEntry) {
     data.plan.lockVersion = layoutEntry.version
   }
-  loadingText.value = '正在搭建 3D 舞台…'
-  await destroyStage()
+  if (!keepVisible) loadingText.value = '正在搭建 3D 舞台…'
+  // v3.117 / P0-1：后台对位重建时保留旧舞台继续可见/可播，新舞台就绪后再原子切换，避免整屏遮罩闪第二次
+  if (!keepVisible) await destroyStage()
   const stageClock = performance.now()
   mark('stage-start')
   const s = await DropStage.create({
@@ -921,7 +944,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       .catch((err) => { layoutServer.write = 'fail'; console.warn('[layout] 服务端布局缓存写入失败（已忽略）：', err?.message || err) })
       .finally(() => { layoutServer.writeMs = Math.round(performance.now() - srvWt0) })
   }
+  const prevStage = stage
   stage = best
+  if (keepVisible && prevStage && prevStage !== best) { try { prevStage.dispose() } catch { /* 忽略 */ } }
   progress.active = false
   stopElapsedTimer()
   if (adoptSeed) seed.value = bestData.plan.seed
@@ -940,7 +965,8 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   stageT1.value = best.T1
   if (canvasEl.value && !ctx) ctx = canvasEl.value.getContext('2d')
   if (canvasEl.value) { canvasEl.value.width = EXPORT.w; canvasEl.value.height = EXPORT.h }
-  drawAt(best.T0)
+  const resumeT = keepVisible ? Math.max(best.T0, Math.min(best.T1 - 0.05, currentT.value)) : best.T0
+  drawAt(resumeT)
   drawWave()
   // 诊断/巡检用（与 __editorTiming 同口径）：visitor 可在控制台核对关卡统计
   if (typeof window !== 'undefined') {
@@ -1028,31 +1054,55 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
 }
 
 /** 校准类的改动（逐句拖拽 / 分段编辑 / 吸附开关）要重建关卡：合并成一次，避免连点连建 */
-function scheduleRebuild(delay = 260) {
+let rebuildOpts = {}
+function scheduleRebuild(delay = 260, opts = {}) {
   if (rebuildTimer) clearTimeout(rebuildTimer)
-  rebuildTimer = setTimeout(() => { rebuildTimer = 0; rebuildLevel() }, delay)
+  rebuildOpts = opts || {}
+  rebuildTimer = setTimeout(() => { rebuildTimer = 0; rebuildLevel(rebuildOpts) }, delay)
 }
 
-async function rebuildLevel() {
+async function rebuildLevel({ silent = false } = {}) {
   if (exporting.value || !stage) return
   const wasPlaying = playing.value
-  pause()
-  loading.value = true
-  loadingText.value = '正在按新的对位重建…'
+  if (!silent) {
+    pause()
+    loading.value = true
+    loadingText.value = '正在按新的对位重建…'
+  } else {
+    silentBuilding.value = true
+  }
   try {
-    await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false })
+    // silent：不拉遮罩、不暂停音频；旧舞台保持可见可播，新舞台就绪后原子替换（v3.117 / P0-1）
+    await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false, keepVisible: silent })
     precheck.at = 0
   } catch (err) {
     progress.active = false
     stopElapsedTimer()
-    toast(`重建失败：${friendlyError(err)}`, 'error')
+    if (silent) console.warn('[drop] 后台对位重建失败（保留旧舞台）', err)
+    else toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
-    loading.value = false
-    if (wasPlaying) play()
+    if (!silent) {
+      loading.value = false
+      if (wasPlaying) play()
+    } else {
+      silentBuilding.value = false
+    }
   }
 }
 
 // ── 人声分析（中置声道 + 1–4kHz 强起音）──────────────────────────
+// v3.117 / P0-1：首建前先同步装入缓存起音表（songs.onsets_json，零网络/零 FFT），
+// 让第一次建台就带吸附，后台分析命中缓存后不再触发第二次整屏重建遮罩。
+function primeCachedOnsets() {
+  const cached = onsetsFromPayload(song.value?.onsets)
+  if (!cached?.onsets?.length) return false
+  onsets.value = cached.onsets
+  if (cached.peaks?.cols) wavePeaks = cached.peaks
+  onsetsSource.value = 'cache'
+  analyzeVocalMs.value = 0
+  vocalStatus.value = 'ready'
+  return true
+}
 let vocalTask = null
 function analyzeVocalTrack() {
   if (!vocalTask) vocalTask = runVocalAnalysis().finally(() => { vocalTask = null })
@@ -1106,7 +1156,7 @@ function applyOnsets(list, peaks, source, ms) {
   suggested.value = est.offsetMs
   drawWave()
   // 首次拿到起音：如果用户开着吸附、还没手动调过，就按人声吸附重建一次
-  if (cfg.snap && onsets.value.length && !alignStats.value) scheduleRebuild(80)
+  if (cfg.snap && onsets.value.length && !alignStats.value) scheduleRebuild(80, { silent: true })
 }
 
 // ── 波形校准台 ────────────────────────────────────────────────────
@@ -1593,6 +1643,7 @@ function loadCfgFrom(videoRow) {
     lyricsSource.value = d.lyricsSource || 'import'
   }
   if (d.lyricsFit && typeof d.lyricsFit === 'object') lyricsFit.value = { ...d.lyricsFit }
+  if (Array.isArray(d.lyricsOrig) && d.lyricsOrig.length) cfg.lyricsOrig = d.lyricsOrig.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
   if (Array.isArray(d.sections)) cfg.sections = d.sections.map((s) => ({ ...s }))
   if (typeof d.safe === 'boolean') cfg.safe = d.safe
   if (typeof d.loop === 'boolean') cfg.loop = d.loop
@@ -1614,7 +1665,7 @@ function saveCfg() {
     saveTimer = 0
     const drop = {
       offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
-      lyrics: cfg.lyrics, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
+      lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
       style: styleKey.value,
@@ -1659,6 +1710,7 @@ function prepareLyricsOnInit() {
   if (!(hasTotal || autoOrigin)) return null
   const rep = fitLyricsToGuard({ durationMs, lines: cur, rhythm: rhythmCache })
   if (!rep.changed) return null
+  rememberOriginalLyrics(cur)
   cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
   cfg.lineShifts = []
   setLyricsFitMeta(rep)
@@ -1693,6 +1745,7 @@ async function init() {
       rhythmResolveMs.value = Math.round(performance.now() - rhythmT0)
       rhythmResolvedAt = performance.now()
     }
+    primeCachedOnsets()
     prepareLyricsOnInit()
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
@@ -1794,7 +1847,7 @@ function finishExportIdle() {
 }
 
 async function onExport() {
-  if (!stage || exporting.value || exportDisabled.value) return
+  if (!stage || exporting.value || exportDisabled.value || silentBuilding.value || _building) return
   // P2-41：超域（快歌长句 / 字数 / 曲长）先拦住导出，给可读归因与缓解入口，不产出破片成片
   if (!frostGuard.value.ok) {
     const v = frostGuard.value.verdict
@@ -2353,7 +2406,7 @@ onBeforeUnmount(() => {
           <button v-if="!exporting && exportError.visible && exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
             <Icon :name="exportError.retryUpload ? 'upload' : 'film'" :size="15" />{{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
           </button>
-          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || !stage || !frostGuard.ok || exportDisabled" @click="onExport">
+          <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || silentBuilding || !stage || !frostGuard.ok || exportDisabled" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
           </button>
@@ -2545,7 +2598,14 @@ onBeforeUnmount(() => {
             <b>{{ lyricsFit.auto ? '已按节拍生成歌词' : '歌词已自动适配' }}</b>
           </div>
           <p class="fit-text">{{ lyricsFitText }}</p>
+          <details v-if="lyricsFit.fitted && cfg.lyricsOrig?.length" class="orig-lyrics" data-testid="orig-lyrics-detail">
+            <summary>查看原始歌词（{{ lyricsFit.originalChars }} 字 · {{ cfg.lyricsOrig.length }} 句）</summary>
+            <ol>
+              <li v-for="(l, i) in cfg.lyricsOrig" :key="i">{{ l.text }}</li>
+            </ol>
+          </details>
           <div class="fit-actions">
+            <button v-if="lyricsFit.fitted && cfg.lyricsOrig?.length" type="button" class="btn ghost sm" data-testid="restore-original-lyrics" @click="restoreOriginalLyrics">恢复完整歌词</button>
             <button type="button" class="btn ghost sm" @click="openLyrics">换歌词</button>
             <button type="button" class="btn ghost sm" @click="toPureMusicDrop">切纯音乐模式</button>
           </div>
@@ -2922,6 +2982,9 @@ onBeforeUnmount(() => {
 .fit-ico { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(100,220,160,.2); color: #9be7c4; flex: none; }
 .fit-text { margin: 6px 0 0; font-size: 11.5px; line-height: 1.55; color: #b7d8c7; }
 .fit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.orig-lyrics { margin-top: 8px; font-size: 11.5px; color: #b7d8c7; }
+.orig-lyrics summary { cursor: pointer; color: #cfe9db; user-select: none; }
+.orig-lyrics ol { margin: 6px 0 0; padding: 8px 8px 8px 26px; max-height: 168px; overflow: auto; border-radius: 8px; background: rgba(0,0,0,.18); line-height: 1.7; }
 .lyric-pure-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 8px 10px; border: 1px dashed rgba(160,180,220,.28); border-radius: 10px; font-size: 11.5px; line-height: 1.5; color: #b9c6dd; }
 .lyric-pure-box .btn { flex: none; }
 .guard-title { font-weight: 650; font-size: 13px; margin-bottom: 6px; }

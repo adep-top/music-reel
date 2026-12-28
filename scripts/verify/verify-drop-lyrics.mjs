@@ -163,6 +163,34 @@ if (!unitOnly) {
       guard: !!document.querySelector('.frost-guard'),
     }))
     ok(JSON.stringify(r2.fit?.keptChars) === before && /歌词已自动适配/.test(r2.note) && !r2.guard, '刷新后精简结果与说明仍在')
+    // v3.117 / P2-7：精简可逆——可展开看原始歌词、一键恢复完整版（回守卫卡）、再自动精简回来
+    const orig = await page.evaluate(() => ({
+      detail: !!document.querySelector('[data-testid=orig-lyrics-detail]'),
+      restore: !!document.querySelector('[data-testid=restore-original-lyrics]'),
+      summary: (document.querySelector('[data-testid=orig-lyrics-detail] summary')?.textContent || '').trim(),
+    }))
+    ok(orig.detail && orig.restore && /25 句/.test(orig.summary), '精简后可查看原始歌词并恢复完整版', orig.summary)
+    const seqA = await page.evaluate(() => window.__dropBuildSeq || 0)
+    await page.getByTestId('restore-original-lyrics').click()
+    await page.waitForFunction((x) => (window.__dropBuildSeq || 0) > x, seqA, { timeout: 60000 })
+    await page.waitForFunction(() => !document.querySelector('.stage-mask') && !!document.querySelector('.frost-guard'), null, { timeout: 30000 })
+    const restored = await page.evaluate(() => ({
+      hasFit: !!document.querySelector('[data-testid=auto-fit-lyrics]'),
+      disabled: !!document.querySelector('.export-btn')?.disabled,
+      note: !!document.querySelector('[data-testid=lyric-fit-note]'),
+    }))
+    ok(restored.hasFit && restored.disabled && !restored.note, '恢复完整歌词后回到守卫卡并禁用导出')
+    const seqB = await page.evaluate(() => window.__dropBuildSeq || 0)
+    await page.getByTestId('auto-fit-lyrics').click()
+    await page.waitForFunction((x) => (window.__dropBuildSeq || 0) > x, seqB, { timeout: 60000 })
+    await page.waitForFunction(() => !document.querySelector('.stage-mask') && !document.querySelector('.frost-guard') && !!document.querySelector('[data-testid=lyric-fit-note]'), null, { timeout: 30000 })
+    const refit = await page.evaluate(() => ({
+      fit: window.__dropTiming?.lyricsFit,
+      lyrics: window.__dropTiming?.lyrics,
+      disabled: !!document.querySelector('.export-btn')?.disabled,
+      restore: !!document.querySelector('[data-testid=restore-original-lyrics]'),
+    }))
+    ok(refit.fit?.fitted && refit.lyrics > 0 && refit.lyrics <= 150 && !refit.disabled && refit.restore, '再次自动精简恢复可用且恢复入口保留')
   }
   ok(errors.length === 0, '无页面/控制台异常', errors.slice(0, 2).join(' | '))
   await browser.close()

@@ -409,7 +409,7 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius
 /* ---------- Toast ---------- */
 /* R3-03：toast 不再居中压住播放键 / 进度条 / 状态条 —— 普通页面右下角，桌面编排台放顶栏下方中间空白区（见文末媒体查询） */
 .toast-host {
-  position: fixed; right: 20px; bottom: 22px; left: auto; transform: none;
+  position: fixed; right: calc(20px + env(safe-area-inset-right, 0px)); bottom: calc(22px + env(safe-area-inset-bottom, 0px)); left: auto; transform: none;
   z-index: 130; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px;
   pointer-events: none; padding: 0; max-width: min(560px, calc(100vw - 24px));
 }
@@ -1229,7 +1229,8 @@ kbd {
 /* R3-03：桌面编排台 toast 固定在顶栏下方、工作条中间空白区（不遮标题 / 导出按钮 / 舞台 / 底部状态条） */
 @media (min-width: 1081px) {
   /* R3-03：桌面编排台把 toast 放进顶栏下方的标题行空白带（横向排布），不压舞台预览、播放键与状态条 */
-  body.app-editor .toast-host {
+  body.app-editor .toast-host,
+  body.app-drop .toast-host {
     top: calc(var(--topbar-h, 62px) + 4px); bottom: auto; left: 50%; right: auto; transform: translateX(-50%);
     align-items: center; flex-direction: row; flex-wrap: wrap; justify-content: center;
     max-width: min(600px, calc(100vw - 560px));

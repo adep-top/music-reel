@@ -24,8 +24,12 @@ function onPageEntered() {
   resetScrollTopInstant()
 }
 const isEditor = computed(() => route.path.startsWith('/editor'))
+// v3.117 / P0-3：纸墙详情页桌面端也把 toast 收进顶栏下方空白带，避免导出成功提示压在底部/安全区
+const isDrop = computed(() => route.path.startsWith('/drop/'))
 watchEffect(() => {
-  if (typeof document !== 'undefined') document.body.classList.toggle('app-editor', isEditor.value)
+  if (typeof document === 'undefined') return
+  document.body.classList.toggle('app-editor', isEditor.value)
+  document.body.classList.toggle('app-drop', isDrop.value)
 })
 
 // 顶栏实际高度写入 CSS 变量，编排台可用高度按它扣减（顶栏折行/字号变化也准确）
@@ -46,6 +50,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   topbarRO?.disconnect()
   document.body.classList.remove('app-editor')
+  document.body.classList.remove('app-drop')
 })
 
 </script>

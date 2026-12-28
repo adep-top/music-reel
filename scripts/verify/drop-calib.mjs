@@ -102,12 +102,18 @@ const frameAtOffset = await hashStage()
 const afterTiming = await timing()
 ok(afterTiming.buildSeq === beforeSeq && beforeSeq === seqSettled,
   '拖相位滑杆不重建关卡（零延迟）', `buildSeq=${beforeSeq}→${afterTiming.buildSeq}`)
-ok(frameShifted.sum === frameAtOffset.sum, '相位 +N 与提前 N 播放同一帧（渲染时刻换算正确）',
-  `${frameShifted.sum} vs ${frameAtOffset.sum}`)
+// 相位滑杆按整数 ms 落值：offMs=round(span*steps)，与 seek 的 steps/1000*span 最多差 0.5ms，
+// 同一舞台时间只差亚像素级小数（相对 1e-6 量级）。断言按浮点舍入容差比较（v3.117 / P1-5），
+// 仍要求「相位真变了画面」的相对差明显大于该容差，避免把没生效误判为通过。
+const relDiffA = (a, b) => Math.abs(a - b) / Math.max(1, Math.abs(b))
+const SAME_FRAME_TOL = 1e-5
+ok(relDiffA(frameShifted.sum, frameAtOffset.sum) <= SAME_FRAME_TOL,
+  '相位 +N 与提前 N 播放同一帧（渲染时刻换算正确，亚像素舍入容差内）',
+  `${frameShifted.sum} vs ${frameAtOffset.sum} Δrel=${relDiffA(frameShifted.sum, frameAtOffset.sum).toExponential(2)}`)
 await setOffset(0)
 await page.waitForTimeout(120)
 const frameNoOffset = await hashStage()
-ok(frameNoOffset.sum !== frameAtOffset.sum, '相位变化真的换了画面', `${frameNoOffset.sum} vs ${frameAtOffset.sum}`)
+ok(relDiffA(frameNoOffset.sum, frameAtOffset.sum) > SAME_FRAME_TOL, '相位变化真的换了画面', `${frameNoOffset.sum} vs ${frameAtOffset.sum} Δrel=${relDiffA(frameNoOffset.sum, frameAtOffset.sum).toExponential(2)}`)
 await setOffset(0)
 
 // ── ② 人声门控吸附 ────────────────────────────────────────────────

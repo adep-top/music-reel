@@ -58,7 +58,10 @@ try {
   ok(r.ok === true, '响应 ok=true')
   ok(r.residue.count === baseline.length + 3, `计数=3 个自造分片（原有 ${baseline.length}）`, `count=${r.residue.count}`)
   ok(r.residue.bytes === baselineBytes + 600, `字节和=600（原有 ${baselineBytes}B）`, `bytes=${r.residue.bytes}`)
-  ok(r.residue.warn === false, '低于阈值不告警')
+  // 本地历史残留可能已超阈值：只断言 warn 与「基线 + 自造 3 片/600B」真值一致，
+  // 阈值纯函数（>200 片或 >200MB 才 warn）由 verify-points-ops 单测覆盖，避免环境残留把本地实测卡红（v3.117 / P1-4）
+  const expectWarn = baseline.length + 3 > 200 || baselineBytes + 600 > 200 * 1024 * 1024
+  ok(r.residue.warn === expectWarn, `warn 与环境真值一致（${expectWarn ? '基线已超阈值→告警' : '低于阈值→不告警'}）`)
   const listed = walk(STORAGE_ROOT, 'videos/')
   ok(listed.some((f) => f.path.endsWith('id_probe_residue_01.mp4') && !/\.res\.part/.test(f.path)), '非分片 mp4 未被计入分片清单')
 
