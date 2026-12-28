@@ -1525,8 +1525,6 @@ async function init() {
     // 人声分析放后台，别挡首屏
     analyzeVocalTrack()
     if (cfg.ambient) startAmbient(ambientCanvas.value, audio).catch(() => { cfg.ambient = false })
-    // 一键生成 MV（上传页 ?autoExport=1）：进来就自动导出，不用再点一次
-    maybeAutoExport()
   } catch (err) {
     const notFound = err?.code === 'NOT_FOUND' || /NOT_FOUND|404/.test(String(err?.message || ''))
     if (notFound) {
@@ -1536,26 +1534,6 @@ async function init() {
     }
     failStage(err, failContext())
   }
-}
-
-/** 上传页「一键生成 MV」带过来的自动导出标记：等首屏与歌词落定就出片，随后把标记从地址里清掉（刷新不重复导出）。 */
-function maybeAutoExport() {
-  // 以地址栏 hash 为准（router 的 query 在首帧可能还没同步，线上实测会漏判），只认 autoExport=1
-  if (!/[?&]autoExport=1(?:&|$)/.test(window.location.hash)) return
-  // 用原生 replaceState 清 query：RouterView 以 route.fullPath 作 key，走 router.replace 会把本组件重挂载、
-  // 正在跑的导出直接被卸载掉（自动出片变成静默不跑）。
-  try { window.history.replaceState(null, '', `#/drop/${props.id}`) } catch { /* 忽略 */ }
-  ;(async () => {
-    // 给排布/歌词/起音一点稳定时间；纯音乐没有歌词也照常出片。
-    // 重试而非只试一次：线上首帧 stage 可能还在重建（换 query 会重挂载组件），一次判空就永远不出片。
-    // v3.113：stage 已就绪时立刻进导出（不再先空等 250ms 露出可点的预览），loading 遮罩直接接上导出遮罩。
-    for (let i = 0; i < 40; i++) {
-      if (exporting.value) return          // 用户已经手动点过导出，别重复
-      if (stage) { await onExport(); return }
-      await new Promise((r) => setTimeout(r, 250))
-    }
-    console.warn('[autoExport] 跳过：10s 内舞台没有就绪')
-  })()
 }
 
 async function rebuild() {
@@ -1641,7 +1619,7 @@ async function onExport() {
     return
   }
   pause()
-  // v3.113 / P2-77：点下导出（含一键生成自动导出）到结束保持同一个「生成中」状态——
+  // v3.113 / P2-77：点下导出到结束保持同一个「生成中」状态——
   // 预检/预扣不再把 exporting 回落成 false，避免遮罩闪一下、控件短暂解锁又锁上的困惑。
   resetExportProgress()
   exporting.value = true
@@ -1767,7 +1745,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
     await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
     if (exportCtrl?.signal?.aborted) throw exportCancelledError()
-    // v3.50：等贴纸全解完再抽帧，否则前几帧会缺贴纸（自动导出也走这里）
+    // v3.50：等贴纸全解完再抽帧，否则前几帧会缺贴纸（预检也走这里）
     await stage.ensureStickers()
     if (exportCtrl?.signal?.aborted) throw exportCancelledError()
     const totalMs = Math.max(1000, Math.round(totalSec.value * 1000))
@@ -2310,6 +2288,9 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        <p v-if="stage && !loading && !exporting && !video?.resultUrl" class="stage-hint preview-first" data-testid="preview-first-hint">
+          <b>先预览，满意再保存：</b>点播放 / 拖动进度条 / 换一套都可以；确认效果后点右上角「导出并保存」，才会开始编码并保存到作品库。
+        </p>
         <p class="stage-hint">
           安全区只是叠加提示，不进成片；氛围底也只铺在页面上，成片仍是纯代码渲染的纸墙画面。
         </p>
@@ -2641,6 +2622,8 @@ onBeforeUnmount(() => {
 .stage-box { position: relative; justify-self: center; width: min(100%, 360px); aspect-ratio: 9 / 16; border-radius: 20px; overflow: hidden; background: #14121c; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
 .stage-canvas { display: block; width: 100%; height: 100%; }
 .stage-hint { max-width: 380px; margin: 0; font-size: 11px; line-height: 1.6; opacity: .55; text-align: center; }
+.stage-hint.preview-first { max-width: 460px; opacity: .9; color: #ffe2a8; padding: 7px 12px; border-radius: 10px; background: rgba(255,208,138,.08); border: 1px solid rgba(255,208,138,.22); }
+.stage-hint.preview-first b { color: #ffd18a; font-weight: 650; }
 .safe { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; border: 1px dashed rgba(255,120,120,.6); background: rgba(255,80,80,.10); }
 .safe span { font-size: 10px; color: #ffd9d9; background: rgba(0,0,0,.35); padding: 2px 6px; border-radius: 6px; }
 .safe.top { top: 0; height: 8%; align-items: flex-start; padding-top: 4px; }

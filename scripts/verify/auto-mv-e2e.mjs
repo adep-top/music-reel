@@ -17,7 +17,13 @@ function ok(cond, msg) {
 await assertDevServer()
 const browser = await launchBrowser()
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-await ctx.addInitScript(() => { try { localStorage.setItem('music-reel-visitor-id', 'mr-auto-e2e-' + Date.now()) } catch { /* 忽略 */ } })
+const visitorId = 'mr-auto-e2e-' + Date.now()
+await ctx.addInitScript((vid) => { try { localStorage.setItem('music-reel-visitor-id', vid) } catch { /* 忽略 */ } }, visitorId)
+// v3.114 / P2-79：记录整段流程里是否出现过导出遮罩（一键生成后应当只预览、不自动导出）
+await ctx.addInitScript(() => {
+  window.__sawExportMask = false
+  setInterval(() => { if (document.querySelector('[data-testid="export-mask"]')) window.__sawExportMask = true }, 100)
+})
 const page = await ctx.newPage()
 const errors = []
 const ttsRequests = []
@@ -36,17 +42,40 @@ const uploadOpts = await page.evaluate(() => ({
   switches: [...document.querySelectorAll('[data-testid="upload-lyric-options"] [role="switch"]')].map((e) => e.getAttribute('aria-checked')),
 }))
 ok(uploadOpts.switches.length === 2 && uploadOpts.switches.every((v) => v === 'false'), `上传页歌词开关默认都关闭（${uploadOpts.switches.join(',')}）`)
+const oneclickHint = ((await page.getByTestId('oneclick-hint').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim()
+ok(/不会自动上传/.test(oneclickHint) && /导出并保存/.test(oneclickHint), `上传页说明一键生成只进入预览、不会自动上传：${oneclickHint.slice(0, 40)}…`)
 
 await page.getByTestId('one-click-mv').click()
-await page.waitForFunction(() => /^#\/(drop|editor)\/./.test(location.hash), null, { timeout: 60000 })
-// v3.28：一键生成的默认落点是 3D 纸墙（#/drop/:id）；本脚本验证的是旧版编排台（?autoExport 的原有语义），
-// 拿到 id 后显式转到 /editor-legacy 再继续，断言口径不变。
+await page.waitForFunction(() => /^#\/drop\/./.test(location.hash), null, { timeout: 60000 })
+// v3.114 / P2-79：一键生成只进入纸墙预览，不再自动导出/自动上传；确认效果后由用户点「导出并保存」
 {
   const m = /#\/drop\/([^/?#]+)(?:\?([^#]*))?/.exec(page.url())
-  // 保留 ?autoExport=1 等 query：桥接只是换页面，不能把「一键生成」的语义丢掉
-  if (m) await page.goto(`${DEV_URL}/#/editor-legacy/${m[1]}${m[2] ? '?' + m[2] : ''}`, { waitUntil: 'domcontentloaded' })
+  ok(!!m && !/autoExport/.test(page.url()), `点击后自动上传、新建作品并进入纸墙预览（无 autoExport：${page.url()}）`)
 }
-ok(true, '点击后自动上传、新建作品并进入编排台')
+// 等纸墙搭台完成、loading 遮罩撤掉（此时应为可播放的实时预览）
+let stageReady = true
+try {
+  await page.waitForFunction(() => !!document.querySelector('.stage-canvas') && !document.querySelector('.stage-mask') && !!document.querySelector('.export-btn'), null, { timeout: 90000 })
+} catch { stageReady = false }
+ok(stageReady, '纸墙搭台完成、loading 遮罩撤掉，露出可交互预览')
+await page.waitForTimeout(1800)
+const previewFirst = await page.evaluate(() => ({
+  sawMask: !!window.__sawExportMask,
+  hasMask: !!document.querySelector('[data-testid="export-mask"]'),
+  hasDownload: !!document.querySelector('[data-testid="download-btn"]'),
+  hint: (document.querySelector('[data-testid="preview-first-hint"]')?.innerText || '').replace(/\s+/g, ' ').trim(),
+  exp: window.__dropExport ? window.__dropExport() : null,
+  uri: location.hash,
+}))
+ok(!previewFirst.sawMask && !previewFirst.hasMask, '停在一键生成进入的预览页：没有自动进入导出/编码遮罩')
+ok(!previewFirst.hasDownload && (previewFirst.exp?.encodeRuns || 0) === 0 && (previewFirst.exp?.uploadRuns || 0) === 0,
+  `没有自动编码/上传（encodeRuns=${previewFirst.exp?.encodeRuns}, uploadRuns=${previewFirst.exp?.uploadRuns}）`)
+ok(/先预览/.test(previewFirst.hint) && /导出并保存/.test(previewFirst.hint), `预览区提示先预览、确认后点「导出并保存」：${previewFirst.hint.slice(0, 40)}…`)
+// 旧版编排台（#/editor-legacy）保留 ?autoExport=1 语义仅作历史回归：这里显式带上标记继续原断言
+{
+  const m = /#\/drop\/([^/?#]+)/.exec(page.url())
+  if (m) await page.goto(`${DEV_URL}/#/editor-legacy/${m[1]}?autoExport=1`, { waitUntil: 'domcontentloaded' })
+}
 let sawBoot = true
 try {
   await page.waitForSelector('[data-testid="editor-boot-loading"]', { state: 'visible', timeout: 8000 })

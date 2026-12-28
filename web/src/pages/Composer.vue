@@ -420,11 +420,11 @@ async function upload(autoGenerate = false) {
     pendingVideoConfig = { renderLyrics: !!up.renderLyrics, genLyrics: !!up.genLyrics, autoLyrics: false, stage: 'drop' }
     showSong(created)
     if (autoGenerate) {
-      // 傻瓜式一键生成：上传完成直接新建作品并进入编排台自动导出，无需再点「去编排 MV」与「导出视频」
+      // 一键生成：上传完成直接新建作品并进入编排台生成实时预览；不再自动导出/自动上传，用户确认效果后自己点「导出并保存」
       uploadBusy.value = true
-      setStatus('上传完成，正在进入编排台并自动生成 MV 视频…', 'success')
+      setStatus('上传完成，正在进入编排台生成预览…', 'success')
       const res = await api.videos.create({ title: created.title, songId: created.id, config: pendingVideoConfig })
-      router.push({ path: `/drop/${res.video.id}`, query: { autoExport: '1' } })
+      router.push({ path: `/drop/${res.video.id}` })
     }
   } catch (err) {
     setStatus(friendlyError(err), 'error')
@@ -734,6 +734,9 @@ onBeforeUnmount(stopPoll)
             {{ status.text }}
           </div>
         </div>
+        <p class="hint oneclick-hint" data-testid="oneclick-hint">
+          「一键生成 MV 视频」会先进入编排台实时预览，<b>不会自动上传</b>；试听、调整满意后点右上角「导出并保存」，成片才会保存到作品库。
+        </p>
       </template>
     </div>
 

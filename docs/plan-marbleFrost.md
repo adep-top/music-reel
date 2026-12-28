@@ -1389,3 +1389,30 @@
 **待拍板**：① 分链模式（轮转 / 强度分层）② 相机（包络跟拍 / 分镜切焦点）③ 上限（默认 4、滑块 6 / 直接 8）④ 是否接受"`LEVEL_VERSION`→3 使旧布局缓存全失效 + 250 关快照必然重建基线"。
 
 **状态**：仅设计，代码未落地（本轮不改 `public/marble-drop/*`、不升 `CACHE_VERSION`、不动 `functions/`）。
+
+## P2-79 一键生成先预览、确认后再保存（v3.114）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**用户反馈**：上传 mp3 点「一键生成 MV 视频」后，渲染完成会自动上传进作品库；应该先让用户预览效果，确认没问题后再点保存/上传按钮。
+
+**根因**：`Composer.vue` 一键生成新建作品后带 `?autoExport=1` 跳 `#/drop/:id`；`Drop.vue` 的 `maybeAutoExport()` 等舞台就绪立即运行 `onExport()`，编码完成后上传成片并登记 `resultUrl`，作品自动进入作品库。用户没有机会在纸墙里先试听/调整再决定保存。
+
+**落地（`web/src/pages/Composer.vue`、`web/src/pages/Drop.vue`）**：
+- Composer 一键生成改为 `router.push({ path: '/drop/:id' })`（不带 query），状态文案「上传完成，正在进入编排台生成预览…」；主按钮下方新增 `[data-testid=oneclick-hint]`：「会先进入编排台实时预览，不会自动上传；试听、调整满意后点右上角「导出并保存」，成片才会保存到作品库」。
+- `Drop.vue` 删除 `maybeAutoExport()` 及其调用；进入纸墙只搭台并停在可交互实时预览（播放/拖动/换一套/调分段），不再自动编码/上传。
+- 预览区在草稿/未导出态新增 `[data-testid=preview-first-hint]`：「先预览，满意再保存：点播放 / 拖动进度条 / 换一套都可以；确认效果后点右上角「导出并保存」，才会开始编码并保存到作品库。」
+- 用户点「导出并保存」后沿用 v3.113 链路：预检→（高清预扣）→离屏逐帧渲染→上传→登记→自检报告；取消/失败/退款不变。
+- 旧版编排台 `Editor.vue` 的 `?autoExport=1` 仅作历史回归保留，产品入口不再产生该参数。
+
+**门禁（`scripts/verify/auto-mv-e2e.mjs`）**：
+- 上传页断言 `[data-testid=oneclick-hint]` 含「不会自动上传 / 导出并保存」。
+- 点击一键生成后断言 URL 为 `#/drop/<id>` 且无 `autoExport`；等 `.stage-mask` 撤掉、`.export-btn` 可用；1800ms 观测内从未出现 `[data-testid=export-mask]`、无 `download-btn`、`__dropExport().encodeRuns=0 / uploadRuns=0`。
+- 断言 `[data-testid=preview-first-hint]` 可见且含「先预览 / 导出并保存」；随后显式带 `?autoExport=1` 转到 `#/editor-legacy/:id` 继续旧版回归（自动歌词/纯音乐/自动导出）。
+- 测试夹具的访客 id 改为 Node 侧生成一次后注入（原 `addInitScript` 每次文档加载用 `Date.now()` 生成新 id，跨文档加载时作品归属会丢）。
+
+**实测**：
+- `bun run verify:auto:e2e` **26/26 通过**（新增 6 条 preview-first 断言 + 原 20 条旧版回归）。
+- `bun run verify:drop` 全部通过（导出遮罩 / 遮罩内取消 / 上传重试 / 预扣退款链路不受影响）。
+
+**取舍与边界**：
+- 一键生成仍会先在作品表建一条 `status=draft` 草稿（纸墙页需要 `videoId` 持久化配置与歌曲归属），但成片只留在本机内存、不上传存储、不登记 `resultUrl`；未点「导出并保存」前作品库只有草稿，不是成片。
+- 用户若希望连草稿也不进作品库，需要改成先本地生成/暂存作品，属另一个量级改动，本轮不做。
