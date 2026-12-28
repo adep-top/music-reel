@@ -1757,7 +1757,9 @@ function loadCfgFrom(videoRow) {
   // P2-78 多球：老作品缺 split/balls 按 auto（不回写），有 band 数据默认 B 档按声部
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
-  cfg.disabledBands = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
+  // 只在内容变化时才赋新数组：否则 mount 时即触发 deep watch → 白跑一次 PUT 保存（无改动也写库）
+  const db = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
+  if (db.join(',') !== (cfg.disabledBands || []).join(',')) cfg.disabledBands = db
   cfgLoaded = true
 }
 
