@@ -153,15 +153,28 @@ function psSnapshot(pid) {
   return { alive: true, lstart, command }
 }
 
+/** kill-0 探活（不依赖 ps；受限沙箱里 ps 可能被拒，不能因此把活锁误判成死锁）。 */
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try { process.kill(pid, 0); return true }
+  catch (e) { return e?.code === 'EPERM' }
+}
+
 /**
  * 判锁：free / occupied / stale。
  * occupied：pid 存活 **且** lstart 与命令指纹都匹配 **且** age < 20min；任一不满足即 stale（死进程 / pid 复用 / 超时）。
  * 只探活（kill -0），绝不 kill 持有者进程。
+ * ps 取不到指纹（如受限沙箱报 operation not permitted）时退化为 kill-0 + age：活着且未超 20min 一律 occupied，绝不误抢占。
  */
 function evaluateLock(lock) {
   if (!lock?.pid) return { state: 'free', basis: '无锁文件', ps: null }
   const ps = psSnapshot(lock.pid)
-  if (!ps.alive) return { state: 'stale', basis: `pid ${lock.pid} 已不存在（死进程）`, ps }
+  if (!ps.alive) {
+    if (!pidAlive(lock.pid)) return { state: 'stale', basis: `pid ${lock.pid} 已不存在（死进程）`, ps }
+    const age = Date.now() - new Date(lock.startedAt || 0).getTime()
+    if (age >= LOCK_STALE_MS) return { state: 'stale', basis: `pid ${lock.pid} 存活（kill-0 探活；ps 不可用）但已 ${Math.round(age / 1000)}s ≥ ${LOCK_STALE_MS / 1000}s`, ps, ageMs: age }
+    return { state: 'occupied', basis: `pid ${lock.pid} 存活（kill-0 探活；ps 不可用，无法比对启动指纹），age ${Math.round(age / 1000)}s`, ps, ageMs: age }
+  }
   const lstartMatch = !lock.lstart || ps.lstart === lock.lstart
   // 命令指纹取前 80 字符前缀比对（ps command 字段可能被环境变量撑得很长，全串比对不稳）
   const cmdA = (lock.command || '').slice(0, 80), cmdB = (ps.command || '').slice(0, 80)
