@@ -295,7 +295,7 @@
 - 逃生开关：`--skip-full-gate` / env `RELEASE_FULL_GATE=0` 跳过，日志 warn + 账本/meta 记 `skipped`，不静默。
 - 反证开关：`--simulate-gate-fail` 强制门禁失败，实测 upload 前中止、无线上部署、锁/worktree 已清理。
 
-**实测**：（随本轮发布回填——门禁总耗时与浏览器段结果、反证中止结论、发布身份、线上复测）。
+**实测（2026-12-28，HEAD `a89de429a201`）**：默认门禁 `verify:all` exit 0，**272,245ms（272.2s）**，端口 5199，浏览器段 `run`，44 步全绿（30 非浏览器 + 14 浏览器；250 关快照基线缺失按 CI 口径跳过）。反证 `--simulate-gate-fail` exit 1、中止于 `fullgate`、0 上传、锁/worktree 已清理、账本未增。发布身份 `index-C4zyQcRQ.js` / `Drop-l12k_qvg.js`，账本/meta `fullGate.passed`（ms 272245 / steps 44）；`--skip-full-gate` 实测账本/meta 记 `skipped`。线上 `verify:prod-markers` 全绿，首页/纸墙冒烟 200、0 脏文本。
 
 **取舍与限制**：functions-only 发布不跑前端门禁，记 `skipped`（口径不适用）；门禁复用 worktree 内 `bun run verify:all`，其非浏览器硬门槛/浏览器 optional 口径与手动跑完全一致，未放宽任何既有阈值；本轮不改 `public/marble-drop/*`、未升 `CACHE_VERSION`。
 

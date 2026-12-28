@@ -133,7 +133,13 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 
 **口径约束**：未放宽任何既有门禁阈值；verify:all 的非浏览器硬门槛、浏览器段 optional 失败口径与手动跑一致；本轮不改 `public/marble-drop/*`、未升 `CACHE_VERSION`、不碰扣费/积分/发票、`functions/` 未动、无新增 npm 依赖。
 
-**实测记录**：（随本轮发布回填：门禁总耗时、浏览器段、各步骤 ms、反证中止结论、发布身份、线上复测）。
+**实测记录（2026-12-28，HEAD `a89de429a201`）**：
+- **默认门禁**：独立 dev server `127.0.0.1:5199`，`verify:all` exit 0，总耗时 **272,245ms（272.2s）**，浏览器段 `run`，44 步全绿（30 非浏览器 + 14 浏览器）。浏览器段耗时：抽帧 7,846 / 预览循环 8,559 / 歌词链路 17,019 / 导出 WebM 20,963 / 连续导出 46,621 / 坠落校准台 19,977 / AI 音乐闭环 26,864 / 贴纸 17,794 / 等待谓词 12,751 / 作品库 23,123 / 顶栏 4,687 / 运营入口 3,197 / 导出不可用态 6,228 / 卡面模板 1,063（ms）。250 关快照步 `skipped`（基线 gitignored、worktree 缺失，CI 口径自动跳过）。
+- **反证 `--simulate-gate-fail`**：exit 1，中止阶段 `fullgate`；日志 0 条上传；`git worktree list` 仅主树、locks 无 `release.lock`；账本 49 条未增、无新 meta；线上无新部署。
+- **发布身份**：`index-C4zyQcRQ.js` / `Drop-l12k_qvg.js`，sw `md-v17`、level `2`；账本 `fullGate={passed, ms:272245, port:5199, browserSegment:run, steps:44, exitCode:0}`，meta `output/release/2026-12-28T08-11-23-272Z/meta.json`。
+- **逃生开关**：`--skip-full-gate` 实测账本/meta `fullGate={status:skipped, reason:--skip-full-gate, ms:0, steps:0}`，meta `output/release/2026-12-28T08-14-56-773Z/meta.json`。
+- **线上复测**：`verify:prod-markers` 全绿（8 标记 + 4 缓存头 + chunk 身份 + manifest sha `a89de429a201`）；首页/纸墙冒烟 200、HTML 壳 0 脏文本。
+- **隔离口径**：门禁只播种浏览器 e2e 夹具 `output/p266/fixtures`（白名单）；不播种 250 关快照基线与证据产物。
 
 ## 7. 残余边界（如实写明）
 
@@ -142,6 +148,7 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 - **macOS 垃圾文件随发布上传**：线上清单存在 `site/.DS_Store`（6148B，2026-12-20）。发布流程只在 meta 记 `junkFiles` 观测项，**不在发布流程里加删除逻辑**（平台侧操作，风险大于收益）。
 - **functions 发布不写前端账本**：`--only functions` 跳过前端身份断言、不覆盖前端 chunk 身份记录。
 - 并发发布的根因（同树并行 build/publish）由发布锁在本机单 host 兜底。
+- **250 关快照基线陈旧（P1-6 门禁实测发现，预存债务）**：本机 `output/bench/snapshot-baseline.json`（2026-12-22 生成）对当前源码 250/250 关排布不一致，主树本地复跑 `marble:snapshot` 同样红（非本轮回归、非 worktree 环境差异；快照固定 seed 确定性生成，两次新鲜快照一致）。CI/门禁因基线 gitignored、缺失自动跳过该步，不拦截发布；确认排布为预期后需 `bun run marble:snapshot --write` 刷新基线。
 
 ## 8. 贴纸按需解码基线（`verify:stickers`，3/3 全绿）
 
