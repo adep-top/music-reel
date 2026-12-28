@@ -74,6 +74,9 @@ export class DropStage {
     this.T1 = host.info.T1
     this.hits = host.info.hits
     this.secs = host.info.secs
+    // P2-78 多球：球数与每颗球的外观/碰撞数（__dropTiming 观测用）
+    this.ballCount = host.info.balls || 1
+    this.balls = host.info.ballInfo || []
     this.camShift = host.info.camShift || 0
     this.levelBuild = host.info.levelBuild || null
     this.violations = host.info.violations ?? null

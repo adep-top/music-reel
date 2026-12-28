@@ -596,6 +596,39 @@ ok(e5?.phase === 'cancelled', '遮罩内取消生成 → 进入取消态', `phas
 ok(!orphan5.resultUrl, '遮罩内取消后不登记成片', `status=${orphan5.status} resultUrl=${orphan5.resultUrl}`)
 await c5.ctx.close()
 
+// ---------- P2-78 多球分球：观测字段 / 一音一球 / 改球数与换策略真重建 / 缓存键隔离 ----------
+const mb = await openReadyDrop()
+const mb0 = await mb.p.evaluate(() => window.__dropTiming || null)
+const sumBalls = (t) => (t?.perBall || []).reduce((a, b) => a + (b.hits || 0), 0)
+ok(mb0 && Number.isInteger(mb0.balls) && mb0.balls >= 1, '观测 __dropTiming.balls 为整数 ≥1', `balls=${mb0?.balls}`)
+ok(mb0 && Number.isInteger(mb0.ballsAuto) && mb0.ballsAuto >= 1, '观测 __dropTiming.ballsAuto 有效', `ballsAuto=${mb0?.ballsAuto}`)
+ok(mb0 && (mb0.split === 'bands' || mb0.split === 'count'), '观测 __dropTiming.split 合法', `split=${mb0?.split}`)
+ok(mb0 && Array.isArray(mb0.perBall) && mb0.perBall.length === mb0.balls && sumBalls(mb0) === mb0.hits,
+  '一音一球：Σ perBall.hits == hits', `${sumBalls(mb0)} vs ${mb0?.hits}`)
+ok(mb0 && Array.isArray(mb0.bandsShare) && Number.isFinite(mb0.bandFlipRate ?? 0), '观测 bandsShare / bandFlipRate 存在')
+await mb.p.click('[data-testid=split-count]')
+await mb.p.waitForFunction(() => window.__dropTiming?.split === 'count', null, { timeout: 60000 })
+await mb.p.click('[data-testid=balls-3]')
+await mb.p.waitForFunction(() => window.__dropTiming?.split === 'count' && window.__dropTiming?.balls === 3, null, { timeout: 60000 })
+const mb1 = await mb.p.evaluate(() => window.__dropTiming || null)
+ok(mb1.buildSeq >= mb0.buildSeq + 2, '换策略 + 改球数触发真重建', `buildSeq ${mb0.buildSeq} → ${mb1.buildSeq}`)
+ok(mb1.hits === mb0.hits && sumBalls(mb1) === mb1.hits, '改球数不丢音、不重复撞', `${sumBalls(mb1)} vs ${mb1.hits}`)
+// 防旧布局缓存套用：split/balls 进指纹后，刷新恢复 count-3 且命中新键（不回退 bands 布局）
+await mb.p.waitForTimeout(900)
+await mb.p.reload({ waitUntil: 'domcontentloaded' })
+await mb.p.waitForFunction(() => {
+  const b = document.querySelector('.drop-actions button.btn.primary')
+  return !!b && !b.disabled && window.__dropTiming?.hits > 0
+}, null, { timeout: 180000 })
+const mb2 = await mb.p.evaluate(() => window.__dropTiming || null)
+ok(mb2.split === 'count' && mb2.balls === 3, '刷新后保持 split=count / balls=3（键隔离生效）', `split=${mb2.split} balls=${mb2.balls} source=${mb2.layoutSource}`)
+ok(mb2.hits === mb0.hits && sumBalls(mb2) === mb2.hits, '缓存命中路径仍一音一球', `${sumBalls(mb2)} vs ${mb2.hits}`)
+await mb.p.click('[data-testid=split-auto]')
+await mb.p.waitForFunction(() => window.__dropTiming?.split === 'bands', null, { timeout: 60000 })
+const mb3 = await mb.p.evaluate(() => window.__dropTiming || null)
+ok(mb3.hits === mb0.hits && sumBalls(mb3) === mb3.hits, '切回按声部不丢音、不重复撞', `${sumBalls(mb3)} vs ${mb3.hits}`)
+await mb.ctx.close()
+
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)
 process.exit(fails.length ? 1 : 0)

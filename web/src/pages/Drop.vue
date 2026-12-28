@@ -16,8 +16,9 @@ import { DropStage, asExportEngine } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
-  DROP_STYLES, normalizeDropStyle, dropStyle,
+  DROP_STYLES, normalizeDropStyle, dropStyle, normalizeSplit, autoBallCount,
 } from '../render/mdPlan.js'
+import { analyzeBands, compactBandsResult, BAND_DEFS, BANDS_VERSION } from '../render/analyzeBands.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
 import { manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
 import {
@@ -149,7 +150,57 @@ const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, lyricsOrig: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
   style: 'auto', autoStyle: 'default',
+  // P2-78 多球分球：auto = 有 band 数据走按声部（默认 B 档），否则退按数量密度推荐
+  split: 'auto', balls: null, disabledBands: [],
 })
+
+// 多球分球（P2-78）：声部归属紧凑结果来自 songs.bands_json 缓存或前端现算 analyzeBands
+const bandInfo = ref(null)
+const bandStatus = ref('none')   // none | cache | computed
+const bandMs = ref(0)
+const splitKey = computed(() => normalizeSplit(cfg.split))
+const ballsAuto = computed(() => Math.max(1, Math.min(4, autoBallCount((rhythmCache?.beats || []).map((v) => Number(v) / 1000)))))
+const activeBands = computed(() => (bandInfo.value?.active || []).map((b) => (bandInfo.value?.bands || [])[b]).filter(Boolean))
+const bandCounts = computed(() => {
+  const c = [0, 0, 0, 0]
+  for (const b of bandInfo.value?.assign || []) if (Number.isInteger(b) && b >= 0 && b < 4) c[b]++
+  return c
+})
+const splitEffective = computed(() => {
+  const k = splitKey.value
+  if (k === 'auto') return bandInfo.value ? 'bands' : 'count'
+  if (k === 'bands' && !bandInfo.value) return 'count'
+  return k
+})
+const ballsEffective = computed(() => {
+  if (splitEffective.value === 'bands') {
+    const disabled = new Set(cfg.disabledBands || [])
+    return Math.max(1, (bandInfo.value?.active || []).filter((b) => bandCounts.value[b] > 0 && !disabled.has(b)).length)
+  }
+  return Number.isInteger(cfg.balls) && cfg.balls > 0 ? Math.min(6, cfg.balls) : ballsAuto.value
+})
+function setSplit(mode) {
+  const k = normalizeSplit(mode)
+  if (k === splitKey.value) return
+  cfg.split = k
+  scheduleRebuild(0)
+}
+function setBalls(n) {
+  cfg.balls = n === null ? null : Math.max(1, Math.min(6, Math.round(Number(n))))
+  scheduleRebuild(0)
+}
+function toggleBand(id) {
+  const arr = Array.isArray(cfg.disabledBands) ? cfg.disabledBands.slice() : []
+  const i = arr.indexOf(id)
+  if (i >= 0) arr.splice(i, 1)
+  else {
+    // 至少保留一个可用声部（禁用后其音并入最近可用声部，不丢撞）
+    if (ballsEffective.value <= 1) return
+    arr.push(id)
+  }
+  cfg.disabledBands = arr
+  scheduleRebuild(0)
+}
 
 // 画风模板（v3.110 / P2-74）：auto 保持歌词驱动主题，其余锁定一套贴纸/道具/色板/氛围。
 // 切换走整台重建（道具与贴纸都变了），但拍点与碰撞数不变。
@@ -773,8 +824,10 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
   const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
   const sig = manifestSignature(manifest, pics)
   // 画风模板会换掉整组道具（外形占位不同）→ 必须进布局缓存键，否则会拿旧模板的入选版号套新道具
+  // P2-78：分球策略/球数/禁用声部也改变排布 → 追加进 edits（split/balls 不进键必须红）
   const style = styleKey.value
-  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}`, align, sig, style }
+  const splitPart = `|split:${splitEffective.value}|balls:${ballsEffective.value}|off:${(cfg.disabledBands || []).slice().sort((a, b) => a - b).join(',')}`
+  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}${splitPart}`, align, sig, style }
 }
 
 function readLayoutCache(key) {
@@ -914,6 +967,8 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
     sectionEdits: cfg.sections,
     style: styleKey.value,
+    split: splitEffective.value, balls: cfg.balls,
+    bandInfo: bandInfo.value, disabledBands: cfg.disabledBands,
   })
   // 纯数学比选（短曲几毫秒级、长曲用粗预算几秒）；失败（老浏览器/取不到模块）就退化成直接建第一版
   let picked = null
@@ -1054,6 +1109,21 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       rhythmResolvedAt: rhythmResolvedAt ? Math.round(rhythmResolvedAt) : 0,
       // v3.53 贴纸整包预取诊断：predicted/actual/hit/wasted/wastedBytes/fetchedAt/record/predictedDurationMs
       prefetch: { record: preRecordStatus, predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0, predictedDurationMs: preRec?.predictedDurationMs || 0 },
+      // P2-78 多球分球观测（既有字段不动）：balls/ballsAuto/split/bandsShare/bandFlipRate/perBall[]
+      balls: best.ballCount || 1,
+      ballsAuto: ballsAuto.value,
+      split: bestData.plan.split || 'count',
+      bandsSource: bandStatus.value,
+      bandsMs: bandMs.value,
+      bandsShare: (best.balls || []).map((b) => {
+        const m = (bandInfo.value?.bands || []).find((x) => x.id === b.band)
+        return { band: b.band, name: b.name, share: m?.share ?? null, melody: !!b.melody }
+      }),
+      bandFlipRate: bandInfo.value?.flipRate ?? null,
+      perBall: (best.balls || []).map((b) => ({
+        id: b.id, band: b.band, name: b.name, color: b.color, radius: b.radius,
+        melody: !!b.melody, hits: b.hits,
+      })),
     }
     window.__dropAuto = () => ({ report: autoAlign.report, ab: autoAlign.ab, abRuns: autoAlign.abRuns })
     // DEV 探针钩子：并发反证用，直接走串行闸（生产产物里此分支按 DEV 裁剪）
@@ -1074,6 +1144,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
       lyricsCount: cfg.lyrics ? cfg.lyrics.length : null, sections: cfg.sections, style: cfg.style,
+      split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands,
       onsetsSource: onsetsSource.value,
     }))
   }
@@ -1177,6 +1248,7 @@ function applyOnsets(list, peaks, source, ms) {
     title: title.value, artist: song.value?.artist || '', durationMs,
     lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
     offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections, style: styleKey.value,
+    split: splitEffective.value, balls: cfg.balls, bandInfo: bandInfo.value, disabledBands: cfg.disabledBands,
   })
   const est = estimateGlobalOffset(built.lyrics?.lines || [], onsets.value, { maxMs: MAX_SHIFT_MS })
   suggested.value = est.offsetMs
@@ -1682,6 +1754,10 @@ function loadCfgFrom(videoRow) {
   else if (typeof top.renderLyrics === 'boolean') cfg.lyricsOff = !top.renderLyrics && !wantAutoLyrics
   cfg.style = normalizeDropStyle(d.style)
   cfg.autoStyle = normalizeAutoStyle(d.autoStyle)
+  // P2-78 多球：老作品缺 split/balls 按 auto（不回写），有 band 数据默认 B 档按声部
+  cfg.split = normalizeSplit(d.split)
+  cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
+  cfg.disabledBands = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
   cfgLoaded = true
 }
 
@@ -1696,6 +1772,7 @@ function saveCfg() {
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
       style: styleKey.value, autoStyle: cfg.autoStyle,
+      split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands,
     }
     // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
     api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
@@ -1741,6 +1818,48 @@ function prepareLyricsOnInit() {
   return { kind: 'fit', ok: rep.ok, originalChars: rep.originalChars, keptChars: rep.keptChars, keptLines: rep.keptLines, droppedChars: rep.droppedChars, splitCount: rep.splitCount }
 }
 
+// P2-78 声部分球数据来源：songs.bands_json 缓存优先（零下载）；缺省时前端现算 analyzeBands 并尽力回写。
+// 任何失败都静默退化为 A 档按数量轮转（不阻断建台、不丢音）。
+let bandsTask = null
+function loadBands() {
+  if (!bandsTask) bandsTask = runLoadBands().finally(() => { bandsTask = null })
+  return bandsTask
+}
+async function runLoadBands() {
+  const cached = song.value?.bands
+  if (cached && cached.version === BANDS_VERSION && Array.isArray(cached.assign) && cached.assign.length) {
+    bandInfo.value = cached
+    bandStatus.value = 'cache'
+    bandMs.value = 0
+    return cached
+  }
+  const onsets = (rhythmCache?.beats || []).map((v) => Number(v) / 1000)
+  if (!song.value?.audioUrl || !onsets.length) return null
+  try {
+    const t0 = performance.now()
+    const bytes = await fetchAudioBytes(song.value)
+    const buf = await decodeAudioBuffer(bytes)
+    const ch = buf.numberOfChannels || 1
+    const mono = new Float32Array(buf.length)
+    for (let c = 0; c < ch; c++) {
+      const d = buf.getChannelData(c)
+      for (let i = 0; i < mono.length; i++) mono[i] += d[i] / ch
+    }
+    const res = analyzeBands(mono, buf.sampleRate, { onsets })
+    const compact = compactBandsResult(res)
+    bandInfo.value = compact
+    bandStatus.value = 'computed'
+    bandMs.value = Math.round(performance.now() - t0)
+    if (compact && song.value.id) api.songs.bands(song.value.id, compact).catch(() => { /* 忽略 */ })
+    return compact
+  } catch (err) {
+    console.warn('[drop] 声部分球分析失败（退按数量轮转）：', err?.message || err)
+    bandInfo.value = null
+    bandStatus.value = 'none'
+    return null
+  }
+}
+
 async function init() {
   try {
     const res = await api.videos.get(props.id)
@@ -1770,6 +1889,8 @@ async function init() {
     }
     primeCachedOnsets()
     prepareLyricsOnInit()
+    // P2-78：节拍就绪后算声部归属（命中 bands_json 零下载；放在「正在对齐音乐节拍」阶段）
+    await loadBands()
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
     audio.preload = 'auto'
@@ -2700,6 +2821,62 @@ onBeforeUnmount(() => {
           </div>
           <p class="hint tight">{{ currentStyle.desc }}</p>
           <p class="hint tight">换模板只改贴纸 / 道具 / 墙色 / 氛围，拍点和碰撞次数不变；分段里手动改过的墙色、道具仍然优先。</p>
+
+          <!-- P2-78 多球分球：默认按声部（B 档），按数量轮转为 A 档；均不改拍点 -->
+          <div class="split-box" data-testid="split-card">
+            <div class="row between">
+              <h3>分球方式</h3>
+              <span class="dim" data-testid="split-current">{{ splitEffective === 'bands' ? `${ballsEffective} 颗球 · 按声部` : `${ballsEffective} 颗球 · 按数量` }}</span>
+            </div>
+            <div class="split-modes" role="radiogroup" aria-label="分球方式">
+              <button
+                type="button" class="split-chip" :class="{ active: splitKey === 'auto' }"
+                :aria-checked="splitKey === 'auto'" role="radio"
+                :disabled="loading || exporting" data-testid="split-auto" @click="setSplit('auto')"
+              >自动 · 按声部</button>
+              <button
+                type="button" class="split-chip" :class="{ active: splitKey === 'count' }"
+                :aria-checked="splitKey === 'count'" role="radio"
+                :disabled="loading || exporting" data-testid="split-count" @click="setSplit('count')"
+              >按数量</button>
+            </div>
+
+            <template v-if="splitEffective === 'bands'">
+              <div v-if="activeBands.length <= 1" class="hint tight" data-testid="split-single-note">
+                这颗曲子只有一个声部，用 1 颗球
+              </div>
+              <template v-else>
+                <div class="band-row" data-testid="band-row">
+                  <button
+                    v-for="b in activeBands" :key="b.id" type="button"
+                    class="band-seg" :class="{ disabled: (cfg.disabledBands || []).includes(b.id) }"
+                    :disabled="loading || exporting"
+                    :style="{ '--band-color': b.color }"
+                    :data-testid="`band-${b.id}`"
+                    :title="`点击临时${(cfg.disabledBands || []).includes(b.id) ? '启用' : '禁用'}${b.name}（音并入最近声部，不丢撞）`"
+                    @click="toggleBand(b.id)"
+                  >
+                    <i class="dot" />
+                    <span>{{ b.name }}<template v-if="b.id === bandInfo?.melodyBand">（主）</template></span>
+                    <em>{{ Math.round((b.share || 0) * 100) }}%</em>
+                  </button>
+                </div>
+                <p class="hint tight">按声部（低 / 中 / 高）分球，不是乐器分离；点声段可临时禁用，该声部的音会并入最近声部，碰撞一个不少。</p>
+              </template>
+            </template>
+
+            <div v-else class="balls-row" data-testid="balls-row">
+              <span class="dim">球数</span>
+              <button
+                type="button" class="ball-num" :class="{ active: cfg.balls === null }"
+                :disabled="loading || exporting" data-testid="balls-auto" @click="setBalls(null)"
+              >自动</button>
+              <button
+                v-for="n in 6" :key="n" type="button" class="ball-num" :class="{ active: cfg.balls === n }"
+                :disabled="loading || exporting" :data-testid="`balls-${n}`" @click="setBalls(n)"
+              >{{ n }}</button>
+            </div>
+          </div>
         </div>
 
         <div class="card">
@@ -3137,6 +3314,26 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 .auto-style-row .dim { font-size: 12px; opacity: .7; margin-right: 2px; }
 .auto-style-row .style-chip { min-height: 34px; padding: 4px 10px; border-radius: 10px; }
 .auto-style-row .style-chip b { font-size: 12px; }
+
+/* P2-78 多球分球：分球方式 / 球数步进 / 声部说明行（触控目标 ≥44px） */
+.split-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.1); }
+.split-box h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.split-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0 6px; }
+.split-chip, .ball-num, .band-seg {
+  min-height: 44px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.05); color: inherit; font: inherit; font-size: 12.5px;
+  cursor: pointer; transition: border-color .16s, background .16s, opacity .16s;
+}
+.split-chip.active, .ball-num.active { border-color: rgba(143,212,255,.7); background: rgba(143,212,255,.16); font-weight: 650; }
+.balls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.balls-row .dim { font-size: 12px; margin-right: 4px; }
+.ball-num { min-width: 44px; padding: 0 8px; }
+.band-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.band-seg { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; }
+.band-seg .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--band-color, #8fd4ff); flex: 0 0 auto; }
+.band-seg em { font-style: normal; opacity: .65; font-size: 11.5px; }
+.band-seg.disabled { opacity: .42; text-decoration: line-through; }
+.split-chip:disabled, .ball-num:disabled, .band-seg:disabled { opacity: .5; cursor: default; }
 .thumbs figcaption { font-size: 9px; opacity: .6; margin-top: 2px; text-align: center; }
 .good { color: #b6f2d2; }
 .spin { animation: spin 1s linear infinite; }

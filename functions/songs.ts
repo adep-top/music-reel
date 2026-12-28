@@ -8,6 +8,7 @@
 //   POST /api/songs/upload-chunk / upload-complete  分片上传（>45MB）或直传后登记（不带 total，凭 uploadId）
 //   POST /api/songs/rhythm     回写节拍预分析缓存（R8：body { id, rhythm }；只允许归属访客改自己的歌）
 //   POST /api/songs/onsets     回写人声起音缓存（v3.25：body { id, onsets }；同上）
+//   POST /api/songs/bands      回写多球声部归属缓存（P2-78：body { id, bands }；同上）
 //   POST /api/songs            登记一条已解析条目（audioUrl 由前端/上游给出）
 /** 真实音乐桥接下载音频可能较慢：给单次状态/生成调用预留更长墙钟，避免平台默认 10s 超时。 */
 export const timeoutMs = 120000
@@ -40,6 +41,7 @@ import {
 } from './_shared/uploads'
 import { parseRhythmJson, serializeRhythm } from './_shared/rhythm'
 import { parseOnsetsJson, serializeOnsets } from './_shared/onsets'
+import { parseBandsJson, serializeBands } from './_shared/bands'
 import { calcAiProgress, providerProgressFromFeed, type AiProviderProgressLike } from './_shared/aiProgress'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
@@ -72,6 +74,8 @@ function rowToSong(r: Record<string, unknown>) {
     rhythm: parseRhythmJson(r.rhythm_json),
     // v3.25：人声起音表缓存（含量化波形缩略）；NULL / 版本不匹配 → null，工作台回退现场分析
     onsets: parseOnsetsJson(r.onsets_json),
+    // P2-78：多球声部归属缓存；NULL / 版本不匹配 → null，纸墙回退现算
+    bands: parseBandsJson(r.bands_json),
     status: r.status,
     error: r.error,
     createdAt: r.created_at,
@@ -807,6 +811,22 @@ export default async function songs(ctx: AdepContext) {
     await db.where('id', id).where('visitor_id', owner).update({ onsets_json: onsets })
     const fresh = await db.where('id', id).first()
     return { ok: true, onsets: parseOnsetsJson(fresh?.onsets_json ?? onsets) }
+  }
+
+  // ---------- 回写多球声部归属缓存（P2-78）----------
+  // 纸墙首次算完 analyzeBands 后尽力回写，下次打开零下载复用；只允许归属访客更新自己的歌。
+  if (ctx.method === 'POST' && sub === 'bands') {
+    if (!owner) return visitorRequiredResp()
+    const body = (ctx.body ?? {}) as { id?: string; bands?: unknown }
+    const id = typeof body.id === 'string' ? body.id : ''
+    if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
+    const row = await db.where('id', id).first()
+    if (!row || row.visitor_id !== owner) return notFoundResp()
+    const bands = serializeBands(body.bands)
+    if (!bands) return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_BANDS' } } }
+    await db.where('id', id).where('visitor_id', owner).update({ bands_json: bands })
+    const fresh = await db.where('id', id).first()
+    return { ok: true, bands: parseBandsJson(fresh?.bands_json ?? bands) }
   }
 
   // ---------- 登记条目（前端解析后直接入库） ----------

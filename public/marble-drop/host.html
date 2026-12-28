@@ -68,6 +68,13 @@
         } catch { bootRes = [] }
         this.info = {
           T0: level.T0, T1: level.T1, hits: level.hits.length, secs: level.secs.length,
+          // M3 多球：球数与每颗球的外观/碰撞数（父页面 __dropTiming 观测用）
+          balls: level.ballCount,
+          ballHits: level.balls.map((b) => b.n),
+          ballInfo: level.balls.map((b) => ({
+            id: b.id, band: b.band, name: b.name, color: b.color,
+            radius: b.radius, melody: !!b.melody, hits: b.n,
+          })),
           // 关卡版数预算与实际跑了多少版、单版耗时（v3.39）：长曲建台慢时先看这个
           levelBuild: level.build || null, violations: level.violations,
           // v3.58 默认轻量埋点：buildLevel / Stage 构造（glInit 桶）/ setLevel（几何·字体·贴纸等待）

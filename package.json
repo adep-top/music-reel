@@ -30,6 +30,8 @@
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",
     "verify:drop-hits": "node scripts/verify/verify-drop-hits.mjs",
+    "verify:bands": "node scripts/verify/verify-bands.mjs",
+    "verify:multi-balls": "node scripts/verify/verify-multi-balls.mjs",
     "verify:drop-styles": "node scripts/verify/verify-drop-styles.mjs",
     "verify:card-templates": "node scripts/verify/verify-card-templates.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",

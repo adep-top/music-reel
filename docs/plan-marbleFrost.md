@@ -1,6 +1,6 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
-- **版本：v1.80（2026-12-28）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.125｜新增 P2-83 作品库批量删除 ✅**
+- **版本：v1.81（2026-12-28）｜配套需求基线：[`requirements-marbleFrost.md`](requirements-marbleFrost.md) v3.126｜新增 P2-78 多球引擎 + 按声部分球（M1–M4 落地 ✅）**
 - 状态：P0 八项 ✅；P1-1 容量探测 ✅；P1-2 物理真扩 + 自适应重排 ✅；P1-3 上传歌曲支持 ✅（`43005f4`）；P1-6 拨片弹簧击退回弹 + F 形金属架 ✅（`ec26612`）；P1-7 固定轨道支架 + 烟雾尾迹 + 拨片背面火花 ✅（`0d78738`）；**P1-5 收尾（2D 回退/night 自动验证、scatter 复核）✅（2026-12-21）**；**P1-8 单字念白 + 拨片旁文字 ✅（2026-12-21）**；**P1-4 多频段节拍分析 ✅（2026-12-21）**；**P1-9 导出错误帧修复（残留 rAF 循环停机 + 单帧源捕获去重 + `verify:export2`）✅（2026-12-21）**；**P2-1 全站界面重构「Aurora Glass」（设计系统重写 + 吉祥物/礼花 + 编排台四标签检查器/节拍时间轴/沉浸预览/快捷键/下载成片 + 音乐台拖拽上传与预设 + 作品库筛选搜索悬停预览 + 响应式）✅（2026-12-21）**；**P2-3 第 1 轮严格评审修复（访客隔离 / 存储 URL 相对化 / 路由回顶 / 编排台一屏 / 吉祥物避让 / 移动标题 / 深色播放器 / 说明折叠 / 草稿缩略图 / 时长 chip / 模板卡 / 默认主推模板）✅（2026-12-21，见 `docs/reviews/round-1.md`）**；P1-5 仅余可选 Worker 优化（当前无卡顿反馈，暂不排期）；**后续 TODO：T1–T7/T9 ✅、T3 ✅（7 首 CC0 真实样本 + 内置 2 首硬门槛 9/9 通过，5 PASS + 4 WARN）、T10 快歌时序优化 ✅（v3.59 / 第 65 轮，离线度量已达标、数据否决不改代码）、T8 暂不排期；开源发布 O1–O4 ✅（GitHub 公开仓 + v0.1.0 Release + Star 入口 + 横竖宣传片/封面/拼图/发布文档；v3.3 已按 Aurora Glass 新 UI 重录重渲）、O5 ◐（Social preview ✅ 已上传 `og:image` 为 `repository-images`；四平台发布 ☐ 待用户当次授权）（详见 `TODO.md`）**；**第 6 轮严格评审修复 R6-01~R6-04（直传 PUT 有界重试 / 删除清理存储对象 / uploads 惰性清扫 / 长曲码率自适应）✅（2026-12-21，见 `docs/reviews/round-6-result.md`）**；**P2-9 第 7 轮「严格评审总裁」修复（R7-01~R7-05）✅（2026-12-21，线上已发布复验，见 `docs/reviews/round-7-result.md`）**；**P2-10 v0.2.0 发版收尾 + 自动化巡检（版本 0.2.0 / CHANGELOG / GitHub Release `v0.2.0` / 视觉物料刷新 / `bun run patrol:prod` 线上巡检 / `.github/workflows/patrol.yml` 每日巡检）✅（2026-12-21，见 `docs/releases/v0.2.0.md`）**；**P2-11 第 8 轮「节拍预分析 + 入库缓存」（上传前本地预分析节拍随歌入库 `songs.rhythm_json` / `POST /api/songs/rhythm`；编辑器命中缓存零整段下载秒出「节拍已对齐 · 312 拍」；同会话音频交接导出零下载）✅（2026-12-21，线上已发布实测 `beatReadySec 1.5s` / 0 次整段音频请求，见 `docs/reviews/round-8-result.md`）**；**P2-11 第 8 轮节拍预分析 + 入库缓存 ✅（2026-12-21，线上 beatReadySec 1.5s / 0 次整段下载；v3.15 补漏：延迟取预分析 + 示例歌回填）**；**P2-16 视觉模板评审收敛（9→7 套：删除 `marble`/`marbleGlass` 仅留 `marbleFrost` 别名，重写 `mist`/`wind`/`neon`/`film`/`stage`/`clean` 六套独立卡面视觉 `cardTemplates.js`，旧作品模板自动迁移）✅（2026-12-22）**;**P2-35 贴纸整包直取（v3.49）①`scripts/build/pack-stickers.mjs`：按主题把 16 个 webp **按字节原样拼接**成 `icons/_pack/<theme>.bin` + 偏移表 json，`--check` 逐块比对字节；`build` 串上打包，新增 `stickers:pack` / `stickers:check`；②`scene.js` `setLevel` 的贴纸加载抽成 `loadStickers()`：每主题 1 个请求取整包 → `Blob.slice` + `createImageBitmap` 解码（零重编码），`stickerTexture(img,true)` 用 `flipY=false + repeat.y=-1` 补正 ImageBitmap 不吃 UNPACK_FLIP_Y 的问题；包缺失/解码失败逐张回退；③`sw.js` `md-v5`。本地引擎请求 25→9、`buildMs 496→250ms`；同帧 A/B 差异像素 0.37–0.60%；`verify:drop` 22 / `verify:drop:calib` 32 / `verify:marble` / `verify:auto` 38 / `verify:auto:e2e` 21 全绿。剩余：立牌 props（2.4MB / 64 张）可按同样思路打包；字体仍占 452KB，第三片需频次表**；**P2-36 贴纸按需解码 + 总量分档（v3.50）① ✅（2026-12-22，v3.50）按需解码落地：整包照旧 1 个请求（`_pack/<theme>.bin` + 偏移表，零重编码），`scene.js` 解码分两级——一级只解 T0 首帧可见集合（cull 同套判据 `|x−cx| < spanX+r+2`、`|y−(cy−0.9)| < 12+r+2`，`spanX=9·max(1,aspect)+4`，+2px 余量），二级按 `lv.stickers` 行进顺序 rAF 分批（每批 2 张、批间让出）；未解码组照建 `visible=false`，纹理到位再显；`stickersFrameReady`（一级，建台只 await 它）/ `stickersReady`（全解，导出预检等它）拆分，`stickerTiming={awaitedDecodes,deferred,firstFrameMs,allMs}` 透出到 `__dropTiming.stickers`；`host.html` 暴露 `ensureStickers()`，`marbleDrop.js`/`Drop.vue` 抽帧前 `await ensureStickers()`（预检 + 导出 + 自动导出全覆盖）；逐张 `TextureLoader` 回退链保留且同样分两级；`stickerAll` A/B 开关；`sw.js` `md-v6`。本地 52 拍示例 ×3：一级 6 / 二级 14，`firstFrameMs 52–69`、`allMs 289–428`，buildMs 中位 480→464ms；A/B t=8/16s 差异像素 0、通道差 0；`verify:drop` 22 / `verify:drop:calib` 32 / `verify:marble` / `verify:auto` 38 / `verify:auto:e2e` 21 / `verify:align` 75 / `verify:no-tts` 14 / `stickers:check` 20 全绿，`hits 81` 不变。**线上绕 SW 冷启动两组各 3 次**：`buildMs` 中位 646 / 917（基线 v3.49 中位 2703，约 −1.8–2.1s），`firstFrameMs` 中位 182 / 376（早于基线首个贴纸请求 858ms 起），`night.bin` 523,466B / 中位 362ms 下完，`hits 81` 不变；访客数据已清理（9/9/9）；原始记录 `output/bench/after-prod.json`、`after-prod-pack.json`。**v3.50.1 补丁**：修 TDZ 竞态（注册表 `flushStickers/texMap/mats/pendingCbs/applyFile` 提到两个 IIFE 之前声明；二级 `stickersReady` best-effort 绝不 reject、单批异常只 warn、`allMs` 成败都写；一级 aspect 改由 `host.build` 传入 w/h 计算，与 render cull 同口径）；新增 `scripts/verify/verify-sticker-lazy.mjs` + `bun run verify:stickers`（竞态/一级收敛/A-B 像素/导出前全解 4 断言，已串入 `verify:all`）；`sw.js` `md-v7`。本地复跑 `verify:stickers` 9/9、`verify:drop` 22/22、`verify:auto:e2e` 21/21、`verify:marble` 通过、`verify:auto` 38/38、`verify:no-tts` 14/14、`stickers:check` 20 主题；线上两组各 3 次 `buildMs` 中位 718 / 614、`firstFrameMs` 中位 228 / 172，`hits 81`、`violations 0` 不变；访客清理 6/6/6；原始记录 `output/bench/after-v7.json`、`after-v7-pack.json`。② ❌ **评估否决（2026-12-22，v3.51 / 第 58 轮）**：每主题 16 张按「常用 8 + 稀有 8」分档的设想经离线统计（`scripts/build/sticker-hit-stats.mjs`，250 关 / 15,337 贴 / 20 主题，`docs/research/sticker-hit-stats.md`）否决——**判据一不满足**：首帧 1,580 张（均值 6.32/关）落 core-8 仅 828、漏 752，core 覆盖率 **52.4%**，248/250 关（99.2%）首帧出现 core 外贴纸；取样随机不重复、主题内频次平直（music 419/399、night 27/23、love 30/23），无稳定高频子集；跨主题偏斜对运行期字节无帮助（关卡只 fetch 用到的 1–3 主题）。判据二虽满足（core/pack=50.2%，整包收益 49.8%），但两条全满足才做，故**不拆 `core.bin`/`rare.bin`、不改 `public/`、`CACHE_VERSION` 维持 md-v7、不发布**；三条退路（只下 core 首帧缺贴 / 首帧等 rare 退回全量阻塞 / rare 按图懒取退回逐张小请求）均不成立。③ ✅ **手写体第三片（2026-12-22，v3.52 / 第 59 轮）**：频次表由 `scripts/build/gen-hand-freq.py` 用 wordfreq 3.1.1（代码 Apache-2.0、语料 CC-BY-SA 4.0）生成 `scripts/build/data/zhfreq-wordfreq.json`（top 5000 rank/freq/cumPct + payloadSha256 + jieba 0.42.1 重叠 0.9115 / Spearman 0.9134、repo 旁证 0.6725 / 0.4801）；Jun Da 字表不可达（000/exit 60）未采用，未用无频次顺序切分。`subset-hand-font.py` 扩三片：热片 `ZCOOLKuaiLe-Regular.woff2`（N=1200，132,268B / 1340 字，无 range，唯一 preload/预热）+ 中片 `ZCOOLKuaiLe-Mid.woff2`（326,236B / 2555 字，`HANDFONT-MID-RANGE`）+ 扩片 `ZCOOLKuaiLe-Ext.woff2`（422,516B / 3156 字，`HANDFONT-EXT-RANGE`）；range 互斥并集=TTF 展示字形；`--check` 四断言（并集/互斥/字形一致/宽度一致）。N 拐点 800/1000/1200/1400/1600/2000 实测表见 `docs/research/hand-font-frequency.md`，选 1200：热片 −71.3%、自动歌词池覆盖 89.2%。本地 52 拍 ×3：`buildMs 244/250/243`、`firstFrameMs 38/39/35`、`allMs 206/219/201`，热片 132,268B @136–195ms、中片 326,236B @2.27–2.38s、扩片未请求；本地 312 拍级长曲夹具（180s/150 字/beats=300）×3：`buildMs 5823/5717/5737`、`firstFrameMs 58/52/52`、`allMs 698/696/686`、`hits 371`/`sections 9`，热片 @150–268ms、中片 @12.46–12.72s、扩片未请求；总字节口径：热+中 458,504B vs 旧常用片 451,744B（+6,760B / +1.5%，三片表头开销），收益仅为首帧阻塞字节 −70.7%（−319,476B），泛中文总字节基本打平略增；生僻字 14 字全落扩片、宽 147.2px 与 TTF 差 0；`verify:drop` 22 / `verify:auto:e2e` 21 / `verify:auto` 38 / `verify:marble` / `verify:stickers` 9 / `verify:no-tts` 14 / `verify:align` 75 / `stickers:check` 20 全绿、`verify:long` 通过；`verify:drop:calib` **32/32 全绿**（本轮 lrclib 200 / 0.85–1.79s ×3，检索 results=8；前轮 000/exit 28 为瞬时窗口，阻塞已解除）；`sw.js` md-v8。**线上绕 SW 冷启动 ×3**：`buildMs 1566/1755/1953`、`stageMs 1346/1553/1743`、`pickMs 200/191/197`，热片 132,268B @522–675ms、中片 326,236B @3.90–4.16s、扩片未请求，`hits 81`/`sections 3`/`camShift 3.16` 不变；curl 校验 md-v8 + 三片 200（132,268 / 326,236 / 422,516B）；`patrol:prod:quick` functional 35/0、capture 21 图 0 错 0 溢出，走查数据已清理。**P2-37 贴纸整包等待期预取（v3.53 / 第 60 轮）① ✅ 主题可预测性闸门通过（构造等价口径）：`scripts/build/theme-predict-stats.mjs` 250 关（52/120/312 拍）严格命中率 250/250=100.0%、主题级 precision/recall 100.0%、字节加权 100.0%、浪费 0；预测器复用 `buildDropData` 同源实现，100% 是构造等价（不刻画真实歌词漂移），无线上样本（prod 访客隔离匿名空、本地 sim 仅夹具），真实偏差由 `__dropTiming.prefetch` 线上持续对照。② ❌ props 立牌整包/分档否决：`scripts/build/props-hit-stats.mjs` 250 关，props webp 2,029,274B/4 组×16 张，仅 34/250 关（13.6%）含图片立牌，组内 rnd 均匀轮换、频次平直，Top4 组累计覆盖 13.6%，不集中，不为 props 另起整包预取。③ ✅ 预取落地：`enginePrefetch.js` 加 `prefetchStickerPacks({lines,rhythm,durationMs})`，`whenIdle` + `priority:'low'` 只抓 `_pack/<theme>.json`+`.bin`，失败静默、saveData/2G 跳过、已进纸墙不重复、内存去重，`?noPrefetchStickers=1` A/B 对照；`Composer.vue` `showSong` 收敛点接入；`Drop.vue` `__dropTiming.prefetch={predicted,actual,hitThemes,wastedThemes,wastedBytes,fetchedAt}`。只改 `web/src/*`，未动 `public/marble-drop/*`，`CACHE_VERSION` 维持 md-v8。本地 52 拍 hit/miss 各 ×3：hit 预取空闲段 night.json 606B @1.407–1.490s、night.bin 523,166B @1.408–1.492s，`buildMs 624/523/492`、`stageMs 362/305/287`、`firstFrameMs 69/64/56`、wastedBytes=0；miss `buildMs 501/506/497`、`firstFrameMs 58/58/56`。线上 prod 禁 SW 冷 context ×3（访客清理 8/8/8）：命中组 `buildMs 1197/1058/952`（均值 1069）、`stageMs 969/730/749`（均值 816）、`firstFrameMs 26/28/23`、`allMs 125/126/115`、wastedBytes=0；未命中组 `buildMs 1674/1634/1434`（均值 1581）、`stageMs 1476/1436/1195`、`firstFrameMs 808/1212/377`；对照 v3.52 基线均值 1758（`1566/1755/1953`）命中组 −39.2%。本地 300 拍长曲 A/B ×3 已补（180s/150 字/300 拍/9 段）：预测 night+music 2 主题、预取 ≈1.02MB；hit 均值 buildMs 10918 / pickMs 4943 / stageMs 5963 / firstFrame 64.3、record=matched、wastedBytes=0；miss 均值 11311 / 5049 / 6249 / 70.3、record=none；差值 buildMs −3.5%、stageMs −4.6%（本地快网 firstFrame 不显著）。线上 prod 禁 SW ×3（312 拍/485 命中/9 段，访客清理 6/6）：命中均值 buildMs 6291 / pickMs 2804 / stageMs 3478 / firstFrame 31、record=matched、wastedBytes=0；未命中 6726 / 2722 / 3995 / 580.7、record=none；差值 buildMs −6.5%、stageMs −12.9%、firstFrame −550ms。**收口轮补丁**：①durationMs 敏感性扫描（×0.9/0.95/1.0/1.05/1.1 + 缺值 30000）：±5% 0 关变化，×0.9 62/250 切出 music，缺值 30000 46/250 漂移（离线聚合浪费/漏预测字节见 research §7）；②Composer 取值对齐 Drop 口径（去掉本地 fileDurMs 顶替，`created?.durationMs || 30000`）+ 传 songId，记录带 predictedDurationMs；③修真 bug：无 fresh 分支不落窗致跨作品残留，补身份 key 与 record=matched/stale/none；④写明纯音乐/无歌词不预取、进纸墙后漂移只计 wastedBytes 不二次预取。复跑 `verify:drop` 22 / `auto:e2e` 21 / `auto` 38 / `marble` / `stickers` 9 / `no-tts` 14 / `align` 75 / `drop:calib` 32 / `stickers:check` 20 / `font:check` 全绿；只改 `web/src/*`，`CACHE_VERSION` 维持 md-v8。`verify:drop` 22 / `verify:auto:e2e` 21 / `verify:auto` 38 / `verify:marble` / `verify:stickers` 9 / `verify:no-tts` 14 / `verify:align` 75 / `verify:drop:calib` 32 / `stickers:check` 20 / `font:check` 全绿。**贴纸总量到此不再拆档**；**P2-34 字体与贴纸并行发起（v3.48）①`public/marble-drop/js/scene.js` 的 `setLevel` 不再「先 await 字体 → 建几何 → 再串行拉 16 张贴纸」，改为开头就并发发起 `fontReady`（`document.fonts.load` 两档字重）与 `stickersReady`（`THREE.TextureLoader` 去重后并发 16 张，挂 `this.stickersReady`），只在贴字前 `await fontReady`、贴材质前 `await stickersReady`；②`sw.js` `md-v4`；③`web/src/pages/Drop.vue` 画质下拉 `class="quality"`（原 `fmt quality` 与 `.fmt` 选择器撞车，`verify:drop` 选不到 option）。本地干净 worktree 52 拍示例：建台 `2368ms → 496ms`（warm 411ms），贴纸首个请求 `726ms → 180ms`、16 张 185ms 内收完；`verify:drop` 22 / `verify:drop:calib` 32 / `verify:marble` / `verify:auto` 38 / `verify:auto:e2e` 21 全绿。剩余（未做）：贴纸字节仍 528KB，压字节需按主题 idle 预热或 AVIF（未验证）**；**P2-33 手写体切两片（v3.44）①`scripts/build/subset-hand-font.py`（fonttools + brotli）从 TTF 生成「常用片 441KB（GB2312 一级 + ASCII + 标点，无 range）+ 扩展片 413KB（其余字、`unicode-range` 2360 段）」并幂等回写 `host.html`；②浏览器按字取片，常用歌词只下 452KB、生僻字才懒加载，逐字宽度与全量字体一致（160px canvas 实测）；③`sw.js` `md-v3`，宿主页去掉 1.5MB TTF 兜底；④`--check` 校验两片字形集合与 range 一致，换字库必须重跑 + 递增 `CACHE_VERSION` ✅（2026-12-22）**；**P2-17 R9 导出通道升级（开源对标后吸收：WebCodecs 精确帧导出 + MediaRecorder 回退，30s 曲 900/900 帧 14.0s；回退通道同机 668/900 帧 31.1s；`verify:export:precise` + `FORMAT=mp4`/`LEGACY=1` 变体；对标报告 `docs/research/oss-benchmark.md`）✅（2026-12-22）**；**P2-19 内置 marble-drop-mv 3D 纸墙渲染器（`public/marble-drop/` 原样内置参考引擎 + three + 贴纸/立牌/字体，`mdPlan.js` 移植 `auto_plan.py` 的分段/主题/道具/轨道/天气规则，`marbleDrop.js` iframe 桥，`#/drop/:id` 工作台，导出复用 WebCodecs 精确帧 + `audioPadMs` 片头垫；`verify:drop` 16 项全绿，30s 曲 1005 帧 / 9.0s / 24.23MiB）✅（2026-12-22）**；**P2-20 对标 marble-drop-mv / JIZURA 六项吸收（P0 全局相位 ±300ms + 波形拖拽校准台、P0 中置声道 1–4kHz 能量驱动的 ±80ms 逐字吸附、P1 lrclib 免 key 歌词获取 + LRC/SRT/VTT 导入、P1 `sections[]` 逐段改墙色/道具/节奏并标 `auto:false`、P2 抽 7 帧预检 + 上下安全区 8%/20% 叠加 + 首尾 0.5s 循环熔接 + butterchurn 氛围底；`verify:align` 42 项 + `verify:drop:calib` 27 项全绿）✅（2026-12-22）**；**P2-21 对位可靠性三件（P2-20 的隐患修补）①分段覆盖改「时间锚点」`startSec`（`matchAnchor` 取起点最近段、4s 容差，段落重切不串段、失效可识别并可一键清掉、旧下标配置首建后自动升级）②起音表 + int8 波形缩略随歌入库（`songs.onsets_json` + `POST /api/songs/onsets`，命中缓存 `audioFetches=0`、不跑 FFT，波形照画）③一键自动对位（歌词→起音→相位→吸附→预检）+ 报告卡 + A/B 试听 + 逐字置信度（`conf<0.35` 波形琥珀点标「可能吸偏」）；`verify:align` 59 项 + `verify:drop:calib` 32 项全绿）✅（2026-12-22；**P2-23 成片自检报告（导出即出可追溯 sidecar，编号让开并行的 P2-21/P2-22）①`exportReport.js` 纯函数一次产出 md + json：对位（相位/吸附/平均/最大/低置信字表）、起音（数量/来源/耗时/波形列）、分段明细、预检（空白帧/首尾差）、成片（真实帧数/体积/编码耗时/通道）、版本号；②判据分级——空白帧、低置信 ≥25%、相位顶格、分段失效 → warn；未吸附少量、首尾跳、回退通道、跳过预检 → info，`verdict` 只看 warn；③`Drop.vue` 接 `onPipeline` 记真实帧数，成片先挂下载再生成报告再上传，页面出「自检报告」卡（下载 md/json + 复制结论），文件名带标题与时间戳；④样片脚本 `--auto` 落盘报告 + 报告卡截图）✅（2026-12-22）**；**P2-24 默认方案换成 3D 纸墙（旧 2D 编排台归档 legacy）①路由 `/editor/:id` → `/drop/:id`、`/editor` → `/composer`，新增 `/editor-legacy/:id` 挂旧 Editor；②首页/音乐台/示例作品/作品库/AI 弹窗入口全部指向纸墙，作品库删独立「3D 纸墙」按钮；③旧编排台顶部 `.legacy-bar` 已停用横幅 + 跳纸墙链接；④`Drop.vue` 支持 `?autoExport=1` 自动出片（`history.replaceState` 清 query，避免 `route.fullPath` key 重挂载把导出卸载）；⑤测试脚本 `bridgeLegacy` 桥接旧编排台断言；`verify:align` 75 / `verify:drop` 22 / `verify:auto:e2e` 21 / build 全绿。后续：`prod-e2e` 的节拍缓存与排布指标迁到 `__dropTiming`（当前桥接旧编排台）**；**P2-25 纸墙导出区排版收敛（导出条胶囊：氛围底 chip + 格式下拉 min-width 覆盖全局 100% + 下载 + 导出统一 34px/10px 圆角；头部「回到编排台」改「作品库」避免自跳；≤760px 整行铺开；`verify:drop` 22 / `verify:drop:calib` 32 全绿）✅（2026-12-22）**；**P2-26 纸墙编排台 loading 提速（先算后建：`render/dropPick.js` 用引擎纯 JS 关卡模块预算 5 个 seed 的 camShift 再建唯一舞台；选中 seed 按「作品+歌词句数+段落数」记 localStorage；字体加 WOFF2 851KB + 宿主页 preload；`public/sw.js` 对 `/marble-drop/` 与 `/assets/` cache-first 且限 120 条）✅（2026-12-22，线上冷启动 16.3s→4.0s、二次进入 20.9s→1.1s；`verify:drop` 22 / `verify:drop:calib` 32 / `verify:auto:e2e` 21 全绿）**；**P2-27 静态资源缓存头（`public/_headers`：`/assets/*` immutable 一年、HTML 与 `/sw.js` no-cache、`/marble-drop/*` 10 分钟）✅（2026-12-22，线上二次进入 1.1s→0.43s / 无 SW 时 0.40s；本地 `adep serve` 不套用该文件，验证以线上为准）**；**P2-28 引擎资源空闲预热（`web/src/enginePrefetch.js`：idle 时抓 three/手写体/关卡模块/清单 1078KB，省流与 2G 跳过、已在纸墙页跳过）✅（2026-12-22，线上冷启动 4.0s→1.7–2.5s）**；**P2-29 首屏分包（v3.36）①`router.js` 只静态 import `Home`，其余四个页面 `() => import()`；②新增 `web/src/idle.js`（`warmupBlocked()` 判 saveData/2G、`whenIdle` 失败静默）统一预热闸门，`enginePrefetch.js` 复用；③新增 `web/src/routeWarmup.js` 的 `prefetchDefaultRoute()` 空闲预热默认落点 chunk（已在 `#/drop|#/editor` 跳过）；④`main.js` 先预热路由再预热引擎。index 1233.9KB → 224.03KB（gzip 87.76KB），three 与 mediabunny 不再进首屏；`verify:all --no-browser` 全绿）✅（2026-12-22）**；**P2-30 每日巡检迁到纸墙口径 + 窄屏溢出 + 纸墙卡面（v3.37）①`__dropTiming` 追加 `rhythmSource/rhythmResolveMs/setupAt/rhythmResolvedAt`，标题区节拍 chip 带 `data-rhythm-source`，导出/下载补 `.export-btn/.download-btn`；②`prod-e2e.mjs` 删 `bridgeLegacy`，改等 `__dropTiming`（`buildSeq>=1 && hits>0 && rhythmResolvedAt`）+ `.stage-mask` 摘除，断言新增 `beats>0/hits>0/sections>=1/buildMs<=12000`，`expectBeats` 比对 `beats`（P2-24 的「后续」项完成）；③窄屏溢出三条真因（`1fr` 内容下限 / `.demo-link` 长文案 / 顶栏宽度）与 `.hero-visual` 浮签撑宽全部修掉，320–414 五档 × 四路由 `docW==视口宽`、`scale=1`；④`DraftThumb` 加纸墙卡面（`config.stage==='drop'`）并让 `demo.js`/`Composer.vue`/`Drop.saveCfg` 写入 `stage:'drop'`。本地 `verify:drop` 22 / `verify:drop:calib` 32 / `verify:auto:e2e` 21 全绿，巡检本地实测 `rhythmSource=cache`、`buildMs=486`、`hits=81`、`sections=3`）✅（2026-12-22）**；**P2-31 成片上传单请求超时（v3.38）①`api.js` 的 `requestOnce` 支持 `timeoutMs`（AbortController，超时抛 `NETWORK_ERROR` 可重试，`ABORTED` 不重试）；②成片分片 45s/片、合片 120s、单文件 90s；③`verify:drop` 的落库断言改为轮询等 `resultUrl`（180s 上限，打印 `status`/等待时长），因为下载链接在上传开始前就挂上。修的是「上传成片停在 89% 三分钟无反应、库里始终 draft」——本地网络探针确认 8 片里有 1 片 fetch 永不返回）✅（2026-12-22）**;**P2-32 长曲纸墙建台提速 + 巡检口径拆分（v3.42）①根因：`level.js` 的 `buildLevel` tries 默认 24、只在 `violations===0` 提前收，长曲（312 拍 / 457 碰撞）单版 ≈1.2s 且 violations 停在 25，24 版白跑 29s × 6 遍（5 候选 seed + 1 次真建）= 线上 128.7s；②修法：tries 加「连续 3 版无改善早停 + `deadlineMs` 硬预算」，`mdPlan.dropTries/dropVariants` 按拍数给预算（≤120 拍仍 24 版、120–240 拍 8 版/3.5s、>240 拍 6 版/5s、候选 2 个，选 seed 用 `{tries:2,1200ms}`），`__dropTiming` 拆出 `pickMs/stageMs/levelBuild/violations`；③口径：`wav-repack-e2e` 的 `beatReadySec` 降为观测项，断言改 `rhythmResolveMs≤3s` + `levelBuild.ms ≤8s/2s` + `buildMs ≤30s/8s`；④实测：线上 128.7s → 19.3s / 12.6s（两次；`levelBuild` 3.4s / `used=4` / `violations=15`），本地 312 拍 8.9s（`pickMs 2.9 + stageMs 6.0`），短曲构建与验收 22/32/21 三项全绿；⑤剩余：线上 `stageMs` 有 10s 以上来自 iframe 冷下引擎资源（three + 851KB 手写体 + 贴纸），靠首页/音乐台 idle 预热覆盖，`saveData` 场景仍会慢——下一步是手写体子集化或建台时先出「无字舞台」再补字 ✅（2026-12-22）**；**PAY-07 运营与风控增强 ✅（2026-12-22）：订单超时惰性归位（前端倒计时、已付不误关）、下单按访客限流（429 + retryAfter）、积分批次 FIFO 扣减与惰性过期 sweep（绝不负余额、重复幂等）、兑换码发放（幂等 / 次数上限 / 可禁用 / 生成批次）、退款逆向撤销未消费剩余（已消费不追回、转人工、无批次兼容）、异常告警（本地 `[points-alert]` + 可选 webhook，失败容错不阻断主流程）；env 开关与默认值齐备，`verify:points-risk` 54 项通过，PAY-01/02/03/05 回归无破坏，口径见 `docs/points-payment.md` PAY-07 节**
 ## P2-39（v3.57 / 第 63 轮）长曲建台热点剖析 + three 包体度量 ✅（2026-12-22）
 
@@ -1463,163 +1463,34 @@
 - 离屏 canvas 仅多一份 1080×1920 画布内存（≈8MB），随 `exportCtx` 释放；未改 `exporter.js` / `preciseExport.js` 与引擎文件，`public/sw.js` 无需升版。
 - 未发布上线（按统一入口 `bun run release`，另行确认）。
 
-## P2-78 多球引擎 + 球数可配置（设计完成，待拍板）
+## P2-78 多球引擎 + 分球策略（v3.126 · M1–M4 落地 ✅，M5 待补）
 
-**动机**：v3.112 为保住"一音一撞"把 `DROP_BEAT_MIN_GAP` 压到 0.12，代价是密集曲**没有轨道段**（轨道要清空 4 拍）。用户提出"支持多颗球、球数可配、上传后按音节密度自动给默认值"。
+**动机**：v3.112 为保住"一音一撞"把 `DROP_BEAT_MIN_GAP` 压到 0.12，代价是密集曲**没有轨道段**（轨道要清空 4 拍）。用户提出两轮需求：①"支持多颗球、球数可配、上传后按音节密度自动给默认值"；②"多乐器合成的纯音乐，希望按乐器拆、每个乐器一颗球，或者区分主旋律/背景旋律做两颗球"。
 
-**设计文档**：`docs/design-multi-balls.md`（结论 / 现状耦合点 / 分链算法 / 几何共享 / 渲染与相机 / 默认球数公式 / 交互与缓存 / 版本口径 / 性能预算 / 里程碑 / 验收 / 风险）。
+**设计文档**：`docs/design-multi-balls.md`（v2：三档策略 / 现状耦合点 / 分带算法 / 归属平滑 / 主旋律判定 / 数据契约 / 渲染与相机 / 性能预算 / 里程碑 / 验收 / 风险）。
 
-**关键实测（`/tmp/mr-multiball-exp.mjs`，hx.mp3 236 起音 / 89.9s，每链独立 `buildLevel`）**：
-- N=1：236 撞、`violations` 1、最小间隔 0.13s。
-- N=2：118/118、`violations` **0**、最小间隔 0.27–0.29s。
-- N=4：59×4、`violations` 0、最小间隔 0.56–0.69s。
-- N=6：40/40/39/39/39/39、`violations` 0、最小间隔 0.90–1.15s。
-- 覆盖率恒 100%，**道具总数恒等于起音数（236），N 只改变"同时在飞的球数"**。
+**三档分球策略**：
+| 档 | 策略 | 球数 | 精度 | 延迟 |
+| --- | --- | --- | --- | --- |
+| A | 按数量轮转 | 1–6（用户配 / 密度自动） | 不区分声部 | 0 |
+| B | 按声部分球（推荐默认） | 自动 2–4（能量占比 ≥4% 的活跃声部） | 频段≈声部 | +0.22s（桌面实测） |
+| C | 按真乐器分球（可选增值） | ≤4（Demucs stem） | stem 级 | +1–3 分钟（异步任务） |
 
-**默认球数公式**：`N_auto = clamp(max(⌈0.26 / p05(IOI)⌉, ⌈peak1s / 3.8⌉), 1, 4)`；hx 实测 → **2**（与"viol 归零的最小 N"一致）。
+**关键实测（`/tmp/mr-multiball-exp.mjs`、`/tmp/mr-bands-exp.mjs`、`/tmp/mr-bands-exp2.mjs`、`/tmp/mr-bands-exp3.mjs`、`/tmp/mr-stft-time.mjs`，hx.mp3 236 起音 / 89.9s）**：
+- **A 档轮转**：N=1 236 撞 / `violations` 1 / 最小间隔 0.13s；N=2 118+118 / `violations` **0** / 0.27–0.29s；N=4 59×4 / 0 / 0.56–0.69s；N=6 40/40/39/39/39/39 / 0 / 0.90–1.15s。覆盖率恒 **100%**，**道具总数恒等于起音数（236），N 只改变"同时在飞的球数"**。
+- **B 档声部**：2s 窗口 top-2 + 带内 z 分数选归属 → 分布 **145/83/8/0**（低音/低中/主体/亮部），合计 236 = 100%，逐带真 `buildLevel` 全部命中、`violations` **0**。
+- **归属必须平滑**：逐音归属相邻换手率 **73%**；滑动众数 7 音 → **23%**（9 音 17%，但换手迟钝 ~3s）。
+- **主旋律判定可用**：活跃声部内平均起音强度 低中 **4.0dB** > 低音 **2.0dB** → 低中判为旋律球，符合钢琴曲"右手旋律 + 左手低音"直觉。
+- **STFT 成本**：4 带 / 7742 帧 / 89.9s 音频，桌面 **217ms**（手机按 3–4× 估 0.7–0.9s，可随 rhythm 缓存）。
+- **诚实边界**：纯前端做不到真乐器分离（"按乐器"只能走 C 档 Demucs 异步任务，而且纯钢琴独奏只会有一个 stem 有内容）；UI 文案必须写"按声部"，不得写"按乐器"。
 
-**待拍板**：① 分链模式（轮转 / 强度分层）② 相机（包络跟拍 / 分镜切焦点）③ 上限（默认 4、滑块 6 / 直接 8）④ 是否接受"`LEVEL_VERSION`→3 使旧布局缓存全失效 + 250 关快照必然重建基线"。
+**已拍板（2026-12-28，全部按推荐）**：① 默认 **B 档（按声部）**，A 档（按数量）保留可切换；② 声部数 **自动 2–4**（2s 窗口能量占比 ≥4% 定活跃声部，1 个活跃声部退化为 1 球）；③ **旋律球单独标记**（平均 `zΔ` 最高者，推镜加倍 + 暖色火花）；④ **C 档 Demucs 不排首批**（UI 一律写"按声部"，不写"按乐器"）；⑤ 接受 `LEVEL_VERSION`→3 使旧布局缓存全失效 + 250 关快照以"覆盖/viol/双帧"重建基线。
 
-**状态**：仅设计，代码未落地（本轮不改 `public/marble-drop/*`、不升 `CACHE_VERSION`、不动 `functions/`）。
+**状态**：已拍板，按 M1 → M2 → M3 → M4 → M5 串行落地（每阶段独立门禁，不通过不进下一阶段）。
 
-## P2-79 一键生成先预览、确认后再保存（v3.114）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
-
-**用户反馈**：上传 mp3 点「一键生成 MV 视频」后，渲染完成会自动上传进作品库；应该先让用户预览效果，确认没问题后再点保存/上传按钮。
-
-**根因**：`Composer.vue` 一键生成新建作品后带 `?autoExport=1` 跳 `#/drop/:id`；`Drop.vue` 的 `maybeAutoExport()` 等舞台就绪立即运行 `onExport()`，编码完成后上传成片并登记 `resultUrl`，作品自动进入作品库。用户没有机会在纸墙里先试听/调整再决定保存。
-
-**落地（`web/src/pages/Composer.vue`、`web/src/pages/Drop.vue`）**：
-- Composer 一键生成改为 `router.push({ path: '/drop/:id' })`（不带 query），状态文案「上传完成，正在进入编排台生成预览…」；主按钮下方新增 `[data-testid=oneclick-hint]`：「会先进入编排台实时预览，不会自动上传；试听、调整满意后点右上角「导出并保存」，成片才会保存到作品库」。
-- `Drop.vue` 删除 `maybeAutoExport()` 及其调用；进入纸墙只搭台并停在可交互实时预览（播放/拖动/换一套/调分段），不再自动编码/上传。
-- 预览区在草稿/未导出态新增 `[data-testid=preview-first-hint]`：「先预览，满意再保存：点播放 / 拖动进度条 / 换一套都可以；确认效果后点右上角「导出并保存」，才会开始编码并保存到作品库。」
-- 用户点「导出并保存」后沿用 v3.113 链路：预检→（高清预扣）→离屏逐帧渲染→上传→登记→自检报告；取消/失败/退款不变。
-- 旧版编排台 `Editor.vue` 的 `?autoExport=1` 仅作历史回归保留，产品入口不再产生该参数。
-
-**门禁（`scripts/verify/auto-mv-e2e.mjs`）**：
-- 上传页断言 `[data-testid=oneclick-hint]` 含「不会自动上传 / 导出并保存」。
-- 点击一键生成后断言 URL 为 `#/drop/<id>` 且无 `autoExport`；等 `.stage-mask` 撤掉、`.export-btn` 可用；1800ms 观测内从未出现 `[data-testid=export-mask]`、无 `download-btn`、`__dropExport().encodeRuns=0 / uploadRuns=0`。
-- 断言 `[data-testid=preview-first-hint]` 可见且含「先预览 / 导出并保存」；随后显式带 `?autoExport=1` 转到 `#/editor-legacy/:id` 继续旧版回归（自动歌词/纯音乐/自动导出）。
-- 测试夹具的访客 id 改为 Node 侧生成一次后注入（原 `addInitScript` 每次文档加载用 `Date.now()` 生成新 id，跨文档加载时作品归属会丢）。
-
-**实测**：
-- `bun run verify:auto:e2e` **26/26 通过**（新增 6 条 preview-first 断言 + 原 20 条旧版回归）。
-- `bun run verify:drop` 全部通过（导出遮罩 / 遮罩内取消 / 上传重试 / 预扣退款链路不受影响）。
-
-**取舍与边界**：
-- 一键生成仍会先在作品表建一条 `status=draft` 草稿（纸墙页需要 `videoId` 持久化配置与歌曲归属），但成片只留在本机内存、不上传存储、不登记 `resultUrl`；未点「导出并保存」前作品库只有草稿，不是成片。
-- 用户若希望连草稿也不进作品库，需要改成先本地生成/暂存作品，属另一个量级改动，本轮不做。
-
-## 预览播完自动回到第一帧循环（v3.115）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
-
-**需求**：纸墙预览界面播放结束后自动回到第一帧继续播放，直到用户按暂停为止。
-
-**根因**：
-- `Drop.vue` `loop()` 到 `stageT1` 直接 `pause()` 停在首帧，没有回绕续播。
-- 关卡 `T1` 含尾奏（`Tend = max(最后碰撞+1.5s, 曲长)`）比音频长 0.6–1.5s，音频先 `ended` 后 `audio.currentTime` 停在 `duration` 不再增长，时间达不到 `T1`，画面停在结尾（既不循环也不暂停）。
-- `playing` 原为非响应式普通变量，暂停后按钮文案不会及时变回「播放」。
-
-**落地（`web/src/pages/Drop.vue`）**：
-- 新增 `restartPreview()`：`stopLoop()` → `clockT0/clockStart` 复位到 `stageT0` → `drawAt(stageT0)` → `audio.currentTime = max(0, stageTimeAt(stageT0))` + `audio.play()`（seek 失败退回时钟驱动）→ 续订 rAF。
-- `loop()` 到 `stageT1` 改为 `restartPreview()` 而非 `pause()`；`audio` 监听 `ended` → `onAudioEnded()` → `restartPreview()`（音频先播完也回第一帧继续），卸载时移除监听。
-- `playing` 改 `ref(false)`，脚本内引用同步 `.value`；暂停后按钮立即显示「播放」，再点从暂停点续播。
-- 播放按钮加 `title` 提示；时间信息追加「播完自动回到开头循环」。导出前本来就 `pause()`，导出链路不变。
-
-**门禁（`scripts/verify/verify-preview-loop.mjs`，`bun run verify:preview-loop`，串 `verify:all` 浏览器段 optional）**：
-- 拖到结尾前 1.5s 播放 → 音频播完自动回绕 `0:00` 且仍为「暂停」态；回绕后时间继续前进；点暂停按钮变「播放」且时间冻结；再点播放从暂停点继续；无页面异常。本轮实测 **7/7 通过**，`bun run build` 通过。
-
-**边界**：自动回绕走 `restartPreview()` 与按下播放同一条路径（`audio` 从 `max(0, stageTimeAt(stageT0))` 开始，片头预卷负时间不单独等待）；无音频 / 音频 seek 失败时由时钟驱动继续回绕。
-
-
-## P2-8 固定 485 字 / 41 句真实口径歌词夹具（v3.119）✅（2026-12-28；不改 `web/src/*`、不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
-
-**背景**：Round 9 线上真实用例为 485 字 / 41 句（hx）与 586 字 / 41 句；此前 `verify:drop-lyrics` 纯函数段只用 41×5 字合成短句池（293 字），缺一个仓库内、可复跑、字数/句数零容差的真实口径夹具，夹具被静默改写也无守护。
-
-**落地**：
-- 新增 `scripts/verify/fixtures/lyrics-485-41.lrc`：41 行、恰好 485 个有效字符（`parseLrc` → `countLineChars` 求和，不含时间戳/空白）；时间戳 `[mm:ss.00]` 每 2s 递增、末行 `[01:20.00]`；单句最长 13 字；正文取自 `output/review-r9/audit.mjs` 的 20 条短句池；入库提交，不依赖桌面 `hx.mp3` / 网络。
-- `scripts/verify/verify-drop-lyrics.mjs` 纯函数段复用既有 `parseLrc` / `countLineChars` / `fitLyricsToGuard`，新增 16 条断言：sha256 字节指纹、41 句 / 485 字零容差、时间戳 2s 递增与末行 01:20、夹具单句 ≤20、进入适配路径、keptChars ≤150、保留句数受控、coverage ≥0.9、适配后单句 ≤20、子序列不改字序、时间轴单调、`validateMarbleInput` 通过、同输入确定性、`fitSummary` 含「未改字序」。
-
-**实测（本地，89.9s / beats=300）**：夹具 485 字 / 41 句 → 适配后 **146 字 / 26 句**、**覆盖率 1.0**、分段 12 处、保留句最长 7 字、丢字 339；`validateMarbleInput` 通过；两次运行逐字一致。反证：多 1 字 → 2 失败（sha256 + 486 字）exit 1；删 1 行 → 5 失败（sha256 / 40 句 / 473 字 / 时间戳断档 / 覆盖率 0.85）exit 1，记录后恢复。`verify:drop-lyrics` 49 项（30 纯函数 + 19 浏览器）；浏览器段复用既有 30s 音频夹具，未新增音频文件。
-
-**回归**：`verify:drop-lyrics` 49/0（30 纯函数 + 19 浏览器）、`verify:drop` 110/0、`bun run build` 通过。
-
-**发布与线上复测（2026-12-28，commit `56ab7f3`）**：发布门禁 `fullgate` passed（268,189ms / 44 步 / 0 失败 / exit 0，浏览器段 run，独立 dev 5199）；未改 `web/src/*`，chunk 与基线一致——线上 `index=index-C4zyQcRQ.js`、`drop=Drop-l12k_qvg.js`、sw `md-v17`、level 2，`chunkCheck/manifestCheck` 全等、`runtimeChanged=false`、`verificationComplete=true`；`verify:prod-markers` 全绿；冒烟首页 200、`/drop/<id>` SPA 回退 200、HTML 壳无脏文本。身份表 `output/release/2026-12-28T08-37-18-923Z/meta.json`，账本 `output/release/ledger.json`（sha `56ab7f34167c`）。
-
-## P2-81 纸墙体验补丁：二次重建遮罩 / 歌词精简可逆 / 纸墙 toast / 门禁修红（v3.117）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
-
-**背景**：Round 9 上线后按评审建议继续优化；其中「分享页首屏黑屏」复查为截图过早误判（`functions/share.ts` 已有 `<video poster>` 且与 `og:image` 同源，线上封面 200 jpeg），本轮不改分享页代码，仅在评审文档纠正。
-
-**落地**：
-- P0-1 二次重建遮罩：`Drop.vue` 新增 `primeCachedOnsets()`（首建前同步装入 `songs.onsets_json` 缓存起音，首建即吸附）；无缓存曲后台分析回来走 `scheduleRebuild(80,{silent:true})` → `rebuildLevel({silent:true})`；`buildStageImpl(..., keepVisible:true)` 保留旧舞台、新舞台就绪后原子替换并释放旧舞台、保持播放进度；`silentBuilding` 禁导出 + `onExport` 守卫。
-- P0-3 纸墙 toast：`App.vue` 按 `/drop/*` 挂 `body.app-drop`；`style.css` 桌面端把纸墙 toast 放顶栏下方居中，基础规则加 safe-area 下/右内边距。
-- P2-7 精简可逆：`cfg.lyricsOrig` 持久化原文；`lyric-fit-note` 增加原始歌词折叠列表 + 恢复完整歌词按钮（恢复后回守卫卡，再次精简恢复可用）。
-- 门禁修红：`verify-residue-local` 的 warn 断言改为与环境基线真值一致；`drop-calib` 相位同帧断言加 1e-5 相对容差并保留画面变化反证；`verify-drop-lyrics` 浏览器段追加恢复/再精简 4 条断言。
-
-**验收**：R10 本地专项 29/29（首次无缓存曲 `buildSeq 1→2` 全程无第二次遮罩、刷新缓存起音 `buildSeq=1`、精简可逆、桌面 toast 顶栏下居中、390px 无溢出无越界）；`verify:drop:calib` 全绿；`verify:residue-local` 全绿；`verify:drop-lyrics` 全绿；`bun run build` 通过；线上回归与结果见 `docs/reviews/round-10-result.md`（已上线 index-C4zyQcRQ.js / Drop-l12k_qvg.js：R10 专项 12/12 + Round 9 回归 43/43 = 55/55，`verify:prod-markers` 全绿）。
-
-## P2-80 一键生成自动歌词与超长歌词自动精简（E_TOTAL_CHARS 修复）（v3.116）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
-
-**用户反馈**：`hx.mp3` 用「一键生成 MV + 自动生成歌词」一直报 `E_TOTAL_CHARS`（纸墙 485 字 / 41 句超过上限 150 字、导出禁用、只有换歌词/切纯音乐）。要求对主要功能做严格总裁视角评审、出评审文档（截图/复现/建议/验收）、逐项修复、验证、提交推送、线上部署并循环复测。
-
-**根因**：
-- `Composer.vue` 把「自动生成歌词 / 渲染歌词」写在 `config.renderLyrics / genLyrics` 顶层，`Drop.vue` 的 `loadCfgFrom` 只读 `config.drop` → 纸墙读不到开关：纯音乐仍读歌曲歌词触发 `E_TOTAL_CHARS`，自动生成后纸墙 0 句。
-- 超长歌词只有校验拦截，没有「不放宽阈值前提下的自动精简」路径；lrclib 回退直接写入全文不过滤。
-- 纯音乐模式「换歌词/导入」不清 `cfg.lyricsOff`，纸墙也无切回歌词入口。
-- 生成/渲染开关可矛盾（自动生成开、渲染关）；纯音乐说明卡埋在下方歌词卡里。
-
-**落地**：
-- `web/src/lyricFit.js`（新建）：`fitLyricsToGuard` 按「单句 >20 先拆 → >150 按时间轴均匀选句 → 节奏超域按错误类型拆句/丢句」自动适配；快段短句过密（`E_FAST_SHORT_DENSE`）也可拆 ≤5 字救回；严守 `MARBLE_LIMITS` 阈值、守字序/原时间轴、确定性；返回 `originalChars/keptChars/splitCount/coverage`，曲长等不可修回场景如实 `ok=false`。
-- `web/src/render/marbleLimits.js`：`GUARD_ACTION.FIT`，`E_TOTAL_CHARS` 动作/建议改为可点 FIT。
-- `web/src/pages/Drop.vue`：读取顶层 `renderLyrics/genLyrics`；`prepareLyricsOnInit()` 建台前自动生成/自动精简/纯音乐清空；`applyAutoFitDrop()`、`enableLyricsFromPure()`、导入与 lrclib 自动精简、恢复歌曲歌词；顶部纯音乐说明卡与适配说明卡；`lyricsFit` 持久化；`__dropTiming.lyricsSource/lyricsOff/lyricsFit`。
-- `web/src/pages/Composer.vue`：`preRhythm` 真实节拍、async `applyAutoFit`（保留 LRC `[mm:ss.xx]`）、`[data-testid=composer-auto-fit]` 按钮、生成/渲染开关联动、上传 payload `renderLyrics: renderLyrics || genLyrics`。
-- `scripts/verify/verify-drop-lyrics.mjs`（新建，30 项：14 纯函数 + 16 浏览器）挂 `verify:drop-lyrics` 并接入 `verify:all`（`--unit` / `--browser` 分段）。
-- 评审文档：`docs/reviews/round-9.md` + 证据 `docs/reviews/round-9/shots/`；上线复测记录 `docs/reviews/round-9-result.md` + `docs/reviews/round-9/online/`。
-- **线上复测（2026-12-28，commit 282575c）**：线上 43 项全过（hx 自动歌词 18 句/90 字、586 字自动精简 17 句/124 字、纯音乐 0 句一键启用、线上导出 2823 帧/75s、分享公开页 200 `text/html` 无泄漏）；390px 无溢出；非阻断 P2 后续：分享页首屏黑、导出 toast 贴底、二次重建遮罩。
-
-**验收结果**：
-- 本地 hx：自动生成 18 句/90 字、`lyricsSource=auto`；纯音乐 0 句无守卫、顶部说明卡可一键启用并自动精简；293 字/41 句自动精简 20 句/141 字、覆盖率 1、刷新保持；上传页先精简保留 LRC 时间戳；导出 2823 帧/41.92MiB 成功并出报告卡与分享入口；390px 无横向溢出。
-- `node scripts/verify/verify-drop-lyrics.mjs` 30/30、`verify:auto` 38/38、`verify:fast-song-guard` 全过、`verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`bun run build` 通过。`verify:drop:calib` 仅剩既有的「相位 +N 与提前 N 播放同一帧」已知项（v3.113 已在未改动 HEAD 复现同一失败）。
-
-**取舍与边界**：
-- 不放宽任何阈值；自动精简是「按时间轴均匀选句 + 句内分段」，不造词、不改字序。
-- 慢段过密/曲长超域不可修回时保留原错误提示，不伪装成功；更极端的 30s 慢歌超密歌词需换歌/切纯音乐，属承诺域之外。
-- 后台起音分析回来会二次重建约 1–2s（既有 trade-off），不阻断，评审文档记为后续优化项。
-
-## P2-82 音乐台 AI 生成页重设计：一屏双栏 + 常驻操作栏 + 进度/预计剩余时间 + 刷新续查（v3.124）✅（2026-12-28；不改变生成链路与扣费口径、不改 DB schema、不碰 `public/marble-drop/*`）
-
-**背景 / 用户反馈**：
-- 线上 `https://music-reel.adep.top/#/composer?mode=ai` 实测：点击「生成音乐」后长时间只有小转圈与「AI 正在谱曲，通常需要 1–3 分钟」，无进度与剩余时间；表单纵向过高，滚动到页面底部点生成时看不到提示词输入框。
-- 服务商（Suno 兼容桥接 → MiniMax Music3）不回传百分比，因此进度必须诚实标注「预计」，不能伪造实时真值；后端 `songs` 表已有 `created_at / external_id / status`，可在不迁移的前提下计算。
-
-**落地**：
-- `functions/_shared/aiProgress.ts`（新增）：`calcAiProgress(row, nowMs, provider)` / `providerProgressFromFeed(feed)` / `AI_GEN_TARGET_SEC=95`。running 单调渐近曲线 `6 + 84*(1-exp(-elapsed/60))`（封顶 90，provider 真值封顶 92），成功才 100%；ETA 基线 95s、`elapsed>95s` 按 15% 收敛到 5–60s；provider 带 `progress/eta_seconds/remaining_seconds` 时优先真值并置 `estimated=false`。
-- `functions/songs.ts`：`MusicTaskInfo` 增 `progress`；`fetchMusicTask()` 解析 feed 进度；`songWithProgress()` 在 `POST /api/songs/generate`、`POST /api/songs/status`、`GET /api/songs?id=` 统一透出 `progress`；`getSongDetail()` 返回 `{ row, provider }`；不改 `database/schema.sql`。
-- `web/src/pages/Composer.vue`：核心表单改 `.ai-form-grid` 双栏（左：主题/意象 + 歌词；右：情绪 + 风格 + 演唱/时长 + 曲名），所有原有输入 id 与上传页逻辑不变；新增 `.gen-dock` 常驻操作栏（桌面吸顶 / 移动端吸底，按钮内嵌 `.btn-fill` 进度、旁显「预计还需 / 已用」）+ 右侧 `.gen-console` 生成控制台（渐变环形 SVG 进度 + 呼吸核心百分比 + 均衡器声条 + 扫光进度条 + 四阶段时间线 + 估算说明）；`gen` 响应式状态与 `applyServerProgress()/tickGen()/startGenTicker()` 每秒平滑推进；`mr-ai-pending:<visitorId>` + `resumePendingSong()` 刷新续查并按原始 `startedAt` 续算；`endGen(false)` 统一复位 `aiBusy`，失败重试按钮不卡死；保留串行 `setTimeout` 轮询、`AI 正在谱曲` 文案与 `.status-line` / `.gen-failure` / `.song-card` 契约。
-- `scripts/verify/verify-ai-progress.mjs`（新增，`verify:ai-progress`）+ `scripts/verify/verify-composer-ui.mjs`（新增，`verify:composer-ui`）挂 `package.json` 与 `scripts/verify/verify-all.mjs`。
-
-**验收结果**：
-- `bun run verify:ai-progress` 15/15、`bun run verify:composer-ui` 33/33、`bun run verify:ai-music-e2e` 全绿（成功实测 45.9s、失败重试按钮未 disabled、console 0 错）、`bun run verify:points-page` / `verify:ux` / `verify:ai-music-flow` / `bun run build` 全绿。
-- Playwright 1440×900：提示词与生成按钮首屏同屏（按钮距提示词 306px、y=759px），加载态控制台显示 39% / 预计剩余约 1 分 5 秒 / 已用 30 秒，吸顶栏同步显示、四阶段唯一 active、刷新自动续查；390×844 移动端吸底按钮首屏可见、无横向溢出、无 NaN/undefined。截图 `output/p282/composer-idle.png`、`composer-loading.png`、`composer-mobile-viewport.png`。
-
-**取舍与边界**：
-- 不伪造服务商真值：桥接不回百分比时全程标「预计」，并在控制台说明「进度与剩余时间按已用时间估算，完成后自动校正」；若后续桥接支持进度自动切真值。
-- 不做假的取消按钮：服务端任务已预扣积分且无取消接口；用户可离开页面，刷新后自动续查，不重复扣费。
-- 仅改 AI 生成主流程与后端响应字段，上传页操作栏同步常驻但不改上传/分片/积分逻辑。
-
-## P2-83 作品库批量删除（v3.125）✅（2026-12-28；不改 DB schema、不碰 `public/marble-drop/*`、不碰扣费/积分/分享状态机）
-
-**背景 / 用户反馈**：
-- 线上 `https://music-reel.adep.top/#/gallery` 只能逐张点垃圾桶删除，作品多时效率低；要求支持批量删除，且不能破坏 P2-68 已立的归属隔离、级联清理诚实告警与分页真值口径。
-
-**落地**：
-- `functions/videos.ts`：抽出 `deleteVideoCascade(ctx, db, existing, owner)`，单删 `DELETE /api/videos/:id` 与新增 `POST /api/videos/batch-delete { ids }` 共用（布局 `drop_layouts` / 分享 `video_shares` / 存储对象与 uploads 行清理、`warnings` 同 scope 去重、结构化日志 `{videoId, scope, code, message}` 一字不分叉）。批量接口单批 ≤20、id 正则校验与重复去重、逐条 `ownedRow` 归属校验，返回 `{ ok, deleted, failed:[{id,code,message}], warnings:[{id,scope,code}] }`；跨访客/非法 id 进 `failed`（`NOT_FOUND`/`INVALID_ID`），删行异常进 `failed:DELETE_FAILED`，均不中断其余作品。
-- `web/src/api.js`：`api.videos.batchDelete(ids)`（30s→60s 超时，小 JSON POST）。
-- `web/src/pages/Gallery.vue` + `<style scoped>`：工具栏「批量管理」开关；`.batch-bar` 全选当前筛选（只覆盖已加载项，未加载诚实提示）+ 已选计数 + 取消选择 + 「删除所选 (N)」+ 删除进度条；卡片复选框与点卡片选中、批量模式禁用卡片内链接/播放；复用 `ConfirmDialog` 动态文案写明数量与「删除后无法恢复」；`confirmBatchRemove()` 按 `BATCH_CHUNK=10` 分批串行、仅按真实 `deleted` 移除卡片与调整 `total`、末尾 `load()` 对齐服务端，`failed` 项保留并停在批量模式可重试，汇总与三 scope 告警禁「可恢复/彻底/已清理」。筛选/搜索切换时选中项自动收敛到可见集合，隐藏项不会被误删。
-- `scripts/verify/verify-gallery-batch.mjs`（新增，`verify:gallery-batch`）挂 `package.json` 与 `scripts/verify/verify-all.mjs` 浏览器段。
-
-**验收结果**：
-- `bun run verify:gallery-batch` **36/36**：静态结构 + 后端 400 校验/跨访客归属隔离/重复幂等/级联三 scope 告警/删行失败 + 浏览器勾选删除、全选 12 条按 10+2 分批、筛选态全选只删草稿、部分失败保留且告警完整、390×844 无横向溢出。
-- `bun run verify:gallery` 56 项回归全绿（单删与分页口径未变）；`bun run build` 通过；截图 `output/p283/batch-mode.png`、`batch-confirm.png`、`batch-mobile.png`。
-
-**取舍与边界**：
-- 单批 ≤20 + 前端 10 条串行，避免云函数逐条做 `storage.list/remove` 累积超时；后端不引入事务，保持单删「作品行删除成功即 ok、级联清理 best-effort」语义。
-- 全选只覆盖当前筛选已加载作品，不静默跨页扩展；级联清理失败不做后台重试队列（沿用 P2-68 约定）。移动端仅 Playwright 390×844 模拟实测，真机未验证。
+**落地结果（v3.126 / 2026-12-28）**：
+- **M1 多球骨架 ✅**：`level.js` `splitBalls()` + N 状态机，`hits[].ball` 属主、道具互斥、`lv.balls[]`/`ballCount`、链 0 独占轨道（其余球在轨道段照常砸音、末段滑出视口）；`mdPlan` 增 `normalizeSplit`/`autoBallCount`/`ballPlanFromBandInfo`。门禁 `bun run verify:multi-balls` **248/248**（N=1..6 × 3 样本覆盖 100%、一音一球、不撞他人道具、确定性）。
+- **M2 声部分球 ✅**：`web/src/render/analyzeBands.js` + `compactBandsResult`，按 exp 口径（STFT 帧中心 `/ 2048·512`、每带 -60dB 相对地板、`Δ` 窗 `[-2,+5]` 帧 − 前 300ms 中位、z 分数、2s 窗口 top-2 >4%、7 音加权众数 + 3 连强制切换、活跃带内平均归属 zΔ 最高者为旋律球）；`songs.bands_json` 缓存（`database/schema.sql` + `functions/_shared/bands.ts` + `POST /api/songs/bands` + `api.songs.bands`）。门禁 `bun run verify:bands` **29/29**；hx.mp3 236 起音实测 **199ms**、Δ 均值 **2.0/4.0/5.5/8.1dB**、原始分布 **146/82/8/0**（设计 145/83/8/0）、活跃 3 带、旋律=和声（低中）、换手 **45%→12%**。
+- **M3 渲染与相机 ✅**：`scene.js` N 个球 group（按 band 球色球径、旋律球 punch ×2、单盏球灯跟最近碰撞、dispose 回收）；`host.html`/`marbleDrop.js` 透出 `ballCount`/`ballInfo`；`level.js` 相机取活跃球包络中心、视距 `×(1+0.10(N-1))`。
+- **M4 交互与缓存 ✅**：`Drop.vue` 分球方式 / 球数 1–6 与自动 / 声部说明行（禁用并入最近声部不丢撞）；指纹 `edits` 追加 `|split|balls|off`；`__dropTiming` 追加 8 项观测；配置持久化；`LEVEL_VERSION` 2→3、`CACHE_VERSION` `md-v17`→`md-v18`。`verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`verify:determinism`、`verify:export-pay`、`bun run build` 全绿；`verify:drop` 本地全过（四帧 sd 36/41/24/24、1030 帧精确导出与分享闭环、服务端 `bands.json` 200 写读 `computed→cache`、P2-78 策略/球数/刷新隔离断言）。
+- **M5 / 待办 ⏳**：真机 390×844 帧率与听感；250 关快照基线按新语义重建；线上生产库迁移 `--confirm-db music-reel`（`+column songs.bands_json TEXT`）与函数/前端发布（发版前 `verify:prod-markers` 因线上仍 `md-v17`/`LEVEL_VERSION=2` 判红属预期）；C 档 Demucs 另排。

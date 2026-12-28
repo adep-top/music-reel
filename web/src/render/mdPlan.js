@@ -478,9 +478,70 @@ export function dropVariants(beatCount = 0, requested = 5) {
   return Math.max(1, Math.min(requested, cap))
 }
 
+/** 分球方式：count（按密度轮流）/ bands（按声部）/ auto（有 band 数据用 bands，否则按密度） */
+export function normalizeSplit(key) {
+  const k = String(key || '').trim()
+  return k === 'count' || k === 'bands' ? k : 'auto'
+}
+
+/**
+ * 自动球数（拍点密度推荐值，v1 已论证的口径）：N = clamp(max(⌈0.26/p05(IOI)⌉, ⌈peak1s/3.8⌉), 1, 4)。
+ * 只决定「同时有几颗球在飞」，道具总数恒等于起音数——所以它不会让任何音丢掉。
+ */
+export function autoBallCount(beatSecs = []) {
+  const t = (beatSecs || []).map(Number).filter((v) => Number.isFinite(v)).sort((a, b) => a - b)
+  if (t.length < 3) return 1
+  const ioi = []
+  for (let i = 1; i < t.length; i++) ioi.push(t[i] - t[i - 1])
+  ioi.sort((a, b) => a - b)
+  const p05 = ioi[Math.max(0, Math.min(ioi.length - 1, Math.floor(ioi.length * 0.05)))] || 0.5
+  let peak = 1
+  for (let i = 0, j = 0; i < t.length; i++) { while (t[i] - t[j] > 1) j++; peak = Math.max(peak, i - j + 1) }
+  const need = Math.max(Math.ceil(0.26 / Math.max(p05, 0.02)), Math.ceil(peak / 3.8))
+  return Math.max(1, Math.min(4, need))
+}
+
+/**
+ * 由 analyzeBands 紧凑结果（assign + 每带统计）与最终拍点表生成每球起音表。
+ * 用最终拍点下标取 assign → 每个起音恰好进一颗球（一音一球、归属唯一、覆盖 100%）。
+ * 声部禁用时把该声部的音并入最近的可用声部，不丢撞。
+ */
+export function ballPlanFromBandInfo(beatsSecs = [], bandInfo = null, disabledBands = []) {
+  if (!bandInfo || !Array.isArray(bandInfo.assign) || !Array.isArray(beatsSecs) || !beatsSecs.length) return null
+  if (bandInfo.assign.length !== beatsSecs.length) return null
+  const disabled = new Set((Array.isArray(disabledBands) ? disabledBands : []).map(Number))
+  const meta = Array.isArray(bandInfo.bands) ? bandInfo.bands : []
+  let usable = (Array.isArray(bandInfo.active) ? bandInfo.active : [0]).filter((b) => !disabled.has(b))
+  if (!usable.length) usable = Array.isArray(bandInfo.active) && bandInfo.active.length ? bandInfo.active.slice() : [0]
+  const nearest = (b) => usable.reduce((best, x) => (Math.abs(x - b) < Math.abs(best - b) ? x : best), usable[0])
+  const groups = new Map()
+  for (let i = 0; i < beatsSecs.length; i++) {
+    const raw = Number.isInteger(bandInfo.assign[i]) ? bandInfo.assign[i] : usable[0]
+    const b = disabled.has(raw) ? nearest(raw) : (usable.includes(raw) ? raw : nearest(raw))
+    if (!groups.has(b)) groups.set(b, [])
+    const t = Number(beatsSecs[i])
+    if (Number.isFinite(t)) groups.get(b).push(Math.round(t * 1000) / 1000)
+  }
+  const out = []
+  for (const [b, onsets] of Array.from(groups.entries()).sort((x, y) => x[0] - y[0])) {
+    const m = meta[b] || {}
+    if (!onsets.length) continue
+    out.push({
+      band: b,
+      name: m.name || `${b + 1}号球`,
+      color: m.color || null,
+      radius: Number.isFinite(Number(m.radius)) ? Math.max(0.6, Math.min(1.4, Number(m.radius))) : 1,
+      melody: b === bandInfo.melodyBand,
+      onsets,
+    })
+  }
+  return out.length ? out : null
+}
+
 export function buildDropData({
   title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
   offsetMs = 0, lineShifts = null, align = null, sectionEdits = null, style = 'auto',
+  split = 'auto', balls = null, ballPlan = null, bandInfo = null, disabledBands = [],
 }) {
   // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
   const styleKey = normalizeDropStyle(style)
@@ -596,8 +657,30 @@ export function buildDropData({
 
   applySectionEdits(sections, sectionEdits)
 
+  // 分球：声部分球需要父页面先算 analyzeBands（引擎 iframe 拿不到音频采样），这里只做下发与退化
+  const splitWanted = normalizeSplit(split)
+  const planBallsRaw = Array.isArray(ballPlan) && ballPlan.length
+    ? ballPlan.filter((b) => b && Array.isArray(b.onsets) && b.onsets.length)
+    : ballPlanFromBandInfo(beats.beats, bandInfo, disabledBands)
+  const splitKey = splitWanted === 'bands' && !planBallsRaw?.length ? 'count' : splitWanted === 'auto' ? (planBallsRaw?.length ? 'bands' : 'count') : splitWanted
+  const autoN = autoBallCount(beats.beats || [])
+  const ballN = Math.max(1, Math.min(6, Math.round(Number.isFinite(Number(balls)) && Number(balls) > 0 ? Number(balls) : autoN)))
+  const planBalls = splitKey === 'bands'
+    ? (planBallsRaw || []).slice(0, 6).map((b, k) => ({
+      band: Number.isFinite(Number(b.band)) ? Number(b.band) : k,
+      name: b.name || `${k + 1}号球`,
+      color: b.color || null,
+      radius: Number.isFinite(Number(b.radius)) ? Math.max(0.6, Math.min(1.4, Number(b.radius))) : 1,
+      melody: !!b.melody,
+      onsets: b.onsets.map((v) => Math.round((typeof v === 'number' ? v : Number(v && v.t)) * 1000) / 1000).filter(Number.isFinite),
+    }))
+    : null
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
+    // 分球（v3.x 多球）：split=auto 时有声部数据就用声部分球，否则退到按密度轮流；球数按密度推荐值封顶
+    split: splitKey,
+    balls: ballN,
+    ...(splitKey === 'bands' ? { ballPlan: planBalls } : {}),
     stickerEvery: 1.5,
     style: styleKey,
     ball: { color: styleDef?.ball || BALLS[sd % BALLS.length] },

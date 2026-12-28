@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS songs (
   lyrics_json  TEXT,                                 -- { lines: [{ startMs, text }] }
   rhythm_json  TEXT,                                 -- R8 节拍预分析缓存 { version, beats, fast, beatPeriod }（≤32KB；老歌 / AI 歌为 NULL）
   onsets_json  TEXT,                                 -- v3.25 人声起音缓存 { version, onsets:[{t,v}], peaks? }（≤96KB；没跑过人声分析的歌为 NULL）
+  bands_json   TEXT,                                 -- P2-78 多球声部归属缓存 { version, active, melodyBand, assign, bands }（≤96KB；缺省前端现算）
   status       TEXT NOT NULL DEFAULT 'succeeded',   -- queued | running | succeeded | failed
   error        TEXT,
   created_at   INTEGER NOT NULL

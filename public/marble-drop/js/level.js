@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 2; // v3.109：碰撞点只取真实拍点（去掉虚构半拍/十六分点），旧布局缓存必须失效
+export const LEVEL_VERSION = 3; // v3.109：碰撞点只取真实拍点（去掉虚构半拍/十六分点），旧布局缓存必须失效
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -411,6 +411,75 @@ function proxy(id, pos, sh, s) {
   return o;
 }
 
+// ---------------------------------------------------------------- 分球（M1：多球骨架）
+
+// 每颗球的起始位置：链 0（主球）在原点（开场沿轨道滚下来、被挡销拦着）；其余球错开左右站好。
+// 起始位置只影响开场那一屏，之后由各球自己的弹道决定，不参与任何判分。
+function startPos(k) {
+  if (k === 0) return [0, 0];
+  const side = k % 2 ? 1 : -1;
+  const row = Math.floor((k + 1) / 2);
+  return [side * (1.7 + (row - 1) * 1.5), 0.6];
+}
+
+/**
+ * 分球（一音一球、归属唯一）：返回 [{ id, band, name, color, radius, melody, idx: [事件下标...] }]。
+ *
+ * · count 档：按时间序第 i 个音归 i % N 号球（道具总数恒等于起音数，N 只改「同时有几颗球在飞」）。
+ * · bands 档（plan.ballPlan 由父页面 analyzeBands 产出）：每个起音按**原始起音时间**（ev.grid，未加 offset）
+ *   就近匹配某个声部的起音表，命中容差 60ms；匹配不到（平滑/量化漂移）退到「时间最近」，再不行归 0 号——
+ *   **任何情况下都不丢音**（覆盖恒 100%），也不会让一个音归两颗球。
+ * · 旋律球（melody=true）排到 0 号：链 0 独占轨道、开场轨道与挡销都给它。
+ * · 某个声部 0 个音 → 该球不创建（不摆空球）。
+ */
+export function splitBalls(plan, ev) {
+  const nRaw = Number(plan.balls);
+  const N = clamp(Math.round(Number.isFinite(nRaw) && nRaw > 0 ? nRaw : 1), 1, 6);
+  const bp = plan.split === 'bands' && Array.isArray(plan.ballPlan)
+    ? plan.ballPlan.filter((b) => b && Array.isArray(b.onsets)).slice(0, 6)
+    : [];
+  const mk = (b, k) => ({
+    id: k,
+    band: Number.isFinite(Number(b.band)) ? Number(b.band) : k,
+    name: b.name || `${k + 1}号球`,
+    color: b.color || null,
+    radius: clamp(Number(b.radius) || 1, 0.6, 1.4),
+    melody: !!b.melody,
+    idx: [],
+  });
+  let specs;
+  if (bp.length) {
+    specs = bp.map((b, k) => ({ ...mk(b, k), onsets: b.onsets.map((v) => (typeof v === 'number' ? v : Number(v && v.t))).filter(Number.isFinite) }));
+    // 旋律球排第一（链 0）：球序只决定「谁是主球」，不改变归属
+    specs.sort((a, b) => (b.melody ? 1 : 0) - (a.melody ? 1 : 0) || a.band - b.band);
+    specs.forEach((s, k) => { s.id = k; });
+    for (let i = 0; i < ev.length; i++) {
+      const t = Number.isFinite(ev[i].grid) ? ev[i].grid : ev[i].t;
+      let hit = -1, hd = 0.06;
+      for (let k = 0; k < specs.length; k++) {
+        for (const o of specs[k].onsets) { const d = Math.abs(o - t); if (d <= hd) { hd = d; hit = k; } }
+      }
+      if (hit < 0) {          // 兜底：时间最近（不许漏音）
+        let bd = 1e9;
+        for (let k = 0; k < specs.length; k++) {
+          for (const o of specs[k].onsets) { const d = Math.abs(o - t); if (d < bd) { bd = d; hit = k; } }
+        }
+      }
+      specs[Math.max(0, hit)].idx.push(i);
+    }
+    specs = specs.filter((s) => s.idx.length);
+    if (!specs.length) specs = [{ ...mk({}, 0), onsets: [], idx: ev.map((_, i) => i) }];
+    specs.sort((a, b) => (b.melody ? 1 : 0) - (a.melody ? 1 : 0));
+    specs.forEach((s, k) => { s.id = k; });
+  } else {
+    specs = Array.from({ length: N }, (_, k) => ({ ...mk({}, k), idx: [] }));
+    for (let i = 0; i < ev.length; i++) specs[i % N].idx.push(i);
+    specs = specs.filter((s) => s.idx.length);
+    specs.forEach((s, k) => { s.id = k; });
+  }
+  return specs;
+}
+
 // ---------------------------------------------------------------- 生成
 
 function generate(plan, ev, beats, seed, d0, items) {
@@ -419,9 +488,32 @@ function generate(plan, ev, beats, seed, d0, items) {
   const S = secs.length;
   const beat = 60 / beats.bpm;
   const T0 = -(plan.lead ?? 2.2);
-  const loopOn = plan.loop !== false, lp = (typeof plan.loop === 'object' && plan.loop) || {};
-  const hits = [], segs = [], rails = [], obst = [], smp = [];
-  let soft = 0, t = T0, pos = [0, 0], d = d0, vin = [0, 0], xc = 0, gate = null;
+  const specs = splitBalls(plan, ev);
+  const NB = specs.length;
+  // 多球首尾闭合要每颗球都回到各自起点，第一版不做：N ≥ 2 走淡入淡出（循环只在单球时开）
+  const loopOn = plan.loop !== false && NB === 1;
+  const lp = (typeof plan.loop === 'object' && plan.loop) || {};
+  const hits = [], rails = [], obst = [], smp = [];
+  const segsAll = specs.map(() => []);
+  let soft = 0, gate = null;
+  // 每颗球一个状态机：各自 pos / vin / t / d / xc / dPrev / run / prevDur；
+  // 道具池、轨迹池仍然共享（互相排斥、互不误撞）
+  const st = specs.map((sp, k) => {
+    const p0 = startPos(k);
+    return {
+      k, idx: sp.idx, cur: -1, pos: p0.slice(), d: k === 0 ? d0 : (k % 2 ? -d0 : d0),
+      vin: [0, 0], t: T0, xc: p0[0], dPrev: 9, run: 1, prevDur: D2, out: false,
+    };
+  });
+  // 同球相邻对：歌词横带、飞行落点都按「同一颗球相邻两跳」算（跨球之间没有球经过，不能让横带）
+  const nextOfBall = new Array(ev.length).fill(-1);
+  const prevOfBall = new Array(ev.length).fill(-1);
+  for (const s of st) for (let q = 0; q < s.idx.length; q++) {
+    const a = s.idx[q];
+    ev[a].ball = s.k;
+    if (q) { prevOfBall[a] = s.idx[q - 1]; nextOfBall[s.idx[q - 1]] = a; }
+  }
+  const landBall = Math.max(0, st.findIndex((s) => s.idx[s.idx.length - 1] === ev.length - 1));
 
   const first = Array(S).fill(-1), last = Array(S).fill(-1);
   ev.forEach((e, i) => { if (first[e.sec] < 0) first[e.sec] = i; last[e.sec] = i; });
@@ -438,12 +530,18 @@ function generate(plan, ev, beats, seed, d0, items) {
     let used = -1, nCta = 0, lastCta = -1e9;
     const railSpans = [];
     for (let i = 0; i + 1 < ev.length; i++) if (i === last[ev[i].sec] && secs[ev[i + 1].sec].rail) railSpans.push([ev[i].t, ev[i + 1].t]);
-    const normal = (i) => i + 1 < ev.length && !(i === last[ev[i].sec] && secs[ev[i + 1].sec].rail);
+    // 只有「同一颗球相邻的两跳」才能给歌词让横带：跨球的两次碰撞之间没有球经过
+    const normal = (i) => {
+      const j = nextOfBall[i];
+      if (j < 0) return false;
+      if (k0InSection(i) && ev[i].sec !== ev[j].sec && secs[ev[j].sec].rail) return false;
+      return true;
+    };
+    const k0InSection = (i) => ev[i].ball === 0 && (prevOfBall[i] < 0 || ev[prevOfBall[i]].sec !== ev[i].sec);
     for (const it of items) {
       const T = it.t1 - it.t0, tc = it.t0 + clamp(0.5 * T - 0.2, 0.3, 2.0);      // 字在画面里大约能待 4.5 s：让球在这一句唱到一半时经过它
       let best = null;
-      // 歌词要踩着唱的时间；“记得点赞”这类提示早一点晚一点都行，在它那一格时间里挑落差最宽敞的一跳（和上一条至少隔 4.5 s），
-      // 字在球到之前 1.3 s 弹出来
+      // 歌词要踩着唱的时间；“记得点赞”这类提示早一点晚一点都行，在它那一格时间里挑落差最宽敞的一跳（和上一条至少隔 4.5 s）
       const cta = it.kind === 'cta';
       const tLo = cta ? Math.max(it.t0 + 0.3, lastCta + 4.5) : it.t0 - 0.3, tHi = cta ? it.tMax : it.t0 + Math.min(Math.max(0.65 * T, 1.3), 2.1);
       for (let i = used + 1; i < ev.length - 1; i++) {
@@ -451,7 +549,8 @@ function generate(plan, ev, beats, seed, d0, items) {
         if (t < tLo) continue;
         if (t > tHi) break;      // 再晚的话，开唱时字还在画面下沿外面
         if (!normal(i)) continue;
-        const dt = ev[i + 1].t - t;
+        const j = nextOfBall[i];
+        const dt = ev[j].t - t;
         if (dt < 0.36 || dt > 1.0) continue;
         const cap = 0.5 * G * dt * dt + 2.2 * dt;                    // 这一跳最多能落多少：允许球被挡板斜着往下拨出去（向下不超过 2.2）
         const allow = PROPS[propOf(i)].kind === 'round' ? 1.15 : 0.95; // 上面那个道具自己占掉的高度（板类会斜着）
@@ -463,7 +562,7 @@ function generate(plan, ev, beats, seed, d0, items) {
         const score = cta ? fit * 1.2 - Math.abs(t - (it.t0 + 0.3 + it.tMax) / 2) / 6 : fit * 1.2 - Math.abs(t - tc) / 0.6 - (nearRail ? 1.6 : 0);
         if (!best || score > best.score) best = { i, score, need: Math.min(cap, it.h + allow + 0.45) };
       }
-      if (best) { bandAt.set(best.i, best.need); used = best.i; it.hit = best.i; }
+      if (best) { bandAt.set(best.i, best.need); used = best.i; it.hit = best.i; it.hitNext = nextOfBall[best.i]; }
       if (best && cta) {      // 点赞、关注轮着写：按真正写上墙的顺序轮
         const tp = Math.max(ev[best.i].t - 1.3, it.t0);
         lastCta = ev[best.i].t;
@@ -472,8 +571,8 @@ function generate(plan, ev, beats, seed, d0, items) {
     }
   }
 
-  const addFlight = (t0, dt, p, v, a, b) => {
-    segs.push({ kind: 0, t0, t1: t0 + dt, x: p[0], y: p[1], vx: v[0], vy: v[1] });
+  const addFlight = (k, t0, dt, p, v, a, b) => {
+    segsAll[k].push({ kind: 0, t0, t1: t0 + dt, x: p[0], y: p[1], vx: v[0], vy: v[1] });
     for (let j = 1; j <= 9; j++) {
       const s = dt * j / 10;
       smp.push({ x: p[0] + v[0] * s, y: p[1] + v[1] * s - 0.5 * G * s * s, a, b });
@@ -505,9 +604,9 @@ function generate(plan, ev, beats, seed, d0, items) {
   };
   const sizeFor = (sh, dist) => clamp((dist - 0.07) / (2 * sh.rad), sh.smin, 1);
 
-  const addRail = (rail, rid) => {
+  const addRail = (k, rail, rid) => {
     rails.push(rail);
-    segs.push({ kind: 1, t0: rail.t0, t1: rail.t1, rail: rails.length - 1 });
+    segsAll[k].push({ kind: 1, t0: rail.t0, t1: rail.t1, rail: rails.length - 1 });
     rail.pts.forEach((q, j) => {
       if (j % 3) return;
       obst.push({ id: rid, x: q.x + q.nx * 0.3, y: q.y + q.ny * 0.3, r: 0.1 });
@@ -515,67 +614,141 @@ function generate(plan, ev, beats, seed, d0, items) {
     });
   };
 
+  // 一段 = 这一段里所有球按全局时间序各走一步；版间擅长/重试把**所有球**的状态一起回滚
   const genSection = (oi) => {
-    const k = order[oi], sec = secs[k];
+    const kSec = order[oi], sec = secs[kSec];
     let bad = 0;
-    const i0 = first[k], i1 = last[k];
+    const i0 = first[kSec], i1 = last[kSec];
     const P = { ...STYLES[propOf(i0)], ...(sec.style || {}) };
-    const rid = -2 - k;
-    const withRail = oi === 0 || sec.rail;
-    let dPrev = 9, run = 1, prevDur = D2;
-
-    if (withRail) {
-      const tHit = ev[i0].t;
-      let fit;
-      if (oi === 0) {
-        // 开场：球从静止沿轨道滚下来；滚不满前奏空档就先停在轨道口
-        // 开场：球被一根小挡销拦在轨道口（这时候看标题），挡销缩回去，球从静止滚下来
-        const Tr = tHit - D2 - T0;
-        const o = { E: pos, ve: [d * 0.9, -0.5], sp: 0, d, t0: T0, idx: 0, dropK: 0.6, vmin2: 0.5, shapes: ['simple'] };
-        fit = fitRail(o, Math.min(Tr, plan.introRoll ?? 1.3), rnd);
-        const hold = Tr - (fit.rail.t1 - fit.rail.t0);
-        if (hold > 1e-3) {
-          segs.push({ kind: 2, t0: T0, t1: T0 + hold, x: pos[0], y: pos[1] });
-          fit = { rail: makeRail({ ...o, t0: T0 + hold, L: fit.rail.L, shape: fit.rail.shape, r: fit.rail.r }) };
-          const n = Math.hypot(0.9, 0.5);
-          gate = { x: pos[0] + d * 0.9 / n * (R + 0.07), y: pos[1] - 0.5 / n * (R + 0.07), t: T0 + hold };
-        }
-      } else {
-        const Tr = tHit - D2 - t;
-        fit = fitRail({ E: pos, ve: [d * ENTRY[0], ENTRY[1]], sp: Math.hypot(ENTRY[0], ENTRY[1]), d, t0: t, idx: rails.length }, Tr, rnd);
-      }
-      const rail = fit.rail;
-      rail.sec = k;
-      addRail(rail, rid);
-      const dExit = tHit - rail.t1;           // 轨道时间有误差时由出口飞行时间吸收
-      if (dExit < 0.3 || dExit > 0.75) bad += 3;
-      t = rail.t1;
-      addFlight(t, dExit, rail.exitPos, rail.exitVel, rid, i0);
-      pos = [rail.exitPos[0] + rail.exitVel[0] * dExit, rail.exitPos[1] + rail.exitVel[1] * dExit - 0.5 * G * dExit * dExit];
-      vin = [rail.exitVel[0], rail.exitVel[1] - G * dExit];
-      t = tHit;
-      xc = pos[0] - d * P.W * 0.4;
-      prevDur = dExit;
-      obst.push(proxy(i0, pos, PROPS[propOf(i0)], 1));
-      bad += spotHits(obst[obst.length - 1], i0) ? 1 : 0;
-    }
+    const rid = -2 - kSec;
+    for (const s of st) { s.dPrev = 9; s.run = 1; s.prevDur = D2; }
 
     for (let i = i0; i <= i1; i++) {
-      const id = i, e = ev[i], prop = propOf(i), sh = PROPS[prop];
-      const isLast = i === i1, final = i === ev.length - 1;
-      const nextRail = isLast && !final && secs[order[oi + 1]].rail;
-      const dirIn = Math.sign(vin[0]) || d;
-      t = e.t;
-      let best = null;
+      const s = st[ev[i].ball], e = ev[i];
+      s.cur++;
+      const id = i, prop = propOf(i), sh = PROPS[prop];
+      const j = nextOfBall[i];
+      const isLastOfBall = j < 0;
+      const final = i === ev.length - 1;
+      const dirIn = Math.sign(s.vin[0]) || s.d;
+      const gap = e.t - s.t;                 // 距这颗球上一次落到道具（或开场）有多久
+      s.t = e.t;
+
+      // ① 到点前的路：开场轨道（链 0）/ 段落轨道（只给链 0）/ 这颗球第一次露面时的入画飞行
+      const prevId = prevOfBall[i];
+      const firstOfBallInSec = prevId < 0 || ev[prevId].sec !== kSec;
+      let arrived = false;
+      if (s.k === 0 && s.cur === 0 && kSec === 0) {
+        // 开场：球被一根小挡销拦在轨道口（这时候看标题），挡销缩回去，球从静止滚下来
+        const Tr = e.t - D2 - T0;
+        const o = { E: s.pos, ve: [s.d * 0.9, -0.5], sp: 0, d: s.d, t0: T0, idx: 0, dropK: 0.6, vmin2: 0.5, shapes: ['simple'] };
+        let fit = fitRail(o, Math.min(Tr, plan.introRoll ?? 1.3), rnd);
+        const hold = Tr - (fit.rail.t1 - fit.rail.t0);
+        if (hold > 1e-3) {
+          segsAll[0].push({ kind: 2, t0: T0, t1: T0 + hold, x: s.pos[0], y: s.pos[1] });
+          fit = { rail: makeRail({ ...o, t0: T0 + hold, L: fit.rail.L, shape: fit.rail.shape, r: fit.rail.r }) };
+          const n = Math.hypot(0.9, 0.5);
+          gate = { x: s.pos[0] + s.d * 0.9 / n * (R + 0.07), y: s.pos[1] - 0.5 / n * (R + 0.07), t: T0 + hold };
+        }
+        const rail = fit.rail;
+        rail.sec = kSec;
+        addRail(0, rail, rid);
+        const dExit = e.t - rail.t1;           // 轨道时间有误差时由出口飞行时间吸收
+        if (dExit < 0.3 || dExit > 0.75) bad += 3;
+        s.t = rail.t1;
+        addFlight(0, s.t, dExit, rail.exitPos, rail.exitVel, rid, id);
+        s.pos = [rail.exitPos[0] + rail.exitVel[0] * dExit, rail.exitPos[1] + rail.exitVel[1] * dExit - 0.5 * G * dExit * dExit];
+        s.vin = [rail.exitVel[0], rail.exitVel[1] - G * dExit];
+        s.t = e.t;
+        s.xc = s.pos[0] - s.d * P.W * 0.4;
+        s.prevDur = dExit;
+        obst.push(proxy(id, s.pos, sh, 1));
+        bad += spotHits(obst[obst.length - 1], id) ? 1 : 0;
+        arrived = true;
+      } else if (s.k === 0 && s.cur > 0 && firstOfBallInSec && sec.rail && gap > D2 + 0.45 && gap < 6) {
+        // 段落轨道：只有链 0 允许（其余球在轨道段照常砸音：v3.112 砍掉的轨道视觉靠多球救回来）
+        const Tr = gap - D2;
+        const fit = fitRail({ E: s.pos, ve: [s.d * ENTRY[0], ENTRY[1]], sp: Math.hypot(ENTRY[0], ENTRY[1]), d: s.d, t0: s.t - gap, idx: rails.length }, Tr, rnd);
+        const rail = fit.rail;
+        rail.sec = kSec;
+        addRail(0, rail, rid);
+        const dExit = e.t - rail.t1;
+        if (dExit < 0.3 || dExit > 0.75) bad += 3;
+        s.t = rail.t1;
+        addFlight(0, s.t, dExit, rail.exitPos, rail.exitVel, rid, id);
+        s.pos = [rail.exitPos[0] + rail.exitVel[0] * dExit, rail.exitPos[1] + rail.exitVel[1] * dExit - 0.5 * G * dExit * dExit];
+        s.vin = [rail.exitVel[0], rail.exitVel[1] - G * dExit];
+        s.t = e.t;
+        s.xc = s.pos[0] - s.d * P.W * 0.4;
+        s.prevDur = dExit;
+        obst.push(proxy(id, s.pos, sh, 1));
+        bad += spotHits(obst[obst.length - 1], id) ? 1 : 0;
+        arrived = true;
+      } else if (s.cur === 0 || gap > (NB > 1 ? 1.2 : 3.2)) {
+        // 这颗球第一次露面（或距上一次碰撞太久，多球按声部分配时某颗球可能静默好几秒）：
+        // 先在原地静止、再飞向这一拍——不凭空出现在半空，也不把一条抛物线拉成 6 秒把球甩出画面。
+        // N=1 保持旧口径（阈值 3.2 / 入画 1.4s），单球成片逐点一致。
+        const maxFly = NB > 1 ? 0.9 : 1.4;
+        const dt1 = clamp(s.cur === 0 ? gap : Math.min(gap, maxFly), 0.35, maxFly);
+        const rest = gap - dt1;
+        if (rest > 1e-3) segsAll[s.k].push({ kind: 2, t0: s.t - gap, t1: s.t - dt1, x: s.pos[0], y: s.pos[1] });
+        // 入画那一段也挑一条不穿别人道具的路（原来只有一段固定弹道，多球后别人可能已经在墙上摆好了东西）
+        let pick = null;
+        for (const dd of [dirIn, -dirIn]) {
+          for (const dx of [1.5, 2.1, 1.1]) {
+            for (const drop of [1.0, 1.5, 0.6]) {
+              const cvx = dd * dx / dt1, cvy = (-drop + 0.5 * G * dt1 * dt1) / dt1;
+              const hitsN = pathHits(s.pos, [cvx, cvy], dt1, id);
+              const cost = hitsN * 100 + (dd !== dirIn ? 6 : 0) + Math.abs(dx - 1.5) + Math.abs(drop - 1.0);
+              if (!pick || cost < pick.cost) pick = { cvx, cvy, cost };
+            }
+          }
+        }
+        const vx = pick.cvx, vy = pick.cvy;
+        const p0 = s.pos.slice();
+        addFlight(s.k, e.t - dt1, dt1, p0, [vx, vy], -1 - s.k, id);
+        s.pos = [p0[0] + vx * dt1, p0[1] + vy * dt1 - 0.5 * G * dt1 * dt1];
+        s.vin = [vx, vy - G * dt1];
+        s.t = e.t;
+        s.xc = s.pos[0] - s.d * P.W * 0.4;
+        s.prevDur = dt1;
+        arrived = true;
+      }
+      if (!arrived) s.t = e.t;
+      // 多球按声部分配时某颗球可能静默好几秒：别用一条 6 秒抛物线把球甩到 y=-500、
+      // 把镜头拖进空白，改成停在原处，到下一拍前 0.9 s 再短距入画。
+      let flightStart = e.t;
+      if (NB > 1 && !arrived && !final) {
+        const jNext = nextOfBall[i];
+        if (jNext >= 0 && ev[jNext].t - e.t > 1.2) {
+          const rest = ev[jNext].t - e.t - 0.9;
+          segsAll[s.k].push({ kind: 2, t0: e.t, t1: e.t + rest, x: s.pos[0], y: s.pos[1] });
+          flightStart = e.t + rest;
+          s.t = flightStart;
+        }
+      }
+
+      // ② 这一拍落在哪：反解下一段弹道（落点 = 球碰到的道具位置），顺便给这句歌词让出横带
+      let best = null, strict = NB > 1;   // 多球：候选一律做穿模/落位检查（单球保持旧口径，逐点一致）
       const consider = (c) => {
-        const ax = c.vx - vin[0], ay = c.vy - vin[1], al = Math.hypot(ax, ay) || 1;
+        const ax = c.vx - s.vin[0], ay = c.vy - s.vin[1], al = Math.hypot(ax, ay) || 1;
         c.nx = ax / al; c.ny = ay / al;
         if (c.ny < 0.3) c.cost += 500;
         else if (c.ny < 0.62) c.cost += (0.62 - c.ny) * 50;      // 挡板太陡不好看，优先换小一点的横向跨度
         if (c.vx * c.nx + c.vy * c.ny < 0.4) c.cost += 500;
-        if (c.cost < 1000 && (!best || c.cost < best.cost)) {
-          c.cost += 1000 * pathHits(pos, [c.vx, c.vy], c.dt, id);
-          if (c.spot) c.cost += 1000 * c.spot();
+        // 多球避障时若只按 pathHits 罚分，会一直挑「落差最大的那一跳」把球推到墙底外→镜头被拖进空白。
+        // 单球（NB=1）不加任何额外项，保持旧版逐点一致。
+        if (NB > 1 && !c.force) {
+          const nextY = s.pos[1] + (c.vy - 0.5 * G * c.dt) * c.dt;
+          const dy = s.pos[1] - nextY;
+          // 罚分封顶 <500，避免被计成几何软违规（bad 只看真实穿模/陡板问题）
+          if (dy > 3.5) c.cost += Math.min(80, (dy - 3.5) * 20);
+          if (nextY < -12) c.cost += Math.min(120, (-12 - nextY) * 40);
+          if (nextY > 3) c.cost += Math.min(120, (nextY - 3) * 40);
+        }
+        if ((c.force || strict || c.cost < 1000) && (!best || c.cost < best.cost)) {
+          c.cost += 1000 * pathHits(s.pos, [c.vx, c.vy], c.dt, id);
+          if (c.spot) c.cost += 1000 * c.spot(c);
         }
         if (!best || c.cost < best.cost) best = c;
       };
@@ -594,33 +767,46 @@ function generate(plan, ev, beats, seed, d0, items) {
         }
       } else if (final) {
         // 收尾：飞进小碗
-        const pref = pos[0] > xc ? -1 : 1;
+        const pref = s.pos[0] > s.xc ? -1 : 1;
         for (const dn of [pref, -pref]) {
           for (const [ci, dx] of [1.3, 1.7, 1.0].entries()) {
             for (const [di, drop] of [1.5, 2.1, 1.1].entries()) {
               const dt = beat * (beat < 0.34 ? 2 : 1);
               const vx = dn * dx / dt, vy = (-drop + 0.5 * G * dt * dt) / dt;
-              const cup = { id: -1, x: pos[0] + dn * dx, y: pos[1] - drop - R + 0.2, r: 0.85 };
+              const cup = { id: -1, x: s.pos[0] + dn * dx, y: s.pos[1] - drop - R + 0.2, r: 0.85 };
               consider({ dt, vx, vy, dd: dn, cup, cost: (dn !== pref ? 6 : 0) + ci * 2 + di, spot: () => spotHits(cup, id) });
             }
           }
         }
-      } else if (nextRail) {
-        const gap = ev[i + 1].t - e.t;
-        const pref = pos[0] > xc + 0.5 ? -1 : pos[0] < xc - 0.5 ? 1 : dirIn;
+      } else if (isLastOfBall) {
+        // 这颗球唱完了（不是全曲最后一拍）：往下掉出画面（主球落杯，其余球滑出视口）
+        const pref = s.pos[0] > s.xc ? 1 : -1;
         for (const dn of [pref, -pref]) {
-          for (const [ci, dt] of [beat, beat * 0.85, beat * 1.15].map(v => clamp(v, 0.3, 0.52)).entries()) {
+          for (const [ci, dx] of [1.6, 2.3].entries()) {
+            for (const [di, vy] of [2.0, 0.6].entries()) {
+              const drop = 9.5, dt = (vy + Math.sqrt(vy * vy + 2 * G * drop)) / G;
+              // 下滑出画面这一路也要避开墙上的道具（它会穿过半个场地，不检查就会从别人道具里穿过去）
+              consider({ dt, vx: dn * dx / dt, vy, dd: dn, cost: (dn !== pref ? 6 : 0) + ci * 2 + di, force: true });
+            }
+          }
+        }
+      } else if (s.k === 0 && ev[j].sec !== kSec && secs[ev[j].sec].rail) {
+        // 主球要滑进下一条轨道：先把这一跳落到轨道入口
+        const gapRail = ev[j].t - e.t;
+        const pref = s.pos[0] > s.xc + 0.5 ? -1 : s.pos[0] < s.xc - 0.5 ? 1 : dirIn;
+        for (const dn of [pref, -pref]) {
+          for (const [ci, dt] of [beat, beat * 0.85, beat * 1.15].map((v) => clamp(v, 0.3, 0.52)).entries()) {
             const vx = dn * ENTRY[0], vy = G * dt + ENTRY[1];
-            const ex = pos[0] + vx * dt, ey = pos[1] + vy * dt - 0.5 * G * dt * dt;
-            const Tr = gap - dt - D2;
+            const ex = s.pos[0] + vx * dt, ey = s.pos[1] + vy * dt - 0.5 * G * dt * dt;
+            const Tr = gapRail - dt - D2;
             consider({
               dt, vx, vy, dd: dn,
               cost: (dn !== pref ? 10 : 0) + ci * 3 + (Tr < 0.25 ? 400 : 0),
               spot: () => {
                 let c = 0;
                 const probe = fitRail({ E: [ex, ey], ve: [vx, vy - G * dt], sp: Math.hypot(ENTRY[0], ENTRY[1]), d: dn, t0: 0, idx: rails.length }, Tr, () => 0.5).rail;
-                probe.pts.forEach((q, j) => {
-                  if (j % 2 === 0) c += spotHits({ x: q.x + q.nx * 0.15, y: q.y + q.ny * 0.15, r: 0.5 }, id) ? 1 : 0;
+                probe.pts.forEach((q, qj) => {
+                  if (qj % 2 === 0) c += spotHits({ x: q.x + q.nx * 0.15, y: q.y + q.ny * 0.15, r: 0.5 }, id) ? 1 : 0;
                 });
                 return c;
               },
@@ -628,11 +814,12 @@ function generate(plan, ev, beats, seed, d0, items) {
           }
         }
       } else {
-        const dt = ev[i + 1].t - e.t;
-        const nsh = PROPS[propOf(i + 1)];
-        let pd = (prevDur >= P.flipDur || run >= P.maxRun) ? -dirIn : dirIn;
-        if (pos[0] - xc > P.W) pd = -1; else if (pos[0] - xc < -P.W) pd = 1;
+        const dt = ev[j].t - flightStart;
+        const nsh = PROPS[propOf(j)];
+        let pd = (s.prevDur >= P.flipDur || s.run >= P.maxRun) ? -dirIn : dirIn;
+        if (s.pos[0] - s.xc > P.W) pd = -1; else if (s.pos[0] - s.xc < -P.W) pd = 1;
         const jit = 0.92 + rnd() * 0.3;
+        const runSearch = () => {
         search:
         for (const dd of [pd, -pd]) {
           const flip = dd !== dirIn;
@@ -647,7 +834,7 @@ function generate(plan, ev, beats, seed, d0, items) {
               else if (!flip && rise <= 0) drop = Math.min(drop, 0.7 * 0.5 * G * dt * dt);
               const vx = dd * dx / dt, vy = (-drop + 0.5 * G * dt * dt) / dt;
               const dist = Math.hypot(dx, drop);
-              const np = proxy(id + 1, [pos[0] + dd * dx, pos[1] - drop], nsh, sizeFor(nsh, dist));
+              const np = proxy(j, [s.pos[0] + dd * dx, s.pos[1] - drop], nsh, sizeFor(nsh, dist));
               consider({
                 dt, vx, vy, dd, flip, dist, np,
                 cost: (dd !== pd ? 40 : 0) + di * 4 + xi,
@@ -657,38 +844,64 @@ function generate(plan, ev, beats, seed, d0, items) {
             }
           }
         }
+        };
+        runSearch();
+        // 多球时这一跳已经落到「不理想」的解上（挡板太陡 / 弹道穿过墙上的东西）：按「必须不穿模」再搜一遍。
+        // 单球不重搜——保持与旧版逐点一致，N=1 的成片不许因为多球改动而变。
+        if (best.cost >= 500 && NB > 1) { best = null; runSearch(); }
       }
+
       if (best.cost >= 500) bad++;
       const h = {
-        id, t, x: pos[0], y: pos[1], vin, vout: [best.vx, best.vy], nx: best.nx, ny: best.ny,
-        sec: k, i: i - i0, prop, level: e.level, vocal: !!e.vocal, acc: clamp(Math.max(e.lo, e.s * (e.vocal ? 0.75 : 0.6)), 0, 1),
-        off: (rnd() - 0.5) * 0.5, s: sizeFor(sh, Math.min(dPrev, best.dist ?? 9)), r1: rnd(), r2: rnd(),
+        id, ball: s.k, t: e.t, x: s.pos[0], y: s.pos[1], vin: s.vin, vout: [best.vx, best.vy], nx: best.nx, ny: best.ny,
+        sec: kSec, i: i - i0, prop, level: e.level, vocal: !!e.vocal, acc: clamp(Math.max(e.lo, e.s * (e.vocal ? 0.75 : 0.6)), 0, 1),
+        off: (rnd() - 0.5) * 0.5, s: sizeFor(sh, Math.min(s.dPrev, best.dist ?? 9)), r1: rnd(), r2: rnd(),
       };
       hits.push(h);
       if (obst.length && obst[obst.length - 1].id === id) obst[obst.length - 1] = setGeom(h); else obst.push(setGeom(h));
-      addFlight(t, best.dt, pos, h.vout, id, final ? -1 : nextRail ? -3 - order[oi + 1] : id + 1);
-      pos = [pos[0] + best.vx * best.dt, pos[1] + best.vy * best.dt - 0.5 * G * best.dt * best.dt];
-      vin = [best.vx, best.vy - G * best.dt];
-      t += best.dt;
+      const toRail = s.k === 0 && j >= 0 && ev[j].sec !== kSec && secs[ev[j].sec].rail;
+      addFlight(s.k, flightStart, best.dt, s.pos, h.vout, id, final ? -1 : toRail ? -3 - order[oi + 1] : j >= 0 ? j : -1 - s.k);
+      s.pos = [s.pos[0] + best.vx * best.dt, s.pos[1] + best.vy * best.dt - 0.5 * G * best.dt * best.dt];
+      s.vin = [best.vx, best.vy - G * best.dt];
+      s.t += best.dt;
       if (final) {
         if (best.cup) obst.push(best.cup);
-        d = best.dd;
-      } else if (nextRail) {
-        d = best.dd;
+        s.d = best.dd;
+      } else if (toRail) {
+        s.d = best.dd;
+      } else if (isLastOfBall) {
+        s.out = true;
+        segsAll[s.k].push({ kind: 2, t0: s.t, t1: s.t + 12, x: s.pos[0], y: s.pos[1] });
       } else {
-        run = best.flip ? 1 : run + 1;
-        prevDur = best.dt;
-        dPrev = best.dist;
+        s.run = best.flip ? 1 : s.run + 1;
+        s.prevDur = best.dt;
+        s.dPrev = best.dist;
         obst.push(best.np);
       }
     }
     return bad;
   };
 
+  // 逐段快照/重试：快照要包含**所有球**的状态与所有池的长度，重试才是同一输入同一版
+  const snapshot = () => ({
+    hits: hits.length, rails: rails.length, obst: obst.length, smp: smp.length,
+    segs: segsAll.map((a) => a.length),
+    st: st.map((s) => ({ cur: s.cur, pos: s.pos.slice(), d: s.d, vin: s.vin.slice(), t: s.t, xc: s.xc, dPrev: s.dPrev, run: s.run, prevDur: s.prevDur, out: s.out })),
+  });
+  const restore = (sn) => {
+    hits.length = sn.hits; rails.length = sn.rails; obst.length = sn.obst; smp.length = sn.smp;
+    segsAll.forEach((a, k) => { a.length = sn.segs[k]; });
+    st.forEach((s, k) => {
+      const q = sn.st[k];
+      s.cur = q.cur; s.pos = q.pos.slice(); s.d = q.d; s.vin = q.vin.slice(); s.t = q.t;
+      s.xc = q.xc; s.dPrev = q.dPrev; s.run = q.run; s.prevDur = q.prevDur; s.out = q.out;
+    });
+  };
+
   for (let oi = 0; oi < order.length; oi++) {
-    const snap = [hits.length, segs.length, rails.length, obst.length, smp.length, t, pos, d, vin, xc];
+    const snap = snapshot();
     const attempt = (a) => {
-      [hits.length, segs.length, rails.length, obst.length, smp.length, t, pos, d, vin, xc] = snap;
+      restore(snap);
       rnd = mulberry32(seed * 131 + oi * 17 + a * 7919);
       return genSection(oi);
     };
@@ -702,8 +915,10 @@ function generate(plan, ev, beats, seed, d0, items) {
     soft += bad;
   }
 
+  const land = st[landBall];
   let cup = null, loop = null, Tend;
-  let v = [vin[0], vin[1]];
+  let v = [land.vin[0], land.vin[1]];
+  let t = land.t, pos = land.pos.slice();
   if (loopOn) {
     // 收尾（循环）：落在轨道口、被挡销拦住，原地轻轻弹两下停住——这就是第一帧的样子
     const tLand = t;
@@ -711,7 +926,7 @@ function generate(plan, ev, beats, seed, d0, items) {
       const vy = -v[1] * 0.28;
       if (vy < 0.9) break;
       const dt = 2 * vy / G;
-      segs.push({ kind: 0, t0: t, t1: t + dt, x: pos[0], y: pos[1], vx: 0, vy, soft: 1 });
+      segsAll[0].push({ kind: 0, t0: t, t1: t + dt, x: pos[0], y: pos[1], vx: 0, vy, soft: 1 });
       v = [0, -vy];
       t += dt;
     }
@@ -719,33 +934,58 @@ function generate(plan, ev, beats, seed, d0, items) {
     Tend = T0 + Math.ceil((Math.max(t + 0.6, plan.videoEnd ?? beats.duration) - T0) * 10 - 1e-6) / 10;
     loop = { dx: pos[0], dy: pos[1], d: d0, tLeave: hits[hits.length - 1].t, tLand, tRest: t };
   } else {
-    // 收尾：在碗里弹几下停住
-    cup = { x: pos[0], y: pos[1] - R, d };
+    // 收尾：在碗里弹几下停住（多球时由最后一拍那颗球落碗，其余球已滑出视口）
+    cup = { x: pos[0], y: pos[1] - R, d: land.d };
     for (let b = 0; b < 6; b++) {
       const vy = -v[1] * 0.42, vx = v[0] * 0.22;
       if (vy < 0.9) break;
       const dt = 2 * vy / G;
-      segs.push({ kind: 0, t0: t, t1: t + dt, x: pos[0], y: pos[1], vx, vy, soft: 1 });
+      segsAll[landBall].push({ kind: 0, t0: t, t1: t + dt, x: pos[0], y: pos[1], vx, vy, soft: 1 });
       pos = [pos[0] + vx * dt, pos[1]];
       v = [vx, -vy];
       t += dt;
     }
     Tend = Math.max(t + 1.5, (plan.videoEnd ?? beats.duration));
     cup.rest = [pos[0], pos[1]];
-    cup.tLand = hits[hits.length - 1].t + (segs.find(s => s.t0 === hits[hits.length - 1].t)?.t1 - hits[hits.length - 1].t || beat);
+    cup.tLand = hits[hits.length - 1].t + (segsAll[landBall].find((s) => s.t0 === hits[hits.length - 1].t)?.t1 - hits[hits.length - 1].t || beat);
   }
-  segs.push({ kind: 2, t0: t, t1: Tend + 10, x: pos[0], y: pos[1] });
+  segsAll[landBall].push({ kind: 2, t0: t, t1: Tend + 10, x: pos[0], y: pos[1] });
 
-  // 同段落里相邻道具互相让开
+  // 同段落里相邻道具互相让开（道具是同一面墙上的东西，跨球也一起让）
   for (let i = 0; i < hits.length; i++) {
     const sh = PROPS[hits[i].prop];
     let nn = 1e9;
     for (let j = Math.max(0, i - 40); j < Math.min(hits.length, i + 40); j++) {
-      if (j !== i) nn = Math.min(nn, Math.hypot(hits[i].cx - hits[j].cx, hits[i].cy - hits[j].cy) - (hits[j].cr - PROPS[hits[j].prop].rad * hits[j].s * 0) * 0 );
+      if (j !== i) nn = Math.min(nn, Math.hypot(hits[i].cx - hits[j].cx, hits[i].cy - hits[j].cy) - (hits[j].cr - PROPS[hits[j].prop].rad * hits[j].s * 0) * 0);
     }
     hits[i].s = Math.min(hits[i].s, clamp((nn - 0.07) / (2 * sh.rad), sh.smin, 1));
   }
-  const finalObst = obst.filter(o => o.id < 0);
+  const owner = new Map();
+  for (const h of hits) owner.set(h.id, h.ball);
+  // 多球的弹道与道具交错生成：后放的道具可能正好压在别的球已经画好的弹道上（生成时看不到）。
+  // 只收缩道具尺寸、不动碰撞时刻与接触点，把跨球穿模修掉；单球不进这段，逐点保持旧版。
+  if (NB > 1) {
+    const foreign = smp.filter((s) => s.a >= 0);
+    for (let pass = 0; pass < 2; pass++) {
+      let changed = false;
+      for (const h of hits) {
+        const sh = PROPS[h.prop];
+        if (h.s <= sh.smin + 1e-6) continue;
+        const near = foreign.filter((s) => owner.get(s.a) !== h.ball && Math.abs(s.x - h.cx) < 1.6 && Math.abs(s.y - h.cy) < 1.6);
+        if (!near.length) continue;
+        let good = h.s;
+        for (let step = 1; step <= 8; step++) {
+          const cand = sh.smin + (h.s - sh.smin) * (1 - step / 8);
+          const o = setGeom({ ...h, s: cand });
+          if (near.some((s) => surfDist(o, s.x, s.y) < R * 0.9)) continue;
+          good = cand;
+        }
+        if (good < h.s - 1e-6) { h.s = good; setGeom(h); changed = true; }
+      }
+      if (!changed) break;
+    }
+  }
+  const finalObst = obst.filter((o) => o.id < 0);
   for (const h of hits) finalObst.push(setGeom(h));
   let pen = 0;
   const byY = finalObst.slice().sort((a, b) => b.y - a.y);
@@ -760,82 +1000,145 @@ function generate(plan, ev, beats, seed, d0, items) {
       if (surfDist(o, s.x, s.y) < R * 0.9) { pen++; break; }
     }
   }
-  return { seed, d0, T0, T1: Tend, beat, hits, segs, rails, cup, loop, gate, items, obst: finalObst, smp, soft, pen, violations: soft + pen };
+  // 跨球穿模：某颗球的弹道线穿过**别人**的道具（自己的道具不算：那是碰撞本身）
+  let penCross = 0;
+  for (const s of sm) {
+    if (!(s.a >= 0)) continue;          // 轨道 / 挡销的采样不属于任何一颗球（a<0），不计球与球的穿模
+    const bk = owner.get(s.a);
+    for (const o of finalObst) {
+      if (o.id < 0) continue;
+      const ow = owner.get(o.id);
+      if (ow === undefined || ow === bk) continue;
+      if (surfDist(o, s.x, s.y) < R * 0.9) { penCross++; break; }
+    }
+  }
+  return {
+    seed, d0, T0, T1: Tend, beat, hits, segs: segsAll[0], rails, cup, loop, gate, items, obst: finalObst, smp, soft, pen, penCross,
+    violations: soft + pen, split: plan.split || 'count', ballCount: NB,
+    balls: specs.map((sp, k) => ({
+      id: sp.id, band: sp.band, name: sp.name, color: sp.color || null, radius: sp.radius, melody: !!sp.melody,
+      start: startPos(k), segs: segsAll[k], hits: hits.filter((h) => h.ball === sp.id), n: sp.idx.length,
+      out: !!st[k].out, exitAt: st[k].out ? st[k].t : null,
+    })),
+  };
 }
 
 // ---------------------------------------------------------------- 运行时：位置 / 自转 / 镜头
 
+// 一维高斯平滑（sigma 以采样数为单位；src 两端各留 pad 个采样作余量）
+function gaussArr(src, sigma, pad) {
+  const n = src.length, out = new Float64Array(n - 2 * pad);
+  const K = Math.max(1, Math.ceil(sigma * 2.6));
+  const w = new Float64Array(2 * K + 1);
+  let tot = 0;
+  for (let j = -K; j <= K; j++) { const a = Math.exp(-(j * j) / (2 * sigma * sigma)); w[j + K] = a; tot += a; }
+  for (let m = pad; m < n - pad; m++) {
+    let acc = 0;
+    for (let j = -K; j <= K; j++) acc += src[clamp(m + j, 0, n - 1)] * w[j + K];
+    out[m - pad] = acc / tot;
+  }
+  return out;
+}
+
+// 三角窗（±K 采样）抹平最后一次抖动
+function triArr(src, K) {
+  const n = src.length, out = new Float64Array(n);
+  for (let m = 0; m < n; m++) {
+    let a = 0, w = 0;
+    for (let j = -K; j <= K; j++) { const ww = K + 1 - Math.abs(j); a += src[clamp(m + j, 0, n - 1)] * ww; w += ww; }
+    out[m] = a / w;
+  }
+  return out;
+}
+
 export function attach(lv) {
   registerPics(lv.pics);
-  const { segs, T0, T1 } = lv;
-  const posRaw = (tau) => {
+  const { T0, T1 } = lv;
+  const balls = lv.balls && lv.balls.length
+    ? lv.balls
+    : [{ id: 0, band: 0, radius: 1, segs: lv.segs, hits: lv.hits }];
+  lv.balls = balls;
+  lv.ballCount = balls.length;
+  const rails = lv.rails;
+  const posRawOf = (segs) => (tau) => {
     let lo = 0, hi = segs.length - 1;
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (segs[m].t0 <= tau) lo = m; else hi = m - 1; }
     const s = segs[lo];
-    if (s.kind === 1) return railAt(lv.rails[s.rail], clamp(tau, s.t0, s.t1));
+    if (s.kind === 1) return railAt(rails[s.rail], clamp(tau, s.t0, s.t1));
     if (s.kind === 2) return [s.x, s.y];
     const dt = clamp(tau, s.t0, s.t1) - s.t0;
     return [s.x + s.vx * dt, s.y + s.vy * dt - 0.5 * G * dt * dt];
   };
-  lv.posAt = posRaw;
-  // 循环片：把球的路线当成周期的（下一圈 = 这一圈整体挪到“开头副本”的位置），镜头在首尾两头才接得上
+  // 循环片：把主球的路线当成周期的（下一圈 = 这一圈整体挪到“开头副本”的位置），镜头在首尾两头才接得上
   const lp = lv.loop, L = T1 - T0;
-  const posExt = !lp ? posRaw : (tau) => {
-    if (tau < T0) { const p = posRaw(tau + L); return [p[0] - lp.dx, p[1] - lp.dy]; }
-    if (tau > T1) { const p = posRaw(tau - L); return [p[0] + lp.dx, p[1] + lp.dy]; }
-    return posRaw(tau);
-  };
+  const exts = balls.map((b, k) => {
+    const raw = posRawOf(b.segs);
+    b.posAt = raw;
+    if (!lp || k > 0) return raw;
+    return (tau) => {
+      if (tau < T0) { const p = raw(tau + L); return [p[0] - lp.dx, p[1] - lp.dy]; }
+      if (tau > T1) { const p = raw(tau - L); return [p[0] + lp.dx, p[1] + lp.dy]; }
+      return raw(tau);
+    };
+  });
+  lv.posAt = balls[0].posAt;
 
-  const N = Math.ceil((T1 - T0) * 240), h = (T1 - T0) / N;
-  const spin = new Float64Array(N + 1);
-  let prev = posRaw(T0);
-  for (let i = 1; i <= N; i++) {
-    const p = posRaw(T0 + i * h);
-    spin[i] = spin[i - 1] - (p[0] - prev[0]) / R;
-    prev = p;
-  }
-  // 循环片：最后那一段长长的下落里把球多转（少转）一点，落地时花纹朝向和第一帧一样
-  const rem = lp ? spin[N] - Math.round(spin[N] / (2 * Math.PI)) * 2 * Math.PI : 0;
-  lv.spinAt = (tau) => {
-    const f = clamp((tau - T0) / h, 0, N - 1e-6), i = Math.floor(f);
-    let s = spin[i] + (spin[i + 1] - spin[i]) * (f - i);
-    if (rem) { const u = clamp((tau - lp.tLeave) / (lp.tLand - lp.tLeave), 0, 1); s -= rem * u * u * (3 - 2 * u); }
-    return s;
-  };
+  // 自转：每颗球按自己的横向位移积分（球在墙上滚，花纹跟着走）
+  balls.forEach((b, k) => {
+    const raw = b.posAt;
+    const N = Math.ceil((T1 - T0) * 240), h = (T1 - T0) / N;
+    const spin = new Float64Array(N + 1);
+    let prev = raw(T0);
+    for (let i = 1; i <= N; i++) {
+      const p = raw(T0 + i * h);
+      spin[i] = spin[i - 1] - (p[0] - prev[0]) / R;
+      prev = p;
+    }
+    // 循环片：最后那一段长长的下落里把球多转（少转）一点，落地时花纹朝向和第一帧一样
+    const rem = lp && k === 0 ? spin[N] - Math.round(spin[N] / (2 * Math.PI)) * 2 * Math.PI : 0;
+    b.spinAt = (tau) => {
+      const f = clamp((tau - T0) / h, 0, N - 1e-6), i = Math.floor(f);
+      let s = spin[i] + (spin[i + 1] - spin[i]) * (f - i);
+      if (rem) { const u = clamp((tau - lp.tLeave) / (lp.tLand - lp.tLeave), 0, 1); s -= rem * u * u * (3 - 2 * u); }
+      return s;
+    };
+  });
+  lv.spinAt = balls[0].spinAt;
 
-  // 镜头：上下跟得紧（σ 0.3 s）；左右几乎不跟球，只跟着“两列道具的中线”慢慢走（σ 2.4 s）——
-  // 球在画面里左右弹，墙上的整句歌词才不会被甩出画面。但球不能离画面中线超过 2.0（滚轨道时会横着跑很远），
-  // 超了就把镜头拉过去，再轻轻抹平
-  const M = Math.ceil((T1 - T0) * 60), hc = (T1 - T0) / M, sx = lv.camSx ?? 2.4, sy = 0.3, lead = 0.1, step = 1 / 20;
-  const W = Math.ceil(sx * 2.6 / step), LIM = 2.0;
-  const cam = new Float64Array((M + 1) * 2), raw = new Float64Array(M + 1);
-  for (let m = 0; m <= M; m++) {
-    let ax = 0, ay = 0, wx = 0, wy = 0;
-    const tc = T0 + m * hc + lead;
-    for (let j = -W; j <= W; j++) {
-      const o = j * step, p = posExt(tc + o);
-      const a = Math.exp(-o * o / (2 * sx * sx));
-      ax += p[0] * a; wx += a;
-      if (Math.abs(o) < 1) { const b = Math.exp(-o * o / (2 * sy * sy)); ay += p[1] * b; wy += b; }
+  // 镜头：单球时与原来同口径；多球时 x / y 取「当前在场球」的平均，左右限幅以在场球的中线为准，
+  // 上下跟得紧（σ 0.3 s）。已滑出视口的球（out=true）不再参与包络，否则会把镜头拖进空白。
+  const M = Math.ceil((T1 - T0) * 60), hc = (T1 - T0) / M, sx = lv.camSx ?? 2.4, sy = 0.3, LIM = 2.0;
+  const pad = Math.ceil(3.2 / hc);
+  const X = [], Y = [], exitAt = balls.map((b) => (Number.isFinite(b.exitAt) ? b.exitAt : null));
+  for (const ext of exts) {
+    const xs = new Float64Array(M + 1 + 2 * pad), ys = new Float64Array(M + 1 + 2 * pad);
+    for (let m = -pad; m <= M + pad; m++) {
+      const q = ext(T0 + m * hc + 0.1);
+      xs[m + pad] = q[0]; ys[m + pad] = q[1];
     }
-    const bx = posExt(tc)[0];
-    raw[m] = clamp(ax / wx, bx - LIM, bx + LIM);
-    cam[m * 2 + 1] = ay / wy;
+    X.push(xs); Y.push(ys);
   }
-  const K = 27;      // ±0.45 s 的三角窗
+  const meanX = new Float64Array(M + 1), midX = new Float64Array(M + 1), meanY = new Float64Array(M + 1);
   for (let m = 0; m <= M; m++) {
-    let a = 0, w = 0;
-    for (let j = -K; j <= K; j++) {
-      const ww = K + 1 - Math.abs(j);
-      let q = m + j, sh = 0;
-      if (!lp) q = clamp(q, 0, M); else if (q < 0) { q += M; sh = -lp.dx; } else if (q > M) { q -= M; sh = lp.dx; }
-      a += (raw[q] + sh) * ww; w += ww;
+    const tau = T0 + m * hc + 0.1;
+    let ax = 0, ay = 0, mn = 1e9, mx = -1e9, cnt = 0;
+    for (let k = 0; k < X.length; k++) {
+      if (exitAt[k] !== null && tau > exitAt[k]) continue;
+      const x = X[k][m + pad], y = Y[k][m + pad];
+      ax += x; ay += y; if (x < mn) mn = x; if (x > mx) mx = x;
+      cnt++;
     }
-    cam[m * 2] = a / w;
+    if (!cnt) { ax = X[0][m + pad]; ay = Y[0][m + pad]; mn = mx = ax; cnt = 1; }
+    meanX[m] = ax / cnt; meanY[m] = ay / cnt; midX[m] = (mn + mx) / 2;
   }
+  const gx = gaussArr(meanX, sx / hc, 0);
+  const raw = new Float64Array(M + 1);
+  for (let m = 0; m <= M; m++) raw[m] = clamp(gx[m], midX[m] - LIM, midX[m] + LIM);
+  const camX = triArr(raw, 27);                 // ±0.45 s 的三角窗
+  const camY = gaussArr(meanY, sy / hc, 0);
   lv.camAt = (tau) => {
     const f = clamp((tau - T0) / hc, 0, M - 1e-6), i = Math.floor(f), u = f - i;
-    return [cam[i * 2] + (cam[i * 2 + 2] - cam[i * 2]) * u, cam[i * 2 + 1] + (cam[i * 2 + 3] - cam[i * 2 + 1]) * u];
+    return [camX[i] + (camX[i + 1] - camX[i]) * u, camY[i] + (camY[i + 1] - camY[i]) * u];
   };
   // 按时间找最近一次碰撞
   lv.hitBefore = (tau) => {

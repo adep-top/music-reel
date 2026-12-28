@@ -459,6 +459,22 @@ export class Stage {
     this.tmpColor = new THREE.Color();
   }
 
+  // 清掉上一关的球：材质/纹理逐球 dispose，几何本关共享、随最后一颗 dispose；避免 setLevel 复用泄漏。
+  _disposeBalls() {
+    if (!this.balls) return;
+    for (const b of this.balls) {
+      this.scene.remove(b.group);
+      b.mat.dispose();
+      b.tex.map.dispose();
+      b.tex.emissive.dispose();
+    }
+    if (this._ballGeo) this._ballGeo.dispose();
+    if (this.ballLight) this.scene.remove(this.ballLight);
+    this.balls = null;
+    this.ballById = null;
+    this._ballGeo = null;
+  }
+
   async setLevel(level, base = '', opts = {}) {
     const lv = this.level = level, meta = lv.meta, scene = this.scene;
     const root = this.root = new THREE.Group();
@@ -556,26 +572,44 @@ export class Stage {
     this.stickersReady = stickersReady;      // 导出/预检要等它（全解完）
     this.stickerTiming = stickerTiming;
 
-    // 球
-    const ballColor = meta.ball?.color || '#2f7df6';
-    const tex = ballTextures(ballColor);
-    this.ball = new THREE.Group();
-    this.spin = new THREE.Group();
-    const ballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(R, 48, 32),
-      new THREE.MeshPhysicalMaterial({
+    // 多球（M3）：按 lv.balls 建 N 个独立球组（球体 + 独立材质/纹理）；几何在本关所有球之间共享。
+    // N=1 时位置/自转/外观/镜头与改动前逐像素一致。视觉半径 = 0.3 × radius，物理半径 R 不变。
+    this._disposeBalls();
+    const baseBallColor = meta.ball?.color || '#2f7df6';
+    const ballSpecs = lv.balls && lv.balls.length
+      ? lv.balls
+      : [{ id: 0, radius: 1, melody: false, color: null, posAt: lv.posAt, spinAt: lv.spinAt }];
+    const ballGeo = new THREE.SphereGeometry(R, 48, 32);
+    this._ballGeo = ballGeo;
+    this.balls = ballSpecs.map((b) => {
+      const colorHex = b.color || baseBallColor;
+      const tex = ballTextures(colorHex);
+      const group = new THREE.Group();
+      const spin = new THREE.Group();
+      const mesh = new THREE.Mesh(ballGeo, new THREE.MeshPhysicalMaterial({
         map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff, emissiveIntensity: 0.55,
         roughness: 0.16, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 3,
-      }),
-    );
-    ballMesh.rotation.set(1.1, 0, 0.5);
-    ballMesh.castShadow = true;
-    this.spin.add(ballMesh);
-    this.ball.add(this.spin);
-    this.ballLight = new THREE.PointLight(new THREE.Color(ballColor), 0.5, 2.6, 1.8);
-    this.ballLight.position.set(0, 0, -0.25);
-    this.ball.add(this.ballLight);
-    scene.add(this.ball);
+      }));
+      mesh.rotation.set(1.1, 0, 0.5);
+      mesh.castShadow = true;
+      spin.add(mesh);
+      group.add(spin);
+      group.scale.setScalar(b.radius || 1);
+      scene.add(group);
+      return {
+        spec: b, id: b.id, melody: !!b.melody,
+        colorHex, color: new THREE.Color(colorHex),
+        group, spin, mesh, mat: mesh.material, tex,
+      };
+    });
+    this.ballById = new Map(this.balls.map((x) => [x.id, x]));
+    // 兼容旧引用（单球路径）：0 号球即旧版那一颗
+    this.ball = this.balls[0].group;
+    this.spin = this.balls[0].spin;
+    // 单盏球灯：不随球数加灯（多灯会重编 shader、拉长建台），每帧跟随最近一次碰撞所属的球
+    this.ballLight = new THREE.PointLight(new THREE.Color(baseBallColor), 0.5, 2.6, 1.8);
+    this.ballLight.position.set(0, 0, ZB - 0.25);
+    scene.add(this.ballLight);
 
     const isDark = this.isDark = meta.themeMode === 'dark' || isDarkHex(lv.secs[0]?.wall || meta.wall);
     this.hitStyle = meta.hitStyle || 'flash';
@@ -761,9 +795,12 @@ export class Stage {
     const lv = this.level, meta = lv.meta, secs = lv.secs, v = this.view;
     t = clamp(t, lv.T0, lv.T1);
     const fxs = this.fxState(t);
-    const [bx, by] = lv.posAt(t);
-    this.ball.position.set(bx, by, ZB);
-    this.spin.rotation.z = lv.spinAt(t);
+    // 每颗球各自查表取位置与自转（N=1 时即 lv.posAt / lv.spinAt，与旧版一致）
+    for (const b of this.balls) {
+      const p = b.spec.posAt ? b.spec.posAt(t) : [0, 0];
+      b.group.position.set(p[0], p[1], ZB);
+      b.spin.rotation.z = b.spec.spinAt ? b.spec.spinAt(t) : 0;
+    }
 
     // 墙色、光线跟着段落走
     const wc = this.tmpColor.copy(this.wallCols[0]);
@@ -791,13 +828,22 @@ export class Stage {
     const yaw = (co.yaw ?? 0.17) * Math.sin(this.sway[0] * t + 0.4) + v.yaw;
     const pitch = (co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch;
     const roll = (co.roll ?? 0.05) * Math.sin(this.sway[2] * t + 2.2);
+    // 冲击归属：取最近一次碰撞所属的那颗球；旋律球（melody=true）冲击强度 ×2，其余 ×1
     let punch = 0;
+    let ownerBall = this.balls[0] || null;
     const hi = lv.hitBefore(t);
     if (hi >= 0) {
       const h = lv.hits[hi], age = t - h.t;
-      if (h.acc > 0.45) punch = (co.punch ?? 0.014) * h.acc * Math.exp(-age / 0.11);
+      ownerBall = this.ballById.get(h.ball) || this.balls[0] || null;
+      if (h.acc > 0.45) {
+        const mul = ownerBall && ownerBall.melody ? 2 : 1;
+        punch = (co.punch ?? 0.014) * h.acc * mul * Math.exp(-age / 0.11);
+      }
     }
-    const tx = cx + v.dx, ty = cy - 0.9 + v.dy, tz = 0.5, dist = this.dist / v.zoom * (1 - punch);
+    // 多球视距适度拉远：dist = base × (1 + 0.10 × (ballCount − 1))；N=1 系数为 1，与旧版一致
+    const bc = lv.ballCount || this.balls.length;
+    const distFactor = 1 + 0.10 * (bc - 1);
+    const tx = cx + v.dx, ty = cy - 0.9 + v.dy, tz = 0.5, dist = this.dist / v.zoom * (1 - punch) * distFactor;
     const cam = this.camera;
     cam.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), tz + dist * Math.cos(yaw) * Math.cos(pitch));
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);
@@ -807,6 +853,15 @@ export class Stage {
     this.sun.position.set(tx, ty, 0).addScaledVector(LIGHT_DIR, 45);
     this.sun.target.position.set(tx, ty, 0);
     this.sun.target.updateMatrixWorld();
+
+    // 单盏球灯跟随最近一次碰撞所属的球（颜色取该球）；N=1 时即旧版那盏固定在球上的灯
+    if (this.ballLight) {
+      const ob = ownerBall || this.balls[0];
+      if (ob) {
+        this.ballLight.position.set(ob.group.position.x, ob.group.position.y, ZB - 0.25);
+        this.ballLight.color.copy(ob.color);
+      }
+    }
 
     const spanX = 9 * Math.max(1, cam.aspect) + 4;
     for (const c of this.cull) {
@@ -1194,5 +1249,11 @@ export class Stage {
       c.m.position.y = c.y + slide + pop * 0.035 * this.H * 0.5;
     }
     return true;
+  }
+
+  // 宿主 dispose 入口：回收球资源与 GL 上下文（host.html 卸载时调用）
+  dispose() {
+    this._disposeBalls();
+    try { this.renderer.dispose(); } catch { /* 忽略 */ }
   }
 }

@@ -106,3 +106,15 @@
 2. PAY-13：把积分中心升级为可深链的独立页面，补发票状态与移动端体验。
 3. PAY-14：后台化兑换码/发放与运营看板，替代静态 env 配置。
 4. 每项完成后更新 `https://music-reel.adep.top/`（涉及平台侧则同时更新 `https://adep.top/`）并提交/推送。
+
+## P6 —— 多球引擎与分球策略（2026-12-28 拍板，M1~M5）
+
+> 来源：`docs/design-multi-balls.md` v3（已拍板）。默认走"按声部分球"，A 档按数量保留可切换。
+
+| ID | 事项 | 目标与范围 | 验收标准 | 依赖 / 状态 |
+| --- | --- | --- | --- | --- |
+| MB-1 | 多球骨架（M1） | `level.js` 单状态机拆 N 状态机、道具带 `ball` 属主、`lv.balls[]`、链 0 独占轨道；`mdPlan` 轮转分链（A 档） | `verify:multi-balls` 248/248；`verify:drop-hits` 23/23 不回归 | P2-78 / ✅（v3.126） |
+| MB-2 | 声部分球（M2） | `analyzeBands`（STFT 4 带 / zΔ 归属 / 2s 窗口活跃声部 / 7 音滑动众数 / 旋律球判定）+ B 档 plan + `songs.bands_json` 缓存 | `verify:bands` 29/29；hx 236 起音实测 199ms / 3 活跃声部 / 旋律=和声 / 换手 45%→12% | MB-1 / ✅（v3.126） |
+| MB-3 | 渲染与相机（M3） | 多 ball group、球径球色按 band、包络相机（旋律球推镜加倍）、球灯跟最近碰撞 | 浏览器真链路多球可见 + `__dropTiming.perBall` 观测；390×844 双帧留 M5 | MB-1 / ✅（v3.126） |
+| MB-4 | 交互与缓存（M4） | 分球方式（按声部/按数量）+ 球数步进 + 声部说明行 + 指纹加 `split/balls/off` + `__dropTiming` 观测 + 文档四件套回写 | 切策略/改球数/禁用声部真重建且 `hits` 守恒；指纹隔离；`LEVEL_VERSION` 3 / `md-v18` | MB-2 / ✅（v3.126） |
+| MB-5 | 真机与导出（M5） | 250 关快照基线重建、导出/报告/分享回归、手机帧率与听感、巡检、`bands_json` 线上迁移 | 本地 `verify:drop` / `verify:determinism` / `verify:export-pay` 全绿（含四帧/导出/分享/`bands_json` 回写命中）；待线上迁移+发版后 `verify:prod-markers`、250 关快照与真机记录 | MB-4 / ⏳ |
