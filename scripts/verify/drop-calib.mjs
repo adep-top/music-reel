@@ -133,7 +133,9 @@ const dragInfo = await page.evaluate(() => {
   const lines = window.__dropData?.lyrics?.lines || []
   const k = lines.findIndex((l) => l.t0 > t.T0 + 0.5 && l.t0 < t.T1 - 2)
   if (k < 0) return null
-  const wave = document.querySelector('.wave').getBoundingClientRect()
+  const el = document.querySelector('.wave')
+  el.scrollIntoView({ block: 'center' })
+  const wave = el.getBoundingClientRect()
   const x01 = (lines[k].t0 - t.T0) / (t.T1 - t.T0)
   return { k, t0: lines[k].t0, x: wave.left + x01 * wave.width, y: wave.top + wave.height * 0.4, w: wave.width }
 })
