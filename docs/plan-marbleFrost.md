@@ -336,6 +336,23 @@
 
 **取舍与限制**：吸底仅 ≤760px 生效，平板 761–980px 保持流式头部布局；首屏舞台未就绪过渡期按钮可能仍置灰（既有守卫行为，门禁断言稳态 enabled）；iOS Safari / Android Chrome 真机未接入，真机验证沿用既有待补测口径。未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽阈值。评审记录 `docs/reviews/round-12/round-12-review.md`；线上复测结果 `docs/reviews/round-12-result.md`。
 
+## 运维项 12（v3.123）陈旧快照基线复核 + Gitea origin 502 根因确认 ✅（2026-12-28）
+
+**背景**：接手时收到的现状为「本机 `output/bench/snapshot-baseline.json` 12-22 生成，对当前源码 250/250 关不一致」「`git.a.jajabjbj.top:6602` 经 `/etc/hosts` 解析到 100.64.0.4 时 nginx 上游 502，存活 Gitea 在 100.64.0.5」；要求先确认无排布回归再刷新基线、修复/明确 origin 解析方案后直接 `git push origin main` 验证。
+
+**快照基线结论（先核对后刷新，不为变绿直接覆盖）**：
+- 旧基线（`snapshot-after-p248.json` 同口径，4,109,579B）与当前源码复算 250/250 关、hits/secs/stickers/decals 全部有差异；差异与既定需求变更一致而非退化：v3.109（每拍 1 个真实拍点、禁虚构半拍）、v3.111（零插值）、v3.112（不抽稀 130ms 密集音节 + 轨道只在真空档，开局清 4 拍）。
+- 量化核对：52 拍 90 关 `64→51`、120 拍 80 关 `137–149→119`、312 拍 80 关 `361–373→311`；全部 38,990 个碰撞点距合成真实起音最大误差 `0.00046s`、离拍 0 个；`T0/T1/loop` 与 `secs` 条数 250/250 不变，`stickers` 条数仅 6 关 ±1、`decals` 条数 42 关变化（碰撞落点收敛后随机序列位移，无丢片/多片异常）。
+- 本机基线已在 18:11 刷新为 sha256 `6f24f348f51e3f7bd27204102a29715bdfe0eff05633ec355373a452306c5177`（3,593,767B）；按流程复跑 `bun run marble:snapshot --write`（当前 sha == 新 sha，86,670ms）与 `bun run marble:snapshot`（86,010ms）均 250/250、skipped 0、逐字段一致。
+
+**Gitea origin 502 根因与正确解析方案**：
+- hp2（100.64.0.4）vhost `/data/1panel/www/conf.d/git.a.jajabjbj.top.conf` 为 `listen 6602 ssl http2; proxy_pass http://127.0.0.1:3000; proxy_set_header Host $http_host`，配置本身正确；`curl -H 'Host: git.a.jajabjbj.top' https://127.0.0.1:6602/` 返回 502 是因为切回主 Gitea 后 hp2 `gitea`（与 `act_runner`）容器 `Exited (0) 2 hours ago`、宿主 3000 无监听，属热备停机预期态，不是上游配置错误，故不修改 hp2 nginx、不启停热备容器（避免影响其他服务与数据一致性）。
+- 正确解析方案已在本机生效：`/etc/hosts`（12-28 17:42）`100.64.0.5 git.a.jajabjbj.top`、`~/.ssh/config`（12-28 16:31）`Host git.a.jajabjbj.top → HostName 100.64.0.5`（回指现役主 Gitea，故障时才用 `ops/gitea-failover.sh --target=hp2` 切热备）。直连 `curl --noproxy '*' https://git.a.jajabjbj.top:6602/a/music-reel.git/info/refs?service=git-upload-pack` 200 `application/x-git-upload-pack-advertisement`（openresty + `i_like_gitea` cookie）；`git ls-remote origin main` 返回 `ddfb97f…`；`git push origin main` `Everything up-to-date`；无 `connect-tunnel.mjs` 进程与 6603 端口占用。
+
+**回归与取舍**：
+- `bun run verify:all -- --no-browser` exit 0（含 250 关快照步骤与生产 build：`index-ChBDkmER.js` / `Drop-CtJ2u4BE.js`、markers 8/8、sha=ddfb97f）；`bun run verify:prod-markers` 全绿（线上 sha=b064a967、8 标记 + 4 缓存头 + chunk 身份 + manifest/indexMd5 一致）。
+- 未改 `functions/`、`web/src/*`、`public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、`scripts/release/*`，不改用户可见文案；无前端/发布链路代码变更，按规范不触发 `bun run release`，线上保持 v3.122 身份。基线在 `output/` 不入库，CI/新克隆缺基线时 `verify:all` 照旧自动跳过。
+
 ## 运维项 11（v3.122 / 第 13 轮）release 链路 fake-ip DNS 兜底 ✅（2026-12-28）
 
 **背景**：本机 Clash TUN 把 `adep.top` 系域名解析为 fake-ip `198.18.0.150` 且间歇 TLS 超时；此前发布靠手工 `NODE_OPTIONS="--require /tmp/adep-dns-patch.cjs" bun run release`——/tmp 临时文件不入库、shell 引号易错、换机即丢。要求：补丁收进仓库、发布链路自动兜底，不再依赖 /tmp 与手工 NODE_OPTIONS；只在 fake-ip 环境（或显式 env 要求）启用，默认不做无条件全局劫持。
