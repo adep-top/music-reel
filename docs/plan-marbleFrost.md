@@ -1454,10 +1454,11 @@
 - `web/src/pages/Drop.vue`：读取顶层 `renderLyrics/genLyrics`；`prepareLyricsOnInit()` 建台前自动生成/自动精简/纯音乐清空；`applyAutoFitDrop()`、`enableLyricsFromPure()`、导入与 lrclib 自动精简、恢复歌曲歌词；顶部纯音乐说明卡与适配说明卡；`lyricsFit` 持久化；`__dropTiming.lyricsSource/lyricsOff/lyricsFit`。
 - `web/src/pages/Composer.vue`：`preRhythm` 真实节拍、async `applyAutoFit`（保留 LRC `[mm:ss.xx]`）、`[data-testid=composer-auto-fit]` 按钮、生成/渲染开关联动、上传 payload `renderLyrics: renderLyrics || genLyrics`。
 - `scripts/verify/verify-drop-lyrics.mjs`（新建，30 项：14 纯函数 + 16 浏览器）挂 `verify:drop-lyrics` 并接入 `verify:all`（`--unit` / `--browser` 分段）。
-- 评审文档：`docs/reviews/round-9.md` + 证据 `docs/reviews/round-9/shots/`；上线复测记录 `docs/reviews/round-9-result.md`。
+- 评审文档：`docs/reviews/round-9.md` + 证据 `docs/reviews/round-9/shots/`；上线复测记录 `docs/reviews/round-9-result.md` + `docs/reviews/round-9/online/`。
+- **线上复测（2026-12-28，commit 282575c）**：线上 43 项全过（hx 自动歌词 18 句/90 字、586 字自动精简 17 句/124 字、纯音乐 0 句一键启用、线上导出 2823 帧/75s、分享公开页 200 `text/html` 无泄漏）；390px 无溢出；非阻断 P2 后续：分享页首屏黑、导出 toast 贴底、二次重建遮罩。
 
 **验收结果**：
-- 本地 hx：自动生成 18 句/90 字、`lyricsSource=auto`；纯音乐 0 句无守卫、顶部说明卡可一键启用并自动精简；293 字/41 句自动精简 20 句/141 字、覆蓋率 1、刷新保持；上传页先精简保留 LRC 时间戳；导出 2823 帧/41.92MiB 成功并出报告卡与分享入口；390px 无横向溢出。
+- 本地 hx：自动生成 18 句/90 字、`lyricsSource=auto`；纯音乐 0 句无守卫、顶部说明卡可一键启用并自动精简；293 字/41 句自动精简 20 句/141 字、覆盖率 1、刷新保持；上传页先精简保留 LRC 时间戳；导出 2823 帧/41.92MiB 成功并出报告卡与分享入口；390px 无横向溢出。
 - `node scripts/verify/verify-drop-lyrics.mjs` 30/30、`verify:auto` 38/38、`verify:fast-song-guard` 全过、`verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`bun run build` 通过。`verify:drop:calib` 仅剩既有的「相位 +N 与提前 N 播放同一帧」已知项（v3.113 已在未改动 HEAD 复现同一失败）。
 
 **取舍与边界**：
