@@ -157,6 +157,52 @@ if (!unitOnly) {
     ok(!r.guard && /已按节拍生成/.test(r.fitNote), '显示自动生成说明卡且无守卫')
     ok(!r.exportDisabled, '导出按钮可用')
     ok(!/NaN|undefined|Infinity/.test(r.sideText), '侧栏无 NaN/undefined')
+
+    // P2-9：氛围词风格选择器——默认套生效、三套可点、切套即时换词且不破坏守卫/导出，刷新后保持
+    ok(r.timing?.lyricsStyle === 'default', '默认氛围词风格落库透出 lyricsStyle=default', r.timing?.lyricsStyle)
+    const chips = await page.evaluate(() => ['default', 'night', 'sea'].map((k) => ({
+      k, present: !!document.querySelector(`[data-testid=autolyric-style-${k}]`),
+      active: document.querySelector(`[data-testid=autolyric-style-${k}]`)?.getAttribute('aria-checked') === 'true',
+    })))
+    ok(chips.every((c) => c.present), '三套氛围词 chips 均渲染')
+    ok(chips.find((c) => c.k === 'default')?.active && chips.filter((c) => c.active).length === 1, '默认套 chip 为激活态')
+
+    const beforeTexts = JSON.stringify(r.timing?.lyricTexts || [])
+    const seqA = await page.evaluate(() => window.__dropBuildSeq || 0)
+    await page.getByTestId('autolyric-style-night').click()
+    await page.waitForFunction((x) => (window.__dropBuildSeq || 0) > x, seqA, { timeout: 60000 })
+    await page.waitForTimeout(700)
+    for (let i = 0; i < 3; i++) {
+      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
+      await page.waitForTimeout(500)
+    }
+    const r2 = await page.evaluate(() => ({
+      timing: window.__dropTiming,
+      guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
+      exportDisabled: !!document.querySelector('.export-btn')?.disabled,
+      active: document.querySelector('[data-testid=autolyric-style-night]')?.getAttribute('aria-checked'),
+    }))
+    ok(r2.timing?.lyricsStyle === 'night', '切到「夜色星河」后 lyricsStyle 持久化为 night')
+    ok(r2.active === 'true', '「夜色星河」chip 激活态')
+    ok(JSON.stringify(r2.timing?.lyricTexts || []) !== beforeTexts, '切套后歌词文字已替换为夜色星河词池')
+    ok(r2.timing?.lyrics > 0 && !r2.guard, '切套后仍无 E_TOTAL_CHARS 守卫')
+    ok(!r2.exportDisabled, '切套后导出按钮可用')
+    ok(!/NaN|undefined|Infinity/.test(JSON.stringify(r2.timing?.lyricTexts)), '切套后歌词无脏文本')
+
+    // 刷新后风格与歌词仍保持（drop.autoStyle 已回写服务端）
+    await page.waitForTimeout(900)
+    const afterSwitchTexts = JSON.stringify(r2.timing?.lyricTexts || [])
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
+    await page.waitForTimeout(900)
+    const r3 = await page.evaluate(() => ({
+      timing: window.__dropTiming,
+      guard: !!document.querySelector('.frost-guard'),
+      fitNote: (document.querySelector('[data-testid=lyric-fit-note]')?.innerText || '').replace(/\s+/g, ' '),
+    }))
+    ok(r3.timing?.lyricsStyle === 'night', '刷新后仍保持夜色星河风格（autoStyle 持久化读回一致）')
+    ok(JSON.stringify(r3.timing?.lyricTexts || []) === afterSwitchTexts, '刷新后歌词与切套后一致（确定性重建）')
+    ok(!r3.guard && /已按节拍生成/.test(r3.fitNote), '刷新后无守卫且说明卡仍在')
   }
 
   // B. 顶层 renderLyrics=false → 纯音乐模式（不读歌词、不触发 E_TOTAL_CHARS），可一键启用并自动精简

@@ -31,7 +31,7 @@ import { buildExportReport, reportFileName } from '../render/exportReport.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import { MARBLE_LIMITS, validateMarbleInput, guardVerdict, autoRepairLines, formatInputErrors } from '../render/marbleLimits.js'
-import { buildAutoLyrics } from '../autoLyrics.js'
+import { buildAutoLyrics, normalizeAutoStyle, AUTO_LYRIC_STYLES } from '../autoLyrics.js'
 import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
 import Icon from '../components/Icon.vue'
 import ShareDialog from '../components/ShareDialog.vue'
@@ -145,7 +145,7 @@ let wantAutoLyrics = false
 const cfg = reactive({
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, lyricsOrig: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
-  style: 'auto',
+  style: 'auto', autoStyle: 'default',
 })
 
 // 画风模板（v3.110 / P2-74）：auto 保持歌词驱动主题，其余锁定一套贴纸/道具/色板/氛围。
@@ -423,18 +423,39 @@ function toPureMusicDrop() {
   toast('已切到纯音乐模式（不渲染歌词 / 拨片）', 'success')
   scheduleRebuild(0)
 }
+function applyAutoLyricsResult(rep) {
+  cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
+  cfg.lineShifts = []
+  lyricsSource.value = 'auto'
+  lyricsFit.value = { auto: true, fitted: false, originalChars: rep.chars, keptChars: rep.chars, originalLines: rep.lines.length, keptLines: rep.lines.length, droppedChars: 0, splitCount: 0, coverage: 1 }
+  readOriginLines()
+}
+/** P2-9：切换自动歌词氛围词风格；仅对「自动生成」来源的歌词即时重建，导入/歌曲自带歌词不受影响。 */
+function switchAutoStyle(key) {
+  const k = normalizeAutoStyle(key)
+  if (k === cfg.autoStyle) return
+  const prev = cfg.autoStyle
+  cfg.autoStyle = k
+  if (lyricsSource.value !== 'auto') { scheduleRebuild(0); return }
+  const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache, style: k })
+  if (rep.ok && rep.lines?.length) {
+    applyAutoLyricsResult(rep)
+    const meta = AUTO_LYRIC_STYLES.find((s) => s.key === k)
+    toast(`已切换氛围词「${meta?.name || k}」：${rep.lines.length} 句 / ${rep.chars} 字`, 'success')
+    scheduleRebuild(0)
+  } else {
+    cfg.autoStyle = prev
+    toast('这一套暂时排不下，已保留当前歌词', 'error')
+  }
+}
 /** 从纯音乐模式切回歌词：有歌/已存歌词就恢复并自动适配；没有就按节拍生成氛围短句 */
 function enableLyricsFromPure() {
   cfg.lyricsOff = false
   let cur = readOriginLines()
   if (!cur.length) {
-    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache })
+    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache, style: cfg.autoStyle })
     if (rep.ok && rep.lines?.length) {
-      cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
-      cfg.lineShifts = []
-      lyricsSource.value = 'auto'
-      lyricsFit.value = { auto: true, fitted: false, originalChars: rep.chars, keptChars: rep.chars, originalLines: rep.lines.length, keptLines: rep.lines.length, droppedChars: 0, splitCount: 0, coverage: 1 }
-      readOriginLines()
+      applyAutoLyricsResult(rep)
       toast(`已启用歌词并生成 ${rep.lines.length} 句氛围短句`, 'success')
       scheduleRebuild(0)
       return
@@ -992,7 +1013,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       bpm: Math.round(bestData.beats.bpm * 10) / 10, hits: best.hits, secs: best.secs,
       T0: best.T0, T1: best.T1, camShift: Math.round(best.camShift * 100) / 100,
       sections: bestData.plan.sections.length, lyrics: bestData.lyrics?.lines?.length || 0,
+      lyricTexts: (bestData.lyrics?.lines || []).map((l) => String(l?.text || '')),
       lyricsSource: lyricsSource.value, lyricsOff: cfg.lyricsOff, lyricsFit: lyricsFit.value ? { ...lyricsFit.value } : null,
+      lyricsStyle: cfg.autoStyle,
       size: `${size.w}x${size.h}`, buildSeq: window.__dropBuildSeq,
       offsetMs: offMs(), snapped: bestData.alignStats?.snapped || 0,
       onsets: onsets.value.length, lineShifts: (cfg.lineShifts || []).filter((v) => v).length,
@@ -1655,6 +1678,7 @@ function loadCfgFrom(videoRow) {
   if (typeof d.lyricsOff === 'boolean') cfg.lyricsOff = d.lyricsOff
   else if (typeof top.renderLyrics === 'boolean') cfg.lyricsOff = !top.renderLyrics && !wantAutoLyrics
   cfg.style = normalizeDropStyle(d.style)
+  cfg.autoStyle = normalizeAutoStyle(d.autoStyle)
   cfgLoaded = true
 }
 
@@ -1668,7 +1692,7 @@ function saveCfg() {
       lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
       sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
       ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
-      style: styleKey.value,
+      style: styleKey.value, autoStyle: cfg.autoStyle,
     }
     // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
     api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
@@ -1690,13 +1714,9 @@ function prepareLyricsOnInit() {
   const hasCfg = Array.isArray(cfg.lyrics) && cfg.lyrics.length > 0
   const songLines = (song.value?.lyrics?.lines || []).filter((l) => String(l?.text || '').trim())
   if (!hasCfg && !songLines.length && wantAuto) {
-    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache })
+    const rep = buildAutoLyrics({ durationMs, rhythm: rhythmCache, style: cfg.autoStyle })
     if (rep.ok && rep.lines?.length) {
-      cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))
-      cfg.lineShifts = []
-      lyricsSource.value = 'auto'
-      lyricsFit.value = { auto: true, fitted: false, originalChars: rep.chars, keptChars: rep.chars, originalLines: rep.lines.length, keptLines: rep.lines.length, droppedChars: 0, splitCount: 0, coverage: 1 }
-      readOriginLines()
+      applyAutoLyricsResult(rep)
       return { kind: 'auto', lines: rep.lines.length, chars: rep.chars }
     }
     return null
@@ -2598,6 +2618,16 @@ onBeforeUnmount(() => {
             <b>{{ lyricsFit.auto ? '已按节拍生成歌词' : '歌词已自动适配' }}</b>
           </div>
           <p class="fit-text">{{ lyricsFitText }}</p>
+          <div v-if="lyricsFit.auto" class="auto-style-row" data-testid="auto-style-row">
+            <span class="dim">氛围词</span>
+            <button
+              v-for="s in AUTO_LYRIC_STYLES" :key="s.key" type="button"
+              class="style-chip" :class="{ active: cfg.autoStyle === s.key }"
+              :aria-checked="cfg.autoStyle === s.key" role="radio"
+              :data-testid="`autolyric-style-${s.key}`" :title="s.desc"
+              :disabled="loading || exporting" @click="switchAutoStyle(s.key)"
+            ><b>{{ s.name }}</b></button>
+          </div>
           <details v-if="lyricsFit.fitted && cfg.lyricsOrig?.length" class="orig-lyrics" data-testid="orig-lyrics-detail">
             <summary>查看原始歌词（{{ lyricsFit.originalChars }} 字 · {{ cfg.lyricsOrig.length }} 句）</summary>
             <ol>
@@ -3065,6 +3095,11 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 }
 .style-chip.active { border-color: rgba(143,212,255,.65); background: rgba(143,212,255,.14); box-shadow: 0 0 0 1px rgba(143,212,255,.25); }
 .style-chip:disabled { opacity: .55; cursor: default; }
+/* P2-9 自动歌词氛围词小 chips（复用画风模板 chip 配色，更矮、横排换行） */
+.auto-style-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
+.auto-style-row .dim { font-size: 12px; opacity: .7; margin-right: 2px; }
+.auto-style-row .style-chip { min-height: 34px; padding: 4px 10px; border-radius: 10px; }
+.auto-style-row .style-chip b { font-size: 12px; }
 .thumbs figcaption { font-size: 9px; opacity: .6; margin-top: 2px; text-align: center; }
 .good { color: #b6f2d2; }
 .spin { animation: spin 1s linear infinite; }

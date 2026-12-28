@@ -299,6 +299,23 @@
 
 **取舍与限制**：functions-only 发布不跑前端门禁，记 `skipped`（口径不适用）；门禁复用 worktree 内 `bun run verify:all`，其非浏览器硬门槛/浏览器 optional 口径与手动跑完全一致，未放宽任何既有阈值；本轮不改 `public/marble-drop/*`、未升 `CACHE_VERSION`。
 
+## P2-9（v3.120 / 第 11 轮）自动生成歌词多套氛围词 ✅（2026-12-28）
+
+**背景**：登记于 v3.116 之后「未纳入本轮的建议项」——无歌词自动生成的氛围短句此前只有单一词池，用户希望在纸墙内能换一套词风（温柔 / 夜色 / 海风之类）。
+
+**实现要点**：
+- `web/src/autoLyrics.js`：默认套 `AUTO_LYRIC_POOLS` 原文保留；新增 `AUTO_LYRIC_STYLES`（`default` 温柔晚风 / `night` 夜色星河 / `sea` 海风海岸，每套 5/4/3/2/1 字独立中文词池 + `name`/`desc`）与 `normalizeAutoStyle(key)`；`buildAutoLyrics({..., style})` 指定风格，返回值带 `style`；缺省/空值/非法 key 一律回落 `default`。选句、间隔、择优算法与词风解耦，切套只换文字，句数/字数由节拍与曲长决定。
+- `web/src/pages/Drop.vue`：`cfg.autoStyle` 进 `loadCfgFrom`/`saveCfg`（随 `config.drop` 持久化，防抖 700ms 落库）；`applyAutoLyricsResult()` 公共落词路径；`switchAutoStyle(key)` 归一化后仅对「自动生成」来源即时重建，失败回退原套并 toast；首建/纯音乐切回都传 `cfg.autoStyle`；说明卡下三枚风格 chips（`role=radio` + `aria-checked`，当前套高亮）；`__dropTiming` 增 `lyricsStyle` / `lyricTexts`。
+- `web/src/pages/Composer.vue`：上传页开关提示补「氛围词在纸墙内可换套」；旧版 `Editor.vue` 不传 style，保持默认套。
+
+**验收（本地实测）**：
+- 30s `piano-slow-fast.m4a` 夹具：三套各 10 句 / 40 字，`validateMarbleInput` 通过、40/40 片全排下、时间戳递增；示例句：夜色星河「夜色温柔 / 星子微光 / 月光漫山 / 银河轻流…」，海风海岸「海风轻吹 / 浪花拍岸 / 潮声入眠 / 海鸥掠浪…」。
+- 浏览器段：默认套 chip 激活；切夜色星河 → 文本整组替换、无守卫、导出可用；刷新后 `lyricsStyle=night` 且歌词逐字一致；390px 无横向溢出。
+- 门禁：`verify:auto` 150/0；`verify:drop-lyrics` 61 项（30 纯函数 + 31 浏览器）；回归 `verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`verify:determinism`、`verify:auto:e2e` 26/26、`verify:drop` 全绿、`bun run build` 通过。
+- 反证：夜色星河词池挂到默认池 → 2 项红（文本互异 + 独有句），恢复后 150/0。
+
+**取舍与限制**：切套不改句数/字数；极端短曲某套排不下时回退原套、不丢字不静默换套；风格只作用于自动生成歌词，导入/歌曲自带/lrclib 来源不受影响；不改 `functions/`、不碰 `public/marble-drop/*`（未升 `CACHE_VERSION`）、不碰扣费/积分/发票、不新增 npm 依赖、不放宽阈值。评审记录 `docs/reviews/round-11/`。
+
 ## P2-53（v3.78 / 第 80 轮）纸墙建台「可感知 + 可恢复」 ✅（2026-12-24）
 
 **背景**：现状 Drop.vue 只有静态文案（「正在搭建 3D 舞台…」「正在比选镜头最稳的一版…」），全仓没有「第 n / N 版」也没有硬编码 3；`host.build` 一次 await 无中间进度、无超时，可无限挂；失败遮罩只有「回作品库」链接，没有重试、没有换纯音乐、没有归因折叠。
