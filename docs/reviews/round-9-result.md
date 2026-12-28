@@ -53,3 +53,7 @@
 
 - 本轮循环结束条件已满足：**核心功能通过、无阻断或严重问题、线上版本稳定可用**。
 - 后续可排期的 P2 优化：分享页视频封面首屏、导出成功 toast 贴底、纸墙二次重建遮罩。
+## 4. 后续复查更正（v3.117 / P2-81，2026-12-28）
+
+1. **「分享公开页首屏黑屏」为误判，撤回该观察**：`functions/share.ts` 的 `renderSharePage` 已输出 `<video class="player" controls playsinline preload="metadata" poster="...">`，`poster` 与 `og:image` 同源且带 `?v=<updated_at>` 缓存击穿串；线上分享码 `73EYD4M8` 的封面 URL 经 `curl` 验证返回 `200 image/jpeg`（120938B，1080×1920），Playwright 等 `load` + 2.5s 后 `readyState=4`、截图显示封面正常（`/tmp/share-check.png`）。Round 9 的 `online-share-page.png` 是在 `domcontentloaded` 后立即截图、封面尚未加载完成所致，非站点缺陷；`verify-share.mjs` 已有 `poster == og:image` 同源一致、跟随 v2 封面等断言。本轮不改分享页代码。
+2. **导出成功 toast 贴底 / 纸墙二次重建遮罩**：保留为有效优化项，已在 v3.117 / P2-81 修复（纸墙桌面端 toast 改到顶栏下方居中；首建预装缓存起音 + 无缓存曲后台静默重建不再闪第二次整屏遮罩），结果见 `docs/reviews/round-10-result.md`。
