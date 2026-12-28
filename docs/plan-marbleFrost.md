@@ -1462,7 +1462,9 @@
 
 **实测（本地，89.9s / beats=300）**：夹具 485 字 / 41 句 → 适配后 **146 字 / 26 句**、**覆盖率 1.0**、分段 12 处、保留句最长 7 字、丢字 339；`validateMarbleInput` 通过；两次运行逐字一致。反证：多 1 字 → 2 失败（sha256 + 486 字）exit 1；删 1 行 → 5 失败（sha256 / 40 句 / 473 字 / 时间戳断档 / 覆盖率 0.85）exit 1，记录后恢复。`verify:drop-lyrics` 49 项（30 纯函数 + 19 浏览器）；浏览器段复用既有 30s 音频夹具，未新增音频文件。
 
-**回归**：`verify:drop-lyrics` 49/0、`verify:drop` 110/0、`bun run build` 通过（线上复测身份见发布记录）。
+**回归**：`verify:drop-lyrics` 49/0（30 纯函数 + 19 浏览器）、`verify:drop` 110/0、`bun run build` 通过。
+
+**发布与线上复测（2026-12-28，commit `56ab7f3`）**：发布门禁 `fullgate` passed（268,189ms / 44 步 / 0 失败 / exit 0，浏览器段 run，独立 dev 5199）；未改 `web/src/*`，chunk 与基线一致——线上 `index=index-C4zyQcRQ.js`、`drop=Drop-l12k_qvg.js`、sw `md-v17`、level 2，`chunkCheck/manifestCheck` 全等、`runtimeChanged=false`、`verificationComplete=true`；`verify:prod-markers` 全绿；冒烟首页 200、`/drop/<id>` SPA 回退 200、HTML 壳无脏文本。身份表 `output/release/2026-12-28T08-37-18-923Z/meta.json`，账本 `output/release/ledger.json`（sha `56ab7f34167c`）。
 
 ## P2-81 纸墙体验补丁：二次重建遮罩 / 歌词精简可逆 / 纸墙 toast / 门禁修红（v3.117）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
 
