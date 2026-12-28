@@ -117,4 +117,4 @@
 | MB-2 | 声部分球（M2） | `analyzeBands`（STFT 4 带 / zΔ 归属 / 2s 窗口活跃声部 / 7 音滑动众数 / 旋律球判定）+ B 档 plan + `songs.bands_json` 缓存 | `verify:bands` 29/29；hx 236 起音实测 199ms / 3 活跃声部 / 旋律=和声 / 换手 45%→12% | MB-1 / ✅（v3.126） |
 | MB-3 | 渲染与相机（M3） | 多 ball group、球径球色按 band、包络相机（旋律球推镜加倍）、球灯跟最近碰撞 | 浏览器真链路多球可见 + `__dropTiming.perBall` 观测；390×844 双帧留 M5 | MB-1 / ✅（v3.126） |
 | MB-4 | 交互与缓存（M4） | 分球方式（按声部/按数量）+ 球数步进 + 声部说明行 + 指纹加 `split/balls/off` + `__dropTiming` 观测 + 文档四件套回写 | 切策略/改球数/禁用声部真重建且 `hits` 守恒；指纹隔离；`LEVEL_VERSION` 3 / `md-v18` | MB-2 / ✅（v3.126） |
-| MB-5 | 真机与导出（M5） | 250 关快照基线重建、导出/报告/分享回归、手机帧率与听感、巡检、`bands_json` 线上迁移 | 本地 `verify:drop` / `verify:determinism` / `verify:export-pay` 全绿（含四帧/导出/分享/`bands_json` 回写命中）；待线上迁移+发版后 `verify:prod-markers`、250 关快照与真机记录 | MB-4 / ⏳ |
+| MB-5 | 真机与导出（M5） | 250 关快照基线重建、导出/报告/分享回归、手机帧率与听感、巡检、`bands_json` 线上迁移 | 250 关快照按新语义重建（hits/secs 0 差异，仅 stickers/decals 坐标漂移）；线上 `bands_json` 已迁移；functions 发 `2e80365`；前端发 `7260b10`（fullgate 49 步全绿，md-v18 / level 3），`verify:prod-markers` 全绿；真机帧率听感待用户手机实测 | MB-4 / ✅（v3.127） |
