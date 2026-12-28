@@ -8,7 +8,7 @@
 //   3）歌词自动获取（lrclib 免 key）/ LRC · SRT · VTT 导入
 //   4）分段方案可编辑（每段墙色 / 道具 / 节奏，改过的段标 auto:false）
 //   5）渲染前抽帧预检 + 平台安全区叠加 + 首尾无缝循环 + butterchurn 氛围底
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
@@ -16,11 +16,11 @@ import { DropStage, asExportEngine } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
-  DROP_STYLES, normalizeDropStyle, dropStyle, normalizeSplit, autoBallCount,
+  DROP_STYLES, normalizeDropStyle, dropStyle, normalizeSplit, resolveDropSplit, toDropBeats,
 } from '../render/mdPlan.js'
-import { analyzeBands, compactBandsResult, BAND_DEFS, BANDS_VERSION } from '../render/analyzeBands.js'
+import { analyzeBands, compactBandsResult, matchesBandCache } from '../render/analyzeBands.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
-import { manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
+import { splitLayoutSignature, manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -159,25 +159,21 @@ const bandInfo = ref(null)
 const bandStatus = ref('none')   // none | cache | computed
 const bandMs = ref(0)
 const splitKey = computed(() => normalizeSplit(cfg.split))
-const ballsAuto = computed(() => Math.max(1, Math.min(4, autoBallCount((rhythmCache?.beats || []).map((v) => Number(v) / 1000)))))
-const activeBands = computed(() => (bandInfo.value?.active || []).map((b) => (bandInfo.value?.bands || [])[b]).filter(Boolean))
-const bandCounts = computed(() => {
-  const c = [0, 0, 0, 0]
-  for (const b of bandInfo.value?.assign || []) if (Number.isInteger(b) && b >= 0 && b < 4) c[b]++
-  return c
-})
-const splitEffective = computed(() => {
-  const k = splitKey.value
-  if (k === 'auto') return bandInfo.value ? 'bands' : 'count'
-  if (k === 'bands' && !bandInfo.value) return 'count'
-  return k
-})
-const ballsEffective = computed(() => {
-  if (splitEffective.value === 'bands') {
-    const disabled = new Set(cfg.disabledBands || [])
-    return Math.max(1, (bandInfo.value?.active || []).filter((b) => bandCounts.value[b] > 0 && !disabled.has(b)).length)
-  }
-  return Number.isInteger(cfg.balls) && cfg.balls > 0 ? Math.min(6, cfg.balls) : ballsAuto.value
+const splitBeats = shallowRef(null)
+const selection = computed(() => splitBeats.value && resolveDropSplit(splitBeats.value, {
+  split: splitKey.value, balls: cfg.balls, disabledBands: cfg.disabledBands, bandInfo: bandInfo.value,
+}))
+const ballsAuto = computed(() => selection.value?.ballsAuto ?? 1)
+const splitEffective = computed(() => selection.value?.split ?? 'count')
+const ballsEffective = computed(() => selection.value?.count ?? 1)
+const activeBands = computed(() => (bandInfo.value?.active || []).map(b => bandInfo.value.bands[b]))
+const enabledBands = computed(() => activeBands.value.filter(b => !cfg.disabledBands.includes(b.id)))
+const splitFallback = computed(() => {
+  if (splitKey.value === 'count' || splitEffective.value === 'bands' || !splitBeats.value) return ''
+  if (splitBeats.value.uniformFallback) return '有效起音不足 4 个，已用均匀节拍按数量分球。'
+  if (bandInfo.value?.degraded) return '音频不足以判断声部，已按数量分球。'
+  if (bandInfo.value) return '声部归属与有效拍点不匹配，已按数量分球。'
+  return '暂时无法分析声部，已按数量分球。'
 })
 function setSplit(mode) {
   const k = normalizeSplit(mode)
@@ -195,7 +191,7 @@ function toggleBand(id) {
   if (i >= 0) arr.splice(i, 1)
   else {
     // 至少保留一个可用声部（禁用后其音并入最近可用声部，不丢撞）
-    if (ballsEffective.value <= 1) return
+    if (enabledBands.value.length <= 1) return
     arr.push(id)
   }
   cfg.disabledBands = arr
@@ -819,14 +815,14 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
   const lineText = lines.map((l) => l.text).join('|')
   const shifts = (cfg.lineShifts || []).map((v) => (v ? Math.round(v) : 0)).join(',')
   const edits = (cfg.sections || [])
-    .map((e) => (e && e.startSec !== undefined ? `${Math.round(e.startSec)}:${e.wall || ''}:${e.prop || ''}:${e.fx || ''}` : ''))
+    .map((e) => (e && e.startSec !== undefined ? `${Math.round(e.startSec)}:${e.wall || ''}:${e.prop || ''}:${e.fx || ''}:${e.rail ?? ''}:${e.density || ''}` : ''))
     .join('|')
   const align = onsets.value.length && cfg.snap ? `a${onsets.value.length}` : ''
   const sig = manifestSignature(manifest, pics)
   // 画风模板会换掉整组道具（外形占位不同）→ 必须进布局缓存键，否则会拿旧模板的入选版号套新道具
   // P2-78：分球策略/球数/禁用声部也改变排布 → 追加进 edits（split/balls 不进键必须红）
   const style = styleKey.value
-  const splitPart = `|split:${splitEffective.value}|balls:${ballsEffective.value}|off:${(cfg.disabledBands || []).slice().sort((a, b) => a - b).join(',')}`
+  const splitPart = splitLayoutSignature(splitBeats.value, selection.value, cfg.disabledBands)
   return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}${splitPart}`, align, sig, style }
 }
 
@@ -919,7 +915,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const layoutIdent = props.id || song.value?.id || ''
   const layoutKey = layoutCacheKey(fp, levelVer, layoutIdent)
   // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
-  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}:${styleKey.value}`
+  const cacheKey = `${SEED_CACHE_PREFIX}${props.id || ''}:${lines.length}:${(cfg.sections || []).length}:${styleKey.value}:v${levelVer}:${layoutConfigHash(fp, fp.sig)}`
   let layoutEntry = null
   let layoutSource = 'build'
   let layoutMiss = 'none'
@@ -1114,9 +1110,11 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       ballsAuto: ballsAuto.value,
       split: bestData.plan.split || 'count',
       bandsSource: bandStatus.value,
+      uniformFallback: bestData.beats.uniformFallback,
+      splitFallback: splitFallback.value,
       bandsMs: bandMs.value,
       bandsShare: (best.balls || []).map((b) => {
-        const m = (bandInfo.value?.bands || []).find((x) => x.id === b.band)
+        const m = bestData.plan.split === 'bands' ? bandInfo.value?.bands[b.band] : null
         return { band: b.band, name: b.name, share: m?.share ?? null, melody: !!b.melody }
       }),
       bandFlipRate: bandInfo.value?.flipRate ?? null,
@@ -1828,13 +1826,15 @@ function loadBands() {
 }
 async function runLoadBands() {
   const cached = song.value?.bands
-  if (cached && cached.version === BANDS_VERSION && Array.isArray(cached.assign) && cached.assign.length) {
+  const beatsMs = rhythmCache?.beats || []
+  if (splitBeats.value.uniformFallback) return null
+  if (matchesBandCache(cached, beatsMs)) {
     bandInfo.value = cached
     bandStatus.value = 'cache'
     bandMs.value = 0
     return cached
   }
-  const onsets = (rhythmCache?.beats || []).map((v) => Number(v) / 1000)
+  const onsets = beatsMs.map(v => v / 1000)
   if (!song.value?.audioUrl || !onsets.length) return null
   try {
     const t0 = performance.now()
@@ -1847,11 +1847,11 @@ async function runLoadBands() {
       for (let i = 0; i < mono.length; i++) mono[i] += d[i] / ch
     }
     const res = analyzeBands(mono, buf.sampleRate, { onsets })
-    const compact = compactBandsResult(res)
+    const compact = compactBandsResult(res, beatsMs)
     bandInfo.value = compact
     bandStatus.value = 'computed'
     bandMs.value = Math.round(performance.now() - t0)
-    if (compact && song.value.id) api.songs.bands(song.value.id, compact).catch(() => { /* 忽略 */ })
+    if (compact && !compact.degraded && song.value.id) api.songs.bands(song.value.id, compact).catch(() => { /* 忽略 */ })
     return compact
   } catch (err) {
     console.warn('[drop] 声部分球分析失败（退按数量轮转）：', err?.message || err)
@@ -1891,7 +1891,12 @@ async function init() {
     primeCachedOnsets()
     prepareLyricsOnInit()
     // P2-78：节拍就绪后算声部归属（命中 bands_json 零下载；放在「正在对齐音乐节拍」阶段）
+    splitBeats.value = toDropBeats(rhythmCache, durationMs)
     await loadBands()
+    // 旧配置的禁用列表可能覆盖重算后的全部活跃带，确保界面和计划都至少保留一带。
+    if (activeBands.value.length && !enabledBands.value.length) {
+      cfg.disabledBands = cfg.disabledBands.filter(id => id !== activeBands.value[0].id)
+    }
     await buildStage(PREVIEW, 1, { useCache: true, variants: 5 })
     audio = new Audio()
     audio.preload = 'auto'
@@ -2831,8 +2836,8 @@ onBeforeUnmount(() => {
             </div>
             <div class="split-modes" role="radiogroup" aria-label="分球方式">
               <button
-                type="button" class="split-chip" :class="{ active: splitKey === 'auto' }"
-                :aria-checked="splitKey === 'auto'" role="radio"
+                type="button" class="split-chip" :class="{ active: splitKey !== 'count' }"
+                :aria-checked="splitKey !== 'count'" role="radio"
                 :disabled="loading || exporting" data-testid="split-auto" @click="setSplit('auto')"
               >自动 · 按声部</button>
               <button
@@ -2842,19 +2847,21 @@ onBeforeUnmount(() => {
               >按数量</button>
             </div>
 
+            <p v-if="splitFallback && !loading" class="hint tight" data-testid="split-fallback-note">{{ splitFallback }}</p>
             <template v-if="splitEffective === 'bands'">
               <div v-if="activeBands.length <= 1" class="hint tight" data-testid="split-single-note">
-                这颗曲子只有一个声部，用 1 颗球
+                本次起音集中在一个频段，用 1 颗球
               </div>
               <template v-else>
                 <div class="band-row" data-testid="band-row">
                   <button
                     v-for="b in activeBands" :key="b.id" type="button"
                     class="band-seg" :class="{ disabled: (cfg.disabledBands || []).includes(b.id) }"
-                    :disabled="loading || exporting"
+                    :disabled="loading || exporting || (enabledBands.length === 1 && enabledBands[0].id === b.id)"
+                    :aria-pressed="!cfg.disabledBands.includes(b.id)"
                     :style="{ '--band-color': b.color }"
                     :data-testid="`band-${b.id}`"
-                    :title="`点击临时${(cfg.disabledBands || []).includes(b.id) ? '启用' : '禁用'}${b.name}（音并入最近声部，不丢撞）`"
+                    :title="`点击${(cfg.disabledBands || []).includes(b.id) ? '启用' : '禁用'}${b.name}（音并入最近声部，不丢撞）`"
                     @click="toggleBand(b.id)"
                   >
                     <i class="dot" />
@@ -2862,7 +2869,7 @@ onBeforeUnmount(() => {
                     <em>{{ Math.round((b.share || 0) * 100) }}%</em>
                   </button>
                 </div>
-                <p class="hint tight">按声部（低 / 中 / 高）分球，不是乐器分离；点声段可临时禁用，该声部的音会并入最近声部，碰撞一个不少。</p>
+                <p class="hint tight">按声部（低 / 中 / 高）分球，不是乐器分离。百分比表示频段功率占比。禁用后，起音并入最近的可用声部，选择随作品保存。</p>
               </template>
             </template>
 

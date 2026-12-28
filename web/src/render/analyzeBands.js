@@ -1,12 +1,14 @@
 // 多球分球 · 声部分球（M2）
-// 纯前端模块：无依赖、无 DOM、可在 node 里直接 import。
+// 纯前端模块：无 DOM、可在 node 里直接 import。
 // 输入：单声道 PCM（Float32Array）+ 调用方（analyzeRhythm）已确定的全局真值起音秒表。
 // 本模块只做「起音 → 声部带」的归属，不自己找起音，因此不存在漏音。
 // 算法口径见 docs/design-multi-balls.md §4 / §6；结果必须确定性（同一输入两次输出逐字节一致）。
 //
 // 任何算法口径变更必须递增 BANDS_VERSION。
 
-export const BANDS_VERSION = 1
+import { simpleHash } from './layoutCache.js'
+
+export const BANDS_VERSION = 2
 
 export const BAND_DEFS = [
   { id: 0, name: '低音', lo: 30,   hi: 150,  color: '#2f5d9f', radius: 1.15, role: '低音' },
@@ -312,10 +314,28 @@ export function analyzeBands(mono, sr, opts = {}) {
   }
 }
 
+// assign 按原始下标解释，等长但时间不同也必须重算。
+export function bandBeatKey(beatsMs) {
+  return simpleHash(JSON.stringify(beatsMs))
+}
+
+export function matchesBandCache(info, beatsMs) {
+  if (!info || info.version !== BANDS_VERSION || !beatsMs?.length || info.degraded ||
+      !Array.isArray(info.assign) || info.assign.length !== beatsMs.length ||
+      info.beatKey !== bandBeatKey(beatsMs) || !Array.isArray(info.bands) ||
+      !Array.isArray(info.active) || !info.active.length) return false
+  const active = new Set(info.active)
+  return active.size === info.active.length &&
+    info.active.every(b => Number.isInteger(b) && b >= 0 && b < BAND_DEFS.length && info.bands[b]?.id === b) &&
+    (info.melodyBand === null || active.has(info.melodyBand)) &&
+    info.assign.every(b => active.has(b))
+}
+
 /** 紧凑归属结果（与 functions/_shared/bands.ts 同构，供 songs.bands_json 缓存） */
-export function compactBandsResult(res) {
-  if (!res || !Array.isArray(res.assign)) return null
+export function compactBandsResult(res, beatsMs) {
+  if (!res || res.version !== BANDS_VERSION || !Array.isArray(res.assign) || !beatsMs?.length || res.assign.length !== beatsMs.length) return null
   return {
+    beatKey: bandBeatKey(beatsMs),
     version: BANDS_VERSION,
     active: (res.active || []).slice(),
     melodyBand: res.melodyBand ?? null,

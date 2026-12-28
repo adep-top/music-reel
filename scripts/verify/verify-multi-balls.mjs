@@ -2,11 +2,12 @@
 //   · 覆盖 100%：每个起音都有碰撞，碰撞数恒等于 selectHits 的拍点数；id 唯一且连续
 //   · 一音一球：每颗球的碰撞都是自己的、每颗球至少一次碰撞、各球碰撞数之和恒等于总数
 //   · 时序单调：每颗球自己的碰撞按时间严格递增；并集按时间升序
-//   · 不撞他人道具：跨球穿模 penCross === 0
+//   · 跨球穿模：独立复算 penCross 并检查采样预算
 //   · 循环口径：N=1 保留 loop（首尾闭合），N≥2 走淡入淡出（lv.loop=null）
 //   · 确定性：同一 plan 建两次，hits 时间序列与 60Hz 位置采样逐点一致
 //   · 声部分球：plan.split='bands' 时归属与声部起音表对得上（±60ms），且不漏音
-import { buildDropData, autoBallCount } from '../../web/src/render/mdPlan.js'
+import { splitLayoutSignature, layoutCacheKey } from '../../web/src/render/layoutCache.js'
+import { buildDropData, autoBallCount, toDropBeats, resolveDropSplit } from '../../web/src/render/mdPlan.js'
 import { buildLevel, selectHits, LEVEL_VERSION, R } from '../../public/marble-drop/js/level.js'
 
 let pass = 0, fail = 0
@@ -152,6 +153,119 @@ for (const [name, s] of Object.entries(SAMPLES)) {
   const sparse = autoBallCount(mkRhythm(SAMPLES.sparse).beats.map((v) => v / 1000))
   chk('[auto] 密集曲推荐球数 > 稀疏曲', dense > sparse, `dense=${dense} sparse=${sparse}`)
   chk('[auto] 推荐球数封顶 4、至少 1', dense <= 4 && sparse >= 1)
+}
+
+// 设计 §11：以原始起音为准，不能只和可能已经删拍的 selectHits 作比较。
+for (const [step, n, text] of [[120, 10, ''], [130, 10, ''], [250, 24, '快歌一句十二个字'], [120, 36, '快歌一句十二个字']]) {
+  const rhythm = mkRhythm({ step, n, skip: () => false })
+  const bandInfo = { active: [0, 1, 2], melodyBand: 1, assign: rhythm.beats.map((_, i) => i % 3) }
+  const modes = Array.from({ length: 6 }, (_, i) => ({ split: 'count', balls: i + 1 }))
+  modes.push({ split: 'auto' }, { split: 'bands', disabledBands: [1] })
+  for (const mode of modes) {
+    const { built, lv } = await build({ seed: 1, bandInfo, ...mode }, rhythm, n * step + 1500, text ? [{ startMs: 300, text }] : [])
+    const tag = `[${step}ms × ${n} ${mode.split} ${mode.balls || (mode.disabledBands ? '禁主' : '全开')}]`
+    const counts = rhythm.beats.map(() => 0)
+    let extra = 0, max = 0
+    for (const h of lv.hits) {
+      const ms = h.t * 1000
+      const i = rhythm.beats.findIndex(t => Math.abs(t - ms) <= 25)
+      if (i < 0) { extra++; continue }
+      counts[i]++
+      max = Math.max(max, Math.abs(rhythm.beats[i] - ms))
+    }
+    const missing = counts.filter(c => !c).length
+    const duplicate = counts.reduce((s, c) => s + Math.max(0, c - 1), 0)
+    chk(tag + ' 原始起音逐点匹配', !missing && !duplicate && !extra, `漏=${missing} 重=${duplicate} 额外=${extra} 最大偏差=${max.toFixed(3)}ms`)
+    const owners = lv.balls.flatMap(b => b.hits.map(h => [h.id, b.id])).sort((a, b) => a[0] - b[0])
+    chk(tag + ' 归属唯一且符合策略', built.plan.split === (mode.balls ? 'count' : 'bands') &&
+      owners.length === n && owners.every(([id, ball], i) => id === i && lv.hits[i]?.ball === ball &&
+        (mode.balls ? ball === i % mode.balls : lv.balls[ball].band === (mode.disabledBands && i % 3 === 1 ? 0 : i % 3))))
+    if (text) {
+      const rows = lv.decals.filter(d => d.kind === 'lyric')
+      chk(tag + ' 歌词保留并正常排版', rows.map(d => d.text).join('').replace(/\s/g, '') === text &&
+        rows.every(d => d.ok && Number.isFinite(d.x + d.y) && d.size > 0))
+    }
+  }
+}
+{
+  const rhythm = mkRhythm({ step: 250, n: 48, skip: () => false })
+  const { built, lv } = await build({ split: 'count', balls: 3, sectionEdits: [{ startSec: 3, rail: true }] }, rhythm, 13000, [])
+  const sec = built.plan.sections.find(s => s.editAt === 3)
+  chk('手动强开密集段轨道也让位给原始起音', sec && !sec.rail && lv.hits.length === rhythm.beats.length &&
+    lv.hits.every((h, i) => Math.abs(h.t * 1000 - rhythm.beats[i]) <= 25))
+}
+
+// 同球数换属主、等长换拍、禁用带和退化都必须按最终方案解释。
+{
+  const times = [300, 800, 1300, 1800, 2300, 2800]
+  const beats = toDropBeats({ beats: times }, 3500)
+  const bandInfo = { active: [0, 1, 2], melodyBand: 1, assign: [0, 1, 2, 0, 1, 2] }
+  const key = (b, info, off = []) => layoutCacheKey({
+    lineCount: 0, secCount: 1, beatN: times.length, durMs: 3500,
+    edits: splitLayoutSignature(b, resolveDropSplit(b, { bandInfo: info, disabledBands: off }), off),
+    shifts: '', align: '', sig: '', lineText: '',
+  }, LEVEL_VERSION, 'fixture')
+  const base = key(beats, bandInfo)
+  chk('同球数换归属使布局键失效', base !== key(beats, { ...bandInfo, assign: [1, 0, 2, 0, 1, 2] }))
+  chk('同拍数换时刻使布局键失效', base !== key(toDropBeats({ beats: times.map(t => t + 10) }, 3500), bandInfo))
+  chk('禁用顺序不影响布局键', key(beats, bandInfo, [0, 1]) === key(beats, bandInfo, [1, 0]))
+  const muted = resolveDropSplit(beats, { bandInfo, disabledBands: [1] })
+  chk('禁主带后等距并入低带且不重选主带', muted.count === 2 && muted.ballPlan.every(b => !b.melody) &&
+    JSON.stringify(muted.ballPlan.map(b => b.onsets)) === '[[0.3,0.8,1.8,2.3],[1.3,2.8]]')
+  for (const info of [null, { ...bandInfo, degraded: true }, { ...bandInfo, assign: [0] }]) {
+    const s = resolveDropSplit(beats, { bandInfo: info, balls: 3 })
+    chk('无归属、退化或长度不匹配保留数量选择', s.split === 'count' && s.count === 3 && !s.ballPlan)
+  }
+  const fallback = toDropBeats({ beats: [100, 520, 920] }, 2400)
+  chk('不足四个起音即使兜底网格碰巧等长也不能套原归属', fallback.uniformFallback && fallback.beats.length === 3 &&
+    resolveDropSplit(fallback, { bandInfo: { ...bandInfo, assign: [0, 1, 2] } }).split === 'count')
+}
+
+// 一颗球静默近十秒时，镜头只取所有球的均值会让两个声部都出画。
+{
+  const rhythm = mkRhythm({ step: 800, n: 32, skip: () => false })
+  const bandInfo = { active: [0, 1], melodyBand: 0, assign: rhythm.beats.map((_, i) => i < 13 || (i >= 21 && i < 25) ? 1 : 0) }
+  const { lv } = await build({ split: 'bands', bandInfo }, rhythm, 27000, [])
+  const visible = lv.hits.every(h => {
+    const [x, y] = lv.balls[h.ball].posAt(h.t)
+    const [cx, cy] = lv.camAt(h.t)
+    return Math.hypot(x - h.x, y - h.y) < 1e-5 && Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 4
+  })
+  chk('长静默后换球，属主逐拍到达道具且接触点在取景范围内', visible && lv.hits.length === rhythm.beats.length)
+}
+
+// 长曲建台预算（设计 §9）：312 拍 / 560ms 合成长曲，B 档 3 声部建台 ≤ 单球 × 1.4（附 120ms 计时噪声余量）
+{
+  const n = 312, step = 560
+  const beats = []
+  for (let i = 0; i < n; i++) beats.push(300 + i * step)
+  const rhythm = { version: 2, beats, fast: beats.map(() => 0), beatPeriod: step, strength: beats.map(() => 0.6) }
+  const durMs = 300 + n * step + 3000
+  const lyr = [
+    { startMs: 400, text: '眼泪说再见想念你' },
+    { startMs: 10000, text: '春天花开蝴蝶飞舞' },
+    { startMs: 30000, text: '城市街头霓虹地铁' },
+    { startMs: 60000, text: '梦想宇宙星空翅膀' },
+  ]
+  const secs = beats.map((v) => v / 1000)
+  const bp = [
+    { band: 0, name: '低音', color: '#2f5d9f', radius: 1.15, melody: false, onsets: secs.filter((_, i) => i % 8 === 0) },
+    { band: 1, name: '和声', color: '#2fb3a4', radius: 1, melody: false, onsets: secs.filter((_, i) => i % 8 === 2 || i % 8 === 3) },
+    { band: 2, name: '旋律', color: '#e0a44a', radius: 0.9, melody: true, onsets: secs.filter((_, i) => i % 8 !== 0 && i % 8 !== 2 && i % 8 !== 3) },
+  ]
+  const timed = async (planArgs) => {
+    const built = buildDropData({ title: 'long', durationMs: durMs, lines: lyr, rhythm, seed: 3, ...planArgs })
+    const t0 = performance.now()
+    const lv = await buildLevel(built.plan, built.beats, null, built.lyrics, built.pics)
+    return { lv, ms: performance.now() - t0 }
+  }
+  const one = await timed({ split: 'count', balls: 1 })
+  const band = await timed({ split: 'bands', ballPlan: bp })
+  chk('[long] 长曲 312 拍单球可建', one.lv.hits.length === 312, `hits=${one.lv.hits.length} ms=${one.ms.toFixed(0)}`)
+  chk('[long] 长曲 B 档 3 声部可建且每球有声', band.lv.ballCount === 3 && band.lv.hits.length === 312 && band.lv.balls.every((b) => b.n > 0),
+    `balls=${band.lv.ballCount} hits=${band.lv.hits.length} per=${band.lv.balls.map((b) => b.n).join('/')} ms=${band.ms.toFixed(0)}`)
+  const budget = one.ms * 1.4 + 120
+  chk('[long] 多球建台耗时 ≤ 单球 × 1.4（+120ms 余量）', band.ms <= budget, `${band.ms.toFixed(0)}ms ≤ ${budget.toFixed(0)}ms（单球 ${one.ms.toFixed(0)}ms）`)
 }
 
 console.log(`\n${pass}/${pass + fail} 项通过`)

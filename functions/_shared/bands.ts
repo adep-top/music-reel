@@ -2,7 +2,7 @@
 // 只存紧凑归属结果（assign + 每带统计），不存音频、不存逐带起音明细；前端据此重建 ballPlan。
 // 算法口径变更必须同步递增本版本与 web/src/render/analyzeBands.js 的 BANDS_VERSION。
 
-export const BANDS_VERSION = 1
+export const BANDS_VERSION = 2
 
 const MAX_ASSIGN = 20000
 const MAX_JSON = 96 * 1024
@@ -21,6 +21,7 @@ export interface BandsBandInfo {
 
 export interface BandsInfo {
   version: number
+  beatKey: string
   active: number[]
   melodyBand: number | null
   assign: number[]
@@ -38,6 +39,7 @@ export function sanitizeBands(raw: unknown): BandsInfo | null {
   try {
     const o = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Record<string, unknown> | null
     if (!o || typeof o !== 'object' || o.version !== BANDS_VERSION) return null
+    if (typeof o.beatKey !== 'string' || !/^[0-9a-z]{1,7}$/.test(o.beatKey) || o.degraded === true) return null
     if (!Array.isArray(o.assign) || o.assign.length === 0 || o.assign.length > MAX_ASSIGN) return null
     const assign: number[] = []
     for (const v of o.assign) {
@@ -63,14 +65,17 @@ export function sanitizeBands(raw: unknown): BandsInfo | null {
       meanDelta: fin(x?.meanDelta),
       meanZ: fin(x?.meanZ),
     }))
+    if (active.some(b => bands[b]?.id !== b) || assign.some(b => !active.includes(b))) return null
+    if (mb !== null && !active.includes(mb)) return null
     return {
       version: BANDS_VERSION,
+      beatKey: o.beatKey,
       active,
       melodyBand: mb as number | null,
       assign,
       flipRate: Math.max(0, fin(o.flipRate)),
       flipRateRaw: Math.max(0, fin(o.flipRateRaw)),
-      degraded: o.degraded === true,
+      degraded: false,
       bands,
     }
   } catch {

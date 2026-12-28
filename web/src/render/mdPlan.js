@@ -234,7 +234,7 @@ function median(nums) {
   return a[a.length >> 1]
 }
 
-/** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 十六分格 grid）。
+/** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 真实起音 grid）。
  *
  * v3.111 / v3.112 三条硬规则（真机反馈「音乐响一下、球撞两下」「球撞的点没声音」「有些音响起时球在空中」）：
  *  1. **零插值**：以前检测漏拍（安静段/长音）会按中位拍均匀补齐，补出来的点是拍号推的、音频里没有的起音，
@@ -244,7 +244,7 @@ function median(nums) {
  *     就是「有的音响起时球在空中」（钢琴十六分跑动整段被合并）。v3.112 起阈值降到 0.12s = `analyzeRhythm`
  *     自身的起音最小间隔（120ms / 补漏 130ms），等于**不再抽稀：每个真实起音都有一个碰撞点**。
  *     离线实测同一首 89.9s 钢琴曲（236 起音）：覆盖率 70.8% → 100%，violations 0。
- *  3. **轨道只在真空档里放**（见 buildDropData 的 rail 判定）：轨道段开头要清出 railBeats 拍给球滑下来，
+ *  3. **轨道只在真空档里放**（见 buildDropData 的 rail 判定）：轨道段开头需要 railBeats 拍给球滑下来，
  *     密集段里这 4 拍会把真实起音吞掉（实测 13 个）。现在只有该段前后确有 ≥4 拍空档才放轨道，
  *     吞不到音；密集曲就没有轨道（宁可少一层视觉，也不让球在有音时滑行）。
  */
@@ -252,74 +252,43 @@ export const DROP_BEAT_MIN_GAP = 0.12
 
 export function toDropBeats(rhythm, durationMs) {
   const dur = Math.max(1, (Number(durationMs) || 30000) / 1000)
+  const minMs = Math.round(DROP_BEAT_MIN_GAP * 1000)
   let pts = (rhythm?.beats || [])
-    .map((b, i) => ({
-      t: Number(b) / 1000,
-      v: Number((rhythm?.strength || [])[i]) || 0.5,
-      fast: !!(rhythm?.fast || [])[i],
-    }))
-    .filter((p) => Number.isFinite(p.t) && p.t >= 0)
-    .sort((a, b) => a.t - b.t)
-  if (pts.length < 4) {
-    // 完全无节拍的平稳氛围曲：保持旧的均匀兜底（这些点本来就没有起音可对，属于「无拍可跟」的降级路径）
+    .map((b, i) => ({ ms: Math.round(Number(b)), v: Number(rhythm.strength?.[i]) || 0.5 }))
+    .filter(p => Number.isFinite(p.ms) && p.ms >= 0 && p.ms <= dur * 1000)
+    .sort((a, b) => a.ms - b.ms)
+  const uniformFallback = pts.length < 4
+  if (uniformFallback) {
     pts = []
-    for (let t = 0.6; t < dur - 0.4; t += 0.6) pts.push({ t, v: 0.5, fast: false })
+    for (let ms = 600; ms < dur * 1000 - 400; ms += 600) pts.push({ ms, v: 0.5 })
   }
 
-  // 真实音节抽稀：窗口内选最强，间隔恒 ≥ DROP_BEAT_MIN_GAP，且所有点都来自输入（无新造时间）
+  // 仅处理短于检测下限的冲突。全程按整数毫秒比较，恰好 120ms 的相邻起音全部保留。
   const kept = []
-  let i = 0
-  while (i < pts.length) {
-    const last = kept.length ? kept[kept.length - 1].t : -Infinity
-    while (i < pts.length && pts[i].t - last < DROP_BEAT_MIN_GAP) i++
-    if (i >= pts.length) break
+  for (let i = 0; i < pts.length;) {
     let best = i
-    let j = i + 1
-    while (j < pts.length && pts[j].t - pts[i].t < DROP_BEAT_MIN_GAP) {
+    for (let j = i + 1; j < pts.length && pts[j].ms - pts[i].ms < minMs; j++) {
       if (pts[j].v > pts[best].v) best = j
-      j++
     }
     kept.push(pts[best])
     i = best + 1
+    while (i < pts.length && pts[i].ms - pts[best].ms < minMs) i++
   }
-  if (!kept.length && pts.length) kept.push(pts[0])
+  const beats = kept.map(p => p.ms / 1000)
+  const diffs = kept.slice(1).map((p, i) => p.ms - kept[i].ms).filter(d => d >= minMs && d < 2500)
+  const bpm = 60000 / (median(diffs) || 600)
 
-  const beats = kept.map((p) => +p.t.toFixed(4))
-
-  const diffs = beats.slice(1).map((t, i) => t - beats[i]).filter((d) => d > 0.12 && d < 2.5)
-  const bpm = 60 / (median(diffs) || 0.6)
-
-  // 每个碰撞点都是从音频里真实检出的一个音节（v3.109 起不再虚构半拍/十六分点）
-  const cand = []
-  for (let i = 0; i < beats.length; i++) {
-    const t0 = beats[i]
-    if (t0 > dur - 0.02) continue
-    // 强度取实测起音（0..1），重拍给一点加成；不再用固定 0.82/0.95 的拍号常数
-    const v = kept[i].v
-    const accent = Math.min(1, 0.45 + 0.5 * v + (i % 4 === 0 ? 0.1 : 0))
-    cand.push({
-      t: +t0.toFixed(4),
-      level: 0,
-      s: accent,
-      lo: i % 4 === 0 ? 0.85 : 0.6,
-      beat: i, bar: i >> 2, pos: 0,
-    })
-  }
-  const MIN_GAP = DROP_BEAT_MIN_GAP
-  const picked = []
-  for (const p of cand) {
-    const last = picked[picked.length - 1]
-    if (last && p.t - last.t < MIN_GAP) {
-      if (p.level < last.level) picked[picked.length - 1] = p   // 挤在一起时留更重的那个
-      continue
-    }
-    picked.push(p)
-  }
-  const grid = picked.map((p) => ({ t: p.t, tp: p.t, level: p.level, s: p.s, lo: p.lo, hi: 0.3, db: -12, beat: p.beat, bar: p.bar, pos: p.pos }))
+  // 网格和拍点表一一对应，不再用秒差二次筛选。
+  const grid = beats.map((t, i) => ({
+    t, tp: t, level: 0,
+    s: Math.min(1, 0.45 + 0.5 * kept[i].v + (i % 4 === 0 ? 0.1 : 0)),
+    lo: i % 4 === 0 ? 0.85 : 0.6, hi: 0.3, db: -12,
+    beat: i, bar: i >> 2, pos: 0,
+  }))
   return {
     audio: '', duration: dur, bpm, bpm_est: bpm,
     first: beats[0] ?? 0, last: beats[beats.length - 1] ?? dur,
-    beats, grid, onsets: [], energy: { step: 0.01, v: [] },
+    beats, grid, uniformFallback, onsets: [], energy: { step: 0.01, v: [] },
   }
 }
 
@@ -507,7 +476,7 @@ export function autoBallCount(beatSecs = []) {
  * 声部禁用时把该声部的音并入最近的可用声部，不丢撞。
  */
 export function ballPlanFromBandInfo(beatsSecs = [], bandInfo = null, disabledBands = []) {
-  if (!bandInfo || !Array.isArray(bandInfo.assign) || !Array.isArray(beatsSecs) || !beatsSecs.length) return null
+  if (!bandInfo || bandInfo.degraded || !Array.isArray(bandInfo.assign) || !Array.isArray(beatsSecs) || !beatsSecs.length) return null
   if (bandInfo.assign.length !== beatsSecs.length) return null
   const disabled = new Set((Array.isArray(disabledBands) ? disabledBands : []).map(Number))
   const meta = Array.isArray(bandInfo.bands) ? bandInfo.bands : []
@@ -536,6 +505,32 @@ export function ballPlanFromBandInfo(beatsSecs = [], bandInfo = null, disabledBa
     })
   }
   return out.length ? out : null
+}
+
+/** 界面、缓存和建台共用同一个最终分球方案，球数以合并后非空组为准。 */
+export function resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands }) {
+  const splitWanted = normalizeSplit(split)
+  const planBallsRaw = Array.isArray(ballPlan) && ballPlan.length
+    ? ballPlan.filter((b) => b && Array.isArray(b.onsets) && b.onsets.length)
+    : ballPlanFromBandInfo(beats.beats, beats.uniformFallback ? null : bandInfo, disabledBands)
+  const splitKey = splitWanted !== 'count' && planBallsRaw?.length ? 'bands' : 'count'
+  const autoN = autoBallCount(beats.beats || [])
+  const ballN = Math.max(1, Math.min(6, Math.round(Number.isFinite(Number(balls)) && Number(balls) > 0 ? Number(balls) : autoN)))
+  const planBalls = splitKey === 'bands'
+    ? (planBallsRaw || []).slice(0, 6).map((b, k) => ({
+      band: Number.isFinite(Number(b.band)) ? Number(b.band) : k,
+      name: b.name || `${k + 1}号球`,
+      color: b.color || null,
+      radius: Number.isFinite(Number(b.radius)) ? Math.max(0.6, Math.min(1.4, Number(b.radius))) : 1,
+      melody: !!b.melody,
+      onsets: b.onsets.map((v) => Math.round((typeof v === 'number' ? v : Number(v && v.t)) * 1000) / 1000).filter(Number.isFinite),
+    }))
+    : null
+  return {
+    split: splitKey, balls: ballN, ballsAuto: autoN,
+    count: planBalls?.length ?? Math.min(ballN, beats.beats.length),
+    ballPlan: planBalls,
+  }
 }
 
 export function buildDropData({
@@ -637,7 +632,7 @@ export function buildDropData({
       sec.accent = styleDef.accent || styleDef.palette[3]
     }
     // 轨道只放在大段落开头：前面隔了一段没人声的（主歌/副歌进来），或者间奏/尾奏；两条轨道至少隔 20 秒。
-    // v3.112：再加一条「真空档」闸——引擎放轨道前会把该段开头 railBeats 拍清空给球滑下来，
+    // v3.112：再加一条「真空档」闸——旧引擎曾清空段首 railBeats 拍给球滑下来，
     // 若那几拍本来有真实起音，就会变成「音在响、球在轨道上滑」（实测钢琴曲 4 处、吞掉 13 个音）。
     // 这里用同一口径判断：该段起点前后 4 拍内但凡有起音，就不给这一段轨道。
     const prevRail = sections.reduce((m, x) => (x.rail ? Math.max(m, x.t) : m), -99)
@@ -656,31 +651,16 @@ export function buildDropData({
   }
 
   applySectionEdits(sections, sectionEdits)
+  // 手动开轨同样只能使用全曲真空档，不能让引擎为滑行删掉其他球的音。
+  for (const sec of sections) if (sec.rail && !quietForRail(sec.t)) sec.rail = false
 
-  // 分球：声部分球需要父页面先算 analyzeBands（引擎 iframe 拿不到音频采样），这里只做下发与退化
-  const splitWanted = normalizeSplit(split)
-  const planBallsRaw = Array.isArray(ballPlan) && ballPlan.length
-    ? ballPlan.filter((b) => b && Array.isArray(b.onsets) && b.onsets.length)
-    : ballPlanFromBandInfo(beats.beats, bandInfo, disabledBands)
-  const splitKey = splitWanted === 'bands' && !planBallsRaw?.length ? 'count' : splitWanted === 'auto' ? (planBallsRaw?.length ? 'bands' : 'count') : splitWanted
-  const autoN = autoBallCount(beats.beats || [])
-  const ballN = Math.max(1, Math.min(6, Math.round(Number.isFinite(Number(balls)) && Number(balls) > 0 ? Number(balls) : autoN)))
-  const planBalls = splitKey === 'bands'
-    ? (planBallsRaw || []).slice(0, 6).map((b, k) => ({
-      band: Number.isFinite(Number(b.band)) ? Number(b.band) : k,
-      name: b.name || `${k + 1}号球`,
-      color: b.color || null,
-      radius: Number.isFinite(Number(b.radius)) ? Math.max(0.6, Math.min(1.4, Number(b.radius))) : 1,
-      melody: !!b.melody,
-      onsets: b.onsets.map((v) => Math.round((typeof v === 'number' ? v : Number(v && v.t)) * 1000) / 1000).filter(Number.isFinite),
-    }))
-    : null
+  const splitPlan = resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands })
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     // 分球（v3.x 多球）：split=auto 时有声部数据就用声部分球，否则退到按密度轮流；球数按密度推荐值封顶
-    split: splitKey,
-    balls: ballN,
-    ...(splitKey === 'bands' ? { ballPlan: planBalls } : {}),
+    split: splitPlan.split,
+    balls: splitPlan.balls,
+    ...(splitPlan.ballPlan ? { ballPlan: splitPlan.ballPlan } : {}),
     stickerEvery: 1.5,
     style: styleKey,
     ball: { color: styleDef?.ball || BALLS[sd % BALLS.length] },

@@ -93,8 +93,13 @@ const emptyRun = await page.evaluate(() => {
   if (!lv) return null
   let worst = 0
   for (let i = 1; i < lv.hits.length; i++) worst = Math.max(worst, lv.hits[i].t - lv.hits[i - 1].t)
-  return { worstGap: Math.round(worst * 100) / 100, hits: lv.hits.length }
+  const framed = lv.hits.filter(h => {
+    const [cx, cy] = lv.camAt(h.t)
+    return Math.abs(h.x - cx) <= 2 && Math.abs(h.y - cy) <= 4
+  }).length
+  return { worstGap: Math.round(worst * 100) / 100, hits: lv.hits.length, framed }
 })
+ok(emptyRun && emptyRun.framed === emptyRun.hits, '示例曲每次碰撞都在镜头安全范围', `${emptyRun?.framed}/${emptyRun?.hits}`)
 ok(emptyRun && emptyRun.worstGap <= 2.6, '无长时间空墙（相邻碰撞 ≤ 2.6s）', `worstGap=${emptyRun?.worstGap}s`)
 
 // 抽 4 帧：画面非空白（像素标准差 > 6）
@@ -124,11 +129,23 @@ await page.selectOption('select.fmt', FORMAT)
 // P2-58：采样导出全过程的帧数/片数序列与文案（终值对齐报告帧数、片数终值==总数、全程无脏值）
 // P2-65：另存 ETA 采样点（frames/total/文案），供「还需约 N 秒」口径断言：样本 <3、进度 <5%、N<1/非有限都不得出现。
 await page.evaluate(() => {
-  window.__p258sample = { frames: [], parts: [], texts: [], eta: [], mask: [], ctrlOk: [], sig: [] }
+  const stageSample = () => {
+    const lv = document.querySelector('iframe')?.contentWindow?.__debugLevel
+    if (!lv) return null
+    return {
+      offsetMs: window.__dropTiming.offsetMs,
+      balls: lv.balls.map(b => [b.id, b.band, b.color, b.radius, b.melody, b.exitAt]),
+      events: lv.hits.map(h => [h.t, h.ball, ...lv.balls[h.ball].posAt(h.t)]),
+    }
+  }
+  window.__p258sample = { preview: stageSample(), frames: [], parts: [], texts: [], eta: [], mask: [], ctrlOk: [], sig: [] }
   setInterval(() => {
     const e = window.__dropExport?.()
     const el = document.querySelector('.export-elapsed') || document.querySelector('.export-error')
     const t = el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : ''
+    if (e?.phase === 'render' && window.__dropTiming?.size === '1080x1920' && !window.__p258sample.exportStage) {
+      window.__p258sample.exportStage = stageSample()
+    }
     if (e) {
       window.__p258sample.frames.push(e.frames); window.__p258sample.parts.push(e.parts)
       window.__p258sample.eta.push({ frames: e.frames, total: e.framesTotal, phase: e.phase, text: t })
@@ -271,6 +288,8 @@ if (got) {
   // P2-58 观测：编码/上传各一次、帧数终值对齐报告、片数终值==总数、序列单调不减、文案无脏值
   const obs = await page.evaluate(() => window.__dropExport?.() || null)
   const sample = await page.evaluate(() => window.__p258sample || { frames: [], parts: [], texts: [] })
+  ok(sample.preview?.events.length === timing.hits && JSON.stringify(sample.preview) === JSON.stringify(sample.exportStage),
+    '预览与高清导出逐拍属主、位置、球色、退场及相位一致', `${sample.exportStage?.events.length} 撞`)
   ok(!!obs, '导出观测已生成（__dropExport）')
   ok(obs.encodeRuns === 1, '编码只跑了一次（encodeRuns=1）', `encodeRuns=${obs.encodeRuns}`)
   ok(obs.uploadRuns === 1, '上传只跑了一次（uploadRuns=1）', `uploadRuns=${obs.uploadRuns}`)
@@ -627,6 +646,47 @@ await mb.p.click('[data-testid=split-auto]')
 await mb.p.waitForFunction(() => window.__dropTiming?.split === 'bands', null, { timeout: 60000 })
 const mb3 = await mb.p.evaluate(() => window.__dropTiming || null)
 ok(mb3.hits === mb0.hits && sumBalls(mb3) === mb3.hits, '切回按声部不丢音、不重复撞', `${sumBalls(mb3)} vs ${mb3.hits}`)
+ok(mb2.layoutSource === 'local-cache' && mb2.levelBuild.locked && mb2.bandsSource === 'cache',
+  '刷新数量档命中新键锁版，歌曲复用声部缓存', mb2.layoutSource)
+const mainBand = mb3.perBall.find(b => b.melody)?.band
+ok(Number.isInteger(mainBand) && mb3.balls > 1, '夹具有主球与其他球')
+const reloadSplit = async () => {
+  await mb.p.reload({ waitUntil: 'domcontentloaded' })
+  await mb.p.waitForFunction(() => window.__dropTiming?.hits > 0 &&
+    document.querySelector('[data-testid=split-auto]')?.disabled === false, null, { timeout: 90000 })
+  return mb.p.evaluate(() => window.__dropTiming)
+}
+if (Number.isInteger(mainBand) && mb3.balls > 1) {
+  const savedBand = mb.p.waitForResponse(r => r.url().includes('/api/videos') && r.request().method() === 'PUT' &&
+    r.request().postDataJSON()?.config?.drop?.disabledBands?.includes(mainBand) && r.ok())
+  await mb.p.click(`[data-testid=band-${mainBand}]`)
+  await mb.p.waitForFunction(seq => window.__dropTiming?.buildSeq > seq, mb3.buildSeq, { timeout: 60000 })
+  await savedBand
+  const restored = await reloadSplit()
+  ok(restored.split === 'bands' && restored.layoutSource === 'local-cache' && restored.levelBuild.locked &&
+    restored.layoutCacheKey !== mb2.layoutCacheKey && restored.perBall.every(b => !b.melody && b.band !== mainBand) &&
+    restored.hits === mb0.hits && sumBalls(restored) === mb0.hits &&
+    await mb.p.getAttribute(`[data-testid=band-${mainBand}]`, 'aria-pressed') === 'false',
+    '禁用主带后刷新锁定独立布局，禁用状态和逐球合计正确')
+}
+// 等长换拍让旧缓存失效。拦截回写只应影响下次加载，解码失败才应回退数量档。
+await mb.p.route('**/api/songs?*', async route => {
+  const response = await route.fetch()
+  const json = await response.json()
+  json.song.rhythm.beats = json.song.rhythm.beats.map(t => t + 1)
+  await route.fulfill({ response, json })
+})
+let writes = 0
+await mb.p.route('**/api/songs/bands', route => { writes++; return route.fulfill({ status: 500, json: { error: 'TEST' } }) })
+const moved = await reloadSplit()
+ok(writes > 0 && moved.bandsSource === 'computed' && moved.split === 'bands' && moved.layoutSource === 'build' &&
+  moved.hits === mb0.hits, '等长换拍重算声部并重建布局，回写失败仍按声部')
+await mb.p.route('**/assets/audio/piano-slow-fast.m4a*', route => route.abort())
+const fallback = await reloadSplit()
+ok(fallback.split === 'count' && fallback.balls === 3 && fallback.hits === mb0.hits &&
+  await mb.p.isVisible('[data-testid=split-fallback-note]') &&
+  (await mb.p.textContent('[data-testid=split-current]')).includes('3 颗球 · 按数量'),
+  '声部分析失败后界面与计划同步回退数量档，保留手选球数与全部碰撞')
 await mb.ctx.close()
 
 await browser.close()

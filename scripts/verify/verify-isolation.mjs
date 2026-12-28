@@ -2,6 +2,7 @@
 // 运行：bun run verify:isolation
 import videos from '../../functions/videos.ts'
 import songs from '../../functions/songs.ts'
+import { BAND_DEFS, BANDS_VERSION, bandBeatKey } from '../../web/src/render/analyzeBands.js'
 import assets from '../../functions/assets.ts'
 import layouts from '../../functions/layouts.ts'
 import { toStoredUrl, fromStoredUrl } from '../../functions/_shared/util.ts'
@@ -887,6 +888,20 @@ console.log('\n== 10. R8 节拍预分析缓存（songs.rhythm_json / POST /api/s
   // 回写后重新 GET 列表也能读到新缓存
   const lAfter = await songs(req({ method: 'GET', path: '/api/songs', visitor: V_A }))
   ok(eqBeats(lAfter.songs.find((x) => x.id === legacy.song.id)?.rhythm?.beats, RHYTHM_D.beats), '回写后列表接口读到最新 rhythm')
+
+  // 声部缓存与节拍共用歌曲归属，错误写入不得替换原缓存。
+  const bands = { version: BANDS_VERSION, beatKey: bandBeatKey(RHYTHM_D.beats), active: [0, 1], assign: [0, 1, 0], melodyBand: 1, bands: BAND_DEFS }
+  const writeBands = (visitor, payload) => songs(req({ method: 'POST', path: '/api/songs/bands', visitor, body: { id: legacy.song.id, bands: payload } }))
+  const saved = await writeBands(V_A, bands)
+  ok(saved.ok && saved.bands?.beatKey === bands.beatKey && eqBeats(saved.bands.assign, bands.assign), '声部缓存保留原始拍点摘要和逐音归属')
+  const before = db._table('songs').get(legacy.song.id).bands_json
+  const foreign = await writeBands(V_B, { ...bands, assign: [1, 0, 1] })
+  ok(foreign.__adepHttp?.status === 404, '其他访客回写声部缓存返回 404')
+  for (const bad of [{ beatKey: '' }, { version: BANDS_VERSION - 1 }, { active: [0, 0] }, { assign: [2, 0, 0] }, { degraded: true }]) {
+    const resp = await writeBands(V_A, { ...bands, ...bad })
+    ok(resp.__adepHttp?.status === 400 && resp.__adepHttp.body.error === 'BAD_BANDS', '拒绝非法或过期声部缓存 ' + JSON.stringify(bad))
+  }
+  ok(before && db._table('songs').get(legacy.song.id).bands_json === before, '拒绝写入后保留原始声部缓存')
 }
 
 console.log('\n== 11. P2-57 布局结论服务端缓存（drop_layouts）归属隔离 / 校验 / 级联清理 ==')

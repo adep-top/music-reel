@@ -11,6 +11,15 @@ export function simpleHash(s) {
   return (h >>> 0).toString(36)
 }
 
+/** 同球数也可能换拍或换属主，按合并禁用带之后的时间表隔离锁版和候选 seed。 */
+export function splitLayoutSignature(beats, selection, disabledBands = []) {
+  const off = [...disabledBands].sort((a, b) => a - b).join(',')
+  const groups = selection.ballPlan?.map(b => [b.band, b.melody, b.onsets])
+  const key = simpleHash(JSON.stringify([beats.grid.map(p => [p.t, p.s]), groups]))
+  const balls = selection.split === 'count' ? selection.balls : selection.count
+  return `|split:${selection.split}|balls:${balls}|off:${off}|events:${key}`
+}
+
 /**
  * 清单签名：贴纸 manifest 按主题排序，逐张 `file@wxh`；立牌 pics 按 key 排序，逐张 `key@file@wxh`。
  * 同一份清单多次调用必须产出同一串（排序固定，与对象枚举顺序无关）。

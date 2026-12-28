@@ -82,6 +82,16 @@ chk('密度选项不再提供 half/quarter', !DENSITY_OPTIONS.some((o) => o.key 
   chk('器乐曲：plan.minGap 与 DROP_BEAT_MIN_GAP 同值且不再抽稀（≤0.12）', built.plan.minGap === DROP_BEAT_MIN_GAP && DROP_BEAT_MIN_GAP <= 0.12 + 1e-9, `minGap=${built.plan.minGap} 常量=${DROP_BEAT_MIN_GAP}`)
 }
 
+// 从原始毫秒表核对两道边界。119ms 等强时留窗口首点，恰好 120ms 必须全留。
+for (const step of [119, 120, 121, 130]) {
+  const times = Array.from({ length: 10 }, (_, i) => 300 + step * i)
+  const expected = times.filter((_, i) => step >= 120 || i % 2 === 0)
+  const { plan, beats } = buildDropData({ durationMs: 3000, rhythm: { beats: times } })
+  const same = (ts) => ts.length === expected.length && ts.every((t, i) => Math.round(t * 1000) === expected[i])
+  chk(`${step}ms 拍点表与网格`, same(beats.beats) && same(beats.grid.map(p => p.t)))
+  chk(`${step}ms 引擎边界`, same(selectHits(plan, { ...beats, grid: times.map((ms, beat) => ({ t: ms / 1000, level: 0, beat, s: 0.5 })) }).map(e => e.t)))
+}
+
 console.log(`  ${ok}/${ok + failed} 项通过`)
 if (failed) {
   console.error(`\n✗ 验收失败：${failed} 项未通过`)

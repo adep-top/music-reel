@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 3; // v3.109：碰撞点只取真实拍点（去掉虚构半拍/十六分点），旧布局缓存必须失效
+export const LEVEL_VERSION = 4; // 120ms 边界、歌词与轨道不再删拍，旧锁版失效
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -153,7 +153,7 @@ function surfDist(o, x, y) {
 
 // 没有人声的地方：beats.grid 里每一拍都碰一次——点必须来自音频真实检出的拍/音节。
 // 有人声的地方（lyrics.windows）：只踩人声起音（lyrics.onsets，每个音节唱出来的那一刻），不踩鼓点；
-// 两个音节之间空得太久（长音、换气）才用拍点补上。带轨道的段落开头留出一段空档给轨道。
+// 两个音节之间空得太久（长音、换气）才用拍点补上。轨道仅使用已有空档。
 // v3.109：half/quarter 密度已下线（旧配置读到时退化成每拍一碰），不再靠拍号虚构空碰。
 export function selectHits(plan, beats, lyrics) {
   const secs = plan.sections;
@@ -193,8 +193,15 @@ export function selectHits(plan, beats, lyrics) {
       }
     }
   }
-  const minGap = plan.minGap ?? 0.19;
-  ev = filled.sort((a, b) => a.t - b.t).filter((e, i, arr) => i === 0 || e.t - arr[i - 1].t > minGap);
+  const minGap = plan.minGap ?? 0.12;
+  const minMs = Math.round(minGap * 1000);
+  let lastMs = -Infinity;
+  ev = filled.sort((a, b) => a.t - b.t).filter(e => {
+    const ms = Math.round(e.t * 1000);
+    if (ms - lastMs < minMs) return false;
+    lastMs = ms;
+    return true;
+  });
   if (lyrics && lyrics.onsets && plan.vocal !== false) {
     const isCtc = lyrics.align === 'ctc';
     const vmin = plan.vocalMin ?? 0.25;
@@ -217,7 +224,7 @@ export function selectHits(plan, beats, lyrics) {
       });
     // 挨得太近的两个起音留强的那个
     const V = [];
-    for (const c of cand.slice().sort((a, b) => b.s - a.s)) if (!V.some(v => Math.abs(v.t - c.t) < minGap)) V.push(c);
+    for (const c of cand.slice().sort((a, b) => b.s - a.s)) if (!V.some(v => Math.abs(Math.round(v.t * 1000) - Math.round(c.t * 1000)) < minMs)) V.push(c);
     V.sort((a, b) => a.t - b.t);
     const covered = (t) => {
       let lo = 0, hi = V.length - 1;
@@ -232,15 +239,6 @@ export function selectHits(plan, beats, lyrics) {
       for (const v of V) { v.sec = secAt(v.t); ev.push(v); }
       ev.sort((a, b) => a.t - b.t);
     }
-  }
-  // 轨道：段落第一次碰撞之前清出 railBeats 拍
-  const railBeats = plan.railBeats ?? 4;
-  for (let k = 1; k < secs.length; k++) {
-    if (!secs[k].rail) continue;
-    const first = ev.find(e => e.sec === k);
-    if (!first) continue;
-    const gap = (secs[k].railBeats ?? railBeats) * beat;
-    ev = ev.filter(e => !(e.t < first.t - 0.01 && e.t > first.t - gap + 0.06));
   }
   // 波形校准工作台手工拖拽过的单点时间覆盖（work/hit_overrides.json）
   const ov = plan.hitOverrides;
@@ -1136,6 +1134,29 @@ export function attach(lv) {
   for (let m = 0; m <= M; m++) raw[m] = clamp(gx[m], midX[m] - LIM, midX[m] + LIM);
   const camX = triArr(raw, 27);                 // ±0.45 s 的三角窗
   const camY = gaussArr(meanY, sy / hc, 0);
+  // 声部可能静默数秒，仍在场的两球相隔很远时，均值会落到空墙上。
+  // 在原平滑镜头上只修正越界量。碰撞前后留出至少一个 30fps 帧间隔，
+  // 其余时间在两次碰撞的修正量之间平滑过渡，不依赖上一渲染帧。
+  if (balls.length > 1) {
+    const anchors = [{ t: T0, dx: 0, dy: 0 }];
+    for (const h of lv.hits) {
+      const m = clamp(Math.round((h.t - T0) / hc), 0, M);
+      const x = h.x - camX[m], y = h.y - camY[m];
+      anchors.push({ t: h.t, dx: x - clamp(x, -1.7, 1.7), dy: y - clamp(y, -3.2, 2.4) });
+    }
+    anchors.push({ t: T1, dx: 0, dy: 0 });
+    let i = 0;
+    for (let m = 0; m <= M; m++) {
+      const t = T0 + m * hc;
+      while (i + 2 < anchors.length && anchors[i + 1].t < t) i++;
+      const a = anchors[i], b = anchors[i + 1], gap = b.t - a.t;
+      const hold = Math.min(0.08, gap / 3);
+      const u = clamp((t - a.t - hold) / (gap - 2 * hold), 0, 1);
+      const w = u * u * (3 - 2 * u);
+      camX[m] += a.dx + w * (b.dx - a.dx);
+      camY[m] += a.dy + w * (b.dy - a.dy);
+    }
+  }
   lv.camAt = (tau) => {
     const f = clamp((tau - T0) / hc, 0, M - 1e-6), i = Math.floor(f), u = f - i;
     return [camX[i] + (camX[i + 1] - camX[i]) * u, camY[i] + (camY[i + 1] - camY[i]) * u];
@@ -1184,12 +1205,15 @@ function decorate(lv, plan, manifest) {
   };
   const put = (text, size, ax, ay, o = {}) => {
     const a = place(text, size, ax, ay, o);
-    const alt = o.kind || a.c > 0.2 ? null : twoLines(text);
     let dc = a;
-    if (!o.kind && a.c < 0.2) {
+    // 没有横带的快句也可换行或缩小，不能为排字删掉起音。
+    if ((!o.kind && a.c < 0.2) || (o.kind === 'lyric' && !a.ok)) {
+      const alt = twoLines(text);
+      // 换行后行宽变窄，可以在镜头安全边界内向两侧多找几个位置。
+      const search = o.kind === 'lyric' ? { ...o, xr: 2.8 } : o;
       for (const [tx, k] of [[alt, 0.92], [text, 0.8], [alt, 0.76]]) {
         if (!tx || dc.c >= 0.2) continue;
-        const b = place(tx, size * k, ax, ay, o);
+        const b = place(tx, size * k, ax, ay, search);
         if (b.c > dc.c + 0.08) dc = b;
       }
     }
@@ -1251,7 +1275,7 @@ function decorate(lv, plan, manifest) {
       for (const [r, row] of it.rows.entries()) put(row.text, Math.min(it.size, 0.44), c[0], c[1] + 1.2 - r * 0.7, { t: row.t, color, xr: 1.6, yr: 2.4, cx: c[0], kind: 'lyric' });
       continue;
     }
-    const A = hits[it.hit], Bh = hits[it.hit + 1];
+    const A = hits[it.hit], Bh = hits[it.hitNext];
     const tilt = (h) => Math.abs(h.nx) * PROPS[h.prop].rad * h.s;                        // 板类斜着放时两头翘起 / 垂下多少
     const top = PROPS[A.prop].kind === 'round' ? A.cy - A.cr - 0.15 : A.cy - 0.3 - tilt(A);      // 上面道具的下沿
     const bot = Bh.y - R + (PROPS[Bh.prop].kind === 'round' ? 0.1 : 0.1 + tilt(Bh));             // 下面道具的上沿
@@ -1419,26 +1443,11 @@ function ctaItems(plan, lyrics, ev) {
 
 export async function buildLevel(plan, beats, manifest, lyrics, pics, director = null, onProgress = null) {
   registerPics(pics);
-  let ev = selectHits(plan, beats, lyrics);
+  const ev = selectHits(plan, beats, lyrics);
   if (ev.length < 2) throw new Error('可用的拍点太少，检查 plan.sections 的时间和 beats.json');
   const mode = plan.lyricMode || 'wall';      // wall = 写在墙上（默认）；hud = 画面下方卡拉OK；none = 不显示
   const lyr = lyrics && mode === 'wall' ? lyricItems(lyrics, plan) : [];
-  // 一字一个八分音符的快歌（《爱在西元前》）：整句里每一跳都不到 0.36 s，挑不出给歌词让横带的那一跳 →
-  // 在这句唱到一半附近去掉一次最弱的人声碰撞，把两跳并成一跳（这个字不碰，换来字写在墙上不被道具挡住）
-  if (plan.bandMerge !== false) for (const it of lyr) {
-    const T = it.t1 - it.t0, tc = it.t0 + clamp(0.5 * T - 0.2, 0.3, 2.0);
-    const lo = it.t0 - 0.3, hi = it.t0 + Math.min(Math.max(0.65 * T, 1.3), 2.1);
-    const ok = (dt) => dt >= 0.36 && dt <= 1.0;
-    if (ev.some((e, i) => i + 1 < ev.length && e.t >= lo && e.t <= hi && ok(ev[i + 1].t - e.t))) continue;
-    let bj = -1, bs = 1e9;
-    for (let j = 1; j + 1 < ev.length; j++) {
-      const a = ev[j - 1], e = ev[j];
-      if (a.t < lo || a.t > hi || e.sec !== a.sec || ev[j + 1].sec !== e.sec || !ok(ev[j + 1].t - a.t)) continue;
-      const sc = Math.abs(a.t - tc) / 0.6 + (e.s ?? 0.5);
-      if (sc < bs) { bs = sc; bj = j; }
-    }
-    if (bj > 0) ev = ev.filter((_, i) => i !== bj);
-  }
+  // 歌词只借用同球相邻两跳间的横带。密集段没有空间时由 decorate 在道具旁寻位，保留全部碰撞。
   const items = [...lyr, ...ctaItems(plan, lyrics, ev)].sort((a, b) => a.t0 - b.t0);
   const seed0 = plan.seed || 1;
   // 确定性预算（P2-49）：停止判据只允许 tries（版数上限）+ 连续 staleStop 无改善 + violations===0 提前收，

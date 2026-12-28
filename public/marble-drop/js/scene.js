@@ -423,6 +423,13 @@ export class Stage {
       scene.add(m);
       return m;
     });
+    // 多球碰撞余辉（M5 可读性）：最近碰撞点在接触处留一枚球色光斑并淡出；N=1 不启用，旧版逐像素不变
+    this.afterglows = Array.from({ length: 24 }, () => {
+      const m = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: this.tex.radial, transparent: true, depthWrite: false, opacity: 0 }));
+      m.visible = false; m.renderOrder = 3;
+      scene.add(m);
+      return m;
+    });
     this.splashes = Array.from({ length: 60 }, () => {
       const m = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: this.tex.drop, color: 0x8fb8ee, transparent: true, depthWrite: false, opacity: 0 }));
       m.visible = false; m.renderOrder = 5;
@@ -854,12 +861,28 @@ export class Stage {
     this.sun.target.position.set(tx, ty, 0);
     this.sun.target.updateMatrixWorld();
 
-    // 单盏球灯跟随最近一次碰撞所属的球（颜色取该球）；N=1 时即旧版那盏固定在球上的灯
+    // 单盏球灯：N=1 即旧版固定在球上；多球跟随最近碰撞归属球，换球后 0.16s 内从上一颗平滑过渡（不再瞬移跳变）
     if (this.ballLight) {
       const ob = ownerBall || this.balls[0];
       if (ob) {
-        this.ballLight.position.set(ob.group.position.x, ob.group.position.y, ZB - 0.25);
-        this.ballLight.color.copy(ob.color);
+        const bl = this.ballLight;
+        const prev = hi > 0 ? this.ballById.get(lv.hits[hi - 1].ball) : null;
+        if (this.balls.length > 1 && prev && prev !== ob) {
+          const k = 1 - Math.exp(-Math.max(0, t - lv.hits[hi].t) / 0.16);
+          bl.position.set(
+            ob.group.position.x * k + prev.group.position.x * (1 - k),
+            ob.group.position.y * k + prev.group.position.y * (1 - k),
+            ZB - 0.25,
+          );
+          bl.color.setRGB(
+            ob.color.r * k + prev.color.r * (1 - k),
+            ob.color.g * k + prev.color.g * (1 - k),
+            ob.color.b * k + prev.color.b * (1 - k),
+          );
+        } else {
+          bl.position.set(ob.group.position.x, ob.group.position.y, ZB - 0.25);
+          bl.color.copy(ob.color);
+        }
       }
     }
 
@@ -968,6 +991,25 @@ export class Stage {
       }
     }
     for (; si < this.sparks.length; si++) this.sparks[si].visible = false;
+
+    // 多球碰撞余辉：最近 0.9s 内的碰撞点在接触处留一枚球色光斑并淡出（N=1 不显示，保持旧版逐像素一致）
+    let gi = 0;
+    if (this.balls.length > 1) {
+      for (let i = hi; i >= 0 && gi < this.afterglows.length; i--) {
+        const h = lv.hits[i], age = t - h.t;
+        if (age < 0) continue;
+        if (age > 0.9) break;
+        const m = this.afterglows[gi++];
+        const ub = age / 0.9;
+        const bb = this.ballById.get(h.ball) || this.balls[0];
+        m.visible = true;
+        m.position.set(h.x - h.nx * R, h.y - h.ny * R, ZB + 0.27);
+        m.scale.setScalar((1.0 + 1.5 * (1 - (1 - ub) * (1 - ub))) * (0.8 + 0.45 * h.acc));
+        m.material.color.copy(bb.color).lerp(WHITE, 0.25);
+        m.material.opacity = 0.62 * (1 - ub * ub) * (0.65 + 0.5 * h.acc);
+      }
+    }
+    for (; gi < this.afterglows.length; gi++) this.afterglows[gi].visible = false;
 
     // 贴纸被附近的碰撞震一下
     for (const { s, g } of this.stickers) {

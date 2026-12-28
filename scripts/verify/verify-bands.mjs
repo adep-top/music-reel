@@ -1,6 +1,6 @@
 // M2 声部分球门禁：analyzeBands 确定性 / 100% 覆盖 / 一音一球 / 平滑压抖动 / 旋律判定 / 退化路径。
 // 纯 JS 合成夹具（正弦脉冲 + 指数衰减），不依赖 ffmpeg 与网络。
-import { analyzeBands, BANDS_VERSION, BAND_DEFS } from '../../web/src/render/analyzeBands.js'
+import { analyzeBands, BANDS_VERSION, BAND_DEFS, compactBandsResult, matchesBandCache } from '../../web/src/render/analyzeBands.js'
 
 const SR = 44100
 const DUR = 12
@@ -121,6 +121,44 @@ if (degraded) {
 const resEmpty = analyzeBands(synth(A), SR, { onsets: [] })
 chk('退化：无起音 degraded===true 且不抛错', resEmpty.degraded === true && resEmpty.assign.length === 0, '')
 
+// 异常曲目夹具（P1 / M5）：静音 / 极短 / 高噪声 —— 不抛异常、100% 覆盖、合法归属、无 NaN/Infinity
+{
+  // 静音 3s：全零信号 + 4 个起音，走正常路径（不崩、归属与覆盖仍成立）
+  const sil = new Float32Array(SR * 3)
+  const silOnsets = [0.5, 1.0, 1.5, 2.0]
+  let resSil = null
+  try { resSil = analyzeBands(sil, SR, { onsets: silOnsets }) } catch (e) { chk('静音：不抛异常', false, String(e)) }
+  if (resSil) {
+    assertShape(resSil, silOnsets, '静音')
+    chk('静音：active 非空且只含合法带', resSil.active.length >= 1 && resSil.active.every((b) => Number.isInteger(b) && b >= 0 && b < BAND_DEFS.length), `active=[${resSil.active.join(',')}]`)
+  }
+  // 极短 0.05s（< STFT 帧长 2048 采样）：走退化路径，单带不崩
+  const tiny = new Float32Array(Math.round(SR * 0.05))
+  const tinyOnsets = [0.01]
+  const rTiny = analyzeBands(tiny, SR, { onsets: tinyOnsets })
+  assertShape(rTiny, tinyOnsets, '极短 0.05s')
+  chk('极短 0.05s：退化为单带不崩', rTiny.degraded === true && rTiny.active.length === 1 && rTiny.active[0] === 0, `active=[${rTiny.active.join(',')}]`)
+  // 极短 0.25s（≥ 帧长、帧数 < 2 或极少帧）：不抛错，归属覆盖仍 100%
+  const shortSig = new Float32Array(Math.round(SR * 0.25))
+  pulse(shortSig, 0.02, 300, 0.6, 0.08, 0.2)
+  const shortOnsets = [0.02, 0.15]
+  const rShort = analyzeBands(shortSig, SR, { onsets: shortOnsets })
+  assertShape(rShort, shortOnsets, '极短 0.25s')
+  // 高噪声 4s 白噪声 ±0.8（固定种子，确定性）：归属覆盖、合法带、两次一致
+  let seed = 12345
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+  const noiseSig = new Float32Array(SR * 4)
+  for (let i = 0; i < noiseSig.length; i++) noiseSig[i] = rnd() * 1.6 - 0.8
+  const noiseOnsets = Array.from({ length: 16 }, (_, i) => 0.2 + i * 0.24)
+  const rNoise = analyzeBands(noiseSig, SR, { onsets: noiseOnsets })
+  assertShape(rNoise, noiseOnsets, '高噪声')
+  chk('高噪声：active 非空且只含合法带', rNoise.active.length >= 1 && rNoise.active.every((b) => Number.isInteger(b) && b >= 0 && b < BAND_DEFS.length), `active=[${rNoise.active.join(',')}]`)
+  const rNoise2 = analyzeBands(noiseSig, SR, { onsets: noiseOnsets })
+  const { ms: _nms1, ...detN1 } = rNoise
+  const { ms: _nms2, ...detN2 } = rNoise2
+  chk('高噪声：同一输入两次输出完全一致（确定性）', JSON.stringify(detN1) === JSON.stringify(detN2))
+}
+
 // 确定性：同一输入两次输出逐字节一致（ms 是耗时诊断字段，不参与判定）
 const resA2 = analyzeBands(synth(A), SR, { onsets: A.map((e) => e.t) })
 const { ms: _ms1, ...detA } = resA
@@ -129,6 +167,17 @@ chk('确定性：同一输入两次输出完全一致（剔除诊断 ms）', JSO
 
 // 诊断字段：ms 必须有限且不参与判定（这里只校验存在且为有限数）
 chk('诊断：ms 为有限数', Number.isFinite(resA.ms) && resA.ms >= 0, `ms=${resA.ms.toFixed(2)}ms`)
+
+// 归属只能复用在原始拍点上下标一一对应的曲目。
+{
+  const times = A.map(e => Math.round(e.t * 1000))
+  const saved = compactBandsResult(resA, times)
+  chk('声部缓存序列化往返可用', matchesBandCache(JSON.parse(JSON.stringify(saved)), times))
+  chk('等长换拍拒用旧归属', !matchesBandCache(saved, times.map(t => t + 1)))
+  chk('版本不符、非法带、缺摘要、缺归属、退化都要重算',
+    [{ version: BANDS_VERSION - 1 }, { active: [9] }, { beatKey: null }, { assign: [] }, { degraded: true }]
+      .every(patch => !matchesBandCache({ ...saved, ...patch }, times)))
+}
 
 // 关键实测数字汇总
 const tally = (res) => {
