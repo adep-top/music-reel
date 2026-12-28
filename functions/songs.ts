@@ -40,6 +40,7 @@ import {
 } from './_shared/uploads'
 import { parseRhythmJson, serializeRhythm } from './_shared/rhythm'
 import { parseOnsetsJson, serializeOnsets } from './_shared/onsets'
+import { calcAiProgress, providerProgressFromFeed, type AiProviderProgressLike } from './_shared/aiProgress'
 
 /** 分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null。 */
 function parseParts(raw: unknown): { mime: string; urls: string[] } | null {
@@ -149,6 +150,7 @@ interface MusicTaskInfo {
   title: string | null
   durationSec: number | null
   lyrics: string
+  progress: AiProviderProgressLike
 }
 
 /** 轮询任务状态；完成后回查原生路径补歌词（feed 形状常不带歌词）。 */
@@ -189,6 +191,15 @@ async function fetchMusicTask(ctx: AdepContext, cfg: MusicRuntimeConfig, externa
     title,
     durationSec: typeof durationSec === 'number' && isFinite(durationSec) ? durationSec : null,
     lyrics,
+    progress: providerProgressFromFeed(feed),
+  }
+}
+
+/** 歌曲响应附带生成进度快照（P2-82）：不改 schema、不阻塞既有 rowToSong 调用方。 */
+function songWithProgress(r: Record<string, unknown>, provider?: AiProviderProgressLike | null) {
+  return {
+    ...rowToSong(r),
+    progress: calcAiProgress(r, Date.now(), provider || null),
   }
 }
 
@@ -308,14 +319,16 @@ async function getSongDetail(
   id: string,
   cfg: MusicRuntimeConfig,
   owner: string,
-) {
+): Promise<{ row: Record<string, unknown>; provider: AiProviderProgressLike | null } | null> {
   let row = await db.where('id', id).first()
   // R1-01：只允许归属访客读取（无主历史数据 / 别人的歌曲一律视为不存在）
   if (!row || !owner || row.visitor_id !== owner) return null
+  let provider: AiProviderProgressLike | null = null
 
   if (row.status === 'running' && row.external_id && cfg.enabled && cfg.base) {
     try {
       const info = await fetchMusicTask(ctx, cfg, String(row.external_id))
+      provider = info.progress
       if (info.status === 'succeeded') {
         try {
           const limits = resolveMusicDurationLimits(ctx.env)
@@ -350,7 +363,7 @@ async function getSongDetail(
     }
     row = await db.where('id', id).first()
   }
-  return row
+  return { row, provider }
 }
 
 const PROVIDER_NONE_MESSAGE =
@@ -369,9 +382,9 @@ export default async function songs(ctx: AdepContext) {
     const id = typeof ctx.query.id === 'string' ? ctx.query.id : ''
     if (id) {
       const { config: cfg } = resolveMusicConfig(ctx.env, null)
-      const row = await getSongDetail(ctx, db, id, cfg, owner)
-      if (!row) return notFoundResp()
-      return { ok: true, song: rowToSong(row) }
+      const detail = await getSongDetail(ctx, db, id, cfg, owner)
+      if (!detail) return notFoundResp()
+      return { ok: true, song: songWithProgress(detail.row, detail.provider) }
     }
     if (!owner) return { ok: true, songs: [] }
     const rows = await db.where('visitor_id', owner).orderBy('created_at', 'desc').limit(50).get()
@@ -385,9 +398,9 @@ export default async function songs(ctx: AdepContext) {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const { config: cfg, error } = resolveMusicConfig(ctx.env, body.aiConfig)
     if (error) return { __adepHttp: { status: 400, body: { ok: false, code: error.code, message: error.message } } }
-    const row = await getSongDetail(ctx, db, id, cfg, owner)
-    if (!row) return notFoundResp()
-    return { ok: true, song: rowToSong(row) }
+    const detail = await getSongDetail(ctx, db, id, cfg, owner)
+    if (!detail) return notFoundResp()
+    return { ok: true, song: songWithProgress(detail.row, detail.provider) }
   }
 
   // ---------- 测试 AI 服务配置（可达性 + 鉴权初判，不创建生成任务、不扣费） ----------
@@ -497,7 +510,7 @@ export default async function songs(ctx: AdepContext) {
         const row = await db.where('id', requestIdRaw).first()
         return {
           ok: true,
-          song: rowToSong(row!),
+          song: songWithProgress(row!),
           already: true,
           points: { cost: 0, charged: false, balance: await getBalance(ctx, owner) },
         }
@@ -547,6 +560,7 @@ export default async function songs(ctx: AdepContext) {
       created_at: now(),
     })
 
+    let lastInfo: MusicTaskInfo | null = null
     try {
       // 1) 建外部任务，回写 external_id。
       const externalId = await createMusicTask(ctx, cfg, {
@@ -562,6 +576,7 @@ export default async function songs(ctx: AdepContext) {
       for (let round = 0; round < MAX_ROUNDS; round++) {
         await new Promise((r) => setTimeout(r, 1500))
         const info = await fetchMusicTask(ctx, cfg, externalId)
+        lastInfo = info
         if (info.status === 'succeeded') {
           await settleSucceeded(ctx, db, id, externalId, info, { requestedSec, minSec: limits.minSec })
           // PAY-02：成功结算预扣单（只翻状态不动余额；重复结算幂等）。
@@ -584,7 +599,7 @@ export default async function songs(ctx: AdepContext) {
     const row = await db.where('id', id).first()
     return {
       ok: true,
-      song: rowToSong(row!),
+      song: songWithProgress(row!, lastInfo?.progress),
       points: { cost: charge ? cost : 0, charged: held, balance: await getBalance(ctx, owner) },
     }
   }

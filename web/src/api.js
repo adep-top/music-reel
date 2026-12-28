@@ -746,6 +746,8 @@ export const api = {
     create: (body) => request('videos', { method: 'POST', json: body }),
     update: (id, body) => request(`videos/${id}`, { method: 'PUT', json: body }),
     remove: (id) => request(`videos/${id}`, { method: 'DELETE' }),
+    /** P2-83 批量删除：一次最多 20 个 id，返回 { deleted, failed, warnings }；前端按 10 条分批串行调用。 */
+    batchDelete: (ids) => request('videos/batch-delete', { method: 'POST', json: { ids }, timeoutMs: 60000 }),
     result: (id, body) => request(`videos/${id}/result`, { method: 'POST', json: body }),
     uploadResult: (id, form) => request(`videos/${id}/upload-result`, { method: 'POST', form }),
     /** 智能上传成片（R5/R7）：≤49MiB 优先直传（签发 → XHR PUT 带百分比进度 → result 登记，R7-01 登记有界重试、R7-03 封面重试）；直传失败回退单次 / 分片；>49MiB 走分片。signal 中止：已传分片为 uploadId 临时对象，随取消作废、不登记成片。 */

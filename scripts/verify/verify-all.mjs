@@ -58,6 +58,8 @@ steps.push(['访客归属隔离 + 存储 URL 归一化', 'bun', ['scripts/verify
 steps.push(['积分流水底座 + 原子消费幂等', 'bun', ['scripts/verify/verify-points.mjs']])
 steps.push(['PAY-02 站点统一 AI 音乐生成扣费链路', 'bun', ['scripts/verify/verify-points-music.mjs']])
 steps.push(['P2-66 AI 音乐生成闭环：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回', 'bun', ['scripts/verify/verify-ai-music-flow.mjs']])
+steps.push(['P2-82 AI 生成进度与预计剩余时间（假时钟/真值优先/边界）', 'bun', ['scripts/verify/verify-ai-progress.mjs']])
+steps.push(['P2-82 音乐台重设计（双栏一屏/常驻操作栏/控制台动画/续查）', 'bun', ['scripts/verify/verify-composer-ui.mjs']])
 steps.push(['PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款', 'bun', ['scripts/verify/verify-export-pay.mjs']])
 steps.push(['PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询', 'bun', ['scripts/verify/verify-points-page.mjs']])
 steps.push(['PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁', 'bun', ['scripts/verify/verify-points-ops.mjs']])
@@ -154,6 +156,9 @@ if (!run('等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数�
 }
 if (!run('P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）', 'bun', ['scripts/verify/verify-gallery.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:gallery 失败'); finish(1)
+}
+if (!run('P2-83 作品库批量删除（归属隔离/级联告警/10 条分批/诚实汇总）', 'bun', ['scripts/verify/verify-gallery-batch.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:gallery-batch 失败'); finish(1)
 }
 if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:topbar 失败'); finish(1)

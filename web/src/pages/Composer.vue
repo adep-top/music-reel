@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '../api.js'
+import { api, visitorId } from '../api.js'
 import { friendlyError, toast } from '../ui.js'
 import { MARBLE_LIMITS, parseLyricLines, validateMarbleInput, guardVerdict, autoRepairLines, GUARD_ACTION } from '../render/marbleLimits.js'
 import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
@@ -33,6 +33,168 @@ function clearGenFailure() {
   genFailure.value = { text: '', detail: '' }
 }
 const aiBusy = ref(false)
+
+// P2-82：AI 生成进度 / 预计剩余时间。服务端 songs.progress 为真值时优先采用，
+// 否则按真实已等待时间走与 functions/_shared/aiProgress.ts 同口径的单调渐近曲线，
+// 并明确标注「预计」，绝不把估算伪装成服务商实时百分比。
+const AI_GEN_TARGET_SEC = 95
+const PENDING_KEY = `mr-ai-pending:${visitorId}`
+const gen = reactive({
+  active: false,
+  startedAt: 0,
+  pct: 0,
+  etaSec: null,
+  elapsedSec: 0,
+  estimated: true,
+  stage: 'idle', // idle | submitting | composing | finalizing | ready | failed
+  polls: 0,
+  providerPct: null,
+})
+let genTicker = null
+const GEN_RING_CIRC = 2 * Math.PI * 52
+const genRingDash = computed(() => `${GEN_RING_CIRC.toFixed(1)} ${GEN_RING_CIRC.toFixed(1)}`)
+const genRingOffset = computed(() => GEN_RING_CIRC * (1 - Math.max(0, Math.min(100, gen.pct)) / 100))
+const genIndeterminate = computed(() => gen.active && gen.stage === 'submitting')
+const genStageLabel = computed(() => ({
+  idle: '待开始',
+  submitting: '提交中',
+  composing: '谱曲中',
+  finalizing: '回存中',
+  ready: '已就绪',
+  failed: '未完成',
+}[gen.stage] || '待开始'))
+const genEtaText = computed(() => {
+  if (gen.stage === 'idle') return '1–3 分钟'
+  if (gen.stage === 'failed') return '—'
+  if (!gen.active && gen.stage === 'ready') return '已完成'
+  if (gen.active && gen.etaSec === null) return '计算中…'
+  const s = Number(gen.etaSec) || 0
+  if (s < 60) return `约 ${Math.max(1, s)} 秒`
+  return `约 ${Math.floor(s / 60)} 分 ${s % 60} 秒`
+})
+const genElapsedText = computed(() => {
+  if (gen.stage === 'idle') return '—'
+  const s = Math.max(0, Number(gen.elapsedSec) || 0)
+  if (s < 60) return `${s} 秒`
+  return `${Math.floor(s / 60)} 分 ${s % 60} 秒`
+})
+const genStageList = computed(() => {
+  const order = ['submitting', 'composing', 'finalizing', 'ready']
+  const cur = order.indexOf(gen.stage)
+  const labels = [
+    { key: 'submitting', label: '提交谱曲任务', sub: '创建任务并预扣积分' },
+    { key: 'composing', label: 'AI 谱曲中', sub: '生成旋律与人声 / 伴奏' },
+    { key: 'finalizing', label: '下载与校验音频', sub: '回存歌曲并实测时长' },
+    { key: 'ready', label: '歌曲就绪', sub: '可以试听并进入编排台' },
+  ]
+  return labels.map((item, i) => ({
+    ...item,
+    state: cur < 0 ? 'pending' : i < cur || (gen.stage === 'ready' && i === cur) ? 'done' : i === cur ? 'active' : 'pending',
+  }))
+})
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)) }
+function applyServerProgress(p, song) {
+  if (!p) return
+  if (song?.createdAt) {
+    const t = Number(song.createdAt)
+    if (Number.isFinite(t) && t > 0) gen.startedAt = t
+  }
+  gen.pct = Math.max(gen.pct, clamp(Number(p.pct) || 0, 0, 92))
+  gen.etaSec = p.etaSec === null || p.etaSec === undefined ? null : Math.max(1, Number(p.etaSec) || 1)
+  gen.elapsedSec = Math.max(0, Number(p.elapsedSec) || 0)
+  gen.estimated = p.estimated !== false
+  gen.providerPct = p.providerPct ?? null
+  if (p.stage) gen.stage = p.stage
+}
+function tickGen() {
+  if (!gen.active) return
+  const elapsed = Math.max(0, Math.floor((Date.now() - (gen.startedAt || Date.now())) / 1000))
+  gen.elapsedSec = elapsed
+  if (gen.estimated) {
+    // 与 functions/_shared/aiProgress.ts 同源曲线
+    gen.pct = Math.max(gen.pct, Math.round(clamp(6 + 84 * (1 - Math.exp(-elapsed / 60)), 6, 90)))
+    gen.etaSec = elapsed < AI_GEN_TARGET_SEC
+      ? Math.max(5, Math.round(AI_GEN_TARGET_SEC - elapsed))
+      : clamp(Math.round(elapsed * 0.15), 5, 60)
+  } else if (gen.etaSec !== null) {
+    gen.etaSec = Math.max(1, gen.etaSec - 1)
+  }
+  setStatus(`AI 正在谱曲 · ${gen.estimated ? '预计' : ''}还需${genEtaText.value}（已用 ${genElapsedText.value}）`)
+}
+function startGenTicker() {
+  stopGenTicker()
+  genTicker = setInterval(tickGen, 1000)
+}
+function stopGenTicker() {
+  if (genTicker) clearInterval(genTicker)
+  genTicker = null
+}
+function startGenSubmitting() {
+  gen.active = true
+  gen.startedAt = Date.now()
+  gen.pct = 6
+  gen.etaSec = AI_GEN_TARGET_SEC
+  gen.elapsedSec = 0
+  gen.estimated = true
+  gen.stage = 'submitting'
+  gen.polls = 0
+  gen.providerPct = null
+  aiBusy.value = true
+  startGenTicker()
+}
+function beginGen(songId, startedAt, progress) {
+  gen.active = true
+  gen.startedAt = Number(startedAt) || Date.now()
+  gen.pct = 0
+  gen.etaSec = AI_GEN_TARGET_SEC
+  gen.elapsedSec = 0
+  gen.estimated = true
+  gen.stage = 'submitting'
+  gen.polls = 0
+  gen.providerPct = null
+  aiBusy.value = true
+  applyServerProgress(progress)
+  startGenTicker()
+  savePendingSong(songId, gen.startedAt)
+}
+function endGen(okDone) {
+  gen.active = false
+  gen.stage = okDone ? 'ready' : 'failed'
+  gen.pct = okDone ? 100 : gen.pct
+  gen.etaSec = okDone ? 0 : null
+  aiBusy.value = false
+  stopGenTicker()
+  clearPendingSong()
+}
+function savePendingSong(songId, startedAt) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ songId, startedAt })) } catch { /* 忽略隐私模式 */ }
+}
+function clearPendingSong() {
+  try { localStorage.removeItem(PENDING_KEY) } catch { /* 忽略 */ }
+}
+async function resumePendingSong() {
+  let saved = null
+  try { saved = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null') } catch { /* 忽略 */ }
+  if (!saved?.songId) return
+  pendingAiConfig = toRequestConfig(aiConfigState.config)
+  try {
+    const { song } = await api.songs.poll(saved.songId, pendingAiConfig || undefined)
+    if (song?.status === 'succeeded') { showSong(song); return }
+    if (song?.status === 'failed') {
+      endGen(false)
+      markFailure(song.error || '生成失败，请稍后重试', song.error || '')
+      return
+    }
+    if (song?.status === 'running') {
+      beginGen(song.id, saved.startedAt || song.createdAt || Date.now(), song.progress)
+      setStatus('已恢复上次的 AI 生成任务，继续等待…')
+      poll(song.id)
+      return
+    }
+  } catch { /* 续查失败不阻断页面；下次刷新再试 */ }
+  clearPendingSong()
+}
+
 const uploadBusy = ref(false)
 const uploadPct = ref(0) // R5：直传上传字节百分比（按钮显示「上传中 x%」）
 const uploadDone = ref(0) // R6-01：分片已完成片数
@@ -298,8 +460,8 @@ async function generate() {
   }
   pendingAiConfig = toRequestConfig(rawCfg)
   if (!pendingRequestId) pendingRequestId = newRequestId()
-  aiBusy.value = true
   clearGenFailure()
+  startGenSubmitting()
   setStatus('正在提交生成任务…')
   try {
     const res = await api.songs.generate({
@@ -316,13 +478,17 @@ async function generate() {
     pendingRequestId = ''
     // 提交后刷新积分余额（本次扣费 / 免费口径以服务端返回为准）。
     await refreshPoints()
-    if (res.song.status === 'running') poll(res.song.id)
-    else if (res.song.status === 'failed') {
+    applyServerProgress(res.song?.progress, res.song)
+    if (res.song.status === 'running') {
+      savePendingSong(res.song.id, gen.startedAt)
+      poll(res.song.id)
+    } else if (res.song.status === 'failed') {
       // 服务端同步落终态失败（校验/魔数/时长下限/服务商失败）：直接出失败面板，不套成功卡片。
-      aiBusy.value = false
+      endGen(false)
       markFailure(res.song.error || '生成失败，请稍后重试', res.song.error || '')
     } else showSong(res.song)
   } catch (err) {
+    endGen(false)
     aiBusy.value = false
     pendingRequestId = ''
     if (err.code === 'INSUFFICIENT_POINTS') {
@@ -357,9 +523,10 @@ async function loadDemo() {
 
 function poll(id) {
   stopPoll()
+  if (!gen.active) beginGen(id, Date.now())
   const token = ++pollToken
   let rounds = 0
-  setStatus('AI 正在谱曲，通常需要 1–3 分钟，请稍候…')
+  setStatus(`AI 正在谱曲 · 预计还需${genEtaText.value}（已用 ${genElapsedText.value}）`)
   // 串行轮询：上一次请求返回（含超时）后再排下一次，绝不重叠发射。
   // 生成/回存音频的单个请求可能持续数十秒，并发轮询会堆积请求拖垮函数容器。
   const run = async () => {
@@ -369,8 +536,13 @@ function poll(id) {
     try {
       const { song: current } = await api.songs.poll(id, pendingAiConfig || undefined)
       if (token !== pollToken) return
+      gen.polls++
+      applyServerProgress(current.progress, current)
       if (current.status === 'succeeded') {
         stopPoll()
+        gen.stage = 'finalizing'
+        gen.pct = Math.max(gen.pct, 95)
+        setStatus('音频已就绪，正在回存与校验…')
         await refreshPoints()
         showSong(current)
         return
@@ -379,6 +551,7 @@ function poll(id) {
         stopPoll()
         // 失败由服务端幂等退款（含失败终态自愈）；刷新余额展示退回的积分。
         await refreshPoints()
+        endGen(false)
         markFailure(current.error || '生成失败，请稍后重试', current.error || '')
         aiBusy.value = false
         return
@@ -471,6 +644,7 @@ function showSong(created) {
   song.value = created
   clearGenFailure()
   if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
+  endGen(true)
   aiBusy.value = false
   uploadBusy.value = false
   const durText = created?.durationMs ? `（实际 ${(created.durationMs / 1000).toFixed(1)} 秒）` : ''
@@ -502,23 +676,29 @@ async function goEditor() {
 onMounted(() => {
   // 拉取站点统一生成定价与当前余额（BYOK 路径不扣积分）。
   refreshPoints().catch(() => undefined)
+  // 刷新页面后自动续查未完成的 AI 生成任务（进度与剩余时间按原始开始时间续算）
+  resumePendingSong()
 })
 
-onBeforeUnmount(stopPoll)
+onBeforeUnmount(() => {
+  stopPoll()
+  stopGenTicker()
+})
 </script>
 
 <template>
   <div class="page-root">
-  <div class="page-head">
+  <div class="page-head composer-head">
     <div>
       <h1>音乐台</h1>
       <p>写一段情绪让 AI 谱曲，或者带来你自己的歌——下一步进入编排台做成 MV。</p>
     </div>
+    <div class="head-pill"><Icon name="sparkles" :size="13" />AI 谱曲 · 预计 1–3 分钟</div>
   </div>
 
   <div class="composer-layout">
     <div class="panel composer-main">
-      <div class="seg" role="tablist" style="margin-bottom:22px">
+      <div class="seg composer-tabs" role="tablist">
         <button :class="{ active: mode === 'ai' }" role="tab" @click="switchMode('ai')">
           <Icon name="sparkles" :size="15" />AI 生成
         </button>
@@ -549,96 +729,113 @@ onBeforeUnmount(stopPoll)
           <Icon name="sparkles" :size="12" />{{ pricingHint.text }}
         </p>
 
-        <div class="field-block">
-          <label class="f-label" for="ai-prompt">主题 / 意象<small v-if="ai.prompt">{{ ai.prompt.length }} 字</small></label>
-          <textarea
-            id="ai-prompt"
-            v-model="ai.prompt"
-            placeholder="想表达的主题或意象，例如：深夜街头一个人走，想念远方的人"
-          ></textarea>
-        </div>
+        <!-- 双栏紧凑表单：提示词、歌词、情绪、风格、演唱、时长、曲名一屏可见 -->
+        <div class="ai-form-grid">
+          <div class="ai-form-col">
+            <div class="field-block prompt-block">
+              <label class="f-label" for="ai-prompt">主题 / 意象<small v-if="ai.prompt">{{ ai.prompt.length }} 字</small></label>
+              <textarea
+                id="ai-prompt"
+                v-model="ai.prompt"
+                placeholder="想表达的主题或意象，例如：深夜街头一个人走，想念远方的人"
+              ></textarea>
+            </div>
 
-        <div class="field-block">
-          <span class="f-label">情绪<small>点选或直接填写</small></span>
-          <input v-model="ai.mood" type="text" placeholder="例如：忧伤 / 治愈 / 空灵 / 激昂" />
-          <div class="chips-row">
-            <button
-              v-for="m in MOODS"
-              :key="m"
-              type="button"
-              class="chip"
-              :class="{ active: ai.mood === m }"
-              @click="toggleChip('mood', m)"
-            >{{ m }}</button>
-          </div>
-        </div>
-
-        <div class="field-block">
-          <span class="f-label">风格<small>点选或直接填写</small></span>
-          <input v-model="ai.style" type="text" placeholder="例如：民谣 / 流行 / 电子 / 古典" />
-          <div class="chips-row grid-chips">
-            <button
-              v-for="s in STYLES"
-              :key="s"
-              type="button"
-              class="chip"
-              :class="{ active: ai.style === s }"
-              @click="toggleChip('style', s)"
-            >{{ s }}</button>
-          </div>
-        </div>
-
-        <div class="row">
-          <div class="field-block" style="flex:1">
-            <span class="f-label">演唱</span>
-            <div class="seg block">
-              <button type="button" :class="{ active: ai.vocal === 'vocal' }" @click="ai.vocal = 'vocal'">
-                <Icon name="mic" :size="14" />人声
-              </button>
-              <button type="button" :class="{ active: ai.vocal === 'instrumental' }" @click="ai.vocal = 'instrumental'">
-                <Icon name="volume" :size="14" />纯音乐
-              </button>
+            <div class="field-block lyrics-block">
+              <label class="f-label" for="ai-lyrics">
+                歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
+              </label>
+              <textarea id="ai-lyrics" v-model="ai.lyrics" class="compact-tall" placeholder="歌词（可选，纯文本或 LRC）"></textarea>
+              <p class="hint">填写歌词通常会得到更完整的一首；纯音乐一般更短，可能不足建台所需的 30 秒。</p>
             </div>
           </div>
-          <div class="field-block" style="flex:1">
-            <label class="f-label" for="ai-dur">时长（秒，可选）</label>
-            <input id="ai-dur" v-model="ai.duration" type="number" min="5" max="120" placeholder="5 – 120" />
-            <div class="chips-row dur-chips">
-              <button
-                v-for="d in DURATIONS"
-                :key="d"
-                type="button"
-                class="chip"
-                :class="{ active: String(ai.duration) === String(d) }"
-                @click="setDuration(d)"
-              >{{ d }}s</button>
+
+          <div class="ai-form-col">
+            <div class="field-block">
+              <span class="f-label">情绪<small>点选或直接填写</small></span>
+              <input v-model="ai.mood" type="text" placeholder="例如：忧伤 / 治愈 / 空灵 / 激昂" />
+              <div class="chips-row">
+                <button
+                  v-for="m in MOODS"
+                  :key="m"
+                  type="button"
+                  class="chip"
+                  :class="{ active: ai.mood === m }"
+                  @click="toggleChip('mood', m)"
+                >{{ m }}</button>
+              </div>
+            </div>
+
+            <div class="field-block">
+              <span class="f-label">风格<small>点选或直接填写</small></span>
+              <input v-model="ai.style" type="text" placeholder="例如：民谣 / 流行 / 电子 / 古典" />
+              <div class="chips-row">
+                <button
+                  v-for="s in STYLES"
+                  :key="s"
+                  type="button"
+                  class="chip"
+                  :class="{ active: ai.style === s }"
+                  @click="toggleChip('style', s)"
+                >{{ s }}</button>
+              </div>
+            </div>
+
+            <div class="ai-pair-row">
+              <div class="field-block">
+                <span class="f-label">演唱</span>
+                <div class="seg block">
+                  <button type="button" :class="{ active: ai.vocal === 'vocal' }" @click="ai.vocal = 'vocal'">
+                    <Icon name="mic" :size="14" />人声
+                  </button>
+                  <button type="button" :class="{ active: ai.vocal === 'instrumental' }" @click="ai.vocal = 'instrumental'">
+                    <Icon name="volume" :size="14" />纯音乐
+                  </button>
+                </div>
+              </div>
+              <div class="field-block">
+                <label class="f-label" for="ai-dur">时长（秒，可选）</label>
+                <input id="ai-dur" v-model="ai.duration" type="number" min="5" max="120" placeholder="5 – 120" />
+                <div class="chips-row dur-chips">
+                  <button
+                    v-for="d in DURATIONS"
+                    :key="d"
+                    type="button"
+                    class="chip"
+                    :class="{ active: String(ai.duration) === String(d) }"
+                    @click="setDuration(d)"
+                  >{{ d }}s</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-block title-block">
+              <label class="f-label" for="ai-title">曲名<small>可选</small></label>
+              <input id="ai-title" v-model="ai.title" type="text" placeholder="给这首歌起个名字" />
             </div>
           </div>
         </div>
 
-        <div class="field-block">
-          <label class="f-label" for="ai-title">曲名<small>可选</small></label>
-          <input id="ai-title" v-model="ai.title" type="text" placeholder="给这首歌起个名字" />
-        </div>
-
-        <div class="field-block">
-          <label class="f-label" for="ai-lyrics">
-            歌词<small v-if="lyricStats">{{ lyricStats.lines }} 句 · {{ lyricStats.chars }} 字</small>
-          </label>
-          <textarea id="ai-lyrics" v-model="ai.lyrics" class="tall" placeholder="歌词（可选，纯文本或 LRC）"></textarea>
-          <p class="hint">填写歌词通常会得到更完整的一首；纯音乐一般更短，可能不足建台所需的 30 秒。</p>
-        </div>
-
-        <div class="form-actions">
-          <button class="btn primary" :disabled="aiBusy" @click="generate">
+        <!-- 常驻操作栏：吸顶跟随，生成按钮与提示词/进度始终同屏可见 -->
+        <div class="gen-dock" :class="{ busy: aiBusy }" data-testid="ai-gen-dock">
+          <button class="btn primary gen-submit" :disabled="aiBusy" data-testid="ai-generate-btn" @click="generate">
+            <span v-if="aiBusy" class="btn-fill" :style="{ width: `${gen.pct}%` }" aria-hidden="true"></span>
             <Icon :name="aiBusy ? 'loader' : 'sparkles'" :size="16" :class="{ spin: aiBusy }" />
-            {{ aiBusy ? '生成中…' : '生成音乐' }}
+            <span class="btn-label">{{ aiBusy ? `生成中 ${gen.pct}%` : '生成音乐' }}</span>
           </button>
-          <div v-show="status.text" class="status-line" :class="status.kind">
-            <Icon v-if="aiBusy" name="loader" :size="14" class="spin" />
-            <Icon v-else-if="status.kind === 'success'" name="check" :size="14" />
-            <Icon v-else-if="status.kind === 'error'" name="alert" :size="14" />
-            {{ status.text }}
+          <div class="gen-dock-meta">
+            <div v-show="status.text" class="status-line" :class="status.kind">
+              <Icon v-if="aiBusy" name="loader" :size="14" class="spin" />
+              <Icon v-else-if="status.kind === 'success'" name="check" :size="14" />
+              <Icon v-else-if="status.kind === 'error'" name="alert" :size="14" />
+              {{ status.text }}
+            </div>
+            <div v-if="aiBusy" class="dock-eta" data-testid="ai-gen-eta">
+              <Icon name="clock" :size="13" />
+              <b>{{ gen.estimated ? '预计' : '' }}还需{{ genEtaText }}</b>
+              <span>· 已用 {{ genElapsedText }}</span>
+            </div>
+            <span v-else class="dock-hint"><Icon name="clock" :size="13" />通常需要 1–3 分钟，提交后可在此查看实时进度</span>
           </div>
         </div>
 
@@ -759,7 +956,7 @@ onBeforeUnmount(stopPoll)
           </p>
         </div>
 
-        <div class="form-actions">
+        <div class="form-actions upload-actions">
           <button class="btn primary" :disabled="uploadBusy" data-testid="one-click-mv" @click="upload(true)">
             <Icon :name="uploadBusy ? 'loader' : 'sparkles'" :size="16" :class="{ spin: uploadBusy }" />
             {{ uploadBusy ? uploadLabel : '一键生成 MV 视频' }}
@@ -781,8 +978,64 @@ onBeforeUnmount(stopPoll)
       </template>
     </div>
 
-    <!-- 侧栏：步骤与提示 -->
+    <!-- 侧栏：实时生成控制台 + 步骤与提示 -->
     <aside class="composer-side">
+      <div class="gen-console" :class="`is-${gen.stage}`" data-testid="ai-gen-console">
+        <div class="gc-head">
+          <span class="gc-title"><Icon name="wave" :size="15" />生成控制台</span>
+          <span class="gc-pill" :data-stage="gen.stage">{{ genStageLabel }}</span>
+        </div>
+        <div class="gc-visual" aria-hidden="true">
+          <div class="gc-orbit" :class="{ indet: genIndeterminate, active: gen.active, done: gen.stage === 'ready' }">
+            <svg class="gc-ring" viewBox="0 0 120 120">
+              <defs>
+                <linearGradient id="gcGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#ff9bc8" />
+                  <stop offset="0.5" stop-color="#b79aff" />
+                  <stop offset="1" stop-color="#8fd4ff" />
+                </linearGradient>
+              </defs>
+              <circle class="gc-track" cx="60" cy="60" r="52" />
+              <circle
+                class="gc-arc" cx="60" cy="60" r="52"
+                :stroke-dasharray="genRingDash" :stroke-dashoffset="genRingOffset"
+              />
+            </svg>
+            <div class="gc-core">
+              <b v-if="gen.active || gen.stage === 'ready'">{{ gen.pct }}<small>%</small></b>
+              <Icon v-else name="music" :size="26" />
+            </div>
+            <i class="gc-eq"><i></i><i></i><i></i><i></i><i></i></i>
+          </div>
+        </div>
+        <div class="gc-numbers">
+          <div class="gc-eta">
+            <span class="gc-num-label">{{ gen.stage === 'idle' ? '预计耗时' : gen.estimated ? '预计剩余' : '剩余时间' }}</span>
+            <b data-testid="ai-eta">{{ genEtaText }}</b>
+          </div>
+          <div class="gc-elapsed">
+            <span class="gc-num-label">已等待</span>
+            <b data-testid="ai-elapsed">{{ genElapsedText }}</b>
+          </div>
+        </div>
+        <div class="gc-bar" :class="{ indet: genIndeterminate }">
+          <i :style="genIndeterminate ? undefined : { width: `${gen.pct}%` }"></i>
+        </div>
+        <p class="gc-note">
+          <template v-if="gen.active && gen.estimated">进度与剩余时间按已用时间估算（服务商不提供精确百分比），完成后自动校正。</template>
+          <template v-else-if="gen.active">进度由音乐服务商实时回传。</template>
+          <template v-else-if="gen.stage === 'ready'">歌曲已就绪，试听满意后点「去编排 MV」。</template>
+          <template v-else-if="gen.stage === 'failed'">本次生成未完成，可在下方重试或换自己上传的音频。</template>
+          <template v-else>提交后这里会显示实时进度、阶段与预计剩余时间；刷新页面会自动续查。</template>
+        </p>
+        <ol class="gc-steps">
+          <li v-for="(s, i) in genStageList" :key="s.key" :data-state="s.state">
+            <span class="gc-step-ico"><Icon v-if="s.state === 'done'" name="check" :size="12" /><template v-else>{{ i + 1 }}</template></span>
+            <div><b>{{ s.label }}</b><span>{{ s.sub }}</span></div>
+          </li>
+        </ol>
+      </div>
+
       <div class="guide-panel">
         <h4><Icon name="wand" :size="16" style="color:#ff9bc8" />创作只需三步</h4>
         <ol class="step-list">
@@ -822,6 +1075,133 @@ onBeforeUnmount(stopPoll)
 </template>
 
 <style scoped>
+/* ============================================================
+   P2-82 音乐台重设计：一屏双栏表单 + 吸顶常驻操作栏 + 生成控制台
+   ============================================================ */
+.composer-head { align-items: center; }
+.head-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; color: var(--mint);
+  background: rgba(139, 232, 192, 0.08); border: 1px solid rgba(139, 232, 192, 0.24);
+}
+.composer-tabs { margin-bottom: 14px; }
+.composer-main .ai-status-bar { margin-bottom: 10px; padding: 9px 12px; }
+.composer-main .points-pricing-hint { margin: 0 0 12px; }
+.ai-form-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 0 22px; }
+.ai-form-col { display: flex; flex-direction: column; min-width: 0; }
+.composer-main .field-block { margin-bottom: 13px; }
+.composer-main .f-label { margin-bottom: 6px; }
+.composer-main .field-block textarea { min-height: 86px; }
+.composer-main .field-block textarea.compact-tall { min-height: 96px; }
+.composer-main .field-block .hint { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; }
+.composer-main .chips-row { gap: 6px; margin-top: 7px; }
+.composer-main .chip { padding: 5px 11px; font-size: 12px; }
+.ai-pair-row { display: flex; gap: 12px; }
+.ai-pair-row > .field-block { flex: 1; min-width: 0; margin-bottom: 13px; }
+.composer-main .seg.block button { padding: 8px 6px; font-size: 12.5px; }
+.composer-main .dur-chips { gap: 5px; margin-top: 6px; }
+.composer-main .dur-chips .chip { padding: 4px 9px; }
+.composer-main .title-block { margin-bottom: 0; }
+
+/* 吸顶常驻操作栏：按钮与提示词同屏，滚动后也不会找不到生成入口 */
+.gen-dock {
+  position: sticky; top: calc(var(--topbar-h, 62px) + 10px); z-index: 22;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-top: 16px; padding: 12px 14px; border-radius: 18px;
+  background: rgba(20, 15, 38, 0.92); border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.gen-dock.busy { border-color: rgba(183, 154, 255, 0.36); }
+.gen-submit { position: relative; overflow: hidden; min-width: 168px; justify-content: center; }
+.gen-submit .btn-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; z-index: 0;
+  background: linear-gradient(90deg, rgba(143, 212, 255, 0.25), rgba(183, 154, 255, 0.38));
+  transition: width 0.35s ease;
+}
+.gen-submit > :not(.btn-fill) { position: relative; z-index: 1; }
+.gen-dock-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 180px; }
+.gen-dock .status-line { padding: 0; background: none; border-radius: 0; font-size: 12.5px; }
+.gen-dock .status-line.success { color: var(--mint); }
+.gen-dock .status-line.error { color: #ffb3be; }
+.dock-eta { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #d9d4ff; font-variant-numeric: tabular-nums; }
+.dock-eta b { color: #fff; font-weight: 650; }
+.dock-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.upload-actions {
+  position: sticky; top: calc(var(--topbar-h, 62px) + 10px); z-index: 22;
+  padding: 12px 14px; border-radius: 18px;
+  background: rgba(20, 15, 38, 0.92); border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+}
+
+/* 生成控制台：环形进度动画 + 阶段时间线 + 预计剩余时间 */
+.gen-console {
+  padding: 18px 16px; border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-2); backdrop-filter: blur(16px);
+}
+.gc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gc-title { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--text); }
+.gc-title .ui-icon { color: var(--accent-2); }
+.gc-pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; color: var(--muted); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
+.gc-pill[data-stage='composing'], .gc-pill[data-stage='submitting'], .gc-pill[data-stage='finalizing'] { color: #e5dcff; border-color: rgba(183, 154, 255, 0.42); background: rgba(183, 154, 255, 0.16); }
+.gc-pill[data-stage='ready'] { color: var(--mint); border-color: rgba(139, 232, 192, 0.35); background: rgba(139, 232, 192, 0.12); }
+.gc-pill[data-stage='failed'] { color: #ffb3be; border-color: rgba(255, 138, 154, 0.35); background: rgba(255, 138, 154, 0.12); }
+.gc-visual { display: grid; place-items: center; padding: 14px 0 6px; }
+.gc-orbit { position: relative; width: 136px; height: 136px; }
+.gc-ring { width: 100%; height: 100%; transform: rotate(-90deg); filter: drop-shadow(0 0 12px rgba(183, 154, 255, 0.32)); }
+.gc-ring .gc-track { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 7; }
+.gc-ring .gc-arc { fill: none; stroke: url(#gcGrad); stroke-width: 7; stroke-linecap: round; transition: stroke-dashoffset 0.35s ease; }
+.gc-orbit.indet .gc-ring { animation: gcSpin 2.4s linear infinite; }
+.gc-core {
+  position: absolute; inset: 24px; border-radius: 50%; display: grid; place-items: center; color: #f0ebff;
+  background: radial-gradient(circle at 32% 28%, rgba(183, 154, 255, 0.32), rgba(143, 212, 255, 0.1) 65%, rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 10px 26px rgba(0, 0, 0, 0.32);
+}
+.gc-orbit.active .gc-core { animation: gcPulse 2s ease-in-out infinite; }
+.gc-core b { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.gc-core small { font-size: 12px; font-weight: 600; opacity: 0.7; margin-left: 1px; }
+.gc-eq { position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 3px; height: 12px; opacity: 0.3; }
+.gc-eq i { width: 3px; height: 30%; border-radius: 3px; background: var(--grad); }
+.gc-orbit.active .gc-eq { opacity: 0.95; }
+.gc-orbit.active .gc-eq i { animation: eqBounce 1s ease-in-out infinite; }
+.gc-orbit.active .gc-eq i:nth-child(2) { animation-delay: -0.8s; }
+.gc-orbit.active .gc-eq i:nth-child(3) { animation-delay: -0.6s; }
+.gc-orbit.active .gc-eq i:nth-child(4) { animation-delay: -0.4s; }
+.gc-orbit.active .gc-eq i:nth-child(5) { animation-delay: -0.2s; }
+.gc-numbers { display: flex; justify-content: space-around; gap: 8px; padding: 8px 0 10px; text-align: center; }
+.gc-eta b, .gc-elapsed b { display: block; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); margin-top: 2px; }
+.gc-num-label { font-size: 11px; color: var(--muted); }
+.gc-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; position: relative; }
+.gc-bar i { display: block; height: 100%; border-radius: inherit; background: var(--grad); transition: width 0.35s ease; }
+.gc-bar.indet i { width: 42%; animation: gcSlide 1.4s ease-in-out infinite; }
+.gc-note { margin: 9px 0 0; font-size: 11px; line-height: 1.55; color: var(--muted); }
+.gc-steps { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 10px; }
+.gc-steps li { display: flex; align-items: flex-start; gap: 9px; opacity: 0.45; transition: opacity 0.2s; }
+.gc-steps li[data-state='active'], .gc-steps li[data-state='done'] { opacity: 1; }
+.gc-step-ico { width: 20px; height: 20px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--muted); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
+.gc-steps li[data-state='active'] .gc-step-ico { color: #1f1130; background: var(--grad); border-color: transparent; box-shadow: 0 0 0 4px rgba(183, 154, 255, 0.16); animation: gcPulse 1.8s ease-in-out infinite; }
+.gc-steps li[data-state='done'] .gc-step-ico { color: var(--mint); background: rgba(139, 232, 192, 0.16); border-color: rgba(139, 232, 192, 0.35); }
+.gc-steps b { display: block; font-size: 12px; font-weight: 600; }
+.gc-steps span { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+@keyframes gcSpin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@keyframes gcPulse { 0%, 100% { opacity: 0.9; transform: scale(1); } 50% { opacity: 1; transform: scale(1.045); } }
+@keyframes gcSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(280%); } }
+@media (prefers-reduced-motion: reduce) {
+  .gc-orbit.indet .gc-ring, .gc-orbit.active .gc-core, .gc-bar.indet i, .gc-steps li[data-state='active'] .gc-step-ico { animation-duration: 6s; }
+}
+@media (max-width: 980px) {
+  .ai-form-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 760px) {
+  .composer-layout { grid-template-columns: minmax(0, 1fr); }
+  .head-pill { display: none; }
+  /* 移动端表单较高：操作栏改为吸底常驻，首屏即可看到生成按钮与进度 */
+  .gen-dock, .upload-actions { position: sticky; top: auto; bottom: 10px; padding: 10px 12px; }
+  .gen-submit { min-width: 150px; }
+}
+
 .ai-status-bar {
   display: flex; align-items: center; gap: 11px; flex-wrap: wrap;
   padding: 11px 13px; margin-bottom: 18px; border-radius: 16px;

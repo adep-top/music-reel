@@ -5,6 +5,7 @@
 //   DELETE /api/videos/:id          删除（仅归属访客）
 //   POST   /api/videos/:id/result   登记成片地址与封面（仅归属访客；R5 带 uploadId/coverUploadId = 直传登记，校验凭证归属与对象存在）
 //   POST   /api/videos/:id/upload-url  签发成片 / 封面直传 URL（R5，仅归属访客）
+//   POST   /api/videos/batch-delete  批量删除（仅归属访客；逐条复用单删级联清理与 warnings 口径）
 import {
   genId, now, jsonParseSafe, normalizeText, pathSegments,
   visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
@@ -69,12 +70,90 @@ function rowToVideo(r: Record<string, unknown>) {
   }
 }
 
+type CascadeScope = 'layout' | 'share' | 'storage'
+type CascadeWarning = { scope: CascadeScope; code: string }
+
+/**
+ * 删除单条作品行 + 级联清理（单删与批量删除共用同一份实现，口径不得分叉）。
+ * 作品行删除成功即视为删除成功；布局/分享/存储清理失败不阻断，按 scope 去重收集 warnings，
+ * 日志用结构化字段 {videoId, scope, code, message} 供按 videoId 检索。
+ */
+async function deleteVideoCascade(
+  ctx: AdepContext,
+  db: AdepCloudDbTable,
+  existing: Record<string, unknown>,
+  owner: string,
+): Promise<CascadeWarning[]> {
+  const id = String(existing.id)
+  await db.where('id', id).where('visitor_id', owner).delete()
+  const warnings: CascadeWarning[] = []
+  const recordWarn = (scope: CascadeScope, code: string, e: unknown) => {
+    // 同一 scope 只记一条：多路径/多次失败不该刷屏，前端只需要知道「哪类没清干净」
+    if (warnings.some((w) => w.scope === scope)) return
+    warnings.push({ scope, code })
+    console.warn('[videos] cascade cleanup failed', { videoId: id, scope, code, message: (e as Error)?.message || String(e) })
+  }
+  // P2-57：级联清理该作品的布局结论缓存；只删本人 owner 的行，不碰别的访客 / 账号的结论。
+  try {
+    await ctx.cloud.db.table('drop_layouts').where('video_id', id).where('owner', owner).delete()
+  } catch (e) {
+    recordWarn('layout', 'LAYOUT_CLEAN_FAILED', e)
+  }
+  // P2-59：级联清理该作品的分享行（仅本人 owner）；分享封面对象 best-effort 回收。
+  try {
+    const shareRows = await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).get()
+    for (const s of shareRows || []) {
+      try {
+        await ctx.cloud.storage.remove?.(`shares/${String(s.code)}.jpg`)
+      } catch { /* 单对象失败忽略 */ }
+    }
+    await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).delete()
+  } catch (e) {
+    recordWarn('share', 'SHARE_CLEAN_FAILED', e)
+  }
+  // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
+  try {
+    const paths: Array<string | null> = [
+      storagePathOfUrl(existing?.result_url),
+      storagePathOfUrl(existing?.cover_url),
+      `videos/${id}.webm`,
+      `videos/${id}.mp4`,
+      `videos/${id}-cover.jpg`,
+    ]
+    const parts = parseParts(existing?.result_parts_json)
+    if (parts) for (const u of parts.urls) paths.push(storagePathOfUrl(u))
+    // 列出该作品前缀下的残留分片（videos/<id>.res.partN 等）；只认严格属于本作品的前缀，避免误删相邻 id
+    try {
+      const listed = await ctx.cloud.storage.list(`videos/${id}`)
+      const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const re = new RegExp(`^videos/${esc}(\\.|-cover\\.)`)
+      for (const f of listed || []) {
+        const p = String((f as { path?: string; key?: string }).path || (f as { key?: string }).key || '')
+        if (re.test(p)) paths.push(p)
+      }
+    } catch { /* list 不可用 / 失败忽略 */ }
+    const known = [...new Set(paths.filter((x): x is string => !!x))]
+    const uploads = await findUploads(ctx, { videoId: id, paths: known })
+    for (const u of uploads) {
+      const up = (u as { path?: string }).path
+      if (typeof up === 'string' && (up.startsWith(`videos/${id}.`) || up.startsWith(`videos/${id}-cover.`))) paths.push(up)
+    }
+    // P2-68：单对象删除失败在 removeStoragePaths 内部被吞（best-effort），这里通过 onFail 收回告警，
+    // 否则「存储清理失败」永远不上报，前端会以为清干净了。
+    await removeStoragePaths(ctx, paths, (path, err) => recordWarn('storage', 'STORAGE_CLEAN_FAILED', err))
+    await deleteUploadRows(ctx, uploads)
+  } catch (e) {
+    recordWarn('storage', 'STORAGE_CLEAN_FAILED', e)
+  }
+  return warnings
+}
+
 export default async function videos(ctx: AdepContext) {
   const segs = pathSegments(ctx, 'videos')
   // 约定：/api/videos[:/action] 或 /api/videos/:id[/action]
   let id = ''
   let action = ''
-  if (segs[0] === 'result' || segs[0] === 'upload-result') {
+  if (segs[0] === 'result' || segs[0] === 'upload-result' || segs[0] === 'batch-delete') {
     action = segs[0]
   } else {
     id = segs[0] || ''
@@ -391,73 +470,58 @@ export default async function videos(ctx: AdepContext) {
     return { ok: true, video: rowToVideo(row) }
   }
 
+  // ---------- 批量删除（P2-83）：POST /api/videos/batch-delete { ids } ----------
+  // 单请求只处理有限条数（前端按 10 条分批串行发），逐条走 ownedRow 归属校验与 deleteVideoCascade，
+  // 某条失败（不属于本人 / 删除异常）只记入 failed，不中断其余作品；warnings 带 id 供前端定位。
+  if (ctx.method === 'POST' && !id && action === 'batch-delete') {
+    const MAX_BATCH_DELETE = 20
+    const VIDEO_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+    const body = (ctx.body ?? {}) as { ids?: unknown }
+    const rawIds = Array.isArray(body.ids) ? body.ids : null
+    if (!rawIds) {
+      return { __adepHttp: { status: 400, body: { ok: false, error: 'BAD_IDS', message: '请选择要删除的作品' } } }
+    }
+    if (rawIds.length > MAX_BATCH_DELETE) {
+      return { __adepHttp: { status: 400, body: { ok: false, error: 'TOO_MANY_IDS', message: `单次最多删除 ${MAX_BATCH_DELETE} 个作品` } } }
+    }
+    if (!owner) return visitorRequiredResp()
+    const deleted: string[] = []
+    const failed: Array<{ id: string; code: string; message: string }> = []
+    const warnings: Array<{ id: string; scope: CascadeScope; code: string }> = []
+    const seen = new Set<string>()
+    for (const raw of rawIds) {
+      const vid = typeof raw === 'string' ? raw.trim() : ''
+      if (!VIDEO_ID_RE.test(vid)) {
+        failed.push({ id: String(raw ?? '').slice(0, 64), code: 'INVALID_ID', message: '作品 ID 格式不正确' })
+        continue
+      }
+      if (seen.has(vid)) continue // 重复 id 幂等去重，不重复计数
+      seen.add(vid)
+      const row = await ownedRow(vid)
+      if (!row) {
+        failed.push({ id: vid, code: 'NOT_FOUND', message: '作品不存在或不属于当前访客' })
+        continue
+      }
+      try {
+        const ws = await deleteVideoCascade(ctx, db, row, owner)
+        deleted.push(vid)
+        for (const w of ws) warnings.push({ id: vid, ...w })
+      } catch (e) {
+        failed.push({ id: vid, code: 'DELETE_FAILED', message: '删除作品失败，请重试' })
+        console.warn('[videos] batch delete failed', { videoId: vid, message: (e as Error)?.message || String(e) })
+      }
+    }
+    return { ok: true, deleted, failed, warnings }
+  }
+
   // ---------- 删除 ----------
   if (ctx.method === 'DELETE') {
     if (!id) return { __adepHttp: { status: 400, body: { ok: false, error: 'ID_REQUIRED' } } }
     const existing = await ownedRow(id)
     if (!existing) return notFoundResp()
-    await db.where('id', id).where('visitor_id', owner).delete()
     // P2-68：级联清理失败不再静默吞——作品行删除成功照旧返回 ok:true（用户视角作品确实没了），
-    // 但响应体带 warnings: [{scope, code}] 供前端如实告知；日志升级为结构化字段（videoId/scope/code/message），可按 videoId 检索。
-    const warnings: Array<{ scope: 'layout' | 'share' | 'storage'; code: string }> = []
-    const recordWarn = (scope: 'layout' | 'share' | 'storage', code: string, e: unknown) => {
-      // 同一 scope 只记一条：多路径/多次失败不该刷屏，前端只需要知道「哪类没清干净」
-      if (warnings.some((w) => w.scope === scope)) return
-      warnings.push({ scope, code })
-      console.warn('[videos] cascade cleanup failed', { videoId: id, scope, code, message: (e as Error)?.message || String(e) })
-    }
-    // P2-57：级联清理该作品的布局结论缓存；只删本人 owner 的行，不碰别的访客 / 账号的结论。
-    try {
-      await ctx.cloud.db.table('drop_layouts').where('video_id', id).where('owner', owner).delete()
-    } catch (e) {
-      recordWarn('layout', 'LAYOUT_CLEAN_FAILED', e)
-    }
-    // P2-59：级联清理该作品的分享行（仅本人 owner）；分享封面对象 best-effort 回收。
-    try {
-      const shareRows = await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).get()
-      for (const s of shareRows || []) {
-        try {
-          await ctx.cloud.storage.remove?.(`shares/${String(s.code)}.jpg`)
-        } catch { /* 单对象失败忽略 */ }
-      }
-      await ctx.cloud.db.table('video_shares').where('video_id', id).where('owner', owner).delete()
-    } catch (e) {
-      recordWarn('share', 'SHARE_CLEAN_FAILED', e)
-    }
-    // R6-02：删行后 best-effort 清理存储对象（单文件成片 / 封面 / 全部分片 / 该作品关联 uploads 行）；站内 /assets/... 不可删；失败不阻断响应
-    try {
-      const paths: Array<string | null> = [
-        storagePathOfUrl(existing.result_url),
-        storagePathOfUrl(existing.cover_url),
-        `videos/${id}.webm`,
-        `videos/${id}.mp4`,
-        `videos/${id}-cover.jpg`,
-      ]
-      const parts = parseParts(existing.result_parts_json)
-      if (parts) for (const u of parts.urls) paths.push(storagePathOfUrl(u))
-      // 列出该作品前缀下的残留分片（videos/<id>.res.partN 等）；只认严格属于本作品的前缀，避免误删相邻 id
-      try {
-        const listed = await ctx.cloud.storage.list(`videos/${id}`)
-        const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const re = new RegExp(`^videos/${esc}(\\.|-cover\\.)`)
-        for (const f of listed || []) {
-          const p = String((f as { path?: string; key?: string }).path || (f as { key?: string }).key || '')
-          if (re.test(p)) paths.push(p)
-        }
-      } catch { /* list 不可用 / 失败忽略 */ }
-      const known = [...new Set(paths.filter((x): x is string => !!x))]
-      const uploads = await findUploads(ctx, { videoId: id, paths: known })
-      for (const u of uploads) {
-        const up = (u as { path?: string }).path
-        if (typeof up === 'string' && (up.startsWith(`videos/${id}.`) || up.startsWith(`videos/${id}-cover.`))) paths.push(up)
-      }
-      // P2-68：单对象删除失败在 removeStoragePaths 内部被吞（best-effort），这里通过 onFail 收回告警，
-      // 否则「存储清理失败」永远不上报，前端会以为清干净了。
-      await removeStoragePaths(ctx, paths, (path, err) => recordWarn('storage', 'STORAGE_CLEAN_FAILED', err))
-      await deleteUploadRows(ctx, uploads)
-    } catch (e) {
-      recordWarn('storage', 'STORAGE_CLEAN_FAILED', e)
-    }
+    // 但响应体带 warnings: [{scope, code}] 供前端如实告知；批量删除共用 deleteVideoCascade 同一口径。
+    const warnings = await deleteVideoCascade(ctx, db, existing, owner)
     return { ok: true, warnings }
   }
 

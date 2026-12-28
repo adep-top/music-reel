@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
 import { fmtBytes, fmtDate, friendlyError, toast } from '../ui.js'
@@ -16,6 +16,14 @@ const retrying = ref(false)
 const filter = ref('all')
 const keyword = ref('')
 const pendingDelete = ref(null)
+// P2-83 批量管理：选中项只覆盖当前已加载的作品，切换筛选/搜索时自动收敛，避免隐藏项被误删
+const batchMode = ref(false)
+const selectedIds = ref([])
+const pendingBatchDelete = ref(false)
+const batchDeleting = ref(false)
+const batchProgress = ref(null) // { done, total }
+const batchResult = ref(null) // { deleted, failed, warnings }
+const BATCH_CHUNK = 10
 const shareFor = ref(null)
 const shareOpen = ref(false)
 // P2-68：游标分页状态（total 为服务端真实总数，不受已加载条数影响；无参数第一页向后兼容旧接口）
@@ -49,12 +57,60 @@ const filtered = computed(() => {
   })
 })
 
+// P2-83：批量选择与弹窗口径（选集始终按当前筛选可见项收敛）
+const selectedInFilter = computed(() => (batchMode.value ? filtered.value.filter((v) => selectedIds.value.includes(v.id)) : []))
+const allSelected = computed(() => filtered.value.length > 0 && filtered.value.every((v) => selectedIds.value.includes(v.id)))
+const dialogOpen = computed(() => !!pendingDelete.value || pendingBatchDelete.value)
+const dialogTitle = computed(() => (pendingBatchDelete.value ? `删除这 ${selectedInFilter.value.length} 个作品？` : '删除这个作品？'))
+const dialogMessage = computed(() => {
+  if (pendingBatchDelete.value) {
+    const n = selectedInFilter.value.length
+    return `已选 ${n} 个作品，删除后无法恢复，成片、封面与分享链接都会一并清除。`
+  }
+  return pendingDelete.value ? `「${pendingDelete.value.title}」删除后无法恢复，成片、封面与分享链接都会一并清除。` : ''
+})
+const batchProgressPct = computed(() => {
+  const p = batchProgress.value
+  return p && p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0
+})
+
+function toggleSelect(id) {
+  if (batchDeleting.value) return
+  const i = selectedIds.value.indexOf(id)
+  if (i >= 0) selectedIds.value.splice(i, 1)
+  else selectedIds.value.push(id)
+}
+function toggleSelectAll() {
+  if (batchDeleting.value) return
+  if (allSelected.value) {
+    const visible = new Set(filtered.value.map((v) => v.id))
+    selectedIds.value = selectedIds.value.filter((id) => !visible.has(id))
+  } else {
+    selectedIds.value = [...new Set([...selectedIds.value, ...filtered.value.map((v) => v.id)])]
+  }
+}
+function toggleBatchMode() {
+  if (batchDeleting.value) return
+  batchMode.value = !batchMode.value
+  selectedIds.value = []
+  batchResult.value = null
+}
+watch([filter, keyword], () => {
+  if (!batchMode.value) return
+  const visible = new Set(filtered.value.map((v) => v.id))
+  selectedIds.value = selectedIds.value.filter((id) => visible.has(id))
+})
+
 function applyPage(res) {
   const list = res?.videos || []
   videos.value = list
   total.value = Number.isFinite(Number(res?.total)) ? Number(res.total) : null
   hasMore.value = !!res?.hasMore
   nextCursor.value = res?.nextCursor || ''
+  if (batchMode.value) {
+    const visible = new Set(list.map((v) => v.id))
+    selectedIds.value = selectedIds.value.filter((id) => visible.has(id))
+  }
 }
 
 // P2-68：条数 chip 语义——无筛选报服务端真实总数；筛选/搜索时同时给出命中数与总数，避免「1 张卡 + 共 32 个作品」的误导
@@ -169,6 +225,22 @@ async function downloadVideo(v) {
 function askRemove(v) {
   pendingDelete.value = v
 }
+function askBatchRemove() {
+  if (!selectedInFilter.value.length || batchDeleting.value) return
+  pendingBatchDelete.value = true
+}
+function onDialogCancel() {
+  pendingDelete.value = null
+  pendingBatchDelete.value = false
+}
+function onDialogConfirm() {
+  if (pendingBatchDelete.value) {
+    pendingBatchDelete.value = false
+    confirmBatchRemove()
+  } else {
+    confirmRemove()
+  }
+}
 
 async function confirmRemove() {
   const v = pendingDelete.value
@@ -187,6 +259,54 @@ async function confirmRemove() {
     await load()
   } catch (err) {
     toast(friendlyError(err), 'error')
+  }
+}
+
+// P2-83 批量删除：10 条一批串行调用后端，逐批汇总真实 deleted / failed / warnings；
+// 整批请求失败时该批全部记入 failed，绝不从 UI 移除（不假装删成功），末尾 load() 对齐服务端 total。
+async function confirmBatchRemove() {
+  const ids = selectedInFilter.value.map((v) => v.id)
+  if (!ids.length || batchDeleting.value) return
+  batchDeleting.value = true
+  batchResult.value = null
+  deleteWarnings.value = []
+  const agg = { deleted: [], failed: [], warnings: [] }
+  batchProgress.value = { done: 0, total: ids.length }
+  try {
+    for (let i = 0; i < ids.length; i += BATCH_CHUNK) {
+      const chunk = ids.slice(i, i + BATCH_CHUNK)
+      try {
+        const res = await api.videos.batchDelete(chunk)
+        agg.deleted.push(...(Array.isArray(res?.deleted) ? res.deleted : []))
+        agg.failed.push(...(Array.isArray(res?.failed) ? res.failed : []))
+        agg.warnings.push(...(Array.isArray(res?.warnings) ? res.warnings : []))
+      } catch (err) {
+        const msg = friendlyError(err)
+        for (const id of chunk) agg.failed.push({ id, code: err?.code || 'BATCH_FAILED', message: msg })
+      }
+      batchProgress.value = { done: Math.min(ids.length, i + chunk.length), total: ids.length }
+    }
+    const removed = new Set(agg.deleted)
+    if (removed.size) {
+      videos.value = videos.value.filter((v) => !removed.has(v.id))
+      if (total.value !== null) total.value = Math.max(0, total.value - removed.size)
+      for (const id of removed) { delete srcMap[id]; delete loadingMap[id] }
+      selectedIds.value = selectedIds.value.filter((id) => !removed.has(id))
+    }
+    batchResult.value = agg
+    deleteWarnings.value = agg.warnings
+    if (agg.failed.length) {
+      toast(`已删除 ${agg.deleted.length} 个，${agg.failed.length} 个删除失败`, 'error')
+    } else if (agg.warnings.length) {
+      toast(`已删除 ${agg.deleted.length} 个作品，部分关联数据清理失败，将在后台定期回收时处理`, 'error')
+    } else {
+      toast(`已删除 ${agg.deleted.length} 个作品`, 'success')
+    }
+    await load()
+  } finally {
+    batchDeleting.value = false
+    batchProgress.value = null
+    if (batchResult.value && !batchResult.value.failed.length) batchMode.value = false
   }
 }
 
@@ -270,6 +390,59 @@ onMounted(load)
         <input v-model="keyword" type="search" placeholder="搜索作品标题…" aria-label="搜索作品标题" />
       </div>
       <span class="toolbar-count">{{ countLabel }}</span>
+      <button
+        class="btn sm"
+        data-testid="batch-toggle"
+        :class="{ active: batchMode }"
+        :disabled="batchDeleting"
+        @click="toggleBatchMode"
+      ><Icon :name="batchMode ? 'x' : 'check'" :size="14" />{{ batchMode ? '退出批量' : '批量管理' }}</button>
+    </div>
+
+    <!-- P2-83 批量操作条：全选仅覆盖当前筛选已加载项，不静默扩大范围 -->
+    <div v-if="batchMode" class="batch-bar" data-testid="batch-bar">
+      <label class="batch-check">
+        <input
+          type="checkbox"
+          data-testid="batch-select-all"
+          :checked="allSelected"
+          :disabled="batchDeleting || !filtered.length"
+          @change="toggleSelectAll"
+        />
+        <span>全选当前筛选（{{ filtered.length }} 个）</span>
+      </label>
+      <span class="batch-count" data-testid="batch-selected-count">已选 {{ selectedInFilter.length }} 个</span>
+      <span v-if="remainingCount" class="batch-hint">另有 {{ remainingCount }} 个未加载，可点「加载更多」后一并勾选</span>
+      <div class="batch-actions">
+        <button class="btn ghost sm" :disabled="batchDeleting || !selectedInFilter.length" @click="selectedIds = []">取消选择</button>
+        <button
+          class="btn danger-solid sm"
+          data-testid="batch-delete-btn"
+          :disabled="batchDeleting || !selectedInFilter.length"
+          @click="askBatchRemove"
+        >
+          <Icon :name="batchDeleting ? 'loader' : 'trash'" :size="14" :class="{ spin: batchDeleting }" />
+          {{ batchDeleting ? `正在删除 ${batchProgress?.done || 0}/${batchProgress?.total || 0}` : `删除所选${selectedInFilter.length ? ` (${selectedInFilter.length})` : ''}` }}
+        </button>
+      </div>
+      <div v-if="batchDeleting" class="batch-progress" role="status">
+        <i :style="{ width: batchProgressPct + '%' }"></i>
+      </div>
+    </div>
+
+    <div
+      v-if="batchResult && (batchResult.failed.length || batchResult.deleted.length)"
+      class="panel batch-summary"
+      :data-kind="batchResult.failed.length ? 'failed' : 'done'"
+      role="status"
+      data-testid="batch-summary"
+    >
+      <Icon :name="batchResult.failed.length ? 'alert' : 'check'" :size="15" style="vertical-align:-3px;margin-right:6px" />
+      <template v-if="batchResult.failed.length">
+        已删除 {{ batchResult.deleted.length }} 个作品，{{ batchResult.failed.length }} 个删除失败（可能已被移除或不属于当前账号），失败项仍保留在列表中，可重试。
+      </template>
+      <template v-else>已删除 {{ batchResult.deleted.length }} 个作品。</template>
+      <button class="btn ghost sm" style="margin-left:12px" @click="batchResult = null">知道了</button>
     </div>
 
     <!-- 空仓 -->
@@ -289,7 +462,22 @@ onMounted(load)
     </div>
 
     <div v-else class="gallery-grid">
-      <div v-for="v in filtered" :key="v.id" class="g-card">
+      <div
+        v-for="v in filtered"
+        :key="v.id"
+        class="g-card"
+        :class="{ selecting: batchMode, selected: batchMode && selectedIds.includes(v.id) }"
+        :data-testid="batchMode ? 'batch-card' : undefined"
+        @click="batchMode && toggleSelect(v.id)"
+      >
+        <label v-if="batchMode" class="g-check" @click.stop>
+          <input
+            type="checkbox"
+            :checked="selectedIds.includes(v.id)"
+            :aria-label="`选择作品 ${v.title}`"
+            @change="toggleSelect(v.id)"
+          />
+        </label>
         <div class="thumb" @mouseenter="hoverPlay($event, v)" @mouseleave="hoverStop">
           <video
             v-if="v.resultUrl"
@@ -349,15 +537,48 @@ onMounted(load)
   </template>
 
   <ConfirmDialog
-    :open="!!pendingDelete"
-    title="删除这个作品？"
-    :message="pendingDelete ? `「${pendingDelete.title}」删除后无法恢复，成片、封面与分享链接都会一并清除。` : ''"
+    :open="dialogOpen"
+    :title="dialogTitle"
+    :message="dialogMessage"
     confirm-text="删除"
     danger
-    @confirm="confirmRemove"
-    @cancel="pendingDelete = null"
+    @confirm="onDialogConfirm"
+    @cancel="onDialogCancel"
   />
 
   <ShareDialog :open="shareOpen" :video="shareFor" @close="shareOpen = false" />
   </div>
 </template>
+
+<style scoped>
+.btn.active { border-color: rgba(255, 155, 200, 0.5); background: rgba(255, 155, 200, 0.14); color: #ffd5e8; }
+.batch-bar {
+  position: relative; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 16px; overflow: hidden;
+  border: 1px solid rgba(255, 155, 200, 0.28); border-radius: 16px;
+  background: rgba(255, 155, 200, 0.06);
+}
+.batch-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.batch-check input, .g-check input { width: 16px; height: 16px; accent-color: #ff8fbf; cursor: pointer; }
+.batch-count { font-size: 13px; font-weight: 600; color: #ffd5e8; font-variant-numeric: tabular-nums; }
+.batch-hint { font-size: 11.5px; color: var(--muted); }
+.batch-actions { margin-left: auto; display: flex; gap: 8px; }
+.batch-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, 0.08); }
+.batch-progress i { display: block; height: 100%; background: linear-gradient(90deg, #ff8fbf, #ffc19a); transition: width 0.25s ease; }
+.batch-summary { padding: 12px 14px; margin-bottom: 14px; }
+.batch-summary[data-kind="failed"] { border-color: rgba(255, 130, 150, 0.38); background: rgba(255, 130, 150, 0.08); color: #ffd0d8; }
+.batch-summary[data-kind="done"] { border-color: rgba(155, 231, 196, 0.3); background: rgba(155, 231, 196, 0.07); color: #c8f3dd; }
+.g-card.selecting { cursor: pointer; }
+.g-card.selecting .thumb, .g-card.selecting .actions { pointer-events: none; }
+.g-card.selecting .actions { opacity: 0.42; }
+.g-card.selected { border-color: rgba(255, 155, 200, 0.65); box-shadow: 0 0 0 2px rgba(255, 155, 200, 0.18), var(--shadow); transform: translateY(-3px); }
+.g-check {
+  position: absolute; top: 10px; right: 10px; z-index: 4; width: 28px; height: 28px;
+  display: grid; place-items: center; border-radius: 9px; cursor: pointer;
+  background: rgba(10, 8, 22, 0.76); border: 1px solid var(--line-2);
+}
+@media (max-width: 760px) {
+  .batch-actions { margin-left: 0; width: 100%; }
+  .batch-actions .btn { flex: 1; }
+}
+</style>

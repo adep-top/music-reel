@@ -2,6 +2,14 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)；版本记录与 GitHub Releases 同步：https://github.com/adep-top/music-reel/releases
 
+## [未发布] · 音乐台 AI 生成页重设计 + 作品库批量删除（内部 v3.124–v3.125 / P2-82 · P2-83）
+
+- 双栏紧凑表单让提示词输入框与「生成音乐」按钮同屏可见；操作栏桌面吸顶、移动端吸底常驻，滚动也不丢失生成入口。
+- 新增生成控制台：环形渐变进度动画、百分比、四阶段时间线、预计剩余与已等待时间；按钮内嵌进度填充并同步倒计时。
+- 进度优先采用服务商真值，未回传时按真实已等待时间诚实估算并标「预计」，绝不提前报 100%；刷新页面自动续查未完成任务，不重复扣费。
+- 新增 `verify:ai-progress` / `verify:composer-ui` 门禁并接入 `verify:all`；详见 `docs/requirements-marbleFrost.md` v3.124 与 `docs/plan-marbleFrost.md` P2-82。
+- 作品库新增「批量管理」：勾选卡片或全选当前筛选后二次确认，按 10 条一批串行删除并实时显示进度；仅按真实成功结果移除卡片，部分失败保留可重试，级联清理失败照旧如实告知。后端复用单删的归属校验与级联清理逻辑（单批 ≤20 条），不改数据库结构；新增 `verify:gallery-batch` 门禁并接入 `verify:all`；详见 `docs/requirements-marbleFrost.md` v3.125 与 `docs/plan-marbleFrost.md` P2-83。
+
 ## [0.3.0] · 3D 纸墙与「排不下我告诉你怎么办」（内部 v3.49–v3.63 / 第 56–69 轮汇总）
 
 > 版本映射：对外 semver `0.2.0 → 0.3.0`，对应内部文档版本 **v3.49 → v3.63**。本批只汇总用户可感知的结果，内部文件名 / 开关名见 `docs/requirements-marbleFrost.md` v3.64 条目。
