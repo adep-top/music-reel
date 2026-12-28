@@ -1290,3 +1290,29 @@
 - 390×844 实测：纸墙 9 chip 各 148 宽，切 cosmic/spring 后墙色/贴纸/球色/段名全对，碰撞 51 次全 level 0；卡面 10 张模板卡各 161 宽，三套新模板点击后 active/canvas/desc 正确，无 pageerror。
 
 **取舍**：模板不改拍点/碰撞/分词；卡面浅色模板对比度只按截图人工核对，未做逐 palette 自动门禁；卡面模板入口仍在旧编排台，未搬进纸墙侧栏。
+
+
+## P2-75 器乐曲碰撞点零插值：每个碰撞都必须对应一个真实起音（v3.111）✅（2026-12-28；不改扣费/积分/发票、不新增 npm 依赖）
+
+**用户诉求（真机）**：导入 89.9s 钢琴曲 → 一键生成 MV → 预览「音乐音节节奏和小球碰撞的节奏完全对不上」，明确要求「小球每次碰撞五角星的时候，都是音乐响起一个音节」。
+
+**先量后改**：
+- 离线复算这条钢琴曲：真实起音 236 个 → `toDropBeats` 后网格 280 → 碰撞 219；其中 41 个（18.7%）离最近真实起音 >150ms，全部落在 3.8→4.55s、4.55→6.05s 这类长音空档里。
+- 结论：不是相位偏移（`offsetMs=0`、T0=-2.2 预卷正常），是 `toDropBeats` 的「按中位拍均匀补齐空档」在器乐曲上大批造假点；v3.109 只删了半拍/十六分候选点，这条补点路径漏了。
+
+**落地**：
+- `web/src/render/mdPlan.js`：`toDropBeats` 删除全部插值补点；新增导出 `DROP_BEAT_MIN_GAP = 0.2`；抽稀改为「窗口内保留实测最强的那一个真实起音」，`accent` 由实测 `strength` 决定（`0.45 + 0.5·v + 重拍 0.1`）；`shiftRhythm` 同步平移/过滤 `strength`；无节拍平稳曲的均匀兜底保留。
+- `web/src/render/marbleRun.js`：`RHYTHM_VERSION` 1→2；`analyzeRhythm` 输出与 beats 等长的 `strength`（主检出用 dB 跃升、补漏用三频融合 score，按 90% 分位归一到 0..1）；成对排序修掉「sort(beats) 把强度错位」的隐患。
+- `web/src/rhythm.js` / `functions/_shared/rhythm.ts`：`sanitizeRhythm` 接受 `strength`（缺失或长度不符回落 0.5，不判非法），版本同步 2；`analyzeAudioBuffer` 带出 strength；`web/src/demo.js` 的 `DEMO_RHYTHM` 升级 v2 + 52 个 0.5。
+- `scripts/verify/verify-drop-hits.mjs`：新增器乐曲用例（长音空档 + 130ms 十六分快跑），锁「零插值 / 空档不补 / 快跑抽稀 / 稀疏段不漏碰」；`scripts/verify/verify-ux.mjs`：`eqRhythm` 与版本断言同步 v2 + strength。
+
+**实测**：
+- 同一钢琴曲：碰撞 219 → 170（1.89 次/秒），假点 41 → **0**，最小间隔 0.200s，最大空档 2.24s（长音段如实留空），`violations` 4 → **0**。
+- 示例曲：52 拍仍 52 次碰撞、位置逐点不变（`verify:drop-hits` 原 18 项全绿）。
+- 门禁：`verify:drop-hits` 22/22、`verify:ux`、`verify:drop` 102、`verify:drop-styles` 54/54、`verify:card-templates` 23、`verify:determinism` 全绿。
+
+**取舍**：
+- `RHYTHM_VERSION` 升级使旧歌缓存失效（首次打开重算一次：钢琴曲 analyze 179ms + 整段音频 1.8MB 下载），换来「撞点必有声」；不做渐进兼容（新旧网格混用会重新引入假点）。
+- 长音/休止段现在真的留空（球飞过不碰），这是「真实」的代价，不再为了画面饱满去补点。
+- 密集跑动（130ms）抽稀到 0.2s 上限，不追求「每个十六分都碰」——球物理上飞不过来，硬碰会撞在非重音上。
+- 真机 iPhone/Android/微信内仍未验证（T8 挂着），本轮真机证据来自桌面 Chromium 390×844 + 离线复算。
