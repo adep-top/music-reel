@@ -175,7 +175,7 @@ docker compose up --build     # http://localhost:8108
 ### 发布（统一入口）
 
 ```bash
-bun run release                 # 统一发布入口：隔离 worktree 构建 → 发布锁互斥 → 前置完整 verify:all 门禁（独立 dev server 跑含浏览器段的 verify:all，失败中止不上传）→ 上传 → 线上身份复核 → 账本/身份表
+bun run release                 # 统一发布入口：隔离 worktree 构建 → 发布锁互斥 → 前置完整 verify:all 门禁（独立 dev server 跑含浏览器段的 verify:all，失败中止不上传）→ 上传 → 线上身份复核 → 账本/身份表；本机 fake-ip 环境自动兜底 DNS（探测到 198.18.0.0/15 解析才注入仓库内补丁，公网解析正常不动），无需手工 NODE_OPTIONS
 bun run release --only functions # 只发布云函数（不跑前端门禁，账本/meta 记 fullGate=skipped）
 bun run release --dry-run       # 只在隔离 worktree 构建 + 本地预检，不实际上传
 bun run release --skip-full-gate # 逃生开关：跳过前置完整 verify:all 门禁（日志 warn + 账本/meta 留 fullGate=skipped 痕迹，不静默）；env RELEASE_FULL_GATE=0 同效
@@ -210,6 +210,7 @@ bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化 + 分片上
 bun run verify:ux        # 体验/性能单测（185 项，不联网：friendlyError 中文错误映射不漏英文、分片并发 3 路乱序合并、单片失败重试/4xx 不重试、onProgress 单调、小文件单次上传兼容、request 层网络/响应异常归一；第 6/7 节 21 项覆盖 ≤49MiB 直传优先（签发→XHR PUT 带进度→登记、不带访客头）、PUT 失败回退单次/分片、DIRECT_UPLOAD_UNAVAILABLE 回退分片、登记失败回退、>49MiB 仍走分片并发≤3、mediaSource 直链优先 fetch 失败回退 /api/audio、旧 .partN 直接走代理；第 6.5 节 R6-01 重试 22 项：网络错误后重试成功只登记 1 次且每次重新签发新 uploadId、TIMEOUT/503 重试、403 不重试直接回退、连续 3 次网络错误退避 1s+2s 后回退分片并发布 fallback 事件、ABORTED 不重试不回退、成片重试封面失败跳过；第 6.6 节 R6-04 码率 9 项：30s 封顶 6Mbps / 60s 5.74Mbps / 180s 1,829,341bps / 600s 触底 1.5Mbps / 单调不增；第 6.7 节 R7-01 登记重试 7 项：登记第 1 次 NETWORK_ERROR 第 2 次成功仍直传不落分片且只重发同一 uploadId、登记 409 UPLOAD_USED 回读恢复、成片登记重试/回读；第 6.8 节 R7-02 假时钟 12 项：持续有进度 200s 不超时、停滞 44% 后 45s 看门狗 abort 重新签发重试且进度单调不归零、49MiB 边界、>49MiB .wav 重打包不可用回退提示；第 6.9 节 R7-03 封面重试 8 项：封面第 1 次网络错第 2 次成功带 coverUploadId、成片 PUT 仅 1 次、同 URL、403 不重试；第 6.10 节 R7-04 重打包 36 项：encodeWav16/probeWavHeader/shouldRepackWav/repackWav16/prepareLargeWavUpload（成功 notice「（x MB）」/tooBig/失败）/uploadFile 集成（48kHz 原采样率解码、PUT 4044 字节、未回退）；第 6.11 节 R7-05 幂等请求重试 12 项：GET/PUT/DELETE 遇 504/503/502/断网重试 1 次、POST 不重试、404 不重试、ABORTED 不重试）
 bun run verify:no-tts    # 无 TTS 单字念白回归（14 项，不联网：voice.js/tts.ts 已删，Editor/exporter 不引用念白，仅保留原声 + 瓷片叮当）
 bun run verify:prod-markers # 只读线上身份校验：8 条源码标记 + sw/level 版本 + 静态缓存头 + 账本 chunk 身份比对；硬红 exit 1，环境不可达记 unknown exit 0（已挂 patrol:prod:quick；--adopt 认领他人正常发布）
+bun run verify:dns-patch   # 运维11 release fake-ip DNS 兜底离线门禁（47 项：fake-ip 边界/决策矩阵/env 解析/NODE_OPTIONS 幂等注入/node 子进程补丁语义/反证，不联网）
 bun run verify:wait-predicates # 等待谓词跨页残留陷阱回归（H21 / v3.68，浏览器按需：legacy→gallery + 列表接口延迟 3s；旧反例 <300ms 命中 cards=0 复现陷阱、新判据卡片数==响应条数、0 条可读红；音乐台点作品库真跳转）
 bun run verify:gallery   # 作品库全生命周期 + 规模与删除诚实性（需 bun run dev，浏览器按需，56 项：空态/多条/搜索/占位/排序 + 删除闭环四项（列表移除/分享 404/布局与分享行清空/存储列举）+ 确认文案不可恢复 + 500/中断错误态重试（错误态与列表互斥）+ 62 条跨 50 线游标分页（total 真值/无重无漏/同 updated_at 组跨线不丢/加载更多/第二页失败可读重试）+ 删除告警三 scope 面板（列表不被吞、禁「彻底」「已清理」）+ ≥30 条规模；本地 sim 造数据，不造生产）
 bun run verify:topbar    # 顶栏窄屏分层常驻断言（需 bun run dev，浏览器按需：320 纯图标 ✦ / 360·375·390 显余额数字，四档无横向溢出、五入口在视口、首链接完整可见；等 account-entry 落定后稳态取样）

@@ -336,6 +336,26 @@
 
 **取舍与限制**：吸底仅 ≤760px 生效，平板 761–980px 保持流式头部布局；首屏舞台未就绪过渡期按钮可能仍置灰（既有守卫行为，门禁断言稳态 enabled）；iOS Safari / Android Chrome 真机未接入，真机验证沿用既有待补测口径。未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽阈值。评审记录 `docs/reviews/round-12/round-12-review.md`；线上复测结果 `docs/reviews/round-12-result.md`。
 
+## 运维项 11（v3.122 / 第 13 轮）release 链路 fake-ip DNS 兜底 ✅（2026-12-28）
+
+**背景**：本机 Clash TUN 把 `adep.top` 系域名解析为 fake-ip `198.18.0.150` 且间歇 TLS 超时；此前发布靠手工 `NODE_OPTIONS="--require /tmp/adep-dns-patch.cjs" bun run release`——/tmp 临时文件不入库、shell 引号易错、换机即丢。要求：补丁收进仓库、发布链路自动兜底，不再依赖 /tmp 与手工 NODE_OPTIONS；只在 fake-ip 环境（或显式 env 要求）启用，默认不做无条件全局劫持。
+
+**实现要点**：
+- `scripts/release/dns-patch.cjs`：补丁本体（CJS，`--require` 预加载）。`dns.lookup` 命中映射域名集返回固定 IP、支持 `options.all`，其余透传原始解析；env 覆盖开关 / 目标 IP / 域名集，非法值 stderr 告警后安全回落默认。
+- `scripts/release/dnsPatch.mjs`：共享决策层——`isFakeIp`（198.18.0.0/15 边界）、`resolveHosts`（原始解析器探测）、`decide`（auto/on/off + `fake-ip/forced/not-fake-ip/disabled/resolve-error` 原因）、`buildNodeOptions`（幂等拼接 `--require`，路径含空格双引号包裹、保留既有 flag、不重复注入）、`childEnv`（启用时子进程置 `RELEASE_DNS_PATCH=1` + 目标/域名 env）、`installInProcess`（createRequire 加载补丁）。
+- `scripts/release/publish.mjs`：`setupDnsPatch()` 在主流程早期（锁与脏树检查之前）只读探测；启用时本进程预加载补丁、`process.env` 同步置位（覆盖 `identity.mjs` 内未显式传 env 的 `adep` 子进程）；`run()` 与 fullgate dev server / verify:all 子进程 env 经 `dnsChildEnv()` 注入。账本条目与身份表增 `dnsPatch:{applied, reason, target, hosts, ips}`。
+- 开关：`RELEASE_DNS_PATCH=0|false|no|off` 关闭；`=1|true|yes|on|enabled` 强制；缺省 auto 探测；`RELEASE_DNS_PATCH_TARGET=<ipv4>`（别名 `RELEASE_FAKE_IP_TARGET`）覆盖目标 IP；`RELEASE_DNS_PATCH_HOSTS=a,b,c` 覆盖域名集。
+
+**验收（本地实测）**：
+- 新增离线门禁 `verify:dns-patch`（`bun run verify:dns-patch`，串入 `verify:all` 无浏览器段）**47/0**：fake-ip 边界 8、决策矩阵 6、env 解析 12、NODE_OPTIONS 幂等 11、真实 node 子进程补丁语义 5（映射固定 / all 形态 / localhost 透传）、反证 3。
+- `verify:prod-markers-env` 全绿；`bun run build` 通过；`verify:all --no-browser` 通过（新 dns-patch 步在内）。
+- 反证：决策矩阵把 fake-ip 探测导向启用、公网 IP 不启用、关闭开关不启用三条口径在门禁内各有断言；检测段边界被改坏（198.18.0.150 判否 / 47.119.137.242 误判）必须红。
+
+**取舍与边界**：
+- bun 运行时 fetch 不经 `node:dns.lookup`（探针实测 bun 忽略 NODE_OPTIONS `--require`），补丁覆盖 node 子进程（`adep` CLI 为 node shim）与进程内 node 风格 DNS；bun 子进程（build / verify:all）发布链路中不访问 `adep.top`，注入对 bun 为无害空操作。`verify:prod-markers` 走 bun fetch，不可达按既有口径记 unknown 不判红。
+- 解析失败 / 探测无结果一律不劫持（`resolve-error`），安全侧回落；默认公网解析正常时行为与现状逐字节一致（不改 NODE_OPTIONS、不置兜底 env）。
+- 未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽既有门禁阈值。完整 `bun run release` 不加 NODE_OPTIONS 的自动兜底实测与线上复测见本轮发布记录（下文回填）。
+
 ## P2-53（v3.78 / 第 80 轮）纸墙建台「可感知 + 可恢复」 ✅（2026-12-24）
 
 **背景**：现状 Drop.vue 只有静态文案（「正在搭建 3D 舞台…」「正在比选镜头最稳的一版…」），全仓没有「第 n / N 版」也没有硬编码 3；`host.build` 一次 await 无中间进度、无超时，可无限挂；失败遮罩只有「回作品库」链接，没有重试、没有换纯音乐、没有归因折叠。

@@ -141,6 +141,35 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 - **线上复测**：`verify:prod-markers` 全绿（8 标记 + 4 缓存头 + chunk 身份 + manifest sha `a89de429a201`）；首页/纸墙冒烟 200、HTML 壳 0 脏文本。
 - **隔离口径**：门禁只播种浏览器 e2e 夹具 `output/p266/fixtures`（白名单）；不播种 250 关快照基线与证据产物。
 
+## 6.2 运维11 release fake-ip DNS 兜底（v3.122 落地）
+
+**背景**：本机 Clash TUN 把 `adep.top` / `music-reel.adep.top` / `www.adep.top` 解析为 fake-ip `198.18.0.x`（198.18.0.0/15）且间歇 TLS 超时；此前发布靠手工 `NODE_OPTIONS="--require /tmp/adep-dns-patch.cjs" bun run release`，补丁在 /tmp 不入库、换机即丢。本轮补丁收进仓库并由发布链路自动兜底。
+
+**机制**：
+- 补丁本体 `scripts/release/dns-patch.cjs`（CJS，可 `--require` 预加载）：monkey-patch `dns.lookup`，映射域名集返回固定 IP（默认 `47.119.137.242`），支持 `options.all`，其余域名透传原始解析。
+- 决策/注入层 `scripts/release/dnsPatch.mjs`：`isFakeIp`（198.18.0.0/15）、原始解析器探测、`decide` 决策矩阵、`buildNodeOptions`（NODE_OPTIONS 幂等拼接）、`childEnv`（子进程 env 注入）。
+- `publish.mjs` 启动早期只读探测映射域名解析：任一域名落在 fake-ip 段（或 env 强制）→ 本进程 `installInProcess` 预加载补丁，并给所有子进程（`adep` CLI、`bun run build`、fullgate dev server / `verify:all`）注入 `NODE_OPTIONS=--require <repo>/scripts/release/dns-patch.cjs` + `RELEASE_DNS_PATCH=1`；公网解析正常时完全不动（不改 NODE_OPTIONS、不置兜底 env）；解析失败安全回落、不劫持。
+
+**开关（env）**：
+
+| env | 取值 | 行为 |
+|---|---|---|
+| `RELEASE_DNS_PATCH` | `0/false/no/off` | 关闭兜底，不打补丁 |
+| `RELEASE_DNS_PATCH` | `1/true/yes/on/enabled` | 强制启用（reason=`forced`） |
+| `RELEASE_DNS_PATCH` | 缺省 / 空 | auto：探测到 fake-ip 段才启用（reason=`fake-ip`），公网解析 `not-fake-ip`，解析失败 `resolve-error` |
+| `RELEASE_DNS_PATCH_TARGET` | IPv4 | 覆盖固定目标 IP；旧别名 `RELEASE_FAKE_IP_TARGET` 同效；非法 IPv4 回落默认 `47.119.137.242` |
+| `RELEASE_DNS_PATCH_HOSTS` | 逗号分隔域名 | 覆盖映射域名集；空集回落默认 `adep.top,music-reel.adep.top,www.adep.top` |
+
+非法开关值回落 auto、非法目标 IP 回落默认，stderr 可读告警，不抛异常中断发布。
+
+**账本 / 身份表字段**：`output/release/ledger.json` 条目与 `output/release/<ts>/meta.json` 增
+`dnsPatch:{applied:boolean, reason:'fake-ip'|'forced'|'not-fake-ip'|'disabled'|'resolve-error', target, hosts, ips:{host:ip[]}}`。
+
+**覆盖范围与边界（实测口径）**：
+- node 子进程受补丁覆盖：`node_modules/.bin/adep` 为 node shim，经 `--require` 加载补丁后 `dns.lookup` 命中映射；进程内 node 风格 DNS 消费同样被补丁覆盖。
+- bun 运行时 fetch 不经 `node:dns.lookup`（探针实测 bun 忽略 NODE_OPTIONS `--require`：marker 文件未写），故补丁不拦截 bun 自身 fetch；发布链路中的 bun 子进程（build / verify:all）不访问 `adep.top`，注入对 bun 为无害空操作。`verify:prod-markers` 走 bun fetch，环境不可达按既有口径记 unknown 不判红。
+- 离线门禁 `verify:dns-patch`（`bun run verify:dns-patch`，47 项，串入 `verify:all` 无浏览器段）：fake-ip 边界 / 决策矩阵 / env 解析 / NODE_OPTIONS 幂等注入 / node 子进程映射固定与 all 形态 / 非映射 localhost 透传 / 反证。
+
 ## 7. 残余边界（如实写明）
 
 - **平台不回版本号 / sha**：身份核对 = chunk 名相等断言 + 源码标记 + 版本号 + 缓存头；site info 的 size/updatedAt 仅辅助观测。

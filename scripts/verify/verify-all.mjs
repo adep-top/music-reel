@@ -72,6 +72,8 @@ steps.push(['R4 体验/性能：friendlyError + 分片并发上传', 'bun', ['sc
 steps.push(['无 TTS 念白回归（纯音乐原声 + 叮当）', 'bun', ['scripts/verify/verify-no-tts.mjs']])
 // P2-65 补：prod-markers 抓取假红反证（离线 stub：取不到记 unknown 不派生「不一致」红；真缺标记才红）
 steps.push(['prod-markers 抓取判定反证（取不到≠没有，离线 stub）', 'bun', ['scripts/verify/verify-prod-markers-env.mjs']])
+// 运维11：release fake-ip DNS 兜底（离线决策矩阵 / NODE_OPTIONS 幂等注入 / node 子进程补丁语义）
+steps.push(['运维11 release fake-ip DNS 兜底（离线决策/注入/补丁语义）', 'bun', ['scripts/verify/verify-dns-patch.mjs']])
 // P2-49 建台确定性离线探针：假时钟/锁版复现/旧 deadlineMs 忽略（不联网）
 steps.push(['建台确定性（假时钟/锁版/旧 deadlineMs 忽略）', 'bun', ['scripts/verify/verify-determinism.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])

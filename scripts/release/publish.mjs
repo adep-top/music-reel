@@ -20,6 +20,10 @@ import {
   currentRuntime, runtimeCanon,
 } from './identity.mjs'
 import { assertHygiene } from './static-hygiene.mjs'
+import {
+  parseSwitch, parseTarget, parseHosts, resolveHosts, decide,
+  patchPath as dnsPatchFile, buildNodeOptions, childEnv, installInProcess,
+} from './dnsPatch.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
 const DEFAULT_BASE = 'https://music-reel.adep.top'
@@ -73,6 +77,53 @@ function parseArgs(argv) {
 
 function fatal(msg, meta) {
   throw new ReleaseError(msg, meta)
+}
+
+/** 运维11：DNS 兜底决策记录（main 启动时填充）；未启用时 enabled=false，子进程 env 不注入任何兜底变量。 */
+let dnsPatchDecision = null
+
+/** 子进程 env：启用时注入补丁 require 与强制开关；未启用原样继承。 */
+function dnsChildEnv() {
+  if (!dnsPatchDecision) return { ...process.env }
+  return childEnv(process.env, dnsPatchDecision, dnsPatchFile())
+}
+
+/** 落账本 / 身份表的 DNS 兜底记录（启用与否、原因、目标、映射域名、实测解析 IP）。 */
+function dnsPatchRecord() {
+  if (!dnsPatchDecision) return null
+  return {
+    applied: dnsPatchDecision.enabled,
+    reason: dnsPatchDecision.reason,
+    target: dnsPatchDecision.target,
+    hosts: dnsPatchDecision.hosts,
+    ips: dnsPatchDecision.ips,
+  }
+}
+
+/**
+ * 运维11 / v3.122：启动时探测映射域名解析是否落在 fake-ip 段（198.18.0.0/15），
+ * 命中（或 env 强制）才在本进程预加载补丁 + 给所有子进程注入 NODE_OPTIONS；
+ * 公网解析正常时完全不动，行为与现状一致。探测失败不劫持（安全侧回落）。
+ */
+async function setupDnsPatch() {
+  const switchMode = parseSwitch()
+  const target = parseTarget()
+  const hosts = parseHosts()
+  const detection = await resolveHosts(hosts)
+  const decision = decide({ switchMode, target, hosts, detection })
+  dnsPatchDecision = decision
+  if (decision.enabled) {
+    installInProcess(dnsPatchFile())
+    // 父进程 env 同步置位：identity.mjs 内 spawnSync('adep', …) 等未显式传 env 的子进程继承 process.env。
+    process.env.RELEASE_DNS_PATCH = '1'
+    process.env.RELEASE_DNS_PATCH_TARGET = decision.target
+    process.env.RELEASE_DNS_PATCH_HOSTS = decision.hosts.join(',')
+    process.env.NODE_OPTIONS = buildNodeOptions(process.env.NODE_OPTIONS, dnsPatchFile())
+    console.log(`DNS 兜底已启用（reason=${decision.reason}）：${decision.hosts.join(',')} → ${decision.target}`)
+  } else {
+    console.log(`DNS 兜底未启用（reason=${decision.reason}）：${hosts.join(',')} 解析为真实公网地址，不劫持解析。`)
+  }
+  return decision
 }
 
 function sleep(ms) { return new Promise((res) => setTimeout(res, ms)) }
@@ -177,7 +228,7 @@ function pruneOwnWorktrees(root) {
 
 function run(cmd, args, cwd, opt = {}) {
   console.log(`\n$ ${cmd} ${args.join(' ')}`)
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: opt.capture ? ['pipe', 'pipe', 'pipe'] : 'inherit' })
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: opt.capture ? ['pipe', 'pipe', 'pipe'] : 'inherit', env: dnsChildEnv() })
   return r
 }
 
@@ -293,13 +344,13 @@ async function runFullGate({ root, wtDir, args, shortSha }) {
   let ready = false
   try {
     child = spawn(process.execPath, ['run', 'dev', '--', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
-      cwd: wtDir, detached: true, stdio: 'inherit',
+      cwd: wtDir, detached: true, stdio: 'inherit', env: dnsChildEnv(),
     })
     ready = await waitGateReady(url)
     if (!ready) {
       return { status: 'failed', ms: Date.now() - t0, port, url, browserSegment: 'dev-down', steps: [], exitCode: 1, reason: `dev server ${url} 30s 内未就绪`, reportFile }
     }
-    const gateEnv = { ...process.env, DEV_URL: url, VERIFY_ALL_REPORT: reportFile }
+    const gateEnv = { ...dnsChildEnv(), DEV_URL: url, VERIFY_ALL_REPORT: reportFile }
     const r = spawnSync(process.execPath, ['run', 'verify:all'], { cwd: wtDir, stdio: 'inherit', env: gateEnv })
     code = r.status ?? 1
   } finally {
@@ -333,6 +384,9 @@ async function main() {
 
   // --status：纯只读诊断，不取锁、不建 worktree、不上传。
   if (args.status) { await reportStatus(root, args.base); return }
+
+  // 运维11 / v3.122：fake-ip DNS 兜底决策（只读探测；公网解析正常时不劫持，行为与现状一致）。
+  await setupDnsPatch()
 
   // 1) 主工作树必须干净（不允许在别人未提交的改动上发布；未跟踪文件不影响发布，放行）
   const clean = git(['status', '--porcelain'], root)
@@ -508,6 +562,7 @@ async function main() {
       swVersion: exp.swVersion, levelVersion: exp.levelVersion,
       runtime: localRuntime, runtimeChanged,
       fullGate: fullGateLedger,
+      dnsPatch: dnsPatchRecord(),
     }
     const ledgerOk = args.only === 'frontend' && !args.dryRun && verificationComplete !== false
     if (ledgerOk) appendLedger(root, entry)
@@ -531,6 +586,7 @@ async function main() {
       junkFiles: postBaseline.junkFiles,
       envMissing: online?.envMissing ?? [],
       fullGate,
+      dnsPatch: dnsPatchRecord(),
       config: { base: args.base },
     }
     if (!args.dryRun) writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta, null, 2))
