@@ -156,6 +156,9 @@ if (!run('P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + �
 if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:topbar 失败'); finish(1)
 }
+if (!run('P2-10 移动端纸墙导出条吸底常驻（fixed 安全区/无溢出/末尾不遮挡/遮罩不压/桌面不变）', 'bun', ['scripts/verify/verify-mobile-sticky-export.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:mobile-sticky-export 失败'); finish(1)
+}
 if (!run('P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）', 'bun', ['scripts/verify/verify-ops-entry.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:ops-entry 失败'); finish(1)
 }

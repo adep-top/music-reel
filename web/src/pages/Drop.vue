@@ -48,6 +48,9 @@ const SNAP_MS = 80                // 逐字吸附窗口：±80ms（只吸到元�
 const canvasEl = ref(null)
 const waveEl = ref(null)
 const ambientCanvas = ref(null)
+// P2-10：移动端吸底导出条——实测条高写入 CSS 变量，页面底部预留等高空隙
+const stickyEl = ref(null)
+const pageEl = ref(null)
 const video = ref(null)
 const song = ref(null)
 const title = ref('')
@@ -2316,6 +2319,17 @@ function onKey(e) {
 function onResize() {
   drawWave()
   if (cfg.ambient) resizeAmbient()
+  syncStickyHeight()
+}
+
+// P2-10：移动端吸底导出条——实测条高写入页面 CSS 变量，页面底部预留等高空隙；桌面端变量不生效。
+let stickyRO = null
+function syncStickyHeight() {
+  const bar = stickyEl.value
+  const page = pageEl.value
+  if (!bar || !page) return
+  const h = Math.round(bar.getBoundingClientRect().height)
+  if (h > 0) page.style.setProperty('--sticky-export-h', `${h}px`)
 }
 
 // P2-58 离开保护：导出/上传在途时拦路由切换与关标签页；完成/失败/取消后解除。
@@ -2349,6 +2363,11 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
   window.addEventListener('beforeunload', onBeforeUnload)
+  if (typeof ResizeObserver !== 'undefined') {
+    stickyRO = new ResizeObserver(syncStickyHeight)
+    if (stickyEl.value) stickyRO.observe(stickyEl.value)
+  }
+  syncStickyHeight()
 })
 
 onBeforeUnmount(() => {
@@ -2360,6 +2379,7 @@ onBeforeUnmount(() => {
     heldExpiresAt.value = null
   }
   disposed = true
+  stickyRO?.disconnect()
   pause()
   stopElapsedTimer()
   stopExportElapsedTimer()
@@ -2378,7 +2398,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="drop-page">
+  <div class="drop-page" ref="pageEl">
     <canvas ref="ambientCanvas" class="ambient" :class="{ on: cfg.ambient }" />
     <header class="drop-head">
       <RouterLink class="btn ghost" to="/gallery">
@@ -2393,7 +2413,8 @@ onBeforeUnmount(() => {
         >{{ rhythmLabel }}</span>
       </div>
       <div class="drop-actions">
-        <div class="export-bar">
+        <div class="sticky-export" ref="stickyEl" data-testid="sticky-export">
+          <div class="export-bar">
           <button
             class="amb" :class="{ on: cfg.ambient }" :disabled="loading || exporting"
             :title="cfg.ambient ? '关闭氛围底（只铺页面，不进成片）' : '打开氛围底（只铺页面，不进成片）'"
@@ -2430,6 +2451,7 @@ onBeforeUnmount(() => {
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
           </button>
+          </div>
         </div>
         <p v-if="fmtNote" class="fmt-note" data-testid="fmt-note">{{ fmtNote }}</p>
         <div v-if="exportDisabled" class="fmt-unsupported" data-testid="export-unsupported">
@@ -2865,6 +2887,8 @@ onBeforeUnmount(() => {
 .tag.rhythm.cache { color: #b9f2d8; border-color: rgba(139,232,192,.42); background: rgba(139,232,192,.1); }
 /* 导出工具条：一条胶囊装下「氛围底 / 格式 / 下载 / 导出」，避免全局 select{width:100%} 把按钮挤成三行 */
 .drop-actions { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; }
+/* P2-10：吸底条外层。桌面端是普通流式容器；移动端由 @media(max-width:760px) 改为 fixed 吸底常驻 */
+.sticky-export { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; }
 .export-bar {
   display: flex; align-items: center; gap: 6px; padding: 5px;
   border-radius: 14px; background: rgba(255,255,255,.045);
@@ -2908,6 +2932,19 @@ onBeforeUnmount(() => {
   .drop-title h1 { font-size: 17px; }
   .tag { display: none; }            /* 窄屏省掉「默认方案」标签，把宽度让给标题，避免横向溢出 */
   .drop-actions { width: 100%; }
+  /* P2-10：头部层级高于主内容区，否则吸底条被压在 main 子元素之下、按钮点不透 */
+  .drop-head { z-index: 31; }
+  /* P2-10：导出操作条吸底常驻（fixed + 安全区 + 毛玻璃 + 上边分隔）；z-index 低于 leave-mask(60)/toast-host(130) */
+  .sticky-export {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    align-items: stretch;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(17, 14, 26, .88);
+    backdrop-filter: blur(14px) saturate(.92);
+    -webkit-backdrop-filter: blur(14px) saturate(.92);
+    border-top: 1px solid rgba(255, 255, 255, .1);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, .3);
+  }
   .export-bar { width: 100%; flex-wrap: wrap; }
   .export-bar .fmt-field { flex: 1 1 auto; }
   .export-bar .go { flex: 1 1 130px; }
@@ -3109,7 +3146,8 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
    去掉侧栏内层滚动（手机上嵌套滚动很难受）、触控控件加高加大
    ============================================================ */
 @media (max-width: 760px) {
-  .drop-page { min-height: 100dvh; padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); }
+  /* P2-10：底部预留吸底条等高空隙（条高由 JS 实测写入 --sticky-export-h），末尾内容不被压住 */
+  .drop-page { min-height: 100dvh; padding: 12px 12px calc(20px + var(--sticky-export-h, 0px) + env(safe-area-inset-bottom)); }
   .drop-head { gap: 10px; margin-bottom: 12px; }
   /* 9:16 预览按屏高收紧：844 高约 265×472，568 矮屏保底 210 宽，先把操作区带回首屏附近 */
   .stage-box { width: min(100%, 340px); width: clamp(210px, calc(56dvh * 9 / 16), 340px); }

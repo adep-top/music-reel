@@ -317,6 +317,24 @@
 
 **取舍与限制**：切套不改句数/字数；极端短曲某套排不下时回退原套、不丢字不静默换套；风格只作用于自动生成歌词，导入/歌曲自带/lrclib 来源不受影响；不改 `functions/`、不碰 `public/marble-drop/*`（未升 `CACHE_VERSION`）、不碰扣费/积分/发票、不新增 npm 依赖、不放宽阈值。评审记录 `docs/reviews/round-11/`。
 
+## P2-10（v3.121 / 第 12 轮）移动端纸墙「导出并保存」吸底常驻 ✅（2026-12-28）
+
+**背景**：Round 9 线上评审登记项——移动端纸墙导出操作条随内容流走，长页面滚到底部时「导出并保存」不在视口内，用户无法直接出片；要求移动端导出条吸底常驻、始终可达，末尾内容不被遮挡，遮罩取消按钮与 toast 不被压；桌面（≥1081px）行为与视觉不变。
+
+**实现要点**：
+- `web/src/pages/Drop.vue`：模板把原 `.export-bar` 外包一层 `.sticky-export`（`ref=stickyEl`、`data-testid=sticky-export`），根节点 `.drop-page` 挂 `ref=pageEl`；`.fmt-note` / `.fmt-unsupported` 留在头部流式区域。
+- 脚本：`syncStickyHeight()` 实测条高写入 `.drop-page` 的 CSS 变量 `--sticky-export-h`；`onMounted` 挂 `ResizeObserver`（不可用回退 `resize` 回调），`onBeforeUnmount` disconnect。
+- CSS：基础 `.sticky-export` 为流式 flex 容器；`@media (max-width:760px)` 内 fixed 贴底（`z-index:30`，padding 含 `env(safe-area-inset-bottom)`，半透深底 + 毛玻璃 + 上边分隔）；`.drop-page` 底 padding 按 `--sticky-export-h + 安全区` 预留空隙；`.drop-head` 移动端 z-index 31 修复头部层叠上下文吞掉吸底条可点性；条 z=30 < 遮罩 60 < toast 130。
+
+**验收（本地实测，127.0.0.1:5173）**：
+- 390×844：条 fixed、top=719 / bottom=844 / h=125；滚底末块 bottom=561 ≤ 条顶 719；遮罩取消按钮 bottom=516 ≤ 条顶 719；`scrollWidth==innerWidth==390`；主按钮稳态可见未禁。
+- 360×800：条 fixed、top=675 / bottom=800 / h=125；滚底末块 bottom=517 ≤ 条顶 675；遮罩取消 bottom=504 ≤ 条顶 627；`scrollWidth==innerWidth==360`。
+- 桌面 1440×900：条 `position=static`、top=112、w=538 / h=46，按钮原位；`scrollWidth==innerWidth==1440`。
+- 门禁：`verify:mobile-sticky-export` **32 项**全绿（390 / 360 各 14 + 桌面 4）；串入 `verify:all` 浏览器段。回归 `verify:topbar` 全绿、`verify:drop-lyrics` 61 项全绿、`verify:drop` 全绿、`verify:drop-hits` 23/23、`verify:drop-styles` 54/54、`bun run build` 通过。
+- 反证：移动端 `.sticky-export` 去 `fixed` 改 `static` → 两档 14 项红（定位 / 常驻 / 滚底按钮 / 末尾遮挡 / 遮罩不压），恢复后 32/0。
+
+**取舍与限制**：吸底仅 ≤760px 生效，平板 761–980px 保持流式头部布局；首屏舞台未就绪过渡期按钮可能仍置灰（既有守卫行为，门禁断言稳态 enabled）；iOS Safari / Android Chrome 真机未接入，真机验证沿用既有待补测口径。未改 `functions/`、未碰 `public/marble-drop/*`（`CACHE_VERSION` 维持 `md-v17`）、未碰扣费/积分/发票/预扣/退款、未新增 npm 依赖、未放宽阈值。评审记录 `docs/reviews/round-12/round-12-review.md`；线上复测结果 `docs/reviews/round-12-result.md`。
+
 ## P2-53（v3.78 / 第 80 轮）纸墙建台「可感知 + 可恢复」 ✅（2026-12-24）
 
 **背景**：现状 Drop.vue 只有静态文案（「正在搭建 3D 舞台…」「正在比选镜头最稳的一版…」），全仓没有「第 n / N 版」也没有硬编码 3；`host.build` 一次 await 无中间进度、无超时，可无限挂；失败遮罩只有「回作品库」链接，没有重试、没有换纯音乐、没有归因折叠。
