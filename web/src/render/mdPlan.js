@@ -236,14 +236,19 @@ function median(nums) {
 
 /** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 十六分格 grid）。
  *
- * v3.111 起两条硬规则（真机反馈「音乐响一下、球撞两下」「球撞的点没声音」）：
+ * v3.111 / v3.112 三条硬规则（真机反馈「音乐响一下、球撞两下」「球撞的点没声音」「有些音响起时球在空中」）：
  *  1. **零插值**：以前检测漏拍（安静段/长音）会按中位拍均匀补齐，补出来的点是拍号推的、音频里没有的起音，
  *     球一定撞在没声音的地方（钢琴/器乐尤其明显，90s 曲子里 18.7% 的碰撞是这种假点）。
  *     现在空档就留空档——宁可球飞过去不碰，也不碰在没声音的位置。
- *  2. **按真实强度抽稀**：碰撞间隔不足 DROP_BEAT_MIN_GAP 时，在窗口内留「起音最强」的那个真实音节并跳过其余，
- *     而不是插值。0.2s 是物理可行下限（demo 快段 240ms 连击必须保留），钢琴的十六分跑动会被合并成更强的那一下。
+ *  2. **一个音节一次碰撞**：v3.111 曾把间隔 <0.2s 的密集音节抽稀成「只撞最强的那一下」，但真机听起来
+ *     就是「有的音响起时球在空中」（钢琴十六分跑动整段被合并）。v3.112 起阈值降到 0.12s = `analyzeRhythm`
+ *     自身的起音最小间隔（120ms / 补漏 130ms），等于**不再抽稀：每个真实起音都有一个碰撞点**。
+ *     离线实测同一首 89.9s 钢琴曲（236 起音）：覆盖率 70.8% → 100%，violations 0。
+ *  3. **轨道只在真空档里放**（见 buildDropData 的 rail 判定）：轨道段开头要清出 railBeats 拍给球滑下来，
+ *     密集段里这 4 拍会把真实起音吞掉（实测 13 个）。现在只有该段前后确有 ≥4 拍空档才放轨道，
+ *     吞不到音；密集曲就没有轨道（宁可少一层视觉，也不让球在有音时滑行）。
  */
-export const DROP_BEAT_MIN_GAP = 0.2
+export const DROP_BEAT_MIN_GAP = 0.12
 
 export function toDropBeats(rhythm, durationMs) {
   const dur = Math.max(1, (Number(durationMs) || 30000) / 1000)
@@ -497,6 +502,11 @@ export function buildDropData({
   const durS = beats.duration
   const sd = Math.max(1, Math.floor(Number(seed) || 1))
   const segs = splitSections(lyrics?.lines || [], beats, durS)
+  // 轨道前的空档判定（与引擎 railBeats 4 拍同口径）：起音秒表前后 4 拍都没音，轨道才滑得下来不吞音
+  const railBeat = 60 / (beats.bpm || 60)
+  const railSpan = 4 * railBeat
+  const beatSecs = beats.beats || []
+  const quietForRail = (t) => !beatSecs.some((b) => b > t - railSpan - 0.2 && b < t + railSpan)
 
   // 全曲主题排序：歌词里整体最常出现的几个主题；一段没有关键词时在这几个里轮
   const whole = scoreThemes(segs.map((x) => x.text).join(' ').replace(NOT_WEATHER, ' '))
@@ -565,9 +575,12 @@ export function buildDropData({
       sec.palette = styleDef.palette
       sec.accent = styleDef.accent || styleDef.palette[3]
     }
-    // 轨道只放在大段落开头：前面隔了一段没人声的（主歌/副歌进来），或者间奏/尾奏；两条轨道至少隔 20 秒
+    // 轨道只放在大段落开头：前面隔了一段没人声的（主歌/副歌进来），或者间奏/尾奏；两条轨道至少隔 20 秒。
+    // v3.112：再加一条「真空档」闸——引擎放轨道前会把该段开头 railBeats 拍清空给球滑下来，
+    // 若那几拍本来有真实起音，就会变成「音在响、球在轨道上滑」（实测钢琴曲 4 处、吞掉 13 个音）。
+    // 这里用同一口径判断：该段起点前后 4 拍内但凡有起音，就不给这一段轨道。
     const prevRail = sections.reduce((m, x) => (x.rail ? Math.max(m, x.t) : m), -99)
-    if (n > 0 && sg.t - prevRail >= 20 && (sg.afterGap || !sg.vocal)) sec.rail = true
+    if (n > 0 && sg.t - prevRail >= 20 && (sg.afterGap || !sg.vocal) && quietForRail(sg.t)) sec.rail = true
     sections.push(sec)
   })
 
@@ -592,6 +605,8 @@ export function buildDropData({
     // 版数预算随曲长缩放：短曲 24 版（挑得细，实测 0.14s×24 也不到 1s）；长曲（≥160 拍）单版就 1s 以上，
     // 而 violations 常常停在同一数上不再下降 → 只给 8 版 + 6s 硬预算，避免「正在搭建 3D 舞台」卡到分钟级。
     ...dropTries(beats.beats?.length ?? beats.length ?? 0),
+    // 引擎侧 selectHits 的同一个间隔下限（旧默认 0.19 会再吞一遍密集音节）
+    minGap: DROP_BEAT_MIN_GAP,
   }
   // 图片立牌：`pic:*` 展开成整组（缺图库时退化成普通道具，不让关卡直接崩）
   const usedPics = pics ? expandPicProps(sections, pics) : {}
