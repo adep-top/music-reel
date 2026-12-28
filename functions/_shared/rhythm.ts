@@ -2,13 +2,14 @@
 // 编辑器打开歌曲时直接复用缓存，零整段音频下载。算法版本不一致或校验不通过一律视为无效（静默忽略，回退旧链路）。
 //
 // 数据结构 rhythm_json（JSON 文本，≤32KB）：
-//   { version: number, beats: number[], fast: number[], beatPeriod: number }
+//   { version: number, beats: number[], fast: number[], beatPeriod: number, strength?: number[] }
 //   · version     算法版本（与 web/src/render/marbleRun.js 的 RHYTHM_VERSION 一致）
 //   · beats       击键/重音时刻（毫秒，有限数字、非负、递增、≤30 分钟、条数 ≤ RHYTHM_MAX_BEATS）
 //   · fast        与 beats 等长的 0/1 快慢段标记
 //   · beatPeriod  全局节拍周期（毫秒，160–1300，非法回落 650）
+//   · strength    与 beats 等长的起音强度（0..1，90% 分位归一）：纸墙按它从真实音节里抽稀碰撞点
 
-export const RHYTHM_VERSION = 1
+export const RHYTHM_VERSION = 2
 export const RHYTHM_MAX_BYTES = 32 * 1024
 export const RHYTHM_MAX_BEATS = 10000
 export const RHYTHM_MAX_MS = 30 * 60 * 1000
@@ -18,6 +19,7 @@ export interface RhythmPayload {
   beats: number[]
   fast: number[]
   beatPeriod: number
+  strength: number[]
 }
 
 /**
@@ -59,7 +61,17 @@ export function sanitizeRhythm(raw: unknown): RhythmPayload | null {
   }
   const bp = o.beatPeriod
   const beatPeriod = typeof bp === 'number' && Number.isFinite(bp) && bp >= 80 && bp <= 5000 ? bp : 650
-  const out: RhythmPayload = { version: RHYTHM_VERSION, beats, fast, beatPeriod }
+  const strength: number[] = []
+  const stRaw = o.strength
+  if (Array.isArray(stRaw) && stRaw.length === beats.length) {
+    for (const v of stRaw) {
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 1) strength.push(0.5)
+      else strength.push(v)
+    }
+  } else {
+    for (let i = 0; i < beats.length; i++) strength.push(0.5)
+  }
+  const out: RhythmPayload = { version: RHYTHM_VERSION, beats, fast, beatPeriod, strength }
   try {
     if (JSON.stringify(out).length > RHYTHM_MAX_BYTES) return null
   } catch {

@@ -59,6 +59,26 @@ for (const legacy of ['half', 'quarter']) {
 
 chk('密度选项不再提供 half/quarter', !DENSITY_OPTIONS.some((o) => o.key === 'half' || o.key === 'quarter'), DENSITY_OPTIONS.map((o) => o.key).join(','))
 
+// v3.111：器乐曲（长音空档 + 十六分快跑）——以前按中位拍插值补空档，补出来的点音频里没有起音，
+// 钢琴曲实测 18.7% 的碰撞落在离任何真实音节 >150ms 的位置（真机反馈「球撞的点没声音」）。
+// 现在只从真实起音里抽稀：长空档留空、密集段合并留更强的那个，绝不在无声处凭空造点。
+{
+  // 90..3030 稀疏；3800→4550 有 750ms 长音空档；6790..7570 是 130ms 的十六分快跑
+  const beats = [90, 520, 780, 1570, 2020, 2320, 2770, 3030, 3800, 4550, 6050, 6790, 6920, 7050, 7180, 7310, 7440, 7570, 8300]
+  const raw = beats.map((b) => b / 1000)
+  const rhythm = { version: 1, beats, fast: beats.map(() => 0), beatPeriod: 330 }
+  const built = buildDropData({ title: 't', durationMs: 9000, lines: [], rhythm, seed: 1 })
+  const hits = selectHits(built.plan, built.beats, built.lyrics)
+  const maxD = Math.max(...hits.map((h) => Math.min(...raw.map((b) => Math.abs(b - h.t)))))
+  chk('器乐曲：每个碰撞点都落在音频真实起音上（≤25ms，零插值）', maxD <= 0.025, `hits=${hits.length} max=${(maxD * 1000).toFixed(0)}ms`)
+  const inGap = hits.filter((h) => h.t > 3.83 && h.t < 4.52)
+  chk('器乐曲：长音空档（3.8→4.55s）里没有凭空补出来的碰撞点', inGap.length === 0, `空档内 hits=${inGap.length}`)
+  const dense = hits.filter((h) => h.t > 6.7 && h.t < 7.7)
+  const denseMinGap = dense.slice(1).reduce((m, h, i) => Math.min(m, +(h.t - dense[i].t).toFixed(3)), Infinity)
+  chk('器乐曲：130ms 十六分快跑被抽稀到 ≥200ms 间隔（不是插值，也不是一字一碰照收）', dense.length <= 4 && denseMinGap >= 0.2 - 1e-6, `密集段 hits=${dense.length} minGap=${denseMinGap}`)
+  chk('器乐曲：稀疏段每个真实起音仍有碰撞（不是把整曲都抽掉）', [0.09, 0.52, 1.57, 3.8, 4.55].every((t) => hits.some((h) => Math.abs(h.t - t) <= 0.025)), `hits=${hits.map((h) => h.t).join(',')}`)
+}
+
 console.log(`  ${ok}/${ok + failed} 项通过`)
 if (failed) {
   console.error(`\n✗ 验收失败：${failed} 项未通过`)

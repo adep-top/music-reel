@@ -1099,7 +1099,7 @@ console.log('\n== 7. mediaSource 直链优先 fetch + /api/audio 代理回退（
 console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同会话音频交接（R8-04） ==')
 {
   const eqArr = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i])
-  const eqRhythm = (a, b) => !!a && !!b && a.version === b.version && a.beatPeriod === b.beatPeriod && eqArr(a.beats, b.beats) && eqArr(a.fast, b.fast)
+  const eqRhythm = (a, b) => !!a && !!b && a.version === b.version && a.beatPeriod === b.beatPeriod && eqArr(a.beats, b.beats) && eqArr(a.fast, b.fast) && eqArr(a.strength || [], b.strength || [])
 
   // 8.1 假 AudioBuffer：8kHz / 4s / 双声道（每 250ms 一个 20ms 脉冲 → 有明显节拍）
   function fakeAudioBuf(sr = 8000, seconds = 4, channels = 2) {
@@ -1130,12 +1130,12 @@ console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同
   const legacy = legacyAnalyze(buf)
   const next = analyzeAudioBuffer(buf)
   ok(legacy.beats.length > 0, `夹具音频可检出节拍：${legacy.beats.length} 拍`)
-  ok(eqArr(legacy.beats, next.beats) && eqArr(legacy.fast, next.fast) && legacy.beatPeriod === next.beatPeriod, 'R8 封装 analyzeAudioBuffer 与旧编辑器路径对同一音频产出 beats/fast/beatPeriod 逐值一致')
-  ok(next.version === RHYTHM_VERSION && RHYTHM_VERSION === SERVER_RHYTHM_VERSION && RHYTHM_VERSION === 1, `算法版本常量导出且前后端一致：RHYTHM_VERSION=${RHYTHM_VERSION}`)
+  ok(eqArr(legacy.beats, next.beats) && eqArr(legacy.fast, next.fast) && legacy.beatPeriod === next.beatPeriod, 'R8 封装 analyzeAudioBuffer 与旧编辑器路径对同一音频产出 beats/fast/beatPeriod/strength 逐值一致')
+  ok(next.version === RHYTHM_VERSION && RHYTHM_VERSION === SERVER_RHYTHM_VERSION && RHYTHM_VERSION === 2, `算法版本常量导出且前后端一致：RHYTHM_VERSION=${RHYTHM_VERSION}`)
   const payload = rhythmPayload(next)
-  ok(!!payload && eqRhythm(payload, next) && !('sourceUrl' in payload), 'rhythmPayload 输出精简载荷（version/beats/fast/beatPeriod，无 sourceUrl）')
+  ok(!!payload && eqRhythm(payload, next) && !('sourceUrl' in payload), 'rhythmPayload 输出精简载荷（version/beats/fast/beatPeriod/strength，无 sourceUrl）')
   const srv = serverSanitizeRhythm(payload)
-  ok(!!srv && eqRhythm(srv, payload), '客户端预分析载荷经服务端 sanitizeRhythm 校验：beats/fast/beatPeriod/version 逐值一致（入库不丢精度）')
+  ok(!!srv && eqRhythm(srv, payload), '客户端预分析载荷经服务端 sanitizeRhythm 校验：beats/fast/beatPeriod/strength/version 逐值一致（入库不丢精度）')
   ok(serverSanitizeRhythm(JSON.stringify(payload)) && eqRhythm(serverSanitizeRhythm(JSON.stringify(payload)), payload), '服务端 JSON 字符串 → 对象解析同样一致')
   ok(sanitizeRhythm({ ...payload, version: RHYTHM_VERSION + 1 }) === null && serverSanitizeRhythm({ ...payload, version: RHYTHM_VERSION + 1 }) === null, '版本不匹配：前后端校验均拒绝')
   ok(sanitizeRhythm({ ...payload, beats: [10, NaN] }) === null && serverSanitizeRhythm({ ...payload, beats: [10, NaN] }) === null, 'beats 含非有限数：前后端校验均拒绝')
@@ -1148,7 +1148,7 @@ console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同
   }
   const bytes = new ArrayBuffer(16)
   const viaDecode = await decodeAndAnalyzeRhythm(bytes, { AudioCtx: FakeAC })
-  ok(eqRhythm(viaDecode, next) && acClosed === 1, 'decodeAndAnalyzeRhythm：decodeAudioData → 单声道混音 → analyzeRhythm（返回 version=1，AudioContext 正常 close）')
+  ok(eqRhythm(viaDecode, next) && acClosed === 1, 'decodeAndAnalyzeRhythm：decodeAudioData → 单声道混音 → analyzeRhythm（返回当前 version，AudioContext 正常 close）')
   class BadAC { async decodeAudioData() { throw new Error('DECODE_FAILED') } close() {} }
   let decErr = null
   try { await decodeAndAnalyzeRhythm(bytes, { AudioCtx: BadAC }) } catch (e) { decErr = e }

@@ -8,8 +8,9 @@
 import { prand } from './marbleLayout.js'
 
 // R8：节拍算法版本（随 analyzeRhythm 输出一起入库为 songs.rhythm_json；版本不匹配时编辑器丢弃缓存并重算）。
-// 任何会改变 analyzeRhythm 输出（beats / fast / beatPeriod）的算法改动都必须递增该版本号。
-export const RHYTHM_VERSION = 1
+// 任何会改变 analyzeRhythm 输出（beats / fast / beatPeriod / strength）的算法改动都必须递增该版本号。
+// v2（v3.111）：输出逐拍起音强度 strength，供纸墙只从真实音节里抽稀碰撞点（不再按中位拍插值造假点）。
+export const RHYTHM_VERSION = 2
 
 // ---------- P1-4 多频段节拍分析 ----------
 // RBJ biquad 系数：'lp' 低通 / 'hp' 高通 / 'bp' 带通（Q 默认 Butterworth 0.707）
@@ -65,19 +66,20 @@ function onsetJump(env, look) {
  * 纯 JS、确定性、无依赖；无明显节拍的平稳氛围曲返回空 beats（由调用方走歌词均分兜底）。
  * @param {Float32Array|Float64Array} mono 单声道采样
  * @param {number} sampleRate 采样率
- * @returns {{beats:number[], fast:number[], beatPeriod:number}}
+ * @returns {{beats:number[], fast:number[], beatPeriod:number, strength:number[]}} strength 与 beats 等长（0..1，90% 分位归一）
  */
 export function analyzeRhythm(mono, sampleRate) {
   const sr = sampleRate || 22050
   const hop = Math.max(1, Math.round(sr * 0.01)) // 10ms 帧移
   const win = Math.max(hop * 2, Math.round(sr * 0.03)) // 30ms 能量窗
   const frames = Math.floor((mono.length - win) / hop) + 1
-  if (frames < 40) return { beats: [], fast: [], beatPeriod: 650 }
+  if (frames < 40) return { beats: [], fast: [], beatPeriod: 650, strength: [] }
   const s = mono instanceof Float32Array ? mono : Float32Array.from(mono)
 
   // 1) 全频带包络 + 原有拾取（相对前 140ms 最低点跃升 ≥1.3dB、±1 帧局部峰、最小间隔 120ms）
   const eAll = bandEnvelope(s, hop, win, frames)
   const beats = []
+  const db = []   // 与 beats 一一对齐的起音强度（dB 跃升）：下游按「听起来最明显的音」抽稀，别拿拍号推强度
   let lastMs = -1e9
   const LOOK = 14
   const MIN_JUMP_DB = 1.3
@@ -88,6 +90,7 @@ export function analyzeRhythm(mono, sampleRate) {
     const t = f * 10
     if (jump >= MIN_JUMP_DB && eAll[f] >= eAll[f - 1] && eAll[f] >= eAll[f + 1] && t - lastMs > 120) {
       beats.push(t)
+      db.push(jump)
       lastMs = t
     }
   }
@@ -120,16 +123,21 @@ export function analyzeRhythm(mono, sampleRate) {
     if (added.some((a) => Math.abs(a.t - c.t) <= 130)) continue
     added.push(c)
   }
-  for (const a of added) beats.push(a.t)
-  beats.sort((a, b) => a - b)
+  for (const a of added) { beats.push(a.t); db.push(Math.min(12, a.s)) }
+
+  // 成对排序：以前直接 sort(beats) 会把强度数组与拍点错位（补漏点插在中间），
+  // 这里用索引一起排，保证 db[i] 永远属于 beats[i]
+  const order = beats.map((_, i) => i).sort((a, b) => beats[a] - beats[b] || a - b)
+  const B = order.map((i) => beats[i])
+  const DB = order.map((i) => db[i])
 
   // 3) 局部 IOI（前后间隔均值）→ 快慢标记（< 420ms 为快段），再做 3 点中值平滑去掉孤立抖动
-  const m = beats.length
+  const m = B.length
   const fast = new Array(m).fill(0)
   if (m >= 3) {
     for (let i = 0; i < m; i++) {
-      const a = i > 0 ? beats[i] - beats[i - 1] : 0
-      const b = i < m - 1 ? beats[i + 1] - beats[i] : 0
+      const a = i > 0 ? B[i] - B[i - 1] : 0
+      const b = i < m - 1 ? B[i + 1] - B[i] : 0
       const ioi = a && b ? (a + b) / 2 : (a || b || 650)
       fast[i] = ioi < 420 ? 1 : 0
     }
@@ -139,10 +147,15 @@ export function analyzeRhythm(mono, sampleRate) {
   }
   // 全局节拍周期：相邻 IOI 中位数（夹在 160–1300ms）
   const iois = []
-  for (let i = 1; i < m; i++) iois.push(beats[i] - beats[i - 1])
+  for (let i = 1; i < m; i++) iois.push(B[i] - B[i - 1])
   iois.sort((a, b) => a - b)
   const beatPeriod = iois.length ? Math.min(Math.max(iois[Math.floor(iois.length / 2)], 160), 1300) : 650
-  return { beats, fast, beatPeriod }
+
+  // 强度按 90% 分位归一（同一首曲子内部可比）：p90≈0 的平稳曲一律 0.5，不伪造强弱
+  const sortedDb = [...DB].sort((a, b) => a - b)
+  const p90 = sortedDb.length ? sortedDb[Math.min(sortedDb.length - 1, Math.floor(sortedDb.length * 0.9))] : 0
+  const strength = DB.map((v) => (p90 > 0.5 ? Math.min(1, +(v / p90).toFixed(2)) : 0.5))
+  return { beats: B, fast, beatPeriod, strength }
 }
 
 // ====================== 布局几何辅助（布局期防穿模校验） ======================

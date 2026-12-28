@@ -46,7 +46,14 @@ export function sanitizeRhythm(raw) {
   }
   const bp = obj.beatPeriod
   const beatPeriod = typeof bp === 'number' && Number.isFinite(bp) && bp >= 80 && bp <= 5000 ? bp : 650
-  const out = { version: RHYTHM_VERSION, beats, fast, beatPeriod }
+  // v2：逐拍起音强度（0..1）。缺失/长度不符的老缓存一律退回 0.5（保守：不伪造强弱），不判非法
+  let strength
+  if (Array.isArray(obj.strength) && obj.strength.length === beats.length) {
+    strength = obj.strength.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.5))
+  } else {
+    strength = new Array(beats.length).fill(0.5)
+  }
+  const out = { version: RHYTHM_VERSION, beats, fast, beatPeriod, strength }
   try {
     if (JSON.stringify(out).length > RHYTHM_MAX_BYTES) return null
   } catch { return null }
@@ -76,6 +83,7 @@ export function analyzeAudioBuffer(audioBuf, analyze = analyzeRhythm) {
     beats: Array.from(r?.beats || []),
     fast: Array.from(r?.fast || []),
     beatPeriod: Number(r?.beatPeriod) || 650,
+    strength: Array.from(r?.strength || []),
   }
 }
 

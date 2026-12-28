@@ -234,67 +234,86 @@ function median(nums) {
   return a[a.length >> 1]
 }
 
-/** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 十六分格 grid）。 */
+/** 把本项目的节拍表（ms）转成参考引擎的 beats 结构（秒 + 十六分格 grid）。
+ *
+ * v3.111 起两条硬规则（真机反馈「音乐响一下、球撞两下」「球撞的点没声音」）：
+ *  1. **零插值**：以前检测漏拍（安静段/长音）会按中位拍均匀补齐，补出来的点是拍号推的、音频里没有的起音，
+ *     球一定撞在没声音的地方（钢琴/器乐尤其明显，90s 曲子里 18.7% 的碰撞是这种假点）。
+ *     现在空档就留空档——宁可球飞过去不碰，也不碰在没声音的位置。
+ *  2. **按真实强度抽稀**：碰撞间隔不足 DROP_BEAT_MIN_GAP 时，在窗口内留「起音最强」的那个真实音节并跳过其余，
+ *     而不是插值。0.2s 是物理可行下限（demo 快段 240ms 连击必须保留），钢琴的十六分跑动会被合并成更强的那一下。
+ */
+export const DROP_BEAT_MIN_GAP = 0.2
+
 export function toDropBeats(rhythm, durationMs) {
   const dur = Math.max(1, (Number(durationMs) || 30000) / 1000)
-  let ms = (rhythm?.beats || []).map((b) => Number(b)).filter((b) => Number.isFinite(b) && b >= 0).sort((a, b) => a - b)
-  if (ms.length < 4) {
-    ms = []
-    for (let t = 0.6; t < dur - 0.4; t += 0.6) ms.push(t * 1000)
+  let pts = (rhythm?.beats || [])
+    .map((b, i) => ({
+      t: Number(b) / 1000,
+      v: Number((rhythm?.strength || [])[i]) || 0.5,
+      fast: !!(rhythm?.fast || [])[i],
+    }))
+    .filter((p) => Number.isFinite(p.t) && p.t >= 0)
+    .sort((a, b) => a.t - b.t)
+  if (pts.length < 4) {
+    // 完全无节拍的平稳氛围曲：保持旧的均匀兜底（这些点本来就没有起音可对，属于「无拍可跟」的降级路径）
+    pts = []
+    for (let t = 0.6; t < dur - 0.4; t += 0.6) pts.push({ t, v: 0.5, fast: false })
   }
-  const raw = ms.map((t) => t / 1000)
-  const fastSet = new Set()
-  ;(rhythm?.fast || []).forEach((f, i) => { if (f && raw[i] !== undefined) fastSet.add(+raw[i].toFixed(3)) })
 
-  // 检测漏拍（安静段/弱起）会留下几秒的大洞，墙上就会空出一大片：按中位拍补齐，
-  // 与参考项目「空档不超过两拍」的补点规则同一个目的
-  const period0 = median(raw.slice(1).map((t, i) => t - raw[i]).filter((d) => d > 0.12 && d < 2.5)) || 0.6
-  const beats = [raw[0]]
-  for (let i = 1; i < raw.length; i++) {
-    const last = beats[beats.length - 1]
-    const gap = raw[i] - last
-    if (gap > period0 * 2.2) {
-      const n = Math.max(2, Math.round(gap / period0))
-      for (let k = 1; k < n; k++) beats.push(+(last + (gap * k) / n).toFixed(4))
+  // 真实音节抽稀：窗口内选最强，间隔恒 ≥ DROP_BEAT_MIN_GAP，且所有点都来自输入（无新造时间）
+  const kept = []
+  let i = 0
+  while (i < pts.length) {
+    const last = kept.length ? kept[kept.length - 1].t : -Infinity
+    while (i < pts.length && pts[i].t - last < DROP_BEAT_MIN_GAP) i++
+    if (i >= pts.length) break
+    let best = i
+    let j = i + 1
+    while (j < pts.length && pts[j].t - pts[i].t < DROP_BEAT_MIN_GAP) {
+      if (pts[j].v > pts[best].v) best = j
+      j++
     }
-    beats.push(raw[i])
+    kept.push(pts[best])
+    i = best + 1
   }
+  if (!kept.length && pts.length) kept.push(pts[0])
+
+  const beats = kept.map((p) => +p.t.toFixed(4))
+
   const diffs = beats.slice(1).map((t, i) => t - beats[i]).filter((d) => d > 0.12 && d < 2.5)
   const bpm = 60 / (median(diffs) || 0.6)
-  const isFast = (t) => fastSet.has(+t.toFixed(3))
 
-  // 候选点：每拍只放一个正拍点。v3.109 起不再虚构半拍/十六分点——
-  // 那些点的「起音强度」是拍号推出来的常数，不是从音频里测到的音节；下游 selectHits 在 slow/half
-  // 密度下照单全收，就会出现「音乐只响一下、小球在正拍和半拍各碰一次」的错位（真机反馈）。
-  // 现在每个碰撞点都对应从音频里真实检出的一个拍/音节，宁可少碰，也不碰在没声音的地方。
+  // 每个碰撞点都是从音频里真实检出的一个音节（v3.109 起不再虚构半拍/十六分点）
   const cand = []
   for (let i = 0; i < beats.length; i++) {
     const t0 = beats[i]
     if (t0 > dur - 0.02) continue
-    const accent = isFast(t0) ? 0.95 : 0.82
-    const downbeat = i % 4 === 0
+    // 强度取实测起音（0..1），重拍给一点加成；不再用固定 0.82/0.95 的拍号常数
+    const v = kept[i].v
+    const accent = Math.min(1, 0.45 + 0.5 * v + (i % 4 === 0 ? 0.1 : 0))
     cand.push({
       t: +t0.toFixed(4),
       level: 0,
       s: accent,
-      lo: downbeat ? 0.85 : 0.6,
+      lo: i % 4 === 0 ? 0.85 : 0.6,
       beat: i, bar: i >> 2, pos: 0,
     })
   }
-  const MIN_GAP = 0.2
-  const kept = []
+  const MIN_GAP = DROP_BEAT_MIN_GAP
+  const picked = []
   for (const p of cand) {
-    const last = kept[kept.length - 1]
+    const last = picked[picked.length - 1]
     if (last && p.t - last.t < MIN_GAP) {
-      if (p.level < last.level) kept[kept.length - 1] = p   // 挤在一起时留更重的那个
+      if (p.level < last.level) picked[picked.length - 1] = p   // 挤在一起时留更重的那个
       continue
     }
-    kept.push(p)
+    picked.push(p)
   }
-  const grid = kept.map((p) => ({ t: p.t, tp: p.t, level: p.level, s: p.s, lo: p.lo, hi: 0.3, db: -12, beat: p.beat, bar: p.bar, pos: p.pos }))
+  const grid = picked.map((p) => ({ t: p.t, tp: p.t, level: p.level, s: p.s, lo: p.lo, hi: 0.3, db: -12, beat: p.beat, bar: p.bar, pos: p.pos }))
   return {
     audio: '', duration: dur, bpm, bpm_est: bpm,
-    first: beats[0], last: beats[beats.length - 1],
+    first: beats[0] ?? 0, last: beats[beats.length - 1] ?? dur,
     beats, grid, onsets: [], energy: { step: 0.01, v: [] },
   }
 }
@@ -402,13 +421,15 @@ export function shiftRhythm(rhythm, offsetMs) {
   if (!d || !rhythm?.beats) return rhythm
   const beats = []
   const fast = []
+  const strength = []
   ;(rhythm.beats || []).forEach((b, i) => {
     const t = Math.round((Number(b) || 0) + d)
     if (t < 0) return
     beats.push(t)
     fast.push(!!(rhythm.fast || [])[i])
+    strength.push(Number((rhythm.strength || [])[i]) || 0.5)
   })
-  return { ...rhythm, beats, fast }
+  return { ...rhythm, beats, fast, strength }
 }
 
 /**
