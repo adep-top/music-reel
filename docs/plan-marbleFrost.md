@@ -1448,7 +1448,7 @@
 - P2-7 精简可逆：`cfg.lyricsOrig` 持久化原文；`lyric-fit-note` 增加原始歌词折叠列表 + 恢复完整歌词按钮（恢复后回守卫卡，再次精简恢复可用）。
 - 门禁修红：`verify-residue-local` 的 warn 断言改为与环境基线真值一致；`drop-calib` 相位同帧断言加 1e-5 相对容差并保留画面变化反证；`verify-drop-lyrics` 浏览器段追加恢复/再精简 4 条断言。
 
-**验收**：R10 本地专项 29/29（首次无缓存曲 `buildSeq 1→2` 全程无第二次遮罩、刷新缓存起音 `buildSeq=1`、精简可逆、桌面 toast 顶栏下居中、390px 无溢出无越界）；`verify:drop:calib` 全绿；`verify:residue-local` 全绿；`verify:drop-lyrics` 全绿；`bun run build` 通过；线上回归与结果见 `docs/reviews/round-10-result.md`。
+**验收**：R10 本地专项 29/29（首次无缓存曲 `buildSeq 1→2` 全程无第二次遮罩、刷新缓存起音 `buildSeq=1`、精简可逆、桌面 toast 顶栏下居中、390px 无溢出无越界）；`verify:drop:calib` 全绿；`verify:residue-local` 全绿；`verify:drop-lyrics` 全绿；`bun run build` 通过；线上回归与结果见 `docs/reviews/round-10-result.md`（已上线 index-C4zyQcRQ.js / Drop-l12k_qvg.js：R10 专项 12/12 + Round 9 回归 43/43 = 55/55，`verify:prod-markers` 全绿）。
 
 ## P2-80 一键生成自动歌词与超长歌词自动精简（E_TOTAL_CHARS 修复）（v3.116）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
 
