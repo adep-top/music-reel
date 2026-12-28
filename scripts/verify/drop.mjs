@@ -124,7 +124,7 @@ await page.selectOption('select.fmt', FORMAT)
 // P2-58：采样导出全过程的帧数/片数序列与文案（终值对齐报告帧数、片数终值==总数、全程无脏值）
 // P2-65：另存 ETA 采样点（frames/total/文案），供「还需约 N 秒」口径断言：样本 <3、进度 <5%、N<1/非有限都不得出现。
 await page.evaluate(() => {
-  window.__p258sample = { frames: [], parts: [], texts: [], eta: [] }
+  window.__p258sample = { frames: [], parts: [], texts: [], eta: [], mask: [], ctrlOk: [], sig: [] }
   setInterval(() => {
     const e = window.__dropExport?.()
     const el = document.querySelector('.export-elapsed') || document.querySelector('.export-error')
@@ -134,6 +134,34 @@ await page.evaluate(() => {
       window.__p258sample.eta.push({ frames: e.frames, total: e.framesTotal, phase: e.phase, text: t })
     }
     if (t) window.__p258sample.texts.push(t)
+    // P2-77：导出遮罩可见性 / 控件锁定 / 可见预览画布像素签名（验证成片帧不在预览 canvas 上快速刷帧）
+    const mask = document.querySelector('[data-testid=export-mask]')
+    if (mask) {
+      window.__p258sample.mask.push((mask.innerText || '').replace(/\s+/g, ' ').trim())
+      const play = document.querySelector('[data-testid=play-btn]')
+      const seek = document.querySelector('.drop-side .seek')
+      const side = document.querySelector('.drop-side')
+      window.__p258sample.ctrlOk.push({
+        playDisabled: !!(play && play.disabled),
+        seekDisabled: !!(seek && seek.disabled),
+        sideLocked: !!(side && side.classList.contains('locked')),
+        anim: !!mask.querySelector('.em-ring, .em-bar i'),
+        cancel: !!mask.querySelector('[data-testid=cancel-export-overlay]'),
+      })
+      const c = document.querySelector('.stage-canvas')
+      if (c && c.width && c.height) {
+        try {
+          if (!window.__p258sigTmp) { const tmp = document.createElement('canvas'); tmp.width = 16; tmp.height = 16; window.__p258sigTmp = tmp }
+          const tmp = window.__p258sigTmp
+          const g = tmp.getContext('2d', { willReadFrequently: true })
+          g.drawImage(c, 0, 0, 16, 16)
+          const d = g.getImageData(0, 0, 16, 16).data
+          let h = 0
+          for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0
+          window.__p258sample.sig.push(h)
+        } catch { /* 采样失败不影响导出 */ }
+      }
+    }
   }, 100)
 })
 // P2-65：ETA 采样随 100ms 进度 tick 一起采；编码全程约 20–30s，ETA 窗口（>5% 帧、样本 ≥3）内样本足够。
@@ -273,6 +301,21 @@ if (got) {
   ok(etaBadVal.length === 0, 'ETA 无 NaN/Infinity/负数/约 0 秒', etaBadVal.map((h) => h.text).join(' | '))
   const etaDirty = sample.texts.filter((t) => /NaN|Infinity|-\s?\d+\s*秒|还需约\s*0\s*秒/.test(t))
   ok(etaDirty.length === 0, 'ETA 文案无脏值（NaN/Infinity/负秒/约 0 秒）', etaDirty.slice(0, 3).join(' | '))
+
+  // P2-77：导出/生成中遮罩（含动画、阶段标题、取消入口）+ 控制锁定 + 可见预览不快速刷帧
+  const p76mask = sample.mask || []
+  ok(p76mask.length > 0, '导出期间预览区显示生成中遮罩（export-mask）', `samples=${p76mask.length}`)
+  ok(p76mask.some((t) => /正在逐帧渲染成片|正在上传成片|正在准备高清渲染舞台|正在预检画面/.test(t)), '导出遮罩展示真实阶段标题', p76mask[0]?.slice(0, 60) || '')
+  ok(!p76mask.some((t) => /NaN|undefined|Infinity/.test(t)), '导出遮罩文案无 NaN/undefined/Infinity', p76mask.filter((t) => /NaN|undefined|Infinity/.test(t)).slice(0, 2).join(' | '))
+  const p76ctrl = sample.ctrlOk || []
+  ok(p76ctrl.length > 0 && p76ctrl.every((c) => c.playDisabled && c.seekDisabled && c.sideLocked),
+    '导出期间播放/进度条禁用且侧栏锁定', JSON.stringify(p76ctrl[0] || null))
+  ok(p76ctrl.every((c) => c.anim && c.cancel), '导出遮罩带加载动画与「取消生成」入口', JSON.stringify(p76ctrl[0] || null))
+  const p76sig = sample.sig || []
+  let p76sigChanges = 0
+  for (let i = 1; i < p76sig.length; i++) if (p76sig[i] !== p76sig[i - 1]) p76sigChanges++
+  ok(p76sig.length >= 10 && p76sigChanges <= 4,
+    '导出期间可见预览画面不快速刷帧（成片帧画在离屏画布）', `samples=${p76sig.length} changes=${p76sigChanges}`)
 
   // 成片不是静帧：抽 3 个时间点比字节（时间单位/原点换算错了就会整条片子卡在同一帧）
   try {
@@ -536,6 +579,22 @@ ok(/临时分片|临时对象|不会合成|不登记/.test(`${e3ui.reason} ${e3u
 const orphan3 = await savedResultUrl(c3.p, c3.vid)
 ok(!orphan3.resultUrl, '取消后无「已导出」记录、无孤儿成片', `status=${orphan3.status} resultUrl=${orphan3.resultUrl}`)
 await c3.ctx.close()
+
+// P2-77 反证：遮罩内「取消生成」按钮在编码中可直接取消（不用先点回作品库再放弃），取消后不登记成片
+const c5 = await openReadyDrop()
+await c5.p.click('.drop-actions button.btn.primary')
+await c5.p.waitForSelector('[data-testid=export-mask]', { timeout: 30000 })
+await c5.p.waitForFunction(() => (window.__dropExport?.() || {}).framesTotal > 0, null, { timeout: 60000 })
+await c5.p.click('[data-testid=cancel-export-overlay]')
+await c5.p.waitForFunction(() => {
+  const e = window.__dropExport?.() || {}
+  return !document.querySelector('[data-testid=export-mask]') && !['precheck', 'prepare', 'render', 'upload'].includes(e.phase || '')
+}, null, { timeout: 60000 })
+const e5 = await c5.p.evaluate(() => window.__dropExport?.() || null)
+const orphan5 = await savedResultUrl(c5.p, c5.vid)
+ok(e5?.phase === 'cancelled', '遮罩内取消生成 → 进入取消态', `phase=${e5?.phase} cancelled=${e5?.cancelled}`)
+ok(!orphan5.resultUrl, '遮罩内取消后不登记成片', `status=${orphan5.status} resultUrl=${orphan5.resultUrl}`)
+await c5.ctx.close()
 
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)

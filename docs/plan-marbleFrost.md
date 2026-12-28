@@ -1339,3 +1339,34 @@
 - 密集曲（前后 4 拍都找不到空档）**没有轨道段**：轨道视觉是「用 4 拍换来的」，有音的那 4 拍宁可不要轨道。若以后要「轨道 + 不吞音」，正解是**多球**（一个音一颗球砸下来），那是另一个工程量级，本轮不做。
 - 碰撞密度回到音频真值（1.89 → 2.6 次/秒），球速由 `dx=clamp(P.u*dt)` 按每个间隔自适应，未被 240Hz 子步 / ≤2px 穿透 / `violations` 任一门槛放宽。
 - 真机听感仍待用户复测（T8 挂着「真机帧率与导出成功率未验」）；本轮证据是桌面 Chromium 390×844 + 离线逐点比对。
+
+## P2-77 一键生成 / 导出中的加载遮罩与离屏渲染（v3.113）✅（2026-12-28；不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**用户反馈（真机截图）**：导入 mp3 点「一键生成 MV」进入纸墙预览页，页面自动停在逐帧「编译/编码」过程，但界面没有醒目的 loading 动效，只看到操作台预览画面快速播放（快速闪帧）、播放/滑杆/侧栏还看着能点却控制不了，很困惑。截图右上角显示「编码 488/2823 帧 · 还需约 20 秒 · 取消导出」。
+
+**根因（先量后改）**：
+- `Drop.vue` `runExport()` 里 `asExportEngine(stage, ctx, ...)` 直接用**可见预览 canvas** 的 2D context；`exportPrecise` 逐帧 `engine.render()` 把成片帧高速刷在预览画布上，用户看到的「快速播放」其实是正在编码的成片帧。
+- 导出阶段只有底部细进度条 + 一处被 `overflow:hidden` 裁掉的 `.export-elapsed`，没有阶段标题、动画或覆盖预览区的遮罩；导出中播放按钮、滑杆、分段、侧栏均未禁用。
+- 一键生成 `?autoExport=1` 进入时 `maybeAutoExport` 先 `setTimeout(250ms)` 露出可操作预览；预检→预扣→`runExport` 之间 `exporting` 被短暂置回 false，遮罩闪烁；预检阶段 `exportCtrl` 尚未创建，点取消无效。
+
+**落地（`web/src/pages/Drop.vue`、`scripts/verify/drop.mjs`）**：
+- **离屏渲染**：成片逐帧改画离屏 canvas（`document.createElement('canvas')`，尺寸 `EXPORT.w/h`，`exportCtx` 传给 `asExportEngine`），精确帧与录制两条通道都不再刷可见预览 canvas；可见预览故障时保持稳定画面。
+- **导出/生成中遮罩** `.export-mask[data-testid=export-mask]`（覆盖 `.stage-box` 内预览画布与安全区，z-index 3）：SVG 渐变进度环（确定态显示百分比 / 不确定态旋转 + emblem 脉冲）+ `.em-bar` 进度条（不确定态滑动）+ 阶段标题 `exportOverlayTitle`（预检画面 / 准备高清渲染舞台 / 逐帧渲染成片 / 上传成片）+ 副标题 `exportOverlaySub` + `.export-elapsed`（两段 nowrap：「`exportHint`」与「· 已用 N 秒」）+「取消生成」`[data-testid=cancel-export-overlay]`；进度/帧数/ETA 全部取真值回调，无真值阶段走 indeterminate，不造百分比、不假推进；`prefers-reduced-motion` 降级动画。
+- **状态机连续化**：`exportPhase` 扩为 `precheck/prepare/render/upload`；`onExport` 一开始就 `resetExportProgress(); exporting=true; exportCtrl=new AbortController(); exportPhase='precheck'`；`runPrecheck({quiet, signal})` 支持 abort（抛 `exportCancelledError()`），预扣期间取消会 `refundHdHold` 退款；`finishExportIdle()` 统一处理预检失败 / 余额不足 / 预检取消；`runExport` 的 `finally` 先 `exporting=false; loading=true; loadingText='正在恢复预览舞台…'` 再重建 `PREVIEW` 舞台后 `loading=false`。
+- **无缝自动导出**：`maybeAutoExport` 去掉 250ms 空等，stage 就绪立即 `onExport()`，loading 遮罩直接接导出遮罩。
+- **控件锁定**：`play/togglePlay/seekTo/onWaveDown/onOffsetChange/editSection/resetSection` 加 `exporting` 守卫；播放按钮加 `data-testid="play-btn"` 且 `:disabled="loading || exporting || !stage"`；seek 滑杆与氛围底按钮同步禁用；侧栏 `.drop-side` 导出中加 `.locked`（`inert` + `aria-disabled` + `pointer-events:none` + 半透明）。
+- **`exportHint`** 新增 `precheck`「正在预检画面…」/`prepare`「正在准备高清渲染舞台…」，render/upload/done/error/cancelled 沿用原口径（编码 x/y 帧 · 还需约 N 秒 / 上传成片 a/b 片）。
+
+**门禁（`scripts/verify/drop.mjs`）**：
+- 主路径 100ms 采样 `__p258sample` 扩充 `mask / ctrlOk / sig`：遮罩文本、`[data-testid=play-btn]` 与 `.drop-side .seek` disabled、`.drop-side.locked`、动画与取消按钮存在、可见预览 canvas 16×16 像素签名；新增 6 条断言：遮罩可见 / 阶段标题 / 无脏值（NaN/undefined）/ 控件禁用 + 侧栏锁定 / 动画 + 取消入口 / 预览画面不快速刷帧（实测 samples=99, changes=1）。
+- 新增 c5 反证：编码中点击遮罩内 `[data-testid=cancel-export-overlay]` → `phase=cancelled`、不登记成片、`resultUrl=false`。
+
+**实测**：
+- `bun run verify:drop` 全绿（含新增断言与 c5）；`bun run verify:ux` 全绿；`bun run verify:export-pay` 全绿。
+- 手工时序观测（`?autoExport=1`）：loading 遮罩「正在读取作品… → 正在对齐音乐节拍… → 正在比选镜头最稳的一版…」→ 导出遮罩「正在预检画面 → 正在准备高清渲染舞台 → 正在逐帧渲染成片（编码中… 0% → 编码 22/1008 帧 → 带 ETA）」全程无空档；桌面 1440×960 与移动 390×844 截图观感正常、无横向溢出；截图落 `output/p276-*.png`（不入库）。
+- 已知非本轮：`verify:drop:calib` 1 项「相位 +N 与提前 N 播放同一帧」失败，`git stash` 后在未改动 HEAD 上同样失败（实测 `offMs=269 vs 268.8ms` 子像素舍入），属既有环境/夹具问题。
+
+**取舍与边界**：
+- 遮罩只盖预览画布/安全区，不挡右上导出条与取消按钮（用户随时可取消）；预检/准备阶段无百分比真值，只显示阶段标题 + 已用秒数 + indeterminate 动画，不造进度。
+- 离屏 canvas 仅多一份 1080×1920 画布内存（≈8MB），随 `exportCtx` 释放；未改 `exporter.js` / `preciseExport.js` 与引擎文件，`public/sw.js` 无需升版。
+- 未发布上线（按统一入口 `bun run release`，另行确认）。

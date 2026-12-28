@@ -244,6 +244,8 @@ const exportHint = computed(() => {
   if (exportPhase.value === 'cancelled') return '已取消，未生成成片'
   if (exportPhase.value === 'error') return '导出中断，可重试'
   if (exportPhase.value === 'done') return '成片已保存'
+  if (exportPhase.value === 'precheck') return '正在预检画面…'
+  if (exportPhase.value === 'prepare') return '正在准备高清渲染舞台…'
   if (exportPhase.value === 'upload') {
     if (exportUploadMode.value === 'chunks' && exportParts.total > 0) return `上传成片 ${exportParts.done}/${exportParts.total} 片`
     return `上传成片 ${Math.round(exportPct.value)}%`
@@ -256,6 +258,52 @@ const exportHint = computed(() => {
   const ch = exportChannel.value === 'recorder' ? '（实时录制通道）' : ''
   return `编码中… ${Math.round(exportPct.value)}%${ch}`
 })
+// v3.113 / P2-77：导出遮罩。原来逐帧渲染直接刷在可见预览 canvas 上，用户只看到画面「快速播放」、
+// 控件又点不动，容易困惑。现在成片帧改画到离屏画布 + 预览区盖一张有动画的生成中遮罩：
+// 进度/帧数/ETA 只取真值（无真值阶段用不确定态动画，不编百分比），并直接提供「取消生成」。
+const EM_RING_CIRC = 2 * Math.PI * 52
+const exportOverlayTitle = computed(() => {
+  const ph = exportPhase.value
+  if (ph === 'precheck') return '正在预检画面'
+  if (ph === 'prepare') return '正在准备高清渲染舞台'
+  if (ph === 'upload') return '正在上传成片'
+  if (ph === 'done') return '成片已保存'
+  if (ph === 'error') return '导出中断'
+  if (ph === 'cancelled') return '已取消生成'
+  return '正在逐帧渲染成片'
+})
+const exportOverlaySub = computed(() => {
+  const ph = exportPhase.value
+  if (ph === 'precheck') return '先抽几帧确认画面不是空白，随后开始逐帧渲染'
+  if (ph === 'prepare') return '正在按 1080×1920 重建渲染舞台，稍等片刻'
+  if (ph === 'upload') return '成片已编码完成，正在上传并保存到作品库'
+  if (ph === 'render') return '逐帧绘制并编码，期间预览已锁定；完成后自动回到预览'
+  return ''
+})
+const exportPctSafe = computed(() => {
+  const ph = exportPhase.value
+  let v = 0
+  if (ph === 'upload') {
+    if (exportUploadMode.value === 'chunks' && exportParts.total > 0) v = (exportParts.done / exportParts.total) * 100
+    else v = Number(exportPct.value) || 0
+  } else if (exportFrames.total > 0) {
+    v = (exportFrames.done / exportFrames.total) * 100
+  }
+  if (!Number.isFinite(v)) return 0
+  return Math.max(0, Math.min(100, v))
+})
+const exportDeterminate = computed(() => {
+  const ph = exportPhase.value
+  if (ph === 'upload') {
+    if (exportUploadMode.value === 'chunks') return exportParts.total > 0
+    return true
+  }
+  if (ph === 'render') return exportFrames.total > 0
+  return false
+})
+const exportIndeterminate = computed(() => !exportDeterminate.value && !['done', 'error', 'cancelled'].includes(exportPhase.value))
+const exportRingDash = computed(() => (exportDeterminate.value ? EM_RING_CIRC : EM_RING_CIRC * 0.28))
+const exportRingOffset = computed(() => (exportDeterminate.value ? EM_RING_CIRC * (1 - exportPctSafe.value / 100) : 0))
 const alignLabel = computed(() => {
   const s = alignStats.value
   if (!s || !s.total) return ''
@@ -461,8 +509,14 @@ function loop() {
   rafId = requestAnimationFrame(loop)
 }
 
+function exportCancelledError() {
+  const err = new Error('导出已取消')
+  err.code = EXPORT_CANCELLED
+  return err
+}
+
 function play() {
-  if (!stage || playing) return
+  if (!stage || playing || exporting.value) return
   if (currentT.value >= stageT1.value - 0.05) drawAt(stageT0.value)
   playing = true
   clockT0 = currentT.value
@@ -484,13 +538,14 @@ function pause() {
 }
 
 function togglePlay() {
+  if (exporting.value || loading.value) return
   if (playing) pause()
   else play()
 }
 
 function seekTo(value) {
   const t = Number(value)
-  if (!Number.isFinite(t) || !stage) return
+  if (!Number.isFinite(t) || !stage || exporting.value) return
   const wasPlaying = playing
   pause()
   if (audio) {
@@ -1053,7 +1108,7 @@ function timeAtX(ev) {
 }
 
 function onWaveDown(ev) {
-  if (!stage || loading.value) return
+  if (!stage || loading.value || exporting.value) return
   const x = canvasX(ev)
   const times = lineTimes()
   let best = -1
@@ -1102,6 +1157,7 @@ function applySuggested() {
 }
 
 function onOffsetChange(ev) {
+  if (exporting.value) return
   const v = Number(ev.target.value) || 0
   cfg.offsetMs = v
   if (typeof window !== 'undefined' && window.__dropTiming) window.__dropTiming.offsetMs = v
@@ -1278,6 +1334,7 @@ function themeOfSection(s) {
 // 手动覆盖按「段时间锚点」存（startSec = 该段起点秒数）：段落切分随句间隔/句数变化，
 // 用数组下标寻址会在逐句拖拽或换歌词后串到别的段上；锚点找不到归属就原地失效（UI 提示，不乱套）。
 function editSection(i, patch) {
+  if (exporting.value) return
   const sec = sections.value[i]
   if (!sec) return
   const anchor = Number(sec.t) || 0
@@ -1290,6 +1347,7 @@ function editSection(i, patch) {
 }
 
 function resetSection(i) {
+  if (exporting.value) return
   const sec = sections.value[i]
   const anchor = Number(sec?.t) || 0
   cfg.sections = cfg.sections.filter((e) => !(e && Number(e.startSec) === anchor))
@@ -1315,13 +1373,15 @@ function lumaStats(g, w, h) {
   return { mean, sd: Math.sqrt(Math.max(0, sum2 / n - mean * mean)) }
 }
 
-async function runPrecheck({ quiet = false } = {}) {
+async function runPrecheck({ quiet = false, signal } = {}) {
   if (!stage) return null
   precheck.running = true
   precheck.items = []
   precheck.loopDiff = null
+  const throwIfAborted = () => { if (signal?.aborted) throw exportCancelledError() }
   // v3.50：贴纸二级后台解码，抽帧前先等全解完，否则预检帧会缺贴纸
   await stage.ensureStickers()
+  throwIfAborted()
   const tmp = document.createElement('canvas')
   tmp.width = 320
   tmp.height = 568
@@ -1330,6 +1390,7 @@ async function runPrecheck({ quiet = false } = {}) {
   const items = []
   try {
     for (const r of ratios) {
+      throwIfAborted()
       const vt = stageT0.value + totalSec.value * r
       stage.drawTo(g, stageTimeAt(vt), 320, 568)
       const st = lumaStats(g, 320, 568)
@@ -1340,6 +1401,7 @@ async function runPrecheck({ quiet = false } = {}) {
       })
     }
     // 首尾衔接：第一帧 vs 最后一帧（循环位是否「跳一下」）
+    throwIfAborted()
     const a = document.createElement('canvas'); a.width = 160; a.height = 284
     const b = document.createElement('canvas'); b.width = 160; b.height = 284
     const ga = a.getContext('2d'); const gb = b.getContext('2d')
@@ -1486,12 +1548,11 @@ function maybeAutoExport() {
   ;(async () => {
     // 给排布/歌词/起音一点稳定时间；纯音乐没有歌词也照常出片。
     // 重试而非只试一次：线上首帧 stage 可能还在重建（换 query 会重挂载组件），一次判空就永远不出片。
+    // v3.113：stage 已就绪时立刻进导出（不再先空等 250ms 露出可点的预览），loading 遮罩直接接上导出遮罩。
     for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 250))
       if (exporting.value) return          // 用户已经手动点过导出，别重复
-      if (!stage) continue
-      await onExport()
-      return
+      if (stage) { await onExport(); return }
+      await new Promise((r) => setTimeout(r, 250))
     }
     console.warn('[autoExport] 跳过：10s 内舞台没有就绪')
   })()
@@ -1561,6 +1622,15 @@ function startExportElapsedTimer() {
 function stopExportElapsedTimer() {
   if (exportElapsedTimer) { clearInterval(exportElapsedTimer); exportElapsedTimer = 0 }
 }
+/** 预检未通过 / 预扣被拒 / 预检阶段取消：尚未进入 runExport，直接把状态归还空闲。 */
+function finishExportIdle() {
+  exporting.value = false
+  exportPhase.value = ''
+  exportObs.phase = ''
+  exportCtrl = null
+  stopExportElapsedTimer()
+  exportElapsed.value = 0
+}
 
 async function onExport() {
   if (!stage || exporting.value || exportDisabled.value) return
@@ -1571,57 +1641,87 @@ async function onExport() {
     return
   }
   pause()
+  // v3.113 / P2-77：点下导出（含一键生成自动导出）到结束保持同一个「生成中」状态——
+  // 预检/预扣不再把 exporting 回落成 false，避免遮罩闪一下、控件短暂解锁又锁上的困惑。
+  resetExportProgress()
+  exporting.value = true
+  exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
+  exportPhase.value = 'precheck'
+  exportObs.phase = 'render'
+  startExportElapsedTimer()
+  const aborted = () => !!exportCtrl?.signal?.aborted
   // 渲染前抽帧预检：先确认每一段都有画面，别把空帧渲染成 30 秒成片
   let pcInfo = { ran: false, frames: 0, blank: 0, loopDiff: null }
-  if (!cfg.ignorePrecheck) {
-    exporting.value = true
-    exportPct.value = 0
-    exportPhase.value = 'render'
-    const pc = await runPrecheck({ quiet: true })
-    exporting.value = false
-    exportPhase.value = ''
-    if (pc && !pc.ok) {
-      toast('预检未通过：有帧几乎是空白。可以看预检缩略图排查，或勾选「忽略预检」再导出。', 'error')
-      return
-    }
-    pcInfo = {
-      ran: true,
-      frames: (pc?.items || []).length,
-      blank: (pc?.items || []).filter((i) => i.blank).length,
-      loopDiff: pc?.loopDiff ?? null,
-    }
-  }
-  // PAY-12：高清档先预扣（余额不足 402 直接拦截，不进入渲染/上传，不产出成品）；失败/取消在下方自动退款。
-  const isHd = exportQuality.value === 'hd'
   let heldAttempt = ''
-  if (isHd && hdCost.value > 0) {
-    if (pointsState.balance < hdCost.value) {
-      openPointsCenter()
-      toast(`积分不足：高清导出需要 ${hdCost.value} 积分，当前余额 ${pointsState.balance}`, 'error')
-      return
-    }
-    const attemptId = newExportAttemptId()
-    try {
-      const hold = await api.points.exportHold(video.value.id, attemptId)
-      heldAttempt = attemptId
-      activeHoldAttempt = attemptId
-      heldAmount.value = Number(hold?.amount ?? hdCost.value)
-      heldExpiresAt.value = hold?.expiresAt ? Number(hold.expiresAt) : null
-      if (hold?.balance !== undefined) pointsState.balance = Number(hold.balance)
-    } catch (err) {
-      if (err?.code === 'INSUFFICIENT_POINTS' || err?.status === 402) {
-        if (err?.data?.balance !== undefined) pointsState.balance = Number(err.data.balance)
-        openPointsCenter()
-        toast(`积分不足：高清导出需要 ${hdCost.value} 积分，请先充值`, 'error')
-      } else {
-        toast(`高清导出预扣失败：${friendlyError(err)}`, 'error')
+  const isHd = exportQuality.value === 'hd'
+  try {
+    if (!cfg.ignorePrecheck) {
+      const pc = await runPrecheck({ quiet: true, signal: exportCtrl?.signal })
+      if (aborted()) { finishExportIdle(); toast('已取消生成，未产出成片', 'success'); return }
+      if (pc && !pc.ok) {
+        finishExportIdle()
+        toast('预检未通过：有帧几乎是空白。可以看预检缩略图排查，或勾选「忽略预检」再导出。', 'error')
+        return
       }
-      return
+      pcInfo = {
+        ran: true,
+        frames: (pc?.items || []).length,
+        blank: (pc?.items || []).filter((i) => i.blank).length,
+        loopDiff: pc?.loopDiff ?? null,
+      }
+    }
+    // PAY-12：高清档先预扣（余额不足 402 直接拦截，不进入渲染/上传，不产出成品）；失败/取消在下方自动退款。
+    if (isHd && hdCost.value > 0) {
+      if (pointsState.balance < hdCost.value) {
+        finishExportIdle()
+        openPointsCenter()
+        toast(`积分不足：高清导出需要 ${hdCost.value} 积分，当前余额 ${pointsState.balance}`, 'error')
+        return
+      }
+      const attemptId = newExportAttemptId()
+      try {
+        const hold = await api.points.exportHold(video.value.id, attemptId)
+        heldAttempt = attemptId
+        activeHoldAttempt = attemptId
+        heldAmount.value = Number(hold?.amount ?? hdCost.value)
+        heldExpiresAt.value = hold?.expiresAt ? Number(hold.expiresAt) : null
+        if (hold?.balance !== undefined) pointsState.balance = Number(hold.balance)
+      } catch (err) {
+        finishExportIdle()
+        if (err?.code === 'INSUFFICIENT_POINTS' || err?.status === 402) {
+          if (err?.data?.balance !== undefined) pointsState.balance = Number(err.data.balance)
+          openPointsCenter()
+          toast(`积分不足：高清导出需要 ${hdCost.value} 积分，请先充值`, 'error')
+        } else {
+          toast(`高清导出预扣失败：${friendlyError(err)}`, 'error')
+        }
+        return
+      }
+      // 预扣期间用户点了取消：立即退预扣，不留悬挂占用
+      if (aborted()) {
+        const refunded = await refundHdHold(video.value.id, heldAttempt)
+        activeHoldAttempt = ''
+        heldAmount.value = 0
+        heldExpiresAt.value = null
+        void refunded
+        finishExportIdle()
+        toast('已取消生成，未产出成片', 'success')
+        return
+      }
+    }
+    const p = runExport(pcInfo, heldAttempt, isHd)
+    exportPromise = p
+    p.finally(() => { if (exportPromise === p) exportPromise = null })
+  } catch (err) {
+    const cancelled = String(err?.code || '') === EXPORT_CANCELLED || String(err?.code || '') === 'ABORTED'
+    finishExportIdle()
+    if (!cancelled) {
+      console.error('[drop] 导出准备失败', err)
+      toast(`导出失败：${friendlyError(err)}`, 'error')
+    } else {
+      toast('已取消生成，未产出成片', 'success')
     }
   }
-  const p = runExport(pcInfo, heldAttempt, isHd)
-  exportPromise = p
-  p.finally(() => { if (exportPromise === p) exportPromise = null })
 }
 
 /** 上传已编码好的本地 blob（重试只走这里，不重编码）。 */
@@ -1653,27 +1753,38 @@ async function persistExportDuration(ms) {
 }
 
 async function runExport(pcInfo, heldAttempt, isHd) {
-  resetExportProgress()
-  exporting.value = true
-  exportPhase.value = 'render'
+  // v3.113 / P2-77：进入 runExport 时 exporting 已由 onExport 置 true（预检/预扣不回落），
+  // 这里只推进阶段：prepare（重建 1080×1920 舞台）→ render（逐帧编码）→ upload（上传登记）。
+  exportPhase.value = 'prepare'
+  exportObs.phase = 'render'
   downloadUrl.value = ''
   exportReport.value = null
   cachedBlob = null
   currentHoldAttempt = heldAttempt
-  exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
+  if (!exportCtrl) exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
   exportObs.encodeRuns += 1
-  startExportElapsedTimer()
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
     await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
+    if (exportCtrl?.signal?.aborted) throw exportCancelledError()
     // v3.50：等贴纸全解完再抽帧，否则前几帧会缺贴纸（自动导出也走这里）
     await stage.ensureStickers()
+    if (exportCtrl?.signal?.aborted) throw exportCancelledError()
     const totalMs = Math.max(1000, Math.round(totalSec.value * 1000))
     const startSec = stageT0.value - offSec()
-    const adapter = asExportEngine(stage, ctx, EXPORT.w, EXPORT.h, startSec, {
+    // v3.113 / P2-77：成片逐帧渲染到离屏画布，不再往可见预览 canvas 上快速刷帧。
+    // 之前导出帧直接画在预览 canvas 上，用户会看到预览「快速播放」又控制不了，以为页面失控；
+    // 离屏画布同时保留静态预览帧与真实输出分辨率，精确/实时录制两条通道都用它。
+    const exportCanvas = document.createElement('canvas')
+    exportCanvas.width = EXPORT.w
+    exportCanvas.height = EXPORT.h
+    const exportCtx = exportCanvas.getContext('2d')
+    if (!exportCtx) throw new Error('导出画布初始化失败')
+    const adapter = asExportEngine(stage, exportCtx, EXPORT.w, EXPORT.h, startSec, {
       loopFadeMs: cfg.loop ? 500 : 0,
       durationMs: totalMs,
     })
+    exportPhase.value = 'render'
     // 精确帧通道会回报真实帧数与编码耗时：报告里写实际值，而不是「按 30fps 估算」
     const pipe = { pipeline: '', frames: 0, encodeMs: 0 }
     const blob = await exportVideo({
@@ -1775,8 +1886,13 @@ async function runExport(pcInfo, heldAttempt, isHd) {
   } finally {
     stopExportElapsedTimer()
     exportCtrl = null
+    // 导出/失败/取消结束都要重建预览舞台；重建前先切回建台遮罩（loading），
+    // 否则导出遮罩一消失控件看着可用，但 stage 正在销毁重建、点了没反应。
     exporting.value = false
+    loading.value = true
+    loadingText.value = '正在恢复预览舞台…'
     try { await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false }) } catch { /* 忽略 */ }
+    loading.value = false
   }
 }
 
@@ -2045,7 +2161,7 @@ onBeforeUnmount(() => {
       <div class="drop-actions">
         <div class="export-bar">
           <button
-            class="amb" :class="{ on: cfg.ambient }" :disabled="loading"
+            class="amb" :class="{ on: cfg.ambient }" :disabled="loading || exporting"
             :title="cfg.ambient ? '关闭氛围底（只铺页面，不进成片）' : '打开氛围底（只铺页面，不进成片）'"
             @click="toggleAmbient"
           >
@@ -2134,8 +2250,38 @@ onBeforeUnmount(() => {
               <p v-if="elapsedLine" class="err-note">{{ elapsedLine }}</p>
             </template>
           </div>
+          <!-- v3.113 / P2-77：生成中遮罩。覆盖预览画布（成片帧已改画离屏画布），提供动画 + 真值进度 + 取消入口 -->
+          <div v-else-if="exporting" class="export-mask" data-testid="export-mask" role="status" aria-live="polite">
+            <div class="em-visual" :class="{ indet: exportIndeterminate }" aria-hidden="true">
+              <svg class="em-ring" viewBox="0 0 120 120">
+                <defs>
+                  <linearGradient id="emGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#8fd4ff" />
+                    <stop offset="1" stop-color="#b79aff" />
+                  </linearGradient>
+                </defs>
+                <circle class="em-track" cx="60" cy="60" r="52" />
+                <circle
+                  class="em-arc" cx="60" cy="60" r="52"
+                  :stroke-dasharray="exportRingDash" :stroke-dashoffset="exportRingOffset"
+                />
+              </svg>
+              <div class="em-emblem">
+                <b v-if="exportDeterminate" class="em-pct">{{ Math.round(exportPctSafe) }}<small>%</small></b>
+                <Icon v-else name="film" :size="26" />
+              </div>
+            </div>
+            <p class="em-title">{{ exportOverlayTitle }}</p>
+            <p v-if="exportOverlaySub" class="em-sub">{{ exportOverlaySub }}</p>
+            <div class="em-bar" :class="{ indet: exportIndeterminate }">
+              <i :style="exportIndeterminate ? undefined : { width: `${exportPctSafe}%` }"></i>
+            </div>
+            <p class="export-elapsed"><span class="em-nowrap">{{ exportHint }}</span><span v-if="exportElapsed > 0" class="em-nowrap">· 已用 {{ exportElapsed }} 秒</span></p>
+            <button type="button" class="btn ghost em-cancel" data-testid="cancel-export-overlay" @click="cancelExport">
+              <Icon name="x" :size="13" />取消生成
+            </button>
+          </div>
           <div v-if="exporting" class="export-strip"><i :style="{ width: `${exportPct}%` }"></i></div>
-          <p v-if="exporting" class="export-elapsed">{{ exportHint }}<span v-if="exportElapsed > 0"> · 已用 {{ exportElapsed }} 秒</span></p>
           <div v-if="exportError.visible" class="export-error" data-testid="export-error">
             <p class="err-title">{{ exportError.title }}</p>
             <p class="err">{{ exportError.reason }}</p>
@@ -2198,7 +2344,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside class="drop-side">
+      <aside class="drop-side" :class="{ locked: exporting }" :inert="exporting" :aria-disabled="exporting ? 'true' : undefined">
         <div v-if="frostGuard.verdict && !frostGuard.ok" class="card frost-guard">
           <div class="guard-title">{{ frostGuard.verdict.headline }}</div>
           <div class="guard-reason">{{ frostGuard.verdict.reason }}</div>
@@ -2217,14 +2363,14 @@ onBeforeUnmount(() => {
         </div>
         <div class="card">
           <div class="row">
-            <button class="btn primary wide" :disabled="loading || !stage" @click="togglePlay">
+            <button class="btn primary wide" data-testid="play-btn" :disabled="loading || exporting || !stage" @click="togglePlay">
               <Icon :name="playing ? 'pause' : 'play'" :size="16" />{{ playing ? '暂停' : '播放' }}
             </button>
             <button class="btn ghost" :disabled="loading || exporting" @click="rebuild">换一套</button>
           </div>
           <input
             class="seek" type="range" min="0" max="1000" step="1"
-            :value="pct * 10" :disabled="loading || !stage"
+            :value="pct * 10" :disabled="loading || exporting || !stage"
             @input="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)"
           >
           <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句</div>
@@ -2524,8 +2670,47 @@ onBeforeUnmount(() => {
 .report-card .rc-issues li.info { color: rgba(255,255,255,.55); }
 .report-card .rc-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 
-.export-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255,255,255,.12); }
+.export-strip { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; height: 5px; background: rgba(255,255,255,.12); }
 .export-strip i { display: block; height: 100%; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .2s; }
+/* v3.113 / P2-77：导出/生成中遮罩（覆盖预览画布 + 动画 + 真值进度 + 取消） */
+.export-mask {
+  position: absolute; inset: 0; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;
+  padding: 20px 22px 34px;
+  background: radial-gradient(120% 80% at 50% 30%, rgba(40,34,70,.82), rgba(10,9,18,.94) 70%);
+  backdrop-filter: blur(14px) saturate(.9);
+  text-align: center;
+}
+.em-visual { position: relative; width: 112px; height: 112px; margin-bottom: 4px; }
+.em-ring { width: 100%; height: 100%; transform: rotate(-90deg); filter: drop-shadow(0 0 12px rgba(160,140,255,.35)); }
+.em-ring .em-track { fill: none; stroke: rgba(255,255,255,.12); stroke-width: 7; }
+.em-ring .em-arc { fill: none; stroke: url(#emGrad); stroke-width: 7; stroke-linecap: round; transition: stroke-dashoffset .28s linear; }
+.em-visual.indet .em-ring { animation: emSpin 1.5s linear infinite; }
+.em-visual.indet .em-ring .em-arc { transition: none; }
+.em-emblem {
+  position: absolute; inset: 21px; border-radius: 50%;
+  display: grid; place-items: center; color: #e9e4ff;
+  background: radial-gradient(circle at 34% 28%, rgba(183,154,255,.38), rgba(143,212,255,.12) 62%, rgba(255,255,255,.04));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 8px 22px rgba(0,0,0,.35);
+}
+.em-visual.indet .em-emblem { animation: emPulse 1.9s ease-in-out infinite; }
+.em-pct { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -.01em; line-height: 1; }
+.em-pct small { font-size: 11px; font-weight: 600; opacity: .75; margin-left: 1px; }
+.em-title { margin: 0; font-size: 15px; font-weight: 700; color: #fff; letter-spacing: .02em; }
+.em-sub { margin: 0; font-size: 11.5px; line-height: 1.55; color: rgba(255,255,255,.64); max-width: 252px; }
+.em-bar { width: 100%; max-width: 224px; height: 6px; border-radius: 999px; background: rgba(255,255,255,.12); overflow: hidden; }
+.em-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8fd4ff, #b79aff); transition: width .18s linear; }
+.em-bar.indet i { width: 42%; animation: emSlide 1.25s ease-in-out infinite; }
+.export-mask .export-elapsed { margin: 0; max-width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 5px; font-size: 12px; line-height: 1.5; color: #d9d4ff; font-variant-numeric: tabular-nums; min-height: 18px; }
+.export-mask .export-elapsed .em-nowrap { white-space: nowrap; }
+.export-mask .em-cancel { margin-top: 6px; height: 34px; padding: 0 15px; border-radius: 999px; font-size: 12.5px; }
+.export-mask .em-cancel:hover { background: rgba(255,255,255,.12); }
+@keyframes emSpin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@keyframes emPulse { 0%, 100% { transform: scale(1); opacity: .92; } 50% { transform: scale(1.05); opacity: 1; } }
+@keyframes emSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(280%); } }
+@media (prefers-reduced-motion: reduce) {
+  .em-visual.indet .em-ring, .em-visual.indet .em-emblem, .em-bar.indet i { animation-duration: 6s; }
+}
 .export-elapsed { margin: 6px 2px 0; font-size: 12px; color: rgba(255,255,255,.7); }
 .export-error { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,120,120,.08); border: 1px solid rgba(255,120,120,.22); }
 .export-error .err-title { margin: 0 0 4px; font-size: 14px; color: #ff9e9e; }
@@ -2534,7 +2719,9 @@ onBeforeUnmount(() => {
 .leave-mask { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0,0,0,.55); }
 .leave-box { max-width: 320px; padding: 18px 20px; border-radius: 14px; background: #1c2130; border: 1px solid rgba(255,255,255,.12); }
 .leave-box p { margin: 0 0 10px; font-size: 13px; }
-.drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; }
+.drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; transition: opacity .2s; }
+/* v3.113：导出/生成中锁定侧栏交互（避免点「播放 / 换一套 / 改分段」没反应或改到正在导出的配置） */
+.drop-side.locked { opacity: .5; pointer-events: none; user-select: none; }
 .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
 .frost-guard { border-color: rgba(255,120,140,.32); color: #ffc9d0; }
 .guard-title { font-weight: 650; font-size: 13px; margin-bottom: 6px; }
