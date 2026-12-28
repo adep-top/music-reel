@@ -28,6 +28,7 @@
     "verify:static-hygiene": "bun scripts/verify/verify-static-hygiene.mjs",
     "doctor": "adep doctor",
     "verify:marble": "bun scripts/verify/verify-marble.mjs",
+    "verify:drop-hits": "node scripts/verify/verify-drop-hits.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",
     "marble:snapshot": "bun scripts/build/snapshot-250.mjs",
     "verify:probe": "bun scripts/verify/probe-layout.mjs",

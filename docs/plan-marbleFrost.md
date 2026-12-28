@@ -1245,3 +1245,26 @@
 **生产实测（390×844，真 Chrome + 代理直连）**：首页输入字号 16px、`scrollWidth-innerWidth=0`、`headerH=51`；进示例作品纸墙：导出栏 104 高、9:16 预览 265.9 宽、按钮 40 高、控件字号 16px、无横向溢出；`/api/share/<code>` 线上 HTML 命中 `theme-color #171424`、四边 `safe-area-inset-*`、`100dvh`、`-webkit-tap-highlight-color`、`.btn min-height:46px`（用不存在 code 的 404 页验收，样式块与 active 页同源）。
 
 **未做 / 边界**：只有 Playwright 模拟，**没有 iOS/Android 真机浏览器验证**（无真机接入，iOS 聚焦缩放按 16px 阈值 + 模拟判断）；本地 adep runtime 0.5.18 不含 ADR-0049 HTML 透传补丁，`GET /api/share/<code>` 本地返回 JSON 包壳，分享页真实视觉只能生产验；素材不动、扣费/积分/发票逻辑不动。
+
+## P2-73 纸墙碰撞点 ↔ 真实拍点 1:1（v3.109）✅ 定位+修复+门禁（2026-12-28；不改 `functions/`、不碰扣费/积分/发票、不新增 npm 依赖）
+
+**现象（真机反馈）**：手机浏览器里一个音乐节奏内小球碰撞「五角星」（纸墙拨片）两次，其中一次没有对应的音乐；用户要求「小球每次碰撞都是音乐响起一个音节」。
+
+**先量后改（离线复算，`output/hit-debug/hits.mjs` 不入库）**：示例作品（52 拍 / 75.9BPM / 30s / `DEMO_RHYTHM` 含 4300·4500 近拍与 23 个 fast 标记）走 `buildDropData → selectHits`：
+
+| 口径 | grid | hits | 离最近真实拍 >20ms | >200ms | 相邻间隔特征 |
+|---|---|---|---|---|---|
+| 改造前 | 96 | 82 | 30 | 30 | 大量 0.4s（正拍 + 半拍） |
+| 改造后 | 52 | 52 | 0 | 0 | 0.8s（慢段）/ 0.24s（快段真实连击）/ 0.2s（真实近拍） |
+
+**根因**：`mdPlan.js` `toDropBeats` 为每一拍虚构 4 个候选点（正 / 半 / 十六分），半拍点的 `s` 是拍号常数（重拍 0.34、快段 0.36，没测音频）；`level.js` `selectHits` 在慢歌默认 `auto → half` 时按 `s >= half(0.3)` 全收。→ 音乐每响一次，网格多出一个无音碰撞。
+
+**落地**：
+- `web/src/render/mdPlan.js`：`toDropBeats` 每拍只产出 `level:0` 一个正拍点，`s` 只留 accent（快段 0.95 / 常规 0.82）；`DENSITY_OPTIONS` 由 5 项收敛为 `auto / beat / beatonly`，新增导出 `LEGACY_DENSITY = { half:'beat', quarter:'beat' }`。
+- `public/marble-drop/js/level.js`：`selectHits` 的 `auto` 固定 `beat`；新增 `normDensity` 把旧 `half/quarter` 归一为 `beat`（不再按 `s` 筛）；`LEVEL_VERSION` 1→2（布局缓存键带版本，旧结论必须失效）。
+- `public/sw.js`：`CACHE_VERSION` `md-v16 → md-v17`（引擎文件无指纹，必须手升）。
+- 新增 `scripts/verify/verify-drop-hits.mjs` + `verify:drop-hits`，接在 `verify:marble` 后进 `verify:all`。
+
+**门禁**：`verify:drop-hits` **18/18 ✓**——示例曲/慢歌 60BPM/快歌 250ms 连击均断言「每个碰撞点距最近真实拍 ≤25ms」「每个拍点都有碰撞」「grid 无 `level>0`」，旧 `half/quarter` 断言退化成每拍一碰且逐点一致、密度选项不含 half/quarter；`verify:drop` **102 ✓**（原断言为 `hits>=8`、密度 ≥1 次/秒、二次进入一致，52 次 = 1.79 次/秒满足）、`verify:auto:e2e` 全绿。
+
+**取舍**：碰撞数 82 → 52（等于拍点数），慢歌空碰归零；快段密度仍跟随真实连击，不人为拉稀。拍点检测本身的漏/多属音频侧口径（`verify:auto:e2e` 守护），本轮不改编排算法。**未做真机浏览器验证**，节奏主观感受以用户手机复测为准。

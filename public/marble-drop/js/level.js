@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 1;
+export const LEVEL_VERSION = 2; // v3.109：碰撞点只取真实拍点（去掉虚构半拍/十六分点），旧布局缓存必须失效
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -151,9 +151,10 @@ function surfDist(o, x, y) {
 
 // ---------------------------------------------------------------- 选出碰撞时刻
 
-// 没有人声的地方：beats.grid 里每一拍都碰一次，半拍只在起音够强时碰。
+// 没有人声的地方：beats.grid 里每一拍都碰一次——点必须来自音频真实检出的拍/音节。
 // 有人声的地方（lyrics.windows）：只踩人声起音（lyrics.onsets，每个音节唱出来的那一刻），不踩鼓点；
 // 两个音节之间空得太久（长音、换气）才用拍点补上。带轨道的段落开头留出一段空档给轨道。
+// v3.109：half/quarter 密度已下线（旧配置读到时退化成每拍一碰），不再靠拍号虚构空碰。
 export function selectHits(plan, beats, lyrics) {
   const secs = plan.sections;
   const beat = 60 / beats.bpm;
@@ -161,15 +162,16 @@ export function selectHits(plan, beats, lyrics) {
   const start = plan.start ?? beats.first ?? 0;
   const end = plan.end ?? beats.last ?? beats.duration;
   const secAt = (t) => { let k = 0; while (k + 1 < secs.length && secs[k + 1].t <= t + 0.06) k++; return k; };
-  // 默认密度看速度：一拍 ≥ 0.62 s（慢歌）时半拍也都碰，否则每拍碰一次、半拍只在起音够强时碰
-  const auto = beat >= 0.62 ? 'half' : 'beat';
+  const normDensity = (d) => (d === 'half' || d === 'quarter' ? 'beat' : (d || 'beat'));
+  // 默认每拍一碰：慢歌也不再自动补半拍（那一下往往没有对应的音）
+  const auto = 'beat';
   const b0 = (beats.grid.find(p => p.level === 0 && p.t >= start - 0.03) || { beat: 0 }).beat;
   let ev = [];
   for (const p of beats.grid) {
     if (p.t < start - 0.03 || p.t > end + 0.03) continue;
     const k = secAt(p.t), sec = secs[k];
     const half = sec.half ?? plan.half ?? 0.3, quarter = sec.quarter ?? plan.quarter ?? 0.4;
-    const dens = sec.density || plan.density || auto;
+    const dens = normDensity(sec.density || plan.density || auto);
     const every = sec.every ?? plan.every ?? 1;
     let take;
     if (p.level === 0) take = (dens !== 'onset' || p.s >= 0.15) && (p.beat - b0) % every === 0;

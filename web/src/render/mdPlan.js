@@ -201,30 +201,23 @@ export function toDropBeats(rhythm, durationMs) {
   const bpm = 60 / (median(diffs) || 0.6)
   const isFast = (t) => fastSet.has(+t.toFixed(3))
 
-  // 候选点：每拍四次，但快嘴段（相邻拍 < 0.4s）会挤到 0.06s 一格。
-  // 参考引擎的 selectHits 会用 minGap(0.19) 拿「前一个原始点」做比较，挤在一起的点几乎全被丢掉，
-  // 墙上就空一大片；所以这里先按 0.2s 的间隔自己抽稀，强拍优先，让下游看到的点本来就够疏。
+  // 候选点：每拍只放一个正拍点。v3.109 起不再虚构半拍/十六分点——
+  // 那些点的「起音强度」是拍号推出来的常数，不是从音频里测到的音节；下游 selectHits 在 slow/half
+  // 密度下照单全收，就会出现「音乐只响一下、小球在正拍和半拍各碰一次」的错位（真机反馈）。
+  // 现在每个碰撞点都对应从音频里真实检出的一个拍/音节，宁可少碰，也不碰在没声音的地方。
   const cand = []
   for (let i = 0; i < beats.length; i++) {
     const t0 = beats[i]
-    const t1 = i + 1 < beats.length ? beats[i + 1] : t0 + (median(diffs) || 0.6)
-    const span = t1 - t0
+    if (t0 > dur - 0.02) continue
     const accent = isFast(t0) ? 0.95 : 0.82
     const downbeat = i % 4 === 0
-    for (let q = 0; q < 4; q++) {
-      const t = t0 + (span * q) / 4
-      if (t > dur - 0.02) continue
-      const level = q === 0 ? 0 : (q === 2 ? 1 : 2)
-      cand.push({
-        t: +t.toFixed(4),
-        level,
-        // 每拍碰一次（level0 必收）；半拍只在小节重拍或快拍上越过 half 门槛 0.3，
-        // 十六分点压在 quarter 门槛 0.4 以下 —— 密度与参考项目 100BPM 左右「每拍一颗」一致
-        s: q === 0 ? accent : (q === 2 ? (downbeat ? 0.34 : (isFast(t0) ? 0.36 : 0.16)) : 0.12),
-        lo: q === 0 ? (downbeat ? 0.85 : 0.6) : 0.35,
-        beat: i, bar: i >> 2, pos: q,
-      })
-    }
+    cand.push({
+      t: +t0.toFixed(4),
+      level: 0,
+      s: accent,
+      lo: downbeat ? 0.85 : 0.6,
+      beat: i, bar: i >> 2, pos: 0,
+    })
   }
   const MIN_GAP = 0.2
   const kept = []
@@ -575,14 +568,16 @@ export function summarizeSections(plan) {
   }))
 }
 
-/** 可选的节奏（密度）档位：与参考引擎 selectHits 的 density 字段一致。 */
+/** 可选的节奏（密度）档位：v3.109 起只有「每个真实拍点碰一次」这一个安全语义。
+ *  半拍/四分之一拍曾经靠拍号虚构起音强度，会出现没人声也没有鼓点的空碰，已下线；
+ *  旧配置里存的 half/quarter 仍能读（selectHits 会退化成每拍一碰），不会报错。 */
 export const DENSITY_OPTIONS = [
-  { key: 'auto', label: '自动（按 BPM）' },
+  { key: 'auto', label: '自动（按拍点）' },
   { key: 'beat', label: '每拍一碰' },
-  { key: 'half', label: '半拍一碰' },
-  { key: 'quarter', label: '四分之一拍' },
   { key: 'beatonly', label: '只碰正拍' },
 ]
+
+export const LEGACY_DENSITY = { half: 'beat', quarter: 'beat' }
 
 /** 主题可用的道具（含图片立牌组）+ 乐器道具，给分段编辑器下拉用。 */
 export function propOptions(theme) {

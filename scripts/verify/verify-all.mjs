@@ -55,6 +55,7 @@ steps.push(['prod-markers 抓取判定反证（取不到≠没有，离线 stub�
 // P2-49 建台确定性离线探针：假时钟/锁版复现/旧 deadlineMs 忽略（不联网）
 steps.push(['建台确定性（假时钟/锁版/旧 deadlineMs 忽略）', 'bun', ['scripts/verify/verify-determinism.mjs']])
 steps.push(['P0/P1 布局·物理·时序·节拍夹具', 'bun', ['scripts/verify/verify-marble.mjs']])
+steps.push(['P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍）', 'bun', ['scripts/verify/verify-drop-hits.mjs']])
 // 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s）。
 // 基线在 output/ 下不入库（.gitignore）：CI/新克隆没有基线时跳过，本地有基线照旧强制跑；
 // --with-snapshot 可强制跑（无基线会 exit 2，属预期）。
