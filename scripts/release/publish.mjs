@@ -11,7 +11,7 @@
 // 反证：--simulate-gate-fail 强制门禁失败，验证 upload 前中止、无线上部署、锁/worktree 由 finally 清理。
 //       反证均不留生产脏改动、不重复真发布。
 import { spawnSync, spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, copyFileSync, readdirSync, statSync, openSync, closeSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import {
@@ -187,23 +187,56 @@ function setPhase(lock, phase) {
   writeLock(lock)
 }
 
+/** 读取当前锁文件内容（不存在/损坏 → null）。 */
+function readLockHolder() {
+  try { return JSON.parse(readFileSync(LOCK_FILE, 'utf8')) } catch { return null }
+}
+
+/** 当前锁文件仍属于本进程本次运行（pid + startedAt 指纹，phase 更新不改 startedAt）。 */
+function isOurLock(lock) {
+  const cur = readLockHolder()
+  return !!cur && !!lock && cur.pid === lock.pid && cur.startedAt === lock.startedAt
+}
+
 function acquireLock(sha) {
-  let holder = null
-  if (existsSync(LOCK_FILE)) {
-    try { holder = JSON.parse(readFileSync(LOCK_FILE, 'utf8')) } catch { holder = null }
+  mkdirSync(LOCK_DIR, { recursive: true })
+  const ps = psSnapshot(process.pid)
+  const lock = { pid: process.pid, sha, phase: 'baseline', startedAt: new Date().toISOString(), hostname: hostname(), cwd: process.cwd(), lstart: ps.lstart, command: ps.command }
+  for (let attempt = 0; attempt < 8; attempt++) {
+    // 原子独占创建（O_CREAT|O_EXCL）：并发启动时只有一个进程拿到锁，其余必见 EEXIST，
+    // 不再「先 existsSync 再 writeFileSync」竞态（否则多进程会同时进入并共用同一 worktree 互相清理）。
+    try {
+      const fd = openSync(LOCK_FILE, 'wx')
+      try { writeFileSync(fd, JSON.stringify(lock, null, 2)) } finally { closeSync(fd) }
+      writeFileSync(ATTEMPT_FILE, JSON.stringify({ ...lock, lastPhase: lock.phase, updatedAt: new Date().toISOString() }, null, 2))
+      return lock
+    } catch (e) {
+      if (e?.code !== 'EEXIST') throw e
+    }
+    const holder = readLockHolder()
+    if (!holder) {
+      try { rmSync(LOCK_FILE) } catch { /* 可能已被别人清理 */ }
+      spawnSync('sleep', ['0.05'])
+      continue
+    }
     const ev = evaluateLock(holder)
     if (ev.state === 'occupied') {
       fatal(`发布锁被占用：pid=${holder.pid}，sha=${holder.sha}，phase=${holder.phase}，起始 ${holder.startedAt}，主机 ${holder.hostname}。${ev.basis}。请等其完成或确认僵死（>20min 自动可抢占）。`)
     }
     console.warn(`⚠ 检测到旧锁（pid=${holder?.pid}，${ev.state}），判定 stale，已抢占：${ev.basis}`)
+    // 只删除刚判死的那一把（仍同 pid+startedAt）；并发的另一抢占者若已写入新锁则保留它
+    try {
+      const now = readLockHolder()
+      if (now && now.pid === holder.pid && now.startedAt === holder.startedAt) rmSync(LOCK_FILE)
+    } catch { /* 已被别的抢占者删除 */ }
+    spawnSync('sleep', ['0.05'])
   }
-  const ps = psSnapshot(process.pid)
-  const lock = { pid: process.pid, sha, phase: 'baseline', startedAt: new Date().toISOString(), hostname: hostname(), cwd: process.cwd(), lstart: ps.lstart, command: ps.command }
-  writeLock(lock)
-  return lock
+  fatal('无法获取发布锁：并发抢占多次失败（请稍后重试）。')
 }
 
-function releaseLock() {
+function releaseLock(lock) {
+  // 锁若已被他人接管（本进程被判 stale 后抢占），不得误删新持有者的锁
+  if (lock && !isOurLock(lock)) return
   try { rmSync(LOCK_FILE) } catch { /* ignore */ }
   // 保留 last-attempt.json：--status 据此汇报「上次发布中止在 X 步」；下次 acquireLock 覆盖。
 }
@@ -607,9 +640,12 @@ async function main() {
     if (postBaseline.junkFiles.length) console.warn(`⚠ 观测到平台侧垃圾文件：${postBaseline.junkFiles.map((j) => j.path).join(', ')}（仅记录，发布流程不做删除）`)
     setPhase(lock, 'done')
   } finally {
-    if (wtDir) { git(['worktree', 'remove', '--force', wtDir], root) }
-    if (envCopied) { try { rmSync(join(wtDir, '.env')) } catch { /* ignore */ } }
-    releaseLock()
+    // 只清理仍属于自己的锁/worktree；锁若已被判 stale 抢占，不得动新持有者的 worktree 与锁
+    if (isOurLock(lock)) {
+      if (wtDir) { git(['worktree', 'remove', '--force', wtDir], root) }
+      if (envCopied) { try { rmSync(join(wtDir, '.env')) } catch { /* ignore */ } }
+    }
+    releaseLock(lock)
   }
 }
 
