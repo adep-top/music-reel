@@ -1,5 +1,7 @@
 # P2-70 线上静态产物卫生 + 源码泄露审计（现状报告，0 删除）
 
+> **后续处理（2026-12-30）**：经用户授权，已逐条删除本报告列出的 18 个历史静态对象，并逐条复测；平台清单确认 18 项均已不存在。`bun run verify:static-hygiene` 实测 `leak=0 / unknown=0`，`bun run verify:prod-markers` 通过。删除前逐项核对大小、更新时间和 MD5，执行与复测记录在 `output/p270/delete-execution-20261230.json`（不入库）。以下正文保留 2026-12-26 的历史取证与当时“未删除”状态，不代表现状；平台托管的 `.hosting.json` 未删除。
+
 > **本轮 0 删除、0 远端写入**：本报告与配套脚本只做只读扫描 / GET 探测 / 本地账本，未执行任何 `adep storage rm`，未 commit、未 push。
 > 基线 HEAD `a59bb74`，生产站点 `https://music-reel.adep.top`。
 > 取证时间口径：2026-12-26（Asia/Shanghai）；对象时间均为平台 `updatedAt`（UTC），不是本机 mtime。
