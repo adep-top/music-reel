@@ -1564,3 +1564,9 @@
 - [x] 合奏建台先检查引擎版本、出场次数与每球撞击数。失败时释放候选舞台，原舞台已销毁则提供重试。导出沿用预览分球，包含分析失败后的回退。
 - [x] `bun run verify:ensemble` 检查实际关卡及故意错配。布局保持版本 10，缓存升至 md-v27。
 - [ ] 发布后用保留旧缓存的浏览器复测刷新、重建与导出。自动测试覆盖数据一致性，未覆盖真实浏览器的缓存切换。
+
+### 运维13 · 发布链路 worktree 残留加固（v3.141）
+
+- [x] `scripts/release/publish.mjs` 创建仓库外 detached worktree 前，先 `git worktree remove --force` 摘掉同名注册项，再删目录，最后补一次 `git worktree prune`；只 `rmSync` 目录会留下「目录缺失但已注册」的僵尸项。
+- [x] 实测复现与修复：上次被杀死的发布进程留下同名僵尸登记，`git worktree add` 报 `missing but already registered worktree`，发布在上传前中止；按新顺序清理后同一命令成功，发布继续走完整门禁。
+- [x] 边界：不改 `functions/`、不碰 `public/marble-drop/*`、不碰扣费/积分/发票、不改前端产物与版本号（SW `md-v27` / level `10` 维持）。

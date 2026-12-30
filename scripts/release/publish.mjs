@@ -468,7 +468,13 @@ async function main() {
     const residue = pruneOwnWorktrees(root)
     if (residue.length) console.warn(`⚠ 清理本发布器残留 worktree：${residue.join(', ')}`)
     wtDir = join(WT_PARENT, shortSha)
-    if (existsSync(wtDir)) rmSync(wtDir, { recursive: true, force: true })
+    // 摘注册项 → 删目录 → 再 prune：只 rmSync 目录会留下「目录缺失但已注册」的僵尸项，
+    // 下一次 worktree add 直接报 "missing but already registered worktree"（发布中断在上传前）。
+    if (existsSync(wtDir)) {
+      git(['worktree', 'remove', '--force', wtDir], root)
+      if (existsSync(wtDir)) rmSync(wtDir, { recursive: true, force: true })
+      git(['worktree', 'prune'], root)
+    }
     const wt = git(['worktree', 'add', '--detach', wtDir, sha], root)
     if (wt.code !== 0) fatal(`worktree 创建失败：${wt.stderr || wt.stdout}`)
 
