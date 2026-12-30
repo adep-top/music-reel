@@ -1,8 +1,9 @@
-# music-reel · 后续 TODO 清单（T1–T10 / O1–O5）
+# music-reel · 后续 TODO 清单（T1–T10 / O1–O5 / P6–P7）
 
 - 版本：v1.7（2026-12-22）｜来源：P1 全清后的下一步建议评审（上线可用性 / 真实素材泛化 / 产出兼容性 / 工程化）+ 开源发布收尾
+- 扩展规划：P7 体验扩展与下一阶段路线已整理到 [`roadmap-enhancements.md`](roadmap-enhancements.md)，待拍板后才会进入实现排期。
 - 本轮进展：T1–T7/T9 ✅；T3 ✅（7 首 CC0 真实样本 + 内置 2 首共 9 首跑通，硬门槛 9/9，5 PASS + 4 WARN 见下）；T8 暂不排期；O1–O5 全部完成（O5 四平台已发布：B站公开可读、抖音/小红书审核中、视频号已发表）；T10（快歌时序优化，跟进 T3 观察）待排期
-- 关联文档：[`requirements-marbleFrost.md`](requirements-marbleFrost.md)（需求基线）、[`plan-marbleFrost.md`](plan-marbleFrost.md)（路线图，§4 P2 / §6 P3 / §7 P4 指向本文）、[`points-payment.md`](points-payment.md)（积分支付现状）、[`../AGENTS.md`](../AGENTS.md)（强制规则：需求变更须同步回写文档）
+- 关联文档：[`requirements-marbleFrost.md`](requirements-marbleFrost.md)（需求基线）、[`plan-marbleFrost.md`](plan-marbleFrost.md)（路线图，§4 P2 / §6 P3 / §7 P4 指向本文）、[`roadmap-enhancements.md`](roadmap-enhancements.md)（P7 候选扩展）、[`points-payment.md`](points-payment.md)（积分支付现状）、[`../AGENTS.md`](../AGENTS.md)（强制规则：需求变更须同步回写文档）
 - 状态图例：☐ 待做｜◐ 进行中｜✅ 已完成（完成时在这一行写日期、改动文件与实测数字，并同步需求文档 / 路线图 / README）
 
 ## P0 —— 上线前必须处理
@@ -118,3 +119,17 @@
 | MB-3 | 渲染与相机（M3） | 多 ball group、球径球色按 band、包络相机（旋律球推镜加倍）、球灯跟最近碰撞 | 浏览器真链路多球可见 + `__dropTiming.perBall` 观测；390×844 双帧留 M5 | MB-1 / ✅（v3.126） |
 | MB-4 | 交互与缓存（M4） | 分球方式（按声部/按数量）+ 球数步进 + 声部说明行 + 指纹加 `split/balls/off` + `__dropTiming` 观测 + 文档四件套回写 | 切策略/改球数/禁用声部真重建且 `hits` 守恒；指纹隔离；`LEVEL_VERSION` 3 / `md-v18` | MB-2 / ✅（v3.126） |
 | MB-5 | 真机与导出（M5） | 250 关快照基线重建、导出/报告/分享回归、手机帧率与听感、巡检、`bands_json` 线上迁移 | 250 关快照按新语义重建（hits/secs 0 差异，仅 stickers/decals 坐标漂移）；线上 `bands_json` 已迁移；functions 发 `2e80365`；前端发 `7260b10`（fullgate 49 步全绿，md-v18 / level 3），`verify:prod-markers` 全绿；真机帧率听感待用户手机实测 | MB-4 / ✅（v3.127） |
+
+## P7 —— 体验扩展与下一阶段路线（2026-12-31 建议，待拍板）
+
+> 详情、条目 ID、验收方向和分阶段执行顺序见 [`roadmap-enhancements.md`](roadmap-enhancements.md)。本表只保留索引，不复制完整范围。
+
+| 优先级 | 主题 | 候选条目 | 状态 |
+| --- | --- | --- | --- |
+| P0 | 合奏稳定性收口 | 动态合奏真机帧率、独立听评、实际像素遮挡、生产上传与缓存复验 | ☐ 待做 |
+| P1 | 高价值快速改进 | 智能封面（E-16）、作品版本管理（E-17）、成片质量双层检测（E-19） | ☐ 待拍板 |
+| P2 | 创作门槛 | 精彩片段（E-14）、一曲三方案（E-15）、导出前预估（E-20） | ☐ 待拍板 |
+| P3 | 视觉表达 | 智能电影运镜（E-01）、乐器机关（E-02）、弹珠材质（E-03） | ☐ 待拍板 |
+| P4 | 专业音乐 | 音乐结构识别（E-10）、MIDI 导入（E-11）、诊断时间线（E-12） | ☐ 待拍板 |
+| P5 | 传播扩展 | 一键做同款（E-23）、模板收藏（E-24）、创作者主页（E-26） | ☐ 待拍板 |
+| P6 | 平台化 | 场景世界（E-04）、云端渲染（E-22）、模板市场（E-30） | ☐ 待拍板 |

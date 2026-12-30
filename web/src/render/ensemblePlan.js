@@ -1,5 +1,5 @@
 import { applyEnsembleEdits } from './ensembleEdits.js'
-import { buildEnsembleLives, ENSEMBLE_VERSION } from './ensembleLives.js'
+import { buildEnsembleLives, ENSEMBLE_AIR_MS, ENSEMBLE_SUSTAIN_MS, ENSEMBLE_VERSION } from './ensembleLives.js'
 import { simpleHash } from './layoutCache.js'
 
 export const roles = [
@@ -66,6 +66,34 @@ function mergeSpans(ranges) {
   return spans
 }
 
+// The estimated activity of a band is not a voice. A low pedal, a room
+// rumble or a decaying chord can keep one band "active" for the whole
+// first half of a song, and a ball bound to that span then hangs in the
+// air for many seconds without a single attack. Bound the visible
+// sustain by the attacks instead: a voice may ring out for at most
+// ENSEMBLE_SUSTAIN_MS after the last attack of a phrase, then the
+// instance exits and the next attack brings a new one in.
+function sustainBounds(own) {
+  const phrases = [], phraseOf = new Map()
+  for (const e of own) {
+    const last = phrases.at(-1)
+    if (last && e.tMs - last.lastMs < ENSEMBLE_AIR_MS) {
+      last.events.push(e)
+      last.lastMs = e.tMs
+      phraseOf.set(e.eventId, phrases.length - 1)
+    } else {
+      phrases.push({ events: [e], lastMs: e.tMs })
+      phraseOf.set(e.eventId, phrases.length - 1)
+    }
+  }
+  const ends = phrases.map((phrase, i) => {
+    const next = phrases[i + 1]
+    const gap = next ? next.events[0].tMs - phrase.lastMs : Infinity
+    return phrase.lastMs + Math.max(0, Math.min(ENSEMBLE_SUSTAIN_MS, gap - ENSEMBLE_AIR_MS))
+  })
+  return { ends, phraseOf }
+}
+
 // Only this compact, deterministic plan crosses the iframe boundary. The
 // original grid remains intact even for author-confirmed simultaneous attacks.
 export function ensemblePlan({ analysis, identity, settings, sections, durationMs, beats }) {
@@ -102,6 +130,7 @@ export function ensemblePlan({ analysis, identity, settings, sections, durationM
   }
   const tracks = roles.slice(0, exact && !relay ? 4 : 2).map(role => {
     const own = events.filter(e => e.trackId === role.trackId)
+    const { ends: sustainEnds, phraseOf } = relay || exact ? { ends: [], phraseOf: new Map() } : sustainBounds(own)
     const swaps = report.sections.filter(m => settings.edits.sections.some(s =>
       s.startMs === m.anchorMs && s.action === 'swap')).map(m => ({
       start: m.matchedStartMs, end: sections.find(s => s.startMs > m.matchedStartMs)?.startMs ?? Infinity,
@@ -109,7 +138,14 @@ export function ensemblePlan({ analysis, identity, settings, sections, durationM
     const channel = ms => swaps.some(s => ms >= s.start && ms < s.end) ? 1 - role.order : role.order
     const ranges = own.map(e => {
       const span = !relay && !exact && analysis.spans[channel(e.tMs)].find(s => s.startMs <= e.tMs + 100 && s.endMs > e.tMs)
-      return { startMs: e.tMs, endMs: e.endMs ?? Math.max(e.tMs + 1, span?.endMs || Math.min(durationMs, e.tMs + 220)) }
+      if (relay || exact) {
+        return { startMs: e.tMs, endMs: e.endMs ?? Math.max(e.tMs + 1, Math.min(durationMs, e.tMs + 220)) }
+      }
+      // The estimated span is an upper bound only. The phrase bound keeps
+      // the ball on screen for the ring-out of a real attack, no longer.
+      const bound = span ? span.endMs : Math.min(durationMs, e.tMs + 220)
+      const endMs = Math.min(sustainEnds[phraseOf.get(e.eventId)] ?? bound, bound, durationMs)
+      return { startMs: e.tMs, endMs: e.endMs ?? Math.max(e.tMs + 1, endMs) }
     })
     // Apply section intent to the sustained sound as well as the attacks.
     if (!exact) for (const match of report.sections) {

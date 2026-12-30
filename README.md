@@ -11,7 +11,7 @@
 
 **在线示例**：https://music-reel.adep.top · **源码仓库**：https://github.com/adep-top/music-reel
 
-**本地试验功能** · 打开「月光落在旧窗台」示例，点画面下的「播放」看金球、蓝球轮流接拍。球碰到斜板就弹起，慢段跨大弧，快段沿同侧连跳再折返。点「换一套」可以换路线，接拍时间不变。已有自定义分球的作品可手动开启「双球合奏」。若要跟随声部，选「分球方式 → 动态合奏」。根据上传音乐估计主伴声部，停奏时落球，回归时新球接拍。可循环试听、改派起音和导入精确事件。[使用说明、JSON 示例与验收记录](docs/design-dynamic-ensemble.md)。
+**本地试验功能** · 打开「月光落在旧窗台」示例，点画面下的「播放」看金球、蓝球轮流接拍。球碰到斜板就弹起，慢段跨大弧，快段沿同侧连跳再折返。点「换一套」可以换路线，接拍时间不变。已有自定义分球的作品可手动开启「双球合奏」。若要跟随声部，选「分球方式 → 动态合奏」。根据上传音乐估计主伴声部，停奏时落球，回归时新球接拍：声部停顿时那颗球会从画面下方退出，下次起音时新球再从上方落下，不会在半空里空等。可循环试听、改派起音和导入精确事件。[使用说明、JSON 示例与验收记录](docs/design-dynamic-ensemble.md)。
 
 ## 🚀 一键部署到 adep（推荐）
 
@@ -77,7 +77,7 @@
 - **v0.2.0 · 直传直取与稳定性大版本**：把第 1–7 轮严格评审修复与体验升级收口为可复现发布——≤49MiB 歌曲/成片/封面走平台 ST-125 直传直取（直链 `<video>` 悬停秒播、`fetch(直链)` 下载/试听/节拍/离线混音），直传 PUT / 登记 / 封面 / 幂等请求均有界重试、45s 停滞看门狗、登记幂等恢复，删除与过期 `uploads` 自动回收存储对象，180s 长曲自适应码率 ≈33MiB 直传，51.8MB 24bit WAV 客户端重打包 16-bit 后直传；配套 `bun run patrol:prod` 线上巡检与 GitHub Actions 每日巡检。详见 [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 - **3D 纸墙渲染器（v3.22，内置开源引擎）**：`web/src/render/mdPlan.js` 把本项目已有的「歌词时间轴 + 节拍表」翻译成 [GordenSun/marble-drop-mv](https://github.com/GordenSun/marble-drop-mv) 的关卡数据（主题关键词打分 / 分段 / 天气覆盖 / 道具轮换 / 轨道），`web/src/render/marbleDrop.js` 把引擎放进视口外同源 iframe 逐帧驱动并取像素（不污染主包、不动全局），`#/drop/:id` 是它的工作台页面；引擎与素材（three、站酷快乐体、320 张贴纸、64 张图片立牌）在 `public/marble-drop/`，许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。仍是纯代码渲染：iframe 里 three.js 逐帧出画面，不调用任何文生视频模型。
 - **纸墙多球（v3.130）**。在「画风模板」下选择「自动 · 按声部」或「按数量」。默认按四个频段分配已有起音，用 1–4 颗球表示有碰撞的组。百分比表示频段功率占比，主球在强拍推镜时受到强调。禁用一带后，起音并入最近可用带，选择随作品保存。按数量可选择 1–6 球轮转或自动推荐。分析不可用时保留数量选择并说明原因。两种模式都保留原声，不分离乐器。
-- **纸墙合奏（v3.140）**。「双球合奏」按原起音交替分球，「动态合奏」按声部安排出场。两种模式共用原纸墙和固定斜板。`level.js` 按起音间隔、强弱和布局种子排落点，按进出速度差确定板面法线。常规跳跃用单球的重力值，过密或过疏的拍点按飞行时间调整弧高，超长延音在墙前滑行。自选模式使用金色细环、蓝色条纹和独立出场。混音保持一音一撞，只有手动确认的齐奏或独立事件表允许跨轨同拍多撞。默认仅播原曲，碰撞音色可分别调节。声部在本机按 44.1 kHz 估计，分析失败回退原分球方式。导出复用预览的分球结果。若引擎版本或每球撞击数与编排不符，页面会提示刷新并阻止保存错误布局。歌词随镜头显示在音片下方，贴纸为球道留出空间。镜头随出场声部调整，原曲固定，画面和碰撞声随相位滑杆移动。导入前核对轨道名和事件数，再点「确认导入」。编排设置自动保存，失败可重试。此前版本的桌面离线工作台已实测 1080×1920 MP4 和两种 WebM 导出，实时录制有掉帧。三四轨仅开发环境试验，正式服务端到端、真机和人工准确率待验。
+- **纸墙合奏（v3.140 / v3.142）**。「双球合奏」按原起音交替分球，「动态合奏」按声部安排出场。两种模式共用原纸墙和固定斜板。`level.js` 按起音间隔、强弱和布局种子排落点，按进出速度差确定板面法线。常规跳跃用单球的重力值，过密或过疏的拍点按飞行时间调整弧高，超长延音在墙前滑行。自选模式使用金色细环、蓝色条纹和独立出场。混音保持一音一撞，只有手动确认的齐奏或独立事件表允许跨轨同拍多撞。默认仅播原曲，碰撞音色可分别调节。声部在本机按 44.1 kHz 估计，分析失败回退原分球方式。**自动分声时，可见延音只由真实起音决定**：一个声部在最后一击后最多留 2 秒，两次起音相隔 ≥1.75 秒就拆成两次出场（旧球从下方退出、新球从上方落下），估计出来的频带活跃区间不再让球在半空空等；导入事件表仍按作者声明的 `endMs` 执行。导出复用预览的分球结果。若引擎版本或每球撞击数与编排不符，页面会提示刷新并阻止保存错误布局。歌词随镜头显示在音片下方，贴纸为球道留出空间。镜头随出场声部调整，原曲固定，画面和碰撞声随相位滑杆移动。导入前核对轨道名和事件数，再点「确认导入」。编排设置自动保存，失败可重试。此前版本的桌面离线工作台已实测 1080×1920 MP4 和两种 WebM 导出，实时录制有掉帧。三四轨仅开发环境试验，正式服务端到端、真机和人工准确率待验。
 - **拍点与取景**。`mdPlan.js` 按毫秒生成网格，120 ms 连击逐点保留，强度取实测值。长音空档不插点，少于 4 个有效输入点才走均匀兜底。段间轨道只用真实空档，快句排不下时换行寻位。多球镜头在碰撞点越界时修正取景，球色余辉持续 0.9 秒，球灯随换手平滑过渡。每拍只由一颗球碰撞。排布时按实际接触角度避开其他球的轨迹，开场滑轨和退场也参与检查。缺少整组图片道具时用音符道具。
 - **缓存**。`songs.bands_json` 增加起音时间序列摘要，布局缓存区分合并后每颗球的归属。旧缓存未命中时自动重算。`BANDS_VERSION=2`、`ENSEMBLE_VERSION=3`、`LEVEL_VERSION=10`、SW `md-v27`，节拍检测仍为 `RHYTHM_VERSION=2`。详见[多球设计与验收](docs/design-multi-balls.md)。
 - **对位与歌词工具链（v3.23，浏览器内纯函数）**：**起音表缓存**：`onsetsPayload()/onsetsFromPayload()`（`ONSET_VERSION=1`，超 96KB 先丢波形缩略再丢整块，坏版本一律 null）配合 `functions/_shared/onsets.ts` 入库校验，命中缓存时 `Drop.vue` 不 fetch 音频、不跑 FFT，波形直接用 int8 量化缩略（1400 列约 5KB）重绘。`web/src/render/audioAlign.js` 自带迭代 radix-2 FFT（512 点 / 256 跳、分析采样率降到 ~22kHz）——16 个对数子带覆盖 1–4kHz，按「中置声道能量占比」给每帧加权（人声居中、伴奏多在两侧），`log1p` 压动态后取 superflux 峰值得到起音表；`estimateGlobalOffset` 用 20ms 三角核把「逐字时间 ↔ 最近起音」做加权重合（2ms 步进 + 偏移惩罚），`snapUnits` 在 ±80ms 内把每个字吸到最强起音并守住同句字序，`shiftLines` 平移歌词行、`peakEnvelope` 出波形缩略；`web/src/lyricsSources.js` 解析 LRC（多时间戳、`[offset:+500]` 按提前语义、卡拉 OK 标签清理）/ SRT / VTT / 纯文本，并向 lrclib 多轮降级检索（实测响应带 `access-control-allow-origin: *`，浏览器直连、不需云函数代理）。`Drop.vue` 里相位偏移只参与时间换算 `stageTimeAt(v) = v − offset/1000`，与「重建关卡」像素级等价但零延迟；`ambient.js` 动态加载 `butterchurn` + `butterchurnPresetsMinimal`（MIT，不进首屏包，关闭开关则不下载），音频图 `createMediaElementSource → AnalyserNode → destination`（必须接回目的地，否则整页没声），22s 换一次预设。 v3.27 起，导出时把这份起音统计与对位结果一起写进成片自检报告（`web/src/render/exportReport.js`），报告里的 `onsets` 字段与页面同源。
@@ -241,7 +241,7 @@ bun run verify:rhythm    # 真实歌曲节拍回归（samples/rhythm/ + 内置 d
 bun run verify:auto      # 无歌词自动氛围歌词单测（150 项：快/慢/无节拍/30–180s/混合节拍 × 三套词风（温柔晚风/夜色星河/海风海岸），校验通过且节点数==字数、确定性、默认套逐字不变、非法风格回落；不联网）
 bun run verify:fast-song-guard # 快歌长句拦截可读提示 + 一键拆句回归（不联网：超域必出可读提示含数字与动作入口、技术码不进主文案、拆句字数守恒/多重集/顺序一致、校验层×容量守卫口径一致；可修复档拆后一字一片、片片必撞、时序 ≤40ms、无超容差穿透）
 bun run verify:auto:e2e  # 一键生成 MV 端到端（21 项，需先 bun run dev：loading 遮罩 + 默认纯音乐保留球与拨片 + 一键导出出下载成片 + 开启自动歌词拨片就位 + 0 次 TTS 念白请求）
-bun run verify:drop      # 3D 纸墙版端到端（53 项，需先 bun run dev）：关卡建成 / 碰撞 ≥8 且 ≥1 次每秒 / 分段 ≥2 / 无 2.6s 以上空墙 / 抽 4 帧有内容 / 导出走精确帧且帧数=时长×30 / 成片三个时间点画面不同（静帧守卫）/ 自检报告帧数与体积对得上且无 NaN / 进度序列单调不减、N==dropTries 真值、无脏文本、ETA 只在 ≥1 秒出现 / 落库；P2-57 追加：首建 build 后全新上下文二次进入 server-cache（seed/version/hits 逐字段相等、锁版 locked=true、used=1、pickMs=0，语义字段为准；buildMs 含 iframe/GL 冷启动噪声仅参考）/ 跨访客读不到 entry / 拦断 /api/layouts 仍建台成功且 read=fail / 撞键 PUT 归属保护（B 抢行 409 OWNED_BY_OTHER、A 行未被改写、B 带 videoId PUT 404）
+bun run verify:drop      # 3D 纸墙版端到端（需先 bun run dev，内置示例等起音进入预览后导出）：关卡建成 / 碰撞 ≥8 且 ≥1 次每秒 / 分段 ≥2 / 无 2.6s 以上空墙 / 抽 4 帧有内容 / 导出走精确帧且帧数=时长×30 / 成片三个时间点画面不同（静帧守卫）/ 自检报告帧数与体积对得上且无 NaN / 进度序列单调不减、N==dropTries 真值、无脏文本、ETA 只在 ≥1 秒出现 / 落库；P2-57 追加：首建 build 后全新上下文二次进入 server-cache（seed/version/hits 逐字段相等、锁版 locked=true、used=1、pickMs=0，语义字段为准；buildMs 含 iframe/GL 冷启动噪声仅参考）/ 跨访客读不到 entry / 拦断 /api/layouts 仍建台成功且 read=fail / 撞键 PUT 归属保护（B 抢行 409 OWNED_BY_OTHER、A 行未被改写、B 带 videoId PUT 404）
 bun run scripts/verify/drop-resilience.mjs # 建台可恢复三反证（需先 bun run dev）：模拟失败后重试救回 / 阻断引擎脚本非白屏 / 390×844 窄屏无溢出；证据落 output/p253/
 bun run verify:align     # 对位纯函数单测（75 项，不联网）：LRC/SRT/VTT/纯文本解析 / lrclib 检索（注入 mock）/ 合成谐波起音误差 ≤25ms / 噪声下仍抓全 / 逐字吸附与超窗不吸 / 相位估计 / 关卡 offset·lineShifts·分段覆盖 / 成片自检报告判定与文件名清洗
 bun run verify:preview-loop # 预览播完自动回到第一帧循环、暂停后停住（需先 bun run dev）
@@ -249,7 +249,7 @@ bun run verify:drop:calib # 校准台端到端（32 项，需先 bun run dev）�
 bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏览器，秒级，失败退出码 1）
 bun run verify:drop-hits   # 31 项，119/120/121/130 ms 边界、长音留空和真实起音
 bun run verify:multi-balls # 442 项，含 49 组多球逐拍接触与 120 Hz 跨球穿模检查、歌词、轨道、镜头、缓存键和长曲预算
-bun run verify:ensemble # 斜板法向反弹、连续弧线、长音、120 Hz 避障、同拍齐奏与声部校对
+bun run verify:ensemble # 斜板法向反弹、连续弧线、长音、120 Hz 避障、同拍齐奏与声部校对；含 sustain 段：频带一直活跃也不许把球留在半空空等
 ENSEMBLE_HX="$HOME/Desktop/hx.mp3" bun run verify:ensemble # 可选，复算本地样曲与五种子
 bun run verify:ensemble:blind "$HOME/Desktop/hx.mp3" # 本机双人盲听，各自打开 output/ensemble 下的 blind-A.html 或 blind-B.html
 bun run verify:ensemble:review "$HOME/Desktop/hx.mp3" output/ensemble/review-A.json output/ensemble/review-B.json # 两人分别下载标注后复算，缺项退出 2
@@ -292,6 +292,18 @@ bun scripts/review/patrol.mjs --base=https://music-reel.adep.top --quick  # 巡�
 ```
 
 口径、基线与已知边界见 `docs/requirements-marbleFrost.md` §6；路线图见 `docs/plan-marbleFrost.md`。浏览器验证需要 `playwright-core`（devDependency）与本机 Chrome/Chromium，可用 `CHROME_PATH` 指定。
+
+### macOS 上排查 Chromium 启动失败
+
+在项目根目录跑下面的检查。它使用项目的启动器打开空白页，输出浏览器版本和 WebGL 2 是否可用，无需启动开发服务器。
+
+```sh
+node --input-type=module -e 'import { launchBrowser } from "./scripts/verify/browser.mjs"; const b = await launchBrowser(); try { const p = await b.newPage(); console.log(b.version(), await p.evaluate(() => !!document.createElement("canvas").getContext("webgl2"))) } finally { await b.close() }'
+```
+
+- 提示找不到浏览器或 `Executable doesn't exist` 时，运行 `bunx playwright-core install chromium` 补齐当前依赖对应的 Chrome 和 Headless Shell。
+- 若启动即 `SIGABRT`，且 macOS 崩溃报告含 `_RegisterApplication` 和 `TransformProcessType`，在普通 macOS 终端用同一条命令对照。若仅在 Codex 受限会话失败，检查是否拒绝了 `com.apple.coreservices.launchservicesd`。本机的 `:workspace` 沙箱还会拒绝本地监听（`listen EPERM`）和 Headless Shell 的 Mach 端口注册。
+- 在允许访问上述系统服务和本地端口的会话中启动 `bun run dev`，再运行 `bun run verify:topbar`。若 Vite 改用 5174，运行 `DEV_URL=http://127.0.0.1:5174 bun run verify:topbar`。无需更改系统安全设置。
 
 ## 目录结构（@adep/cli canonical）
 
@@ -402,13 +414,16 @@ music-reel/
 
 ## 后续可扩展
 
-- 弹珠轨迹独立参数：间距 / 球速 / 跟随高度 / 拱起幅度，暴露为编辑器滑杆。
-- 玻璃折射版继续打磨：拨片按命中力度出现永久划痕或碎裂、弹珠拖尾折射，以及 WebGL 后端的导出性能优化。
-- 歌词逐字对齐（ASR 打轴）与逐字高亮。
-- 更多模板：水彩、舞台烟火；模板市场。
-- 封面自动生成（取高潮帧 + 标题排版）。
-- 多比例导出：16:9 / 1:1；竖屏 / 横屏自适应。
-- 云端渲染 Worker（长视频不占浏览器）。
+完整候选清单见 [`docs/roadmap-enhancements.md`](docs/roadmap-enhancements.md)。当前仍为待拍板路线，主要包括：
+
+- **创作门槛**：15/30/60 秒精彩片段、一曲三方案、导出前预估。
+- **视觉表达**：智能电影运镜、乐器机关、弹珠材质、场景世界、创意片头片尾。
+- **音乐理解**：歌曲结构识别、MIDI 轨道映射、可视化诊断时间线、弹珠视觉异常检测。
+- **作品管理**：智能封面、撤销重做、另存副本、历史版本、多比例导出。
+- **导出质量**：渲染前后双层质量检测、移动端自适应画质、云端渲染 Worker。
+- **分享增长**：一键做同款、个人模板收藏、创作者主页、可视化海报、模板市场。
+
+以上条目尚未进入需求基线；实现前会按项目硬约束重新拍板范围，并保持拍点、碰撞数量、歌词完整性与确定性不退化。
 
 ## License
 

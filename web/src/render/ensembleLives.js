@@ -4,10 +4,20 @@
  */
 export const ENSEMBLE_VERSION = 3
 
+// One exit plus one entry plus an empty screen between them. A voice that
+// pauses for at least this long is played by two instances, not one.
+export const ENSEMBLE_ENTER_MS = 600
+export const ENSEMBLE_EXIT_MS = 650
+export const ENSEMBLE_EMPTY_MS = 500
+export const ENSEMBLE_AIR_MS = ENSEMBLE_ENTER_MS + ENSEMBLE_EXIT_MS + ENSEMBLE_EMPTY_MS
+// How long a voice may ring out on screen after its last attack. The
+// estimate must never keep a ball alive longer than this on its own.
+export const ENSEMBLE_SUSTAIN_MS = 2000
+
 export function buildEnsembleLives(tracks, events, options = {}) {
-  const enterDuration = options.enterMs ?? 600
-  const exitDuration = options.exitMs ?? 650
-  const emptyDuration = options.emptyMs ?? 500
+  const enterDuration = options.enterMs ?? ENSEMBLE_ENTER_MS
+  const exitDuration = options.exitMs ?? ENSEMBLE_EXIT_MS
+  const emptyDuration = options.emptyMs ?? ENSEMBLE_EMPTY_MS
   for (const value of [enterDuration, exitDuration, emptyDuration]) {
     if (!Number.isSafeInteger(value) || value < 0) throw new TypeError('Invalid life duration')
   }

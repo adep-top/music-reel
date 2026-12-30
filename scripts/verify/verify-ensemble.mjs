@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { assertEnsembleStage } from '../../web/src/render/marbleDrop.js'
 import { LEVEL_VERSION } from '../../public/marble-drop/js/level.js'
-import { buildEnsembleLives, ensembleLifeAt } from '../../web/src/render/ensembleLives.js'
+import { buildEnsembleLives, ensembleLifeAt, ENSEMBLE_AIR_MS, ENSEMBLE_SUSTAIN_MS } from '../../web/src/render/ensembleLives.js'
 
 const tracks = [
   { trackId: 'lead', activeSpans: [{ startMs: 0, endMs: 10000 }] },
@@ -148,6 +151,92 @@ async function checkStage(options, seed, expectedOverlap = []) {
 }
 
 await checkMoonlight()
+
+// A band that never quiets down must not keep a ball on screen. The
+// estimated activity is an upper bound only: a voice may ring out for
+// ENSEMBLE_SUSTAIN_MS after its last attack, then that instance exits
+// and the next attack brings a new instance in. This is the guard for
+// the "the second ball hangs in the air" defect.
+const phantom = {
+  identity: { audioId: 'phantom', onsetKey: 'phantom-1' },
+  sections: [{ startMs: 0 }],
+  durationMs: 30000,
+  settings: {},
+  rhythm: {
+    version: 2,
+    beats: [500, 1000, 1500, 2500, 3500, 4500, 5500, 8000],
+    strength: [.5, .5, .5, .5, .5, .5, .5, .5],
+    fast: [0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  analysis: {
+    events: [
+      { eventId: 'e0', tMs: 500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e1', tMs: 1000, trackId: 'backing', strength: .6, confidence: .8, roleScores: [.1, .9] },
+      { eventId: 'e2', tMs: 1500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e3', tMs: 2500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e4', tMs: 3500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e5', tMs: 4500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e6', tMs: 5500, trackId: 'lead', strength: .7, confidence: .9, roleScores: [.9, .1] },
+      { eventId: 'e7', tMs: 8000, trackId: 'backing', strength: .6, confidence: .8, roleScores: [.1, .9] },
+    ],
+    spans: [[{ startMs: 0, endMs: 30000 }], [{ startMs: 0, endMs: 30000 }]],
+    envelope: [[], []],
+  },
+}
+const phantomPlan = ensemblePlan(phantom)
+const phantomBacking = phantomPlan.lives.filter(l => l.trackId === 'backing')
+assert.equal(phantomBacking.length, 2)
+assert.deepEqual(phantomBacking.map(l => [l.lifeId, l.enterMs, l.firstHitMs, l.releaseMs, l.exitMs]),
+  [['backing#1', 400, 1000, 3000, 3650], ['backing#2', 7400, 8000, 10000, 10650]])
+assert.ok(phantomPlan.tracks.find(t => t.trackId === 'backing').activeSpans
+  .every(s => s.endMs - s.startMs <= ENSEMBLE_SUSTAIN_MS))
+assert.equal(phantomPlan.lives.filter(l => l.trackId === 'lead').length, 1)
+const phantomStage = await stageFixture(phantom, 1)
+for (const b of phantomStage.lv.balls) for (const l of b.lives) {
+  const times = l.hitIds.map(i => phantomStage.lv.hits[i].t)
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(times[i] - times[i - 1] < ENSEMBLE_AIR_MS,
+      `one ball waited ${(times[i] - times[i - 1]).toFixed(2)}s between two hits`)
+  }
+  assert.ok(l.end - times.at(-1) <= ENSEMBLE_SUSTAIN_MS / 1000 + .66,
+    'a ball stayed on screen after its last hit')
+}
+console.log('verify:ensemble sustain: estimated activity cannot keep a ball on screen')
+
+// The reported case: the built-in demo. Decode it and make sure the
+// second ball never waits in the air between two attacks. Needs ffmpeg,
+// so it is skipped where ffmpeg is missing.
+const hasFfmpeg = (() => {
+  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true } catch { return false }
+})()
+const demoAudio = fileURLToPath(new URL('../../public/assets/audio/piano-slow-fast.m4a', import.meta.url))
+if (!hasFfmpeg || !existsSync(demoAudio)) {
+  console.log('verify:ensemble demo sustain: skipped —', hasFfmpeg ? 'demo audio missing' : 'ffmpeg missing')
+} else {
+  const demo = audioFixture(demoAudio)
+  const demoPlan = ensemblePlan(demo)
+  const demoBacking = demoPlan.lives.filter(l => l.trackId === 'backing')
+  assert.ok(demoBacking.length >= 2, 'the demo backing voice must leave and come back')
+  assert.equal(demoPlan.events.length, 52)
+  for (const l of demoPlan.lives) {
+    assert.ok(l.releaseMs - l.lastHitMs <= ENSEMBLE_SUSTAIN_MS,
+      `${l.lifeId} stayed on screen ${l.releaseMs - l.lastHitMs}ms after its last hit`)
+  }
+  const demoStage = await stageFixture(demo, 1)
+  assert.equal(demoStage.lv.hits.length, 52)
+  for (const b of demoStage.lv.balls) for (const l of b.lives) {
+    const times = l.hitIds.map(i => demoStage.lv.hits[i].t)
+    for (let i = 1; i < times.length; i++) {
+      assert.ok(times[i] - times[i - 1] < ENSEMBLE_AIR_MS,
+        `${b.trackId} waited ${(times[i] - times[i - 1]).toFixed(2)}s between two hits`)
+    }
+    assert.ok(l.end - times.at(-1) <= ENSEMBLE_SUSTAIN_MS / 1000 + .66,
+      `${b.trackId} stayed on screen after its last hit`)
+  }
+  console.log('verify:ensemble demo sustain:',
+    demoPlan.lives.map(l => `${l.lifeId}[${l.enterMs},${l.releaseMs}]`).join(' '))
+}
+
 const scene = await checkStage(scoreFixture(), 1, [[2,4],[8,10]])
 assert.equal(scene.balls[1].lives.length, 2)
 for (let ms = 4650; ms < 7400; ms += 5) assert.equal(scene.balls[1].sampleAt(ms / 1000), null)

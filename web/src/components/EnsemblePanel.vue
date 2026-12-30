@@ -118,7 +118,7 @@ function applyScore() {
         </button>
       </div>
       <p v-if="relay">点击时间线可循环试听每次接拍。</p>
-      <p v-else>实点为撞击，浅条为延音，空白为休止。白圈表示待校对。点击时间线可循环试听。</p>
+      <p v-else>实点为撞击，浅条为延音，空白为休止。白圈表示待校对。点击时间线可循环试听。声部停顿时该球退场，下一次起音时新球再落下。</p>
       <p v-if="stale" role="alert">曲目、起音或段落已变化，失效校对未应用。请恢复自动后重新确认。</p>
       <div class="controls" v-memo="[plan, selected, looping, settings.edits]">
         <select v-model="selected" aria-label="选择起音">

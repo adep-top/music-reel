@@ -124,6 +124,16 @@ const frames = await page.evaluate(async () => {
 })
 frames.forEach((f) => ok(f.sd > 6, `抽帧画面有内容（${(f.u * 100).toFixed(0)}% 处）`, `mean=${f.mean} sd=${f.sd}`))
 
+// 示例曲首建后还会按人声起音静默重建。排队期间按钮可点，但 onExport 会拒绝本次点击。
+// 保留首建的进度与缓存统计，等重建完成再采预览和导出。自选 VIDEO_ID 可能没有人声。
+async function waitForDemoPreview(p) {
+  await p.waitForFunction(() => {
+    const button = document.querySelector('[data-testid=export-btn]')
+    return window.__dropTiming?.onsets > 0 && button && !button.disabled
+  }, null, { timeout: 180000 })
+}
+if (!process.env.VIDEO_ID) await waitForDemoPreview(page)
+
 // 导出
 await page.selectOption('select.fmt', FORMAT)
 // P2-58：采样导出全过程的帧数/片数序列与文案（终值对齐报告帧数、片数终值==总数、全程无脏值）
@@ -479,7 +489,7 @@ async function openReadyDrop() {
   await p.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
   const vid = await ensureDemoVideo(p)
   await p.goto(`${DEV_URL}/#/drop/${vid}`, { waitUntil: 'domcontentloaded' })
-  await p.waitForFunction(() => { const b = document.querySelector('.drop-actions button.btn.primary'); return !!b && !b.disabled }, null, { timeout: 180000 })
+  await waitForDemoPreview(p)
   return { ctx, p, vid }
 }
 async function savedResultUrl(p, vid) {
