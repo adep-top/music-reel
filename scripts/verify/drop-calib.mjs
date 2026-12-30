@@ -54,6 +54,8 @@ const hashStage = () => page.evaluate(() => {
 })
 const setSeek = (v) => page.evaluate((v) => {
   const el = document.querySelectorAll('input.seek')[0]
+  // 测试用连续 seek 值构造完全相同的舞台时刻，避免整数滑杆量化误差。
+  el.step = 'any'
   el.value = String(v)
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }, v)
@@ -87,8 +89,8 @@ const t0 = await timing()
 const span = t0.T1 - t0.T0
 console.log(`关卡：T0=${t0.T0}s T1=${t0.T1}s span=${span.toFixed(2)}s lyrics=${t0.lyrics} hits=${t0.hits}`)
 const seekV = 320
-const steps = Math.max(4, Math.min(9, Math.floor(300 / span)))   // 与 seek 步长对齐：steps/1000 的时长
-const offMs = Math.round(span * steps)
+const offMs = 250
+const steps = offMs / span // seek 单位为千分之一，250ms 对应 offMs/span
 ok(offMs > 0 && offMs <= 300, '相位偏移量落在滑杆范围内', `${offMs}ms`)
 await setSeek(seekV - steps)
 await page.waitForTimeout(120)
@@ -102,9 +104,8 @@ const frameAtOffset = await hashStage()
 const afterTiming = await timing()
 ok(afterTiming.buildSeq === beforeSeq && beforeSeq === seqSettled,
   '拖相位滑杆不重建关卡（零延迟）', `buildSeq=${beforeSeq}→${afterTiming.buildSeq}`)
-// 相位滑杆按整数 ms 落值：offMs=round(span*steps)，与 seek 的 steps/1000*span 最多差 0.5ms，
-// 同一舞台时间只差亚像素级小数（相对 1e-6 量级）。断言按浮点舍入容差比较（v3.117 / P1-5），
-// 仍要求「相位真变了画面」的相对差明显大于该容差，避免把没生效误判为通过。
+// 连续 seek 构造同一舞台时刻，避免整数 seek 与整数毫秒相位之间最多 0.5ms 的
+// 量化误差被运动场景放大；保留浮点渲染容差及相位归零的反证。
 const relDiffA = (a, b) => Math.abs(a - b) / Math.max(1, Math.abs(b))
 const SAME_FRAME_TOL = 1e-5
 ok(relDiffA(frameShifted.sum, frameAtOffset.sum) <= SAME_FRAME_TOL,
