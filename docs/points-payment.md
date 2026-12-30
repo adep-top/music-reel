@@ -394,6 +394,14 @@ bun scripts/maintenance/backfill-legacy-points-balance.mjs --print  # 只算计�
   - 回归：`verify:account` 新增并发合并 / 缓存命中 / 环境开关 / 登录方式审计 / 滑动续期 / 退出全部设备与前端静态断言；新增 `verify:wechat-login`（需 dev server）并接入 `verify:all` 浏览器段。
   - 平台登录页回跳提示：adep 登录页识别项目账号授权 `callbackURL` 的 `redirect_uri` host，展示「正在为 <host> 登录，完成后将授权并返回该站点」；adep `e2e/wechat/qr-login.spec.ts` 实跑 23/23 通过（含 `auto=wechat` 与回跳提示用例）。
 
+### 生产部署（2026-12-30）
+
+- **adep 平台**：推送 `gitea/main` 提交 `0161027ee`（`feat(auth): 项目账号授权登录页显示回跳站点提示`，含 docs/llms.txt 与 e2e），Gitea Actions run `3994` 构建并部署成功；线上 `/api/v1/health` 核对 `commit=0161027eefd9f376b21d80af2307356b90345517`。随后其他工作流继续推送 `gitea/main`（均已包含 `0161027ee` 且未改动登录页/授权域），后续 CI 生效后版本会前进，本次提交保持祖先关系。线上登录页 SSR 实测：带项目授权 `callbackURL` 时渲染 `data-testid="project-auth-return-hint"` 且文案为「正在为 music-reel.adep.top 登录，完成后将授权并返回该站点。」；普通 `/login` 不出现该提示。
+- **music-reel 提交**：`25f5e74`（`feat(auth): 微信登录弹窗/能力探测/滑动续期/退出全部设备`）。发布时仅提交本次相关文件（README/package.json/verify-all/api.js 逐 hunk 暂存，未混入工作区其他 ensemble/marble 未发布改动）；其余已跟踪 WIP 在发布期间 `git stash`，完成后恢复原状。
+- **云函数发布**：`bun run release --only functions` 成功（2026-12-30T03:15:29Z，14 个函数更新，`auth v22`，发布摘要：新增 0 / 更新 14 / 未变 0 / 数据库无漂移）。
+- **前端发布**：`bun run release` 成功（2026-12-30T03:24:48Z，sha `25f5e74dd5b3`，`index-BxfLtwdC.js` / `Drop-BGbereGS.js`，`sw=md-v20 level=4`；fullgate 52 步通过 467669ms，`verificationComplete=true`，`unknownItems=[]`，身份表 `output/release/2026-12-30T03-24-48-865Z/meta.json`）。线上 `/release-manifest.json` 与首页引用一致，`AuthPopup-BaL7XEwG.js` 产物存在且 index chunk 含 `wechatLoginEnabled` / `auth/popup` / `music-reel-wechat-login` / `wechat-browser-guide` 标记。
+- **线上冒烟**：`GET /api/auth/me`（游客）→ `loggedIn:false, loginEnabled:true, wechatLoginEnabled:true`；`GET /api/auth/adep/start?mode=wechat` → `adep.top` authorize URL 含 `prompt=login&auto=wechat` 且不含项目 Key，URL 解码后 `redirect_uri=https://music-reel.adep.top/#/auth/callback`；非法 `mode=oops` → `400 BAD_MODE`；`bun run smoke:points -- --base=https://music-reel.adep.top` 37/37 通过；在干净 `25f5e74` worktree 跑 `verify:prod-markers` 全绿（工作区含未发布的 md-v24/level 8 WIP 时该脚本按源码期望报版本不符属预期，不代表线上异常）。真实浏览器冒烟（Playwright 无头）：首页顶栏显示「微信登录」→ 点击打开同源弹窗 `/#/auth/popup?return=%2F` → 跳转 `https://adep.top/login` 且 `auto=wechat` 生效、回跳提示显示 `music-reel.adep.top`。**真实微信扫码完成登录并回跳归并资产的端到端验收待人工用微信扫码补做**（自动冒烟只走到平台登录页，不代替真实扫码）。
+
 ## PAY-10 生产真实闭环验收（2026-12-22，已完成；仅余 PAY-08 支付宝外部依赖）
 
 - **已完成（基础）**：① 新增可重复只读冒烟 `scripts/verify/smoke-points-prod.mjs`（`bun run smoke:points -- --base=https://music-reel.adep.top`，37 项：积分概览 / 订单 / 流水 / 汇总 / 发票空态 / 账号 me 与授权 URL / 无效会话 401 / 首页静态；只发 GET、不产生订单/流水/发票），并接入 `.github/workflows/patrol.yml` 每日巡检；线上实跑 **37/37 通过**。② 双仓 push：`music-reel` main 推送 `origin`（Gitea）与 `github`（GitHub）；`adep` main 推送 `gitea/main`（具体见提交与远端分支）。
