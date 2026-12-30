@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动态合奏 · 十秒试演</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#1f3035;font:15px/1.6 system-ui,sans-serif}
+main{margin:auto;min-height:100svh;width:min(940px,92%);display:grid;grid-template-columns:minmax(240px,360px) minmax(330px,1fr);gap:6%;align-items:center;padding:36px 0}
+canvas{display:block;width:100%;border-radius:20px;background:#e1ded4;box-shadow:0 14px 40px #40362320}
+header{letter-spacing:.14em;font:bold 12px monospace;color:#556862}h1{font-size:36px;letter-spacing:-.03em;margin:12px 0 0}
+p{margin:6px 0 22px;color:#566562}strong{font-variant-numeric:tabular-nums}
+nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}nav{margin:25px 0 18px}
+button{color:inherit;font:inherit;background:transparent;border:1px solid #c6cac5;padding:8px 14px;border-radius:12px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#e6ebe8;border-color:#768e87}
+#play{padding:10px 22px;background:#223f39;color:white;border:0}#clock{margin-left:auto;font:16px monospace}
+input{accent-color:#285849}#seek{width:100%;margin:16px 0 24px;cursor:pointer}
+.lane{position:relative;height:24px;margin:6px 0 16px;background:#00000006;border-radius:4px}
+i{position:absolute;top:4px;height:16px;border-radius:3px;background:currentColor;opacity:.23}
+b{position:absolute;top:8px;width:8px;height:8px;border-radius:50%;background:currentColor;transform:translateX(-50%)}
+em{position:absolute;top:-4px;bottom:-4px;border-left:2px solid #243b37}
+small,summary{color:#5a6965;font-size:13px}summary{cursor:pointer}details{border-top:1px solid #dadfd8;padding-top:14px;margin-top:20px}
+#result{display:block;margin-top:10px}figure{margin:0;text-align:center}figcaption{margin-top:10px}
+@media(max-width:690px){main{display:block;padding:16px 2px}canvas{width:min(54vw,31vh);margin:auto;border-radius:12px}header{display:none}h1{font-size:25px}nav{margin:14px 0}button{font-size:13px;padding:8px}p{margin-bottom:10px}#seek{margin:12px 0}}
+</style>
+<main>
+<figure><canvas id="view" width="360" height="640" aria-label="动态合奏画面"></canvas><figcaption><small id="mode">正在加载纸墙…</small></figcaption></figure>
+<section>
+<header>MUSIC REEL　 /　 10 SEC</header>
+<h1>动态合奏</h1>
+<p id="state" aria-live="polite">主旋律继续，伴奏在第八秒回归。</p>
+<div class="row"><button id="play">从头播放</button><label><input type="checkbox" id="sound"> 碰撞音色</label><strong id="clock">8.00 / 10 s</strong></div>
+<input type="range" id="seek" aria-label="定位时间" min="0" max="10000" value="8000" step="1">
+<div id="lanes"></div>
+<nav><button data-t="2">首次齐奏</button><button data-t="4.32">蓝球离场</button><button data-t="5.4">金球独奏</button><button data-t="8">蓝球回归</button></nav>
+<small>拖动时间轴逐帧查看。测试场景只含碰撞事件，默认静音。</small>
+<details><summary>检查本机导出能力</summary>
+<p>前两项试录 7.30 至 8.90 秒，也可生成完整 10 秒。试录包含碰撞音色，仅在本机运行。</p>
+<div class="row"><button id="precise">优先精确编码</button><button id="recorder">实时录制</button><button id="full">完整试演 · 10 秒</button></div>
+<small id="result" role="status"></small>
+<video id="clip" style="max-height:300px;max-width:100%;margin-top:8px" controls playsinline hidden></video>
+</details>
+</section>
+</main>
+<!-- stage -->
+</html>

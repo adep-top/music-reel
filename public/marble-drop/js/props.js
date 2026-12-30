@@ -74,7 +74,39 @@ function flatBody(h, group) {
   return { hw, body };
 }
 
+// Flush wall sockets, metal pins and an enamel shelf extending to the
+// contact plane. Neither the pins nor the striking surface move on impact.
+function wallShelf(h, group, color) {
+  const { hw, body } = flatBody(h, group);
+  const enamel = glowMat(color, { roughness: .35 });
+  let face;
+  for (const side of [-1, 1]) {
+    const x = side * hw * .64;
+    disc(M.barBase, body, x, -.135, -ZB, .105, .08);
+    peg(body, x, -.135, -.08, false, -ZB - .04);
+  }
+  mesh(box(), M.cream, body, 0, -.055, -.16, hw * 2, .11, .4);
+  mesh(box(), enamel, body, 0, -.144, -.132, hw * 1.95, .115, .37);
+  if (h.motif === 'star') {
+    const sh = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const a = i * Math.PI / 5, r = i % 2 ? .21 : .45;
+      sh[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r);
+    }
+    sh.closePath();
+    face = glowMat(0xffce37, { roughness: .36 });
+    mesh(extruded('star-badge', sh, .12), face, body, 0, -.252, .056, Math.min(.54, hw / .52), .48, .34);
+  } else {
+    for (const side of [-1, 1]) disc(M.gold, body, side * hw * .64, -.136, .058, .037, .025);
+  }
+  return age => {
+    enamel.emissiveIntensity = age < 0 ? 0 : .76 * hold(age, .08, .22);
+    if (face) face.emissiveIntensity = enamel.emissiveIntensity;
+  };
+}
+
 function bar(h, group, color) {
+  if (h.fixed) return wallShelf(h, group, color);
   const { hw, body } = flatBody(h, group);
   const mat = glowMat(color, { roughness: 0.32, metalness: 0.1 });
   const rim = std({ color, roughness: 0.4, emissive: 0xffffff, emissiveIntensity: 0 });
@@ -1112,7 +1144,7 @@ export function makeProp(h, palette, opts = {}) {
       morphs.push({ mat, restColor, hitColor, baseEmissive: mat.emissiveIntensity || 0 });
     }
   });
-  const [sRest, sAwake] = AWAKEN_SCALE[h.prop] || AWAKEN_SCALE.default;
+  const [sRest, sAwake] = h.fixed ? [1, 1] : AWAKEN_SCALE[h.prop] || AWAKEN_SCALE.default;
   const awakeGlow = dark ? 0.34 : 0.22;
   const displayColor = h.prop === 'cloud' ? CLOUD_SUNNY.clone() : color;
 

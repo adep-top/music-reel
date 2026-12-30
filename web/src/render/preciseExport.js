@@ -120,3 +120,44 @@ export async function exportPrecise({
   const blob = new Blob([buffer], { type: spec.blob })
   return { blob, frames, fps, ms: Math.round(performance.now() - t0), container: spec.container }
 }
+
+// MediaRecorder can still encode the canvas when real-time audio is blocked.
+// Copy its compressed packets (including real gaps), anchor the first frame
+// at zero, and mux the existing offline mix. No second render or video encode.
+export async function muxRecordedMix(blob, buffer, format, signal) {
+  const mb = await loadMediaBunny()
+  const spec = CODECS[format] || CODECS.webm
+  const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS })
+  const output = new mb.Output({
+    format: spec.container === 'mp4' ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
+    target: new mb.BufferTarget(),
+  })
+  try {
+    const track = await input.getPrimaryVideoTrack()
+    const codec = await track?.getCodec()
+    const decoderConfig = await track?.getDecoderConfig()
+    const origin = await track?.getFirstTimestampOrNull()
+    if (!codec || !decoderConfig || !Number.isFinite(origin)) throw Error('未取得可合成的录制画面')
+    const video = new mb.EncodedVideoPacketSource(codec)
+    const audio = new mb.AudioBufferSource({ codec: spec.audio, quality: new mb.Quality({ bitrate: 128000 }) })
+    output.addVideoTrack(video)
+    output.addAudioTrack(audio)
+    await output.start()
+    if (signal?.aborted) throw cancelledError()
+    await audio.add(buffer)
+    audio.close()
+    let first = true
+    for await (const packet of new mb.EncodedPacketSink(track).packets()) {
+      if (signal?.aborted) throw cancelledError()
+      await video.add(packet.clone({ timestamp: packet.timestamp - origin }), first ? { decoderConfig } : undefined)
+      first = false
+    }
+    if (first) throw Error('未录到画面')
+    video.close()
+    await output.finalize()
+    return new Blob([output.target.buffer], { type: spec.blob })
+  } catch (err) {
+    await output.cancel().catch(() => {})
+    throw err
+  } finally { input.dispose() }
+}

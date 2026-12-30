@@ -746,7 +746,7 @@ export const api = {
     list: (params) => request('videos', { query: params || {} }),
     get: (id) => request('videos', { query: { id } }),
     create: (body) => request('videos', { method: 'POST', json: body }),
-    update: (id, body) => request(`videos/${id}`, { method: 'PUT', json: body }),
+    update: (id, body, { timeoutMs } = {}) => request(`videos/${id}`, { method: 'PUT', json: body, timeoutMs }),
     remove: (id) => request(`videos/${id}`, { method: 'DELETE' }),
     /** P2-83 批量删除：一次最多 20 个 id，返回 { deleted, failed, warnings }；前端按 10 条分批串行调用。 */
     batchDelete: (ids) => request('videos/batch-delete', { method: 'POST', json: { ids }, timeoutMs: 60000 }),

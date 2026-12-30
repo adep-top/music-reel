@@ -1014,7 +1014,7 @@ onBeforeUnmount(() => {
   <div class="page-root">
   <!-- v3.28：默认方案已换成 3D 纸墙，这里只保留旧版编排台做兼容与回归 -->
   <div class="legacy-bar">
-    <span><b>旧版编排台（已停用）</b>：默认生成效果已改为 3D 纸墙，新作品请用新编排台。</span>
+    <span><b>旧版编排台（已停用）</b>：新作品请用 3D 纸墙编排台。预览下方可开启「双球合奏」，两颗球沿弧线轮流接拍，随挡板倾角改变方向。</span>
     <RouterLink v-if="id" class="btn ghost sm" :to="`/drop/${id}`">打开 3D 纸墙编排台</RouterLink>
   </div>
   <div v-if="errorText" class="panel error editor-error">

@@ -11,8 +11,10 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { api } from '../api.js'
+import { useDemoDuet } from '../demo.js'
+import { dropSaveQueue } from '../render/dropSave.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
-import { DropStage, asExportEngine } from '../render/marbleDrop.js'
+import { DropStage, asExportEngine, assertEnsembleStage } from '../render/marbleDrop.js'
 import {
   buildDropData, loadStickerManifest, loadPicManifest, summarizeSections,
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
@@ -20,7 +22,11 @@ import {
 } from '../render/mdPlan.js'
 import { analyzeBands, compactBandsResult, matchesBandCache } from '../render/analyzeBands.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
-import { splitLayoutSignature, manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
+import EnsemblePanel from '../components/EnsemblePanel.vue'
+import { ensemblePlan, ensembleIdentity, ensembleBeats } from '../render/ensemblePlan.js'
+import { loadEnsemble } from '../render/ensembleClient.js'
+import { ensembleSounds, strikePreview } from '../render/ensembleSound.js'
+import { ensembleSignature, splitLayoutSignature, manifestSignature, layoutConfigHash, LAYOUT_CACHE_PREFIX, fpIdent, layoutCacheKey } from '../render/layoutCache.js'
 import {
   analyzeVocal, decodeAudioBuffer, estimateGlobalOffset, peakEnvelope,
   onsetsPayload, onsetsFromPayload, LOW_CONF,
@@ -151,6 +157,7 @@ const cfg = reactive({
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
   style: 'auto', autoStyle: 'default',
   // P2-78 多球分球：auto = 有 band 数据走按声部（默认 B 档），否则退按数量密度推荐
+  ensemble: { enabled: false, relay: false, input: 'mix', maxTracks: 2, edits: {}, sound: false, gains: {} },
   split: 'auto', balls: null, disabledBands: [],
 })
 
@@ -175,9 +182,87 @@ const splitFallback = computed(() => {
   if (bandInfo.value) return '声部归属与有效拍点不匹配，已按数量分球。'
   return '暂时无法分析声部，已按数量分球。'
 })
+const ensemble = shallowRef(null)
+const ensembleNote = ref('')
+const audition = ref(null)
+const strikes = strikePreview()
+const analysisAbort = new AbortController()
+let lastAnalysis = null
+let ensembleTiming = null
+let tailPlaying = false
+
+const returnToEnsemble = ref(false)
+function toggleDuet() {
+  if (duet.value) {
+    if (returnToEnsemble.value) changeEnsemble({})
+    else setSplit(splitKey.value)
+  } else {
+    returnToEnsemble.value = cfg.ensemble.enabled
+    changeEnsemble({ relay: true })
+  }
+}
+const duet = computed(() => cfg.ensemble.enabled && cfg.ensemble.relay)
+const canDuet = computed(() => splitBeats.value && !splitBeats.value.uniformFallback && splitBeats.value.grid.length >= 2)
+function changeEnsemble(patch) {
+  if (loading.value || exporting.value) return
+  pause()
+  if (patch.input === 'score') patch.identity = ensembleIdentity(song.value, ensembleBeats(splitBeats.value, rhythmCache))
+  Object.assign(cfg.ensemble, { relay: false }, patch, { enabled: true })
+  scheduleRebuild(0)
+}
+function setSound(patch) {
+  Object.assign(cfg.ensemble, patch)
+  if (playing.value) startStrikes()
+}
+function startStrikes() {
+  const notes = ensembleSounds(ensemble.value, cfg.ensemble)
+  strikes.start(notes, () => playing.value ? stageTimeAt(previewTime()) * 1000 : NaN)
+    .catch(() => toast('无法播放碰撞音色，请检查浏览器音频权限', 'error'))
+}
+function listenTo(ms) {
+  pause()
+  if (ms == null) return
+  const start = Math.max(0, ms / 1000 - .65)
+  seekTo(start + offSec())
+  audition.value = { ms, start, end: Math.min(durationMs / 1000, ms / 1000 + 1) }
+  play()
+}
+async function prepareEnsemble(lines, rhythm) {
+  ensembleNote.value = ''
+  ensembleTiming = null
+  if (!cfg.ensemble.enabled) return null
+  const settings = JSON.parse(JSON.stringify(cfg.ensemble))
+  const start = performance.now()
+  try {
+    const beats = ensembleBeats(splitBeats.value, rhythm)
+    const identity = ensembleIdentity(song.value, beats)
+    let source = settings.relay ? 'relay' : 'score'
+    if (!settings.relay && settings.input !== 'score') {
+      if (!lastAnalysis || lastAnalysis.key !== JSON.stringify(identity)) {
+        loadingText.value = '正在本地分析主旋律与伴奏…'
+        const result = await loadEnsemble(song.value, identity, beats, analysisAbort.signal)
+        lastAnalysis = { ...result, key: JSON.stringify(identity) }
+        source = result.source
+      } else source = 'memory'
+    }
+    const base = buildDropData({ lines, rhythm, durationMs, lineShifts: cfg.lineShifts,
+      align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null })
+    const sections = base.plan.sections.map(s => ({ startMs: Math.round(s.t * 1000) }))
+    const plan = ensemblePlan({ identity, settings, sections, durationMs, beats, analysis: lastAnalysis?.analysis })
+    if (!import.meta.env.DEV && plan.tracks.filter(t => t.activeSpans.length).length > 2)
+      throw Error('三至四轨仍在测试，请重新选择两轨')
+    ensembleTiming = { source, ms: Math.round(performance.now() - start) }
+    return plan
+  } catch (err) {
+    ensembleNote.value = (err.message || '合奏分析失败') + '，已回退到' + (splitEffective.value === 'bands' ? '按声部' : '按数量') + '分球。保留校对配置。'
+    return null
+  }
+}
+
 function setSplit(mode) {
   const k = normalizeSplit(mode)
-  if (k === splitKey.value) return
+  if (k === splitKey.value && !cfg.ensemble.enabled) return
+  cfg.ensemble.enabled = false
   cfg.split = k
   scheduleRebuild(0)
 }
@@ -231,7 +316,11 @@ let picLib = null
 let wavePeaks = null
 let dragging = { idx: -1, active: false }
 let rebuildTimer = 0
-let saveTimer = 0
+const saveState = ref('')
+const cfgWrites = dropSaveQueue(
+  config => api.videos.update(video.value.id, { config }, { timeoutMs: 30000 }),
+  state => { saveState.value = state },
+)
 let cfgLoaded = false
 const currentT = ref(0)
 const fmtOptions = exportFormats()
@@ -582,6 +671,10 @@ function classifyStageError(err, ctx) {
   const raw = String(err?.message || err || '')
   const code = String(err?.code || err?.name || '')
   const tail = ctx.version && ctx.tries ? `（第 ${ctx.version}/${ctx.tries} 版，已用 ${ctx.elapsedSec} 秒）` : ''
+  if (code === 'ENSEMBLE_MISMATCH') {
+    return { kind: 'ensemble', title: '合奏舞台需要重新加载', canRetry: true,
+      reason: raw, pureMusicNote: '切换纯音乐也需要加载同一版本的引擎。' }
+  }
   if (code === 'BUILD_TIMEOUT' || /建台超时/.test(raw)) {
     return { kind: 'build-timeout', title: '3D 引擎建台超时', canRetry: true,
       reason: `建台等待超过 120 秒仍未完成${tail}。网络较慢时首次打开可能需要多等一会。`,
@@ -672,6 +765,12 @@ function stopLoop() {
 function restartPreview() {
   if (disposed || !playing.value || !stage) return
   stopLoop()
+  if (ensemble.value) {
+    pause()
+    drawAt(stageT0.value)
+    play()
+    return
+  }
   const t0 = stageT0.value
   clockT0 = t0
   clockStart = performance.now()
@@ -694,18 +793,39 @@ function restartPreview() {
 // 音频先于时间轴播完（T1 含尾奏，比音频长）也要回第一帧继续，不能停住
 function onAudioEnded() {
   if (disposed || !playing.value || !stage) return
+  if (ensemble.value) {
+    if (audition.value) { listenTo(audition.value.ms); return }
+    tailPlaying = true
+    audioStarted = false
+    clockT0 = audio.currentTime
+    clockStart = performance.now()
+    return
+  }
   restartPreview()
 }
 
+// The ensemble's original audio stays anchored at video time zero.
+// Only the visual stage and its collision cues follow the phase slider.
+function songTimeAt(t) { return ensemble.value ? t : stageTimeAt(t) }
+function previewTime() {
+  if (audioStarted && audio) return ensemble.value ? audio.currentTime : audio.currentTime + offSec()
+  return clockT0 + (performance.now() - clockStart) / 1000
+}
 function loop() {
   if (disposed || !playing.value || !stage) return
-  const t = audioStarted && audio ? audio.currentTime + offSec() : clockT0 + (performance.now() - clockStart) / 1000
+  const t = previewTime()
+  if (audition.value && stageTimeAt(t) >= audition.value.end) {
+    const range = audition.value
+    seekTo(range.start + offSec())
+    audition.value = range
+    return
+  }
   if (t >= stageT1.value) {
     restartPreview()
     return
   }
-  if (!audioStarted && audio) {
-    const a = stageTimeAt(t)
+  if (!audioStarted && audio && !tailPlaying) {
+    const a = songTimeAt(t)
     if (a >= 0) {
       try { audio.currentTime = a } catch { /* 元数据未就绪 */ }
       audioStarted = true
@@ -729,16 +849,20 @@ function play() {
   clockT0 = currentT.value
   clockStart = performance.now()
   audioStarted = false
-  if (audio) {
-    const a = Math.max(0, stageTimeAt(currentT.value))
+  tailPlaying = !!ensemble.value && currentT.value >= durationMs / 1000
+  if (audio && !tailPlaying && (!ensemble.value || currentT.value >= 0)) {
+    const a = Math.max(0, songTimeAt(currentT.value))
     try { audio.currentTime = a } catch { /* 忽略 */ }
     audioStarted = true
     audio.play().catch(() => { audioStarted = false })
   }
+  startStrikes()
   rafId = requestAnimationFrame(loop)
 }
 
 function pause() {
+  audition.value = null
+  strikes.stop()
   playing.value = false
   stopLoop()
   if (audio) audio.pause()
@@ -756,7 +880,7 @@ function seekTo(value) {
   const wasPlaying = playing.value
   pause()
   if (audio) {
-    const a = Math.max(0, stageTimeAt(t))
+    const a = Math.max(0, songTimeAt(t))
     try { audio.currentTime = Math.min(a, audio.duration || a) } catch { /* 忽略 */ }
   }
   drawAt(t)
@@ -838,12 +962,14 @@ function readLayoutCache(key) {
 // 失效原因区分：engine-version（同作品旧引擎版条目）/ song-mismatch（同引擎、歌词或配置变了）/ none（无条目）
 function layoutMissReason(ident, levelVer) {
   let sawOtherEngine = false
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i)
-    if (!k || !k.startsWith(`${LAYOUT_CACHE_PREFIX}${ident}:`)) continue
-    if (k.includes(`:v${levelVer}:`)) return 'song-mismatch'
-    sawOtherEngine = true
-  }
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(`${LAYOUT_CACHE_PREFIX}${ident}:`)) continue
+      if (k.includes(`:v${levelVer}:`)) return 'song-mismatch'
+      sawOtherEngine = true
+    }
+  } catch { return 'unavailable' } // 禁用本地存储时仍可建台。
   return sawOtherEngine ? 'engine-version' : 'none'
 }
 
@@ -907,11 +1033,14 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   if (!picLib) picLib = await loadPicManifest()
   const manifest = await loadStickerManifest()
   // 长曲（312 拍）一版关卡就上秒，候选 seed 从 5 收到 2–3（v3.39，见 mdPlan.dropVariants）
-  const beatN = rhythm?.beats?.length || 0
+  // 导出沿用本次预览的分轨，包括分析失败时已展示的普通分球，避免二次分析改变撞点。
+  const ensemblePlanData = size === EXPORT ? ensemble.value : await prepareEnsemble(lines, rhythm)
+  const beatN = ensemblePlanData?.events.length || rhythm?.beats?.length || 0
   // P2-49 布局缓存：先取引擎版本号与指纹键；命中则复用 seed + 入选版号，跳过比选
   const levelVer = await getLevelVersion()
   if (disposed) return
   const fp = layoutFingerprint(lines, beatN, manifest, picLib)
+  fp.edits += ensembleSignature(ensemblePlanData, cfg.ensemble.edits)
   const layoutIdent = props.id || song.value?.id || ''
   const layoutKey = layoutCacheKey(fp, levelVer, layoutIdent)
   // 旧 seed 缓存兜底（布局缓存未命中时沿用）：键带「歌词句数 + 段落数」，改歌词/重切段落不套用
@@ -955,6 +1084,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const count = layoutEntry || cached ? 1 : dropVariants(beatN, Math.max(1, Math.min(variants, 5)))
   const cands = Array.from({ length: count }, (_, i) => ((startSeed - 1 + i) % 5) + 1)
   const makeData = (sd) => buildDropData({
+    ensemble: ensemblePlanData,
     title: title.value,
     artist: song.value?.artist || '',
     durationMs, lines, rhythm, seed: sd, pics: picLib,
@@ -1001,6 +1131,12 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const stageMs = Math.round(performance.now() - stageClock)
   mark('stage-done')
   if (disposed) { s.dispose(); return }
+  try {
+    assertEnsembleStage(data.plan, s.host.info, levelVer)
+  } catch (err) {
+    s.dispose()
+    throw err
+  }
   const best = s
   const bestData = data
   if (count > 1) writeSeedCache(cacheKey, bestData.plan.seed, best.camShift)
@@ -1021,6 +1157,8 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   }
   const prevStage = stage
   stage = best
+  ensemble.value = bestData.plan.ensemble || null
+  if (keepVisible && playing.value) startStrikes()
   if (keepVisible && prevStage && prevStage !== best) { try { prevStage.dispose() } catch { /* 忽略 */ } }
   progress.active = false
   stopElapsedTimer()
@@ -1106,6 +1244,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       // v3.53 贴纸整包预取诊断：predicted/actual/hit/wasted/wastedBytes/fetchedAt/record/predictedDurationMs
       prefetch: { record: preRecordStatus, predicted: prePredicted, actual: preActual, hitThemes: preHit, wastedThemes: preWasted, wastedBytes: preWastedBytes, fetchedAt: preRec?.at || 0, predictedDurationMs: preRec?.predictedDurationMs || 0 },
       // P2-78 多球分球观测（既有字段不动）：balls/ballsAuto/split/bandsShare/bandFlipRate/perBall[]
+      ensemble: best.ensemble, ensembleAnalysis: ensembleTiming,
       balls: best.ballCount || 1,
       ballsAuto: ballsAuto.value,
       split: bestData.plan.split || 'count',
@@ -1142,7 +1281,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
       lyricsCount: cfg.lyrics ? cfg.lyrics.length : null, sections: cfg.sections, style: cfg.style,
-      split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands,
+      split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands, ensemble: cfg.ensemble,
       onsetsSource: onsetsSource.value,
     }))
   }
@@ -1159,6 +1298,7 @@ function scheduleRebuild(delay = 260, opts = {}) {
 async function rebuildLevel({ silent = false } = {}) {
   if (exporting.value || !stage) return
   const wasPlaying = playing.value
+  const before = currentT.value
   if (!silent) {
     pause()
     loading.value = true
@@ -1169,16 +1309,18 @@ async function rebuildLevel({ silent = false } = {}) {
   try {
     // silent：不拉遮罩、不暂停音频；旧舞台保持可见可播，新舞台就绪后原子替换（v3.117 / P0-1）
     await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false, keepVisible: silent })
+    if (!silent && ensemble.value) drawAt(Math.max(stageT0.value, Math.min(before, stageT1.value)))
     precheck.at = 0
   } catch (err) {
     progress.active = false
     stopElapsedTimer()
-    if (silent) console.warn('[drop] 后台对位重建失败（保留旧舞台）', err)
+    if (!stage) failStage(err, failContext())
+    else if (silent) console.warn('[drop] 后台对位重建失败（保留旧舞台）', err)
     else toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
     if (!silent) {
       loading.value = false
-      if (wasPlaying) play()
+      if (wasPlaying && stage) play()
     } else {
       silentBuilding.value = false
     }
@@ -1302,7 +1444,7 @@ function drawWave() {
     const dur = Math.max(0.001, durationMs / 1000)
     g.fillStyle = 'rgba(183,154,255,.55)'
     for (let px = 0; px < w; px++) {
-      const t = t0 + (px / w) * span + offSec()
+      const t = t0 + (px / w) * span + (ensemble.value ? 0 : offSec())
       if (t < 0 || t > dur) continue
       const ci = Math.min(wavePeaks.cols - 1, Math.floor((t / dur) * wavePeaks.cols))
       const lo = wavePeaks.min[ci]
@@ -1320,7 +1462,7 @@ function drawWave() {
   if (onsets.value.length) {
     g.strokeStyle = 'rgba(255,214,138,.30)'
     for (const o of onsets.value) {
-      const x = xOf(o.t + offSec())
+      const x = xOf(o.t + (ensemble.value ? 0 : offSec()))
       if (x < 0 || x > w) continue
       g.beginPath(); g.moveTo(x, mid + mid * 0.5); g.lineTo(x, mid + mid * 0.62); g.stroke()
     }
@@ -1410,6 +1552,10 @@ function resetLineShifts() {
   cfg.lineShifts = []
   scheduleRebuild(0)
 }
+
+watch(() => cfg.offsetMs, () => {
+  if (ensemble.value && playing.value) startStrikes()
+})
 
 function applySuggested() {
   if (suggested.value === null) return
@@ -1753,6 +1899,13 @@ function loadCfgFrom(videoRow) {
   cfg.style = normalizeDropStyle(d.style)
   cfg.autoStyle = normalizeAutoStyle(d.autoStyle)
   // P2-78 多球：老作品缺 split/balls 按 auto（不回写），有 band 数据默认 B 档按声部
+  if (useDemoDuet(videoRow)) Object.assign(cfg.ensemble, { enabled: true, relay: true })
+  if (d.ensemble && typeof d.ensemble === 'object') {
+    const e = d.ensemble
+    Object.assign(cfg.ensemble, { enabled: e.enabled === true, relay: e.relay === true, input: e.input === 'score' ? 'score' : 'mix',
+      maxTracks: e.maxTracks === 4 || e.maxTracks === 3 ? e.maxTracks : 2,
+      edits: e.edits || {}, identity: e.identity, score: e.score, gains: e.gains || {}, sound: e.sound === true })
+  }
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
   // 只在内容变化时才赋新数组：否则 mount 时即触发 deep watch → 白跑一次 PUT 保存（无改动也写库）
@@ -1761,26 +1914,22 @@ function loadCfgFrom(videoRow) {
   cfgLoaded = true
 }
 
-function saveCfg() {
-  if (!cfgLoaded || !video.value?.id) return
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    saveTimer = 0
-    const drop = {
-      offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
-      lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
-      sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
-      ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
-      style: styleKey.value, autoStyle: cfg.autoStyle,
-      split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands,
-    }
-    // v3.37：stage 标记「这个作品是纸墙产的」，作品库据此画纸墙卡面（老作品编辑一次即升级）
-    api.videos.update(video.value.id, { config: { ...(video.value.config || {}), stage: 'drop', drop } })
-      .catch(() => { /* 保存失败不打断编辑 */ })
-  }, 700)
+function snapshotDrop() {
+  return {
+    offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
+    lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
+    sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
+    ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
+    style: styleKey.value, autoStyle: cfg.autoStyle,
+    split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands, ensemble: cfg.ensemble,
+  }
 }
 
-watch(cfg, saveCfg, { deep: true })
+// Avoid writing the hydrated config back as an edit. Later mutations
+// coalesce for 700ms, including changes to nested gains and manual edits.
+watch(cfg, () => {
+  if (cfgLoaded && video.value?.id) cfgWrites.schedule(snapshotDrop)
+}, { deep: true, flush: 'sync' })
 
 // 初始化歌词（v3.116）：在拿到节拍后、建台前统一处理三件事——
 // 1) 上传页开了「自动生成歌词」→ 按真实节拍生成合法氛围短句（不再 0 句）；
@@ -1892,6 +2041,10 @@ async function init() {
     prepareLyricsOnInit()
     // P2-78：节拍就绪后算声部归属（命中 bands_json 零下载；放在「正在对齐音乐节拍」阶段）
     splitBeats.value = toDropBeats(rhythmCache, durationMs)
+    if (!canDuet.value && duet.value) {
+      cfg.ensemble.enabled = false
+      cfg.ensemble.relay = false
+    }
     await loadBands()
     // 旧配置的禁用列表可能覆盖重算后的全部活跃带，确保界面和计划都至少保留一带。
     if (activeBands.value.length && !enabledBands.value.length) {
@@ -1934,7 +2087,8 @@ async function rebuild() {
   } catch (err) {
     progress.active = false
     stopElapsedTimer()
-    toast(`重建失败：${friendlyError(err)}`, 'error')
+    if (!stage) failStage(err, failContext())
+    else toast(`重建失败：${friendlyError(err)}`, 'error')
   } finally {
     loading.value = false
   }
@@ -1997,6 +2151,10 @@ function finishExportIdle() {
 }
 
 async function onExport() {
+  if (rebuildTimer) {
+    toast('正在更新编排，请等预览完成后再导出。')
+    return
+  }
   if (!stage || exporting.value || exportDisabled.value || silentBuilding.value || _building) return
   // P2-41：超域（快歌长句 / 字数 / 曲长）先拦住导出，给可读归因与缓解入口，不产出破片成片
   if (!frostGuard.value.ok) {
@@ -2111,7 +2269,8 @@ async function uploadCachedBlob() {
 async function persistExportDuration(ms) {
   if (!video.value?.id || !Number.isFinite(ms) || ms <= 0) return
   try {
-    const res = await api.videos.update(video.value.id, { config: { ...(video.value.config || {}), exportDurationMs: Math.round(ms) } })
+    await cfgWrites.flush()
+    const res = await cfgWrites.write({ exportDurationMs: Math.round(ms) })
     if (res?.video) video.value = { ...video.value, ...res.video }
   } catch { /* 时长回写失败不阻断导出；分享页回落歌曲时长并标「约」 */ }
 }
@@ -2145,7 +2304,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     const exportCtx = exportCanvas.getContext('2d')
     if (!exportCtx) throw new Error('导出画布初始化失败')
     const adapter = asExportEngine(stage, exportCtx, EXPORT.w, EXPORT.h, startSec, {
-      loopFadeMs: cfg.loop ? 500 : 0,
+      loopFadeMs: !ensemble.value && cfg.loop ? 500 : 0,
       durationMs: totalMs,
     })
     exportPhase.value = 'render'
@@ -2156,8 +2315,10 @@ async function runExport(pcInfo, heldAttempt, isHd) {
       audioUrl: song.value?.audioUrl,
       audioParts: song.value?.audioParts || null,
       durationMs: totalMs,
-      audioPadMs: Math.max(0, -startSec * 1000),
-      hits: [],
+      audioPadMs: Math.max(0, -(ensemble.value ? stageT0.value : startSec) * 1000),
+      ensemble: !!ensemble.value,
+      hitPadMs: Math.max(0, -startSec * 1000),
+      hits: ensembleSounds(ensemble.value, cfg.ensemble),
       format: exportFormat.value,
       highQuality: isHd,
       signal: exportCtrl?.signal,
@@ -2255,7 +2416,11 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     exporting.value = false
     loading.value = true
     loadingText.value = '正在恢复预览舞台…'
-    try { await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false }) } catch { /* 忽略 */ }
+    try {
+      await buildStage(PREVIEW, seed.value, { variants: 1, adoptSeed: false })
+    } catch (err) {
+      failStage(err, failContext())
+    }
     loading.value = false
   }
 }
@@ -2367,9 +2532,10 @@ function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
     at: Date.now(),
     video: { id: video.value?.id, title: title.value },
     song: { id: song.value?.id, title: song.value?.title, artist: song.value?.artist, durationMs },
+    ensemble: stage?.ensemble ? { ...stage.ensemble, sound: cfg.ensemble.sound } : null,
     exportInfo: {
       mime: blob.type, ext, width: EXPORT.w, height: EXPORT.h, fps: 30,
-      frames: pipe.frames || Math.round((totalMs / 1000) * 30),
+      frames: pipe.frames || 0,
       durationMs: totalMs, bytes: blob.size, encodeMs: pipe.encodeMs, pipeline: pipe.pipeline,
     },
     alignment: {
@@ -2386,7 +2552,7 @@ function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
       lost: lostEdits.value.length,
     },
     precheck: pc,
-    loop: cfg.loop, safe: cfg.safe, ambient: cfg.ambient,
+    loop: !ensemble.value && cfg.loop, safe: cfg.safe, ambient: cfg.ambient,
   })
   return { ...rep, at: rep.json.generatedAt ? Date.parse(rep.json.generatedAt) : Date.now(), startSec }
 }
@@ -2463,14 +2629,24 @@ function syncStickyHeight() {
 // 预扣兜底：关页瞬间用 keepalive fetch 发退款（身份走自定义 header，sendBeacon 带不了 header），
 // 浏览器确认离开后请求仍可完成；服务端另有 TTL 超时自动退还兜底（30 分钟，随本人下一次积分请求清扫）。
 function onBeforeUnload(e) {
-  if (!exporting.value) return
+  if (!exporting.value) {
+    if (saveState.value === 'pending' || saveState.value === 'failed') {
+      void cfgWrites.flush()
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    return
+  }
   if (activeHoldAttempt && video.value?.id) {
     api.exportRefundBeacon(video.value.id, activeHoldAttempt)
   }
   e.preventDefault(); e.returnValue = ''
 }
-onBeforeRouteLeave((to) => {
-  if (!exporting.value) return true
+onBeforeRouteLeave(async (to) => {
+  if (!exporting.value) {
+    await cfgWrites.flush()
+    return saveState.value !== 'failed' || window.confirm('设置尚未保存，离开会丢失本次修改。仍要离开吗？')
+  }
   leaving.value = true
   leavingTo = to
   return false
@@ -2498,6 +2674,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  analysisAbort.abort()
+  strikes.close()
   // 卸载兜底：预扣仍 held 时用 keepalive beacon 退款（普通 fetch 卸载时会被浏览器掐断）；幂等，与运行中退款不重复加积分。
   if (activeHoldAttempt && video.value?.id) {
     api.exportRefundBeacon(video.value.id, activeHoldAttempt)
@@ -2511,8 +2689,7 @@ onBeforeUnmount(() => {
   stopElapsedTimer()
   stopExportElapsedTimer()
   if (rebuildTimer) clearTimeout(rebuildTimer)
-  if (saveTimer) clearTimeout(saveTimer)
-  saveCfg()
+  if (saveState.value === 'pending') void cfgWrites.flush()
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onResize)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -2693,6 +2870,16 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        <div v-if="canDuet && stage && !loading && !exporting" class="wall-controls">
+          <button type="button" class="btn ghost sm" data-testid="wall-play" @click="togglePlay">
+            <Icon :name="playing ? 'pause' : 'play'" :size="14" />{{ playing ? '暂停' : '播放' }}
+          </button>
+          <button type="button" class="btn ghost sm" :aria-pressed="duet" data-testid="wall-duet"
+            @click="toggleDuet">
+            <i class="duet-pair" aria-hidden="true"></i>双球合奏
+          </button>
+          <span>{{ ensemble?.input === 'relay' ? '斜板弹跳 · 轮流接拍' : ensemble ? '动态合奏' : '按原编排' }}</span>
+        </div>
         <p v-if="stage && !loading && !exporting && !video?.resultUrl" class="stage-hint preview-first" data-testid="preview-first-hint">
           <b>先预览，满意再保存：</b>点播放 / 拖动进度条 / 换一套都可以；确认效果后点右上角「导出并保存」，才会开始编码并保存到作品库。
         </p>
@@ -2832,23 +3019,41 @@ onBeforeUnmount(() => {
           <div class="split-box" data-testid="split-card">
             <div class="row between">
               <h3>分球方式</h3>
-              <span class="dim" data-testid="split-current">{{ splitEffective === 'bands' ? `${ballsEffective} 颗球 · 按声部` : `${ballsEffective} 颗球 · 按数量` }}</span>
+              <span class="dim" data-testid="split-current">{{ duet && ensemble ? ensemble.events.length + ' 撞 · 双球合奏' : ensemble ? ensemble.events.length + ' 撞 · 动态合奏' : splitEffective === 'bands' ? `${ballsEffective} 颗球 · 按声部` : `${ballsEffective} 颗球 · 按数量` }}</span>
             </div>
             <div class="split-modes" role="radiogroup" aria-label="分球方式">
               <button
-                type="button" class="split-chip" :class="{ active: splitKey !== 'count' }"
-                :aria-checked="splitKey !== 'count'" role="radio"
+                type="button" class="split-chip" :class="{ active: !cfg.ensemble.enabled && splitKey !== 'count' }"
+                :aria-checked="!cfg.ensemble.enabled && splitKey !== 'count'" role="radio"
                 :disabled="loading || exporting" data-testid="split-auto" @click="setSplit('auto')"
               >自动 · 按声部</button>
               <button
-                type="button" class="split-chip" :class="{ active: splitKey === 'count' }"
-                :aria-checked="splitKey === 'count'" role="radio"
+                type="button" class="split-chip" :class="{ active: !cfg.ensemble.enabled && splitKey === 'count' }"
+                :aria-checked="!cfg.ensemble.enabled && splitKey === 'count'" role="radio"
                 :disabled="loading || exporting" data-testid="split-count" @click="setSplit('count')"
               >按数量</button>
+              <button type="button" class="split-chip" :class="{ active: duet }"
+                :aria-checked="duet" role="radio" data-testid="split-duet"
+                :disabled="loading || exporting || !canDuet" @click="!duet && toggleDuet()">双球合奏</button>
+              <button type="button" class="split-chip" :class="{ active: cfg.ensemble.enabled && !duet }"
+                :aria-checked="cfg.ensemble.enabled && !duet" role="radio" data-testid="split-ensemble"
+                :disabled="loading || exporting" @click="changeEnsemble({})">动态合奏 · 试验</button>
             </div>
 
-            <p v-if="splitFallback && !loading" class="hint tight" data-testid="split-fallback-note">{{ splitFallback }}</p>
-            <template v-if="splitEffective === 'bands'">
+            <p v-if="saveState === 'failed'" class="hint tight" role="alert" data-testid="drop-save-failed">
+              编排设置尚未保存，请检查网络。
+              <button type="button" class="btn ghost" @click="cfgWrites.flush()">重试保存</button>
+            </p>
+            <p v-else-if="cfg.ensemble.enabled && saveState" class="hint tight" role="status" data-testid="drop-save-state">
+              {{ saveState === 'pending' ? '正在保存编排设置…' : '编排设置已保存' }}
+            </p>
+            <EnsemblePanel v-if="cfg.ensemble.enabled" :inert="loading || exporting || silentBuilding"
+              :plan="ensemble" :settings="cfg.ensemble"
+              :sections="sections" :duration="durationMs" :time="Math.round(stageTimeAt(currentT) * 1000)"
+              :looping="!!audition" :message="ensembleNote"
+              @change="changeEnsemble" @listen="listenTo" @sound="setSound" />
+            <p v-if="!ensemble && splitFallback && !loading" class="hint tight" data-testid="split-fallback-note">{{ splitFallback }}</p>
+            <template v-if="!ensemble && splitEffective === 'bands'">
               <div v-if="activeBands.length <= 1" class="hint tight" data-testid="split-single-note">
                 本次起音集中在一个频段，用 1 颗球
               </div>
@@ -2873,7 +3078,7 @@ onBeforeUnmount(() => {
               </template>
             </template>
 
-            <div v-else class="balls-row" data-testid="balls-row">
+            <div v-else-if="!ensemble" class="balls-row" data-testid="balls-row">
               <span class="dim">球数</span>
               <button
                 type="button" class="ball-num" :class="{ active: cfg.balls === null }"
@@ -3038,7 +3243,8 @@ onBeforeUnmount(() => {
             首尾帧差 {{ precheck.loopDiff }} / 255
             <span :class="{ good: precheck.loopDiff < 24 }">{{ precheck.loopDiff < 24 ? '· 衔接顺滑' : '· 循环位会跳' }}</span>
           </div>
-          <label class="check">
+          <p v-if="ensemble" class="meta">合奏结束时，最后接拍的球落入杯中，画面淡出。</p>
+          <label v-else class="check">
             <input type="checkbox" v-model="cfg.loop">
             成片末尾 0.5s 淡回首帧（循环播放无缝）
           </label>
@@ -3139,6 +3345,9 @@ onBeforeUnmount(() => {
 .stage-col { display: flex; flex-direction: column; align-items: center; gap: 10px; position: sticky; top: 12px; }
 @media (max-width: 980px) { .stage-col { position: static; } }
 .stage-box { position: relative; justify-self: center; width: min(100%, 360px); aspect-ratio: 9 / 16; border-radius: 20px; overflow: hidden; background: #14121c; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+.wall-controls { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #afaabb; }
+.wall-controls button[aria-pressed="true"] { background: #342c48; border-color: #9f86dc; color: #f3eeff; }
+.duet-pair { width: 10px; height: 10px; border-radius: 50%; background: #ffc94f; box-shadow: 8px 0 #579bf7; margin-right: 9px; }
 .stage-canvas { display: block; width: 100%; height: 100%; }
 .stage-hint { max-width: 380px; margin: 0; font-size: 11px; line-height: 1.6; opacity: .55; text-align: center; }
 .stage-hint.preview-first { max-width: 460px; opacity: .9; color: #ffe2a8; padding: 7px 12px; border-radius: 10px; background: rgba(255,208,138,.08); border: 1px solid rgba(255,208,138,.22); }

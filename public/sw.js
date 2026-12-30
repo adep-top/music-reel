@@ -6,7 +6,7 @@
 //   - /assets/ 是 vite 带 hash 的产物，文件名变了自然是新 URL，不会读到旧的；
 //   - index.html 不在范围内，所以换版本时新 HTML 会指向新 hash 的资源，不会卡住页面。
 // 不碰 /api、不碰 /uploads：业务数据必须实时。
-const CACHE_VERSION = 'md-v20'   // P2-78 多球逐拍保留、碰撞余辉与球灯过渡
+const CACHE_VERSION = 'md-v27'   // 动态合奏
 const SCOPE = /^\/(marble-drop|assets)\//
 const MAX_ENTRIES = 120      // 每次发版会换一批 hash 文件，做个上限，超出删最早的（Cache.keys 保持插入顺序）
 
@@ -35,7 +35,9 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(CACHE_VERSION)
     const hit = await cache.match(req)
     if (hit) return hit
-    const res = await fetch(req)
+    // 新缓存第一次取无指纹的引擎脚本时，先向服务器确认 HTTP 缓存仍有效。
+    const engineCode = /^\/marble-drop\/.*\.(js|html)$/.test(url.pathname)
+    const res = await fetch(req, engineCode ? { cache: 'no-cache' } : undefined)
     if (res.ok && res.status === 200) {
       cache.put(req, res.clone()).then(() => trim(cache)).catch(() => {})
     }

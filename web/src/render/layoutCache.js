@@ -74,3 +74,11 @@ export function layoutCacheKey(fp, levelVer, ident) {
   const id = fpIdent(fp, ident)
   return `${LAYOUT_CACHE_PREFIX}${id}:v${levelVer}:${fp.lineCount}:${fp.secCount}:${fp.beatN}:${fp.durMs}:${cfgHash}`
 }
+
+export function ensembleSignature(plan, edits) {
+  if (!plan) return ''
+  const { identity, version, input, events, lives, tracks } = plan
+  return '|ensemble:' + simpleHash(JSON.stringify([identity, version, input,
+    tracks.map(t => [t.trackId, t.activeSpans]), events.map(e => [e.eventId, e.tMs, e.trackId, e.strength]),
+    lives.map(l => [l.lifeId, l.enterMs, l.releaseMs, l.exitMs]), edits]))
+}

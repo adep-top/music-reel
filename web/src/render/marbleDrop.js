@@ -11,6 +11,24 @@ const DEFAULTS = { w: 1080, h: 1920, shadowSize: 2048 }
 // 这里给一道可读超时；120s 覆盖长曲 312 拍首建（实测 ~9s）与慢机余量，超时归因「3D 引擎建台超时」。
 const BUILD_TIMEOUT_MS = 120000
 
+// 换版时父页和同源 iframe 可能来自不同缓存。写布局和编码前核对实际建出的球。
+export function assertEnsembleStage(plan, info, expectedVersion) {
+  const score = plan.ensemble
+  if (!score) return
+  const counts = new Map(score.tracks.map(t => [t.trackId, 0]))
+  for (const event of score.events) counts.set(event.trackId, counts.get(event.trackId) + 1)
+  const active = [...counts.values()].filter(n => n > 0)
+  const actual = info?.ensemble
+  if (info?.levelVersion >= 10 && (!expectedVersion || info.levelVersion === expectedVersion)
+      && actual?.input === score.input && actual.lives === score.lives.length
+      && actual.events === score.events.length && info.hits === score.events.length
+      && info.balls === plan.balls && info.balls === active.length
+      && info.ballHits?.length === active.length && active.every((n, i) => n === info.ballHits[i])) return
+  const err = new Error('合奏舞台与当前编排不一致，请刷新页面后重试。')
+  err.code = 'ENSEMBLE_MISMATCH'
+  throw err
+}
+
 function waitFor(check, { timeout = 60000, interval = 60 } = {}) {
   const t0 = performance.now()
   return new Promise((resolve, reject) => {
@@ -72,6 +90,7 @@ export class DropStage {
     this.size = size
     this.T0 = host.info.T0
     this.T1 = host.info.T1
+    this.ensemble = host.info.ensemble
     this.hits = host.info.hits
     this.secs = host.info.secs
     // P2-78 多球：球数与每颗球的外观/碰撞数（__dropTiming 观测用）

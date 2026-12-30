@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 4; // 120ms 边界、歌词与轨道不再删拍，旧锁版失效
+export const LEVEL_VERSION = 10; // 合奏按入射、出射速度定板面
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -162,6 +162,12 @@ export function selectHits(plan, beats, lyrics) {
   const start = plan.start ?? beats.first ?? 0;
   const end = plan.end ?? beats.last ?? beats.duration;
   const secAt = (t) => { let k = 0; while (k + 1 < secs.length && secs[k + 1].t <= t + 0.06) k++; return k; };
+  if (plan.ensemble) {
+    const { events, input } = plan.ensemble;
+    if ((input === 'mix' || input === 'relay') && (beats.uniformFallback || events.length !== beats.grid.length ||
+        events.some((e, i) => e.tMs !== Math.round(beats.grid[i].t * 1000)))) throw Error('合奏起音表已改变，请重新分析');
+    return events.map(e => ({ ...e, t: e.tMs / 1000, s: e.strength, sec: secAt(e.tMs / 1000) }));
+  }
   const normDensity = (d) => (d === 'half' || d === 'quarter' ? 'beat' : (d || 'beat'));
   // 默认每拍一碰：慢歌也不再自动补半拍（那一下往往没有对应的音）
   const auto = 'beat';
@@ -431,6 +437,21 @@ function startPos(k) {
  * · 某个声部 0 个音 → 该球不创建（不摆空球）。
  */
 export function splitBalls(plan, ev) {
+  if (plan.ensemble) {
+    if (!Array.isArray(plan.ensemble.tracks) || plan.ensemble.tracks.length > 4)
+      throw Error('当前最多展示四轨，请先分组或选择轨道');
+    const specs = plan.ensemble.tracks.map(track => ({ ...track, idx: [], radius: 1,
+      band: track.order, melody: track.trackId === 'lead' }));
+    const ids = new Set();
+    ev.forEach((e, i) => {
+      const sp = specs.find(b => b.trackId === e.trackId);
+      if (!sp || ids.has(e.eventId) || (i && e.t < ev[i - 1].t) || ev[sp.idx.at(-1)]?.t === e.t)
+        throw Error('合奏轨道或事件编号不合法');
+      ids.add(e.eventId);
+      sp.idx.push(i);
+    });
+    return specs.filter(sp => sp.idx.length).map((sp, id) => ({ ...sp, id }));
+  }
   const nRaw = Number(plan.balls);
   const N = clamp(Math.round(Number.isFinite(nRaw) && nRaw > 0 ? nRaw : 1), 1, 6);
   const bp = plan.split === 'bands' && Array.isArray(plan.ballPlan)
@@ -480,7 +501,302 @@ export function splitBalls(plan, ev) {
 
 // ---------------------------------------------------------------- 生成
 
+// Non-overlapping lanes bound the swept volumes even during entry, support
+// and free fall. All positions are evaluated from stage time, never integrated
+// from the previously rendered frame.
+const easeLane = u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+function lastAt(list, t, key) {
+  let lo = -1, hi = list.length;
+  while (hi > lo + 1) {
+    const m = (lo + hi) >> 1;
+    if (list[m][key] <= t) lo = m; else hi = m;
+  }
+  return lo;
+}
+// The wall is stationary. This descending reference is only a camera path
+// and a way to assign world heights once. Each lane needs headroom for
+// the ball below the previous shelf, including on 120 ms runs.
+const SHELF_GAP = 1.4;
+function wallPath(lives, events) {
+  const spans = [];
+  for (const l of lives.slice().sort((a,b) => a.start - b.start)) {
+    const prev = spans.at(-1);
+    if (prev && prev.end >= l.start) prev.end = Math.max(prev.end, l.end);
+    else spans.push({ start: l.start, end: l.end });
+  }
+  const path = [], last = new Map();
+  let y = 0, i = 0;
+  for (const {start,end} of spans) {
+    path.push({ t: start, y });
+    while (i < events.length && events[i].t < end) {
+      const t = events[i].t;
+      y -= 2.2 * (t - Math.max(path.at(-1).t, events[0].t));
+      let j = i;
+      while (j < events.length && events[j].t === t) {
+        y = Math.min(y, (last.get(events[j++].trackId) ?? Infinity) - SHELF_GAP);
+      }
+      while (i < j) last.set(events[i++].trackId, y);
+      path.push({ t, y });
+    }
+    y -= 2.2 * (end - path.at(-1).t);
+    path.push({ t: end, y });
+  }
+  return path;
+}
+function ensembleWall(path, t) {
+  const i = lastAt(path, t, 't');
+  if (i < 0) return path[0].y;
+  const a = path[i], b = path[i + 1];
+  return b ? a.y + (b.y - a.y) * (t - a.t) / (b.t - a.t) : a.y;
+}
+
+// Pick a route once, in wall space. Short runs can continue in the same
+// direction. At the lane boundary the next attack turns the ball back in.
+function ensembleRoute(life, hits, lane, swing, rnd, Y, d0) {
+  let side = rnd() < .5 ? d0 : -d0;
+  let x = side * (.5 + .48 * rnd()), y = Infinity;
+  let turns = 0, continuing = false;
+  for (const [j, id] of life.hitIds.entries()) {
+    const h = hits[id];
+    if (j) {
+      const prev = hits[life.hitIds[j - 1]];
+      const dt = h.t - prev.t;
+      const stride = clamp(dt * 2.5, .35, 1);
+      if (!continuing && (side * x > .48 || (side * x > -.25 && rnd() < .32))) {
+        side *= -1;
+        turns++;
+      }
+      const target = .55 + .42 * rnd();
+      // Break a run of alternating rebounds with a two-hop traverse.
+      const carry = !continuing && (rnd() < .32 || turns >= 4) && side * x < -.35;
+      continuing = carry;
+      if (carry) turns = 0;
+      const step = carry ? .38 + .43 * rnd() : target - side * x;
+      x += side * Math.min(step, stride * (1.32 + .68 * prev.acc));
+    }
+    h.x = lane + x * swing;
+    // Independent heights break the ladder pattern. Maintain the vertical
+    // clearance even when another voice forces the wall down in a hurry.
+    y = Math.min(y - SHELF_GAP, Y(h.t) + (rnd() - .5) * .76);
+    h.y = y;
+  }
+  const first = hits[life.hitIds[0]];
+  life.entryX = lane - Math.sign(first.x - lane) * swing * (.35 + .6 * rnd());
+  life.entryY = Y(life.start) + (life.opening ? 1.26 : 9);
+  life.exitX = lane - Math.sign(hits[life.hitIds.at(-1)].x - lane) * swing * .64;
+}
+
+// Arc is half g·dt². Use the original ball's gravity in the playable range.
+// For tight subdivisions and sustained notes, retime the parabola as a whole
+// to keep a visible takeoff and an in-frame apex. No mid-flight easing in XY.
+function ensembleFlights(life, hits, cup, Y) {
+  const entry = life.first - life.start;
+  const first = hits[life.hitIds[0]];
+  let vxIn = (first.x - life.entryX) / entry;
+  let vyIn = 2 * (first.y - life.entryY) / entry;
+  return life.hitIds.map((id, j) => {
+    const h = hits[id], next = hits[life.hitIds[j + 1]];
+    const landing = !next && cup.lifeId === life.lifeId;
+    const end = next ? next.t : landing ? cup.tLand : life.release;
+    const dt = end - h.t;
+    const dx = (next ? next.x : life.exitX) - h.x;
+    const endY = next ? next.y : landing ? cup.y + R : Math.min(h.y, Y(end));
+    const dy = endY - h.y;
+    const coast = dt > 2.1 || dy < -5.5;
+    const exiting = !next && !landing;
+    const minArc = exiting ? 1.4 * dt - dy : Math.max(2.65, .22 - 1.48 * dy);
+    const maxArc = 8 + 1.8 * h.acc + 1.1 * h.r2;
+    const arc = coast ? 0 : clamp(.5 * G * dt * dt, minArc, maxArc);
+    const vx = dx / (exiting ? life.end - h.t : dt);
+    const vy = coast ? 6 : (dy + arc) / dt;
+    // The same frictionless impulse construction as the original solo
+    // solver: the tangent velocity survives, the normal component flips.
+    const ax = vx - vxIn, ay = vy - vyIn;
+    const impulse = Math.hypot(ax, ay);
+    h.vin = [vxIn, vyIn];
+    h.vout = [vx, vy];
+    h.nx = ax / impulse;
+    h.ny = ay / impulse;
+    h.dir = Math.sign(vx);
+    // Centre the support under the contact, leaving room for both pins.
+    h.off = clamp(.42 * h.nx / (h.ny * PROPS.bar.rad * h.s), -.58, .58);
+    vxIn = vx;
+    vyIn = coast ? -10 : (dy - arc) / dt;
+    return { id, t: h.t, end, vx, vy, arc, coast, landing, exiting, endY };
+  });
+}
+
+function generateEnsemble(plan, ev, beats, seed, d0, items) {
+  const specs = splitBalls(plan, ev), rnd = mulberry32(seed);
+  const lives = plan.ensemble.lives.map(l => ({
+    ...l, start: l.enterMs / 1000, first: l.firstHitMs / 1000,
+    release: l.releaseMs / 1000, end: l.exitMs / 1000,
+  }));
+  const windows = wallPath(lives, ev);
+  const Y = t => ensembleWall(windows, t);
+  const hits = new Array(ev.length), groups = [], obst = [], smp = [];
+  // Keep entire flights disjoint, including both ends of an inclined plate.
+  const pitch = [0, 0, 2.62, 1.86, 1.44][specs.length];
+  const swing = [0, 1.86, .81, .48, .30][specs.length];
+  const barScale = [0, 1, .83, .65, .5][specs.length];
+  const balls = specs.map((sp, k) => {
+    const lane = (k - (specs.length - 1) / 2) * pitch;
+    const own = lives.filter(l => l.trackId === sp.trackId);
+    const indices = new Map(own.map(l => [l.lifeId, l]));
+    const hs = sp.idx.map(i => {
+      const e = ev[i], life = indices.get(e.lifeId);
+      if (!life || e.t < life.first || e.t >= life.release) throw Error('合奏事件与出场区间不匹配');
+      (life.hitIds ||= []).push(i);
+      const h = hits[i] = {
+        id: i, eventId: e.eventId, lifeId: e.lifeId, t: e.t, sec: e.sec, ball: k,
+        acc: e.s, prop: 'bar', fixed: true,
+        motif: plan.sections[e.sec].prop,
+        s: (sp.melody ? .82 : 1.08) * barScale,
+        r1: rnd(), r2: rnd(), color: sp.color,
+      };
+      return h;
+    });
+    for (const l of own) ensembleRoute(l, hits, lane, swing, rnd, Y, d0);
+    return { ...sp, lane, lives: own, hits: hs, n: hs.length };
+  });
+  for (const h of hits) {
+    const tMs = Math.round(h.t * 1000);
+    if (groups.at(-1)?.tMs !== tMs) groups.push({ tMs, hitIds: [], acc: 0 });
+    const group = groups.at(-1);
+    h.group = groups.length - 1;
+    group.hitIds.push(h.id);
+    group.acc = Math.max(group.acc, h.acc);
+  }
+  const finale = hits[groups.at(-1).hitIds[0]];
+  const last = lives.find(l => l.lifeId === finale.lifeId);
+  const tLand = last.release + .42;
+  const cup = { x: last.exitX, y: Y(tLand) - 1.7 - R, tLand, lifeId: last.lifeId, ball: finale.ball };
+  for (const b of balls) {
+    for (const l of b.lives) l.segments = ensembleFlights(l, hits, cup, Y);
+    b.segs = b.lives.flatMap(l => l.segments);
+  }
+  for (const h of hits) {
+    obst.push(setGeom(h));
+    // Horizontal projection of the rotated enamel, pins and inset badge.
+    // cx lies .05 below the striking face, the badge extends down to .49.
+    const tilt = Math.abs(h.nx);
+    const plank = h.cr * h.ny + .19 * tilt;
+    const badge = h.motif === 'star' ? Math.min(.25, h.cr) * h.ny + .44 * tilt : 0;
+    h.reach = Math.abs(h.cx - h.x) + Math.max(plank, badge, h.cr);
+  }
+  const lv = {
+    seed, d0, T0: -(plan.lead ?? 2.2), T1: Math.max(beats.duration, tLand + 1.25, ...lives.map(l => l.end + .3)),
+    beat: 60 / beats.bpm, hits, hitGroups: groups, windows, balls, ballCount: balls.length, segs: balls[0].segs,
+    rails: [], gate: null, loop: null, cup, items, obst, smp, split: 'ensemble',
+    ensemble: { input: plan.ensemble.input, tracks: balls.length, lives: lives.length, events: hits.length,
+      groups: groups.length, unisons: groups.filter(g => g.hitIds.length > 1).length },
+    pen: 0, penCross: 0, soft: 0, violations: 0,
+  };
+  attachEnsemble(lv);
+  // The lane bound covers all t. Sample the path separately to reserve
+  // lettering space, including the incoming and outgoing portions.
+  for (const b of balls) {
+    for (const other of balls) if (other !== b) {
+      const reach = Math.max(...other.hits.map(h => Math.abs(h.x - other.lane) + h.reach));
+      if (Math.abs(other.lane - b.lane) < reach + R + swing) lv.penCross++;
+    }
+    for (const l of b.lives) for (let t = l.start; t < l.end; t += 1/30) {
+      const p = b.sampleAt(t);
+      if (p) smp.push({ x: p.x, y: p.y, a: p.id, b: p.id });
+    }
+  }
+  lv.violations = lv.penCross;
+  return lv;
+}
+
+function attachEnsemble(lv) {
+  const { hits, cup, balls } = lv;
+  const Y = t => ensembleWall(lv.windows, t);
+  lv.wallAt = Y;
+  for (const b of balls) {
+    b.sampleAt = t => {
+      const l = b.lives[lastAt(b.lives, t, 'start')];
+      if (!l || t >= l.end) return null;
+      const first = hits[l.hitIds[0]];
+      const clear = R + .14;
+      let phase = 'enter', x, y, z = ZB, id = first.id;
+      if (t < l.first) {
+        const u = (t - l.start) / (l.first - l.start);
+        x = l.entryX + (first.x - l.entryX) * u;
+        y = first.y + (l.entryY - first.y) * (1 - u * u);
+        z += clear * easeLane((y - first.y) / .48);
+      } else {
+        const seg = l.segments[lastAt(l.segments, t, 't')], h = hits[seg.id];
+        id = h.id;
+        const dt = seg.end - h.t, elapsed = Math.min(t, seg.end) - h.t;
+        const u = elapsed / dt;
+        phase = t >= l.release ? 'exit' : 'flight';
+        x = h.x + seg.vx * (seg.landing ? elapsed : t - h.t);
+        y = h.y + seg.vy * elapsed - seg.arc * u * u;
+        if (seg.coast) {
+          // A voice can sustain while the other descends many floors.
+          // Clear the lip, coast in front of the wall and rejoin the
+          // approach without adding a contact to the audio timeline.
+          const back = dt - elapsed, blend = Math.min(.48, dt * .45);
+          // One broad arc relative to the moving frame, not a stationary
+          // ball or a succession of extra bounces during a long sustain.
+          const cruise = Y(t) + .54 + (5.4 + 1.6 * h.acc) * u * (1 - u);
+          y += (cruise - y) * easeLane(elapsed / blend);
+          y += (seg.endY + 10 * back - y) * easeLane(1 - back / blend);
+        }
+        // Move out in depth as the ball rises, then stay in front of the
+        // bracket until the final descent. Never translate the shelf.
+        const lift = easeLane(Math.max(elapsed / .14, u / .24, (y - h.y) / .48));
+        const approach = seg.exiting ? 1 : easeLane((y - seg.endY) / .48);
+        z += clear * lift * approach;
+        if (t >= seg.end && seg.exiting) {
+          const fall = t - seg.end;
+          y -= (seg.coast ? 10 : 2 * seg.arc / dt - seg.vy) * fall + 13 * (fall / (l.end - seg.end)) ** 2;
+        }
+      }
+      const active = b.activeSpans[lastAt(b.activeSpans, t * 1000, 'startMs')];
+      const sounding = !!active && t * 1000 < active.endMs;
+      const energy = sounding ? (b.envelope[Math.floor(t * 10)] ?? 70) / 100 : 0;
+      return { x, y, z, phase, id, lifeId: l.lifeId, energy, spin: (l.entryX - x) / R };
+    };
+    b.posAt = t => { const p = b.sampleAt(t); return p ? [p.x, p.y] : [b.lane, Y(t) + 20]; };
+    b.spinAt = t => b.sampleAt(t)?.spin ?? 0;
+  }
+  lv.posAt = balls[0].posAt;
+  lv.spinAt = balls[0].spinAt;
+  lv.hitBefore = t => lastAt(hits, t, 't');
+  lv.groupAt = t => lv.hitGroups[hits[lv.hitBefore(t)]?.group];
+  lv.secAt = t => Math.max(0, lastAt(lv.secs, t, 't0'));
+  // Each lane envelope includes all possible landings, approach bars
+  // and flights. Its extent is constant during a phrase so dense runs do
+  // not pan the lens back and forth. Fade the envelope, never chase exits.
+  const bounds = balls.map(b => Math.max(...b.hits.map(h => Math.abs(h.x - b.lane) + Math.max(h.reach, R))));
+  lv.framingAt = t => {
+    let left = 0, right = 0, lo = 0, hi = 0;
+    for (const b of balls) {
+      const i = lastAt(b.lives, t + .6, 'start');
+      const l = b.lives[i];
+      if (!l) continue;
+      const weight = easeLane((t + .6 - l.start) / .6) * (1 - easeLane((t - l.release) / .85));
+      left = Math.min(left, b.lane * weight);
+      right = Math.max(right, b.lane * weight);
+      lo = Math.min(lo, (b.lane - bounds[b.id]) * weight);
+      hi = Math.max(hi, (b.lane + bounds[b.id]) * weight);
+    }
+    const x = (left + right) * .72;
+    // Keep a margin for pitch, yaw and the outer edge of a contact.
+    const reach = Math.max(hi - x, x - lo);
+    const punchScale = 1 - .75 * easeLane((reach - 2.35) / .45);
+    const distance = .91 + .09 * easeLane((reach - 1.55) / .8)
+      + .14 * easeLane((reach - 2.38) / .46);
+    return { x, y: Y(t), distance, punchScale };
+  };
+  lv.camAt = t => { const f = lv.framingAt(t); return [f.x, f.y]; };
+  return lv;
+}
+
 function generate(plan, ev, beats, seed, d0, items) {
+  if (plan.ensemble) return generateEnsemble(plan, ev, beats, seed, d0, items);
   let rnd = mulberry32(seed);
   const secs = plan.sections;
   const S = secs.length;
@@ -569,8 +885,42 @@ function generate(plan, ev, beats, seed, d0, items) {
     }
   }
 
+  // 不改变旧版每跳 9 点的统计。多球另按路程采样，包含端点、入场和滑轨。
+  // 最大道具半径 0.56，含板厚和球半径仍小于 1。按 y 分桶只需查相邻三行。
+  // 记录每次追加到的桶，段落重试时按相反顺序撤销，避免复用失败布局的点。
+  const pathLog = [], rows = new Map();
+  const track = (k, x, y) => {
+    const row = Math.floor(y);
+    if (!rows.has(row)) rows.set(row, []);
+    const bucket = rows.get(row);
+    bucket.push({ k, x, y });
+    pathLog.push(bucket);
+  };
+  // 抛物线的速度上界取两端较大值，每步最多移动 0.1。预留 0.05 的半步余量。
+  const clearance = R * 0.9 + 0.05;
+  const stepsFor = (v, dt) => {
+    const speed = Math.hypot(v[0], Math.max(Math.abs(v[1]), Math.abs(v[1] - G * dt)));
+    return Math.max(10, Math.ceil(dt * speed / 0.1));
+  };
+  const crosses = (o, k) => {
+    for (let row = Math.floor(o.y) - 1; row <= Math.floor(o.y) + 1; row++) {
+      const pts = rows.get(row);
+      if (!pts) continue;
+      for (const p of pts) {
+        if (p.k !== k && Math.abs(o.x - p.x) < 1 && surfDist(o, p.x, p.y) < clearance) return true;
+      }
+    }
+    return false;
+  };
   const addFlight = (k, t0, dt, p, v, a, b) => {
     segsAll[k].push({ kind: 0, t0, t1: t0 + dt, x: p[0], y: p[1], vx: v[0], vy: v[1] });
+    if (NB > 1) {
+      const n = stepsFor(v, dt);
+      for (let j = 0; j <= n; j++) {
+        const t = dt * j / n;
+        track(k, p[0] + v[0] * t, p[1] + v[1] * t - 0.5 * G * t * t);
+      }
+    }
     for (let j = 1; j <= 9; j++) {
       const s = dt * j / 10;
       smp.push({ x: p[0] + v[0] * s, y: p[1] + v[1] * s - 0.5 * G * s * s, a, b });
@@ -579,6 +929,27 @@ function generate(plan, ev, beats, seed, d0, items) {
   const pathHits = (p, v, dt, a) => {
     let c = 0;
     const q0 = Math.max(0, obst.length - 140);
+    if (NB > 1) {
+      // 先排除飞行包围盒外的道具。跨球按路程细查，同球沿用九点采样。
+      const x1 = p[0] + v[0] * dt, y1 = p[1] + (v[1] - G * dt * 0.5) * dt;
+      const xLo = Math.min(p[0], x1) - 1, xHi = Math.max(p[0], x1) + 1;
+      const yLo = Math.min(p[1], y1) - 1, yHi = p[1] + Math.max(0, v[1]) ** 2 / (2 * G) + 1;
+      const n = stepsFor(v, dt);
+      for (let q = obst.length - 1; q >= q0; q--) {
+        const o = obst[q];
+        if (o.id === a || o.x < xLo || o.x > xHi || o.y < yLo || o.y > yHi) continue;
+        const foreign = o.id >= 0 && ev[o.id].ball !== ev[a].ball;
+        const steps = foreign ? n : 10;
+        for (let j = 1; j < steps; j++) {
+          const t = dt * j / steps, x = p[0] + v[0] * t, y = p[1] + (v[1] - G * t * 0.5) * t;
+          if (Math.abs(o.x - x) < 1 && Math.abs(o.y - y) < 1 && surfDist(o, x, y) < (foreign ? clearance : R * 0.95)) {
+            c += foreign ? 4 : 1;
+            break;
+          }
+        }
+      }
+      return c;
+    }
     for (let j = 1; j <= 9; j++) {
       const s = dt * j / 10, x = p[0] + v[0] * s, y = p[1] + v[1] * s - 0.5 * G * s * s;
       for (let q = obst.length - 1; q >= q0; q--) {
@@ -596,7 +967,7 @@ function generate(plan, ev, beats, seed, d0, items) {
       if (b.id !== a && Math.hypot(o.x - b.x, o.y - b.y) < (o.r + b.r) * 0.95 + 0.04) c++;
     }
     for (let q = smp.length - 1; q >= s0; q--) {
-      if (surfDist(o, smp[q].x, smp[q].y) < R * 0.95) { c++; break; }
+      if (Math.abs(o.x - smp[q].x) < 2 && Math.abs(o.y - smp[q].y) < 2 && surfDist(o, smp[q].x, smp[q].y) < R * 0.95) { c++; break; }
     }
     return c;
   };
@@ -606,6 +977,7 @@ function generate(plan, ev, beats, seed, d0, items) {
     rails.push(rail);
     segsAll[k].push({ kind: 1, t0: rail.t0, t1: rail.t1, rail: rails.length - 1 });
     rail.pts.forEach((q, j) => {
+      if (NB > 1) track(k, q.x, q.y);
       if (j % 3) return;
       obst.push({ id: rid, x: q.x + q.nx * 0.3, y: q.y + q.ny * 0.3, r: 0.1 });
       smp.push({ x: q.x, y: q.y, a: rid, b: rid });
@@ -613,7 +985,7 @@ function generate(plan, ev, beats, seed, d0, items) {
   };
 
   // 一段 = 这一段里所有球按全局时间序各走一步；版间擅长/重试把**所有球**的状态一起回滚
-  const genSection = (oi) => {
+  const genSection = (oi, attempt) => {
     const kSec = order[oi], sec = secs[kSec];
     let bad = 0;
     const i0 = first[kSec], i1 = last[kSec];
@@ -692,12 +1064,18 @@ function generate(plan, ev, beats, seed, d0, items) {
         if (rest > 1e-3) segsAll[s.k].push({ kind: 2, t0: s.t - gap, t1: s.t - dt1, x: s.pos[0], y: s.pos[1] });
         // 入画那一段也挑一条不穿别人道具的路（原来只有一段固定弹道，多球后别人可能已经在墙上摆好了东西）
         let pick = null;
+        // 重试时在同样安全的入场路线间按种子换位，给后面的球留出空间。
+        const vary = NB > 1 && attempt > 0;
         for (const dd of [dirIn, -dirIn]) {
-          for (const dx of [1.5, 2.1, 1.1]) {
+          for (const dx of (vary ? [1.5, 2.1, 1.1, 0.6, 2.7] : [1.5, 2.1, 1.1])) {
             for (const drop of [1.0, 1.5, 0.6]) {
               const cvx = dd * dx / dt1, cvy = (-drop + 0.5 * G * dt1 * dt1) / dt1;
-              const hitsN = pathHits(s.pos, [cvx, cvy], dt1, id);
-              const cost = hitsN * 100 + (dd !== dirIn ? 6 : 0) + Math.abs(dx - 1.5) + Math.abs(drop - 1.0);
+              let hitsN = pathHits(s.pos, [cvx, cvy], dt1, id);
+              if (NB > 1) {
+                const end = proxy(id, [s.pos[0] + dd * dx, s.pos[1] - drop], sh, 1);
+                hitsN += spotHits(end, id) + Number(crosses(end, s.k));
+              }
+              const cost = hitsN * 100 + (vary ? rnd() : (dd !== dirIn ? 6 : 0) + Math.abs(dx - 1.5) + Math.abs(drop - 1.0));
               if (!pick || cost < pick.cost) pick = { cvx, cvy, cost };
             }
           }
@@ -716,18 +1094,17 @@ function generate(plan, ev, beats, seed, d0, items) {
       // 多球按声部分配时某颗球可能静默好几秒：别用一条 6 秒抛物线把球甩到 y=-500、
       // 把镜头拖进空白，改成停在原处，到下一拍前 0.9 s 再短距入画。
       let flightStart = e.t;
-      if (NB > 1 && !arrived && !final) {
-        const jNext = nextOfBall[i];
-        if (jNext >= 0 && ev[jNext].t - e.t > 1.2) {
-          const rest = ev[jNext].t - e.t - 0.9;
-          segsAll[s.k].push({ kind: 2, t0: e.t, t1: e.t + rest, x: s.pos[0], y: s.pos[1] });
-          flightStart = e.t + rest;
-          s.t = flightStart;
-        }
+      const toRail = s.k === 0 && j >= 0 && ev[j].sec !== kSec && secs[ev[j].sec].rail;
+      if (NB > 1 && !toRail && j >= 0 && ev[j].t - e.t > 1.2) {
+        const rest = ev[j].t - e.t - 0.9;
+        segsAll[s.k].push({ kind: 2, t0: e.t, t1: e.t + rest, x: s.pos[0], y: s.pos[1] });
+        flightStart = e.t + rest;
+        s.t = flightStart;
       }
 
       // ② 这一拍落在哪：反解下一段弹道（落点 = 球碰到的道具位置），顺便给这句歌词让出横带
       let best = null, strict = NB > 1;   // 多球：候选一律做穿模/落位检查（单球保持旧口径，逐点一致）
+      const off = NB > 1 ? (rnd() - 0.5) * 0.5 : null;
       const consider = (c) => {
         const ax = c.vx - s.vin[0], ay = c.vy - s.vin[1], al = Math.hypot(ax, ay) || 1;
         c.nx = ax / al; c.ny = ay / al;
@@ -745,6 +1122,11 @@ function generate(plan, ev, beats, seed, d0, items) {
           if (nextY > 3) c.cost += Math.min(120, (nextY - 3) * 40);
         }
         if ((c.force || strict || c.cost < 1000) && (!best || c.cost < best.cost)) {
+          if (NB > 1) {
+            // 落点的临时水平外形不足以反映实际碰撞角度。
+            const shape = setGeom({ id, prop, x: s.pos[0], y: s.pos[1], nx: c.nx, ny: c.ny, off, s: sh.smin });
+            if (crosses(shape, s.k)) c.cost += 3000;
+          }
           c.cost += 1000 * pathHits(s.pos, [c.vx, c.vy], c.dt, id);
           if (c.spot) c.cost += 1000 * c.spot(c);
         }
@@ -780,7 +1162,7 @@ function generate(plan, ev, beats, seed, d0, items) {
         // 这颗球唱完了（不是全曲最后一拍）：往下掉出画面（主球落杯，其余球滑出视口）
         const pref = s.pos[0] > s.xc ? 1 : -1;
         for (const dn of [pref, -pref]) {
-          for (const [ci, dx] of [1.6, 2.3].entries()) {
+          for (const [ci, dx] of [1.6, 2.3, 0.6, 3.2].entries()) {
             for (const [di, vy] of [2.0, 0.6].entries()) {
               const drop = 9.5, dt = (vy + Math.sqrt(vy * vy + 2 * G * drop)) / G;
               // 下滑出画面这一路也要避开墙上的道具（它会穿过半个场地，不检查就会从别人道具里穿过去）
@@ -788,7 +1170,7 @@ function generate(plan, ev, beats, seed, d0, items) {
             }
           }
         }
-      } else if (s.k === 0 && ev[j].sec !== kSec && secs[ev[j].sec].rail) {
+      } else if (toRail) {
         // 主球要滑进下一条轨道：先把这一跳落到轨道入口
         const gapRail = ev[j].t - e.t;
         const pref = s.pos[0] > s.xc + 0.5 ? -1 : s.pos[0] < s.xc - 0.5 ? 1 : dirIn;
@@ -817,47 +1199,46 @@ function generate(plan, ev, beats, seed, d0, items) {
         let pd = (s.prevDur >= P.flipDur || s.run >= P.maxRun) ? -dirIn : dirIn;
         if (s.pos[0] - s.xc > P.W) pd = -1; else if (s.pos[0] - s.xc < -P.W) pd = 1;
         const jit = 0.92 + rnd() * 0.3;
-        const runSearch = () => {
-        search:
-        for (const dd of [pd, -pd]) {
-          const flip = dd !== dirIn;
-          for (let di = 0; di < 5; di++) {
-            for (let xi = 0; xi < 5; xi++) {
-              const dx = clamp(P.u * dt, P.dxMin, P.dxMax) * [1, 1.25, 0.8, 0.6, 1.5][xi] * (flip ? jit : 1);
-              // 长音（两次碰撞隔得久）：落差加大，不让球弹回去太高（最多升 0.9）撞到上面的道具
-              const rise = 0.5 * G * dt * dt - VUP * dt;
-              let drop = Math.max(P.k * dt, flip ? P.dropFlip : P.dropRun, rise) * [1, 1.3, 1.7, 2.3, 3][di];
-              const band = bandAt.get(id);
-              if (band) drop = Math.max(drop, band * [1, 1.06, 0.94, 1.12, 1.2][di]);      // 给歌词让出一条横带
-              else if (!flip && rise <= 0) drop = Math.min(drop, 0.7 * 0.5 * G * dt * dt);
-              const vx = dd * dx / dt, vy = (-drop + 0.5 * G * dt * dt) / dt;
-              const dist = Math.hypot(dx, drop);
-              const np = proxy(j, [s.pos[0] + dd * dx, s.pos[1] - drop], nsh, sizeFor(nsh, dist));
-              consider({
-                dt, vx, vy, dd, flip, dist, np,
-                cost: (dd !== pd ? 40 : 0) + di * 4 + xi,
-                spot: () => spotHits(np, id),
-              });
-              if (best.cost === 0) break search;
+        const runSearch = (wide) => {
+          const spans = wide ? [0.45, 1.75, 2, 0.7, 1.1] : [1, 1.25, 0.8, 0.6, 1.5];
+          search:
+          for (const dd of [pd, -pd]) {
+            const flip = dd !== dirIn;
+            for (let di = 0; di < 5; di++) {
+              for (let xi = 0; xi < 5; xi++) {
+                const dx = clamp(P.u * dt, P.dxMin, P.dxMax) * spans[xi] * (flip ? jit : 1);
+                // 长音（两次碰撞隔得久）：落差加大，不让球弹回去太高（最多升 0.9）撞到上面的道具
+                const rise = 0.5 * G * dt * dt - VUP * dt;
+                let drop = Math.max(P.k * dt, flip ? P.dropFlip : P.dropRun, rise) * [1, 1.3, 1.7, 2.3, 3][di];
+                const band = bandAt.get(id);
+                if (band) drop = Math.max(drop, band * [1, 1.06, 0.94, 1.12, 1.2][di]);      // 给歌词让出一条横带
+                else if (!flip && rise <= 0) drop = Math.min(drop, 0.7 * 0.5 * G * dt * dt);
+                const vx = dd * dx / dt, vy = (-drop + 0.5 * G * dt * dt) / dt;
+                const dist = Math.hypot(dx, drop);
+                const np = proxy(j, [s.pos[0] + dd * dx, s.pos[1] - drop], nsh, sizeFor(nsh, dist));
+                consider({
+                  dt, vx, vy, dd, flip, dist, np,
+                  cost: (dd !== pd ? 40 : 0) + di * 4 + xi,
+                  spot: () => spotHits(np, id) + (NB > 1 && crosses(np, s.k) ? 3 : 0),
+                });
+                if (best.cost === 0) break search;
+              }
             }
           }
-        }
         };
-        runSearch();
-        // 多球时这一跳已经落到「不理想」的解上（挡板太陡 / 弹道穿过墙上的东西）：按「必须不穿模」再搜一遍。
-        // 单球不重搜——保持与旧版逐点一致，N=1 的成片不许因为多球改动而变。
-        if (best.cost >= 500 && NB > 1) { best = null; runSearch(); }
+        runSearch(false);
+        // 首轮未找到可行解时才扩展横向跨度，保留已找到的较优解。
+        if (NB > 1 && best.cost >= 500) runSearch(true);
       }
 
       if (best.cost >= 500) bad++;
       const h = {
         id, ball: s.k, t: e.t, x: s.pos[0], y: s.pos[1], vin: s.vin, vout: [best.vx, best.vy], nx: best.nx, ny: best.ny,
         sec: kSec, i: i - i0, prop, level: e.level, vocal: !!e.vocal, acc: clamp(Math.max(e.lo, e.s * (e.vocal ? 0.75 : 0.6)), 0, 1),
-        off: (rnd() - 0.5) * 0.5, s: sizeFor(sh, Math.min(s.dPrev, best.dist ?? 9)), r1: rnd(), r2: rnd(),
+        off: off ?? (rnd() - 0.5) * 0.5, s: sizeFor(sh, Math.min(s.dPrev, best.dist ?? 9)), r1: rnd(), r2: rnd(),
       };
       hits.push(h);
       if (obst.length && obst[obst.length - 1].id === id) obst[obst.length - 1] = setGeom(h); else obst.push(setGeom(h));
-      const toRail = s.k === 0 && j >= 0 && ev[j].sec !== kSec && secs[ev[j].sec].rail;
       addFlight(s.k, flightStart, best.dt, s.pos, h.vout, id, final ? -1 : toRail ? -3 - order[oi + 1] : j >= 0 ? j : -1 - s.k);
       s.pos = [s.pos[0] + best.vx * best.dt, s.pos[1] + best.vy * best.dt - 0.5 * G * best.dt * best.dt];
       s.vin = [best.vx, best.vy - G * best.dt];
@@ -882,12 +1263,13 @@ function generate(plan, ev, beats, seed, d0, items) {
 
   // 逐段快照/重试：快照要包含**所有球**的状态与所有池的长度，重试才是同一输入同一版
   const snapshot = () => ({
-    hits: hits.length, rails: rails.length, obst: obst.length, smp: smp.length,
+    hits: hits.length, rails: rails.length, obst: obst.length, smp: smp.length, pathLog: pathLog.length,
     segs: segsAll.map((a) => a.length),
     st: st.map((s) => ({ cur: s.cur, pos: s.pos.slice(), d: s.d, vin: s.vin.slice(), t: s.t, xc: s.xc, dPrev: s.dPrev, run: s.run, prevDur: s.prevDur, out: s.out })),
   });
   const restore = (sn) => {
     hits.length = sn.hits; rails.length = sn.rails; obst.length = sn.obst; smp.length = sn.smp;
+    while (pathLog.length > sn.pathLog) pathLog.pop().pop();
     segsAll.forEach((a, k) => { a.length = sn.segs[k]; });
     st.forEach((s, k) => {
       const q = sn.st[k];
@@ -901,15 +1283,25 @@ function generate(plan, ev, beats, seed, d0, items) {
     const attempt = (a) => {
       restore(snap);
       rnd = mulberry32(seed * 131 + oi * 17 + a * 7919);
-      return genSection(oi);
+      return genSection(oi, a);
     };
-    let bestA = 0, bestBad = 1e9, bad = 0;
+    // 软违规相同时优先选择最少跨球相交的布置。按可缩到的最小外形复核，
+    // 避免把尚可通过缩放解决的冲突算进去，不重复加到 soft 或 pen。
+    let bestA = 0, bestBad = Infinity, bestCross = Infinity, bad, cross;
     for (let a = 0; a < 14; a++) {
       bad = attempt(a);
-      if (bad < bestBad) { bestBad = bad; bestA = a; }
-      if (!bad) break;
+      if (bad > bestBad) continue;
+      cross = 0;
+      if (NB > 1) {
+        for (let i = snap.hits; i < hits.length; i++) {
+          const h = hits[i];
+          if (crosses(setGeom({ ...h, s: PROPS[h.prop].smin }), h.ball)) cross++;
+        }
+      }
+      if (bad < bestBad || cross < bestCross) { bestBad = bad; bestCross = cross; bestA = a; }
+      if (!bad && !cross) break;
     }
-    if (bad !== bestBad) bad = attempt(bestA);
+    if (bad !== bestBad || cross !== bestCross) bad = attempt(bestA);
     soft += bad;
   }
 
@@ -961,26 +1353,15 @@ function generate(plan, ev, beats, seed, d0, items) {
   const owner = new Map();
   for (const h of hits) owner.set(h.id, h.ball);
   // 多球的弹道与道具交错生成：后放的道具可能正好压在别的球已经画好的弹道上（生成时看不到）。
-  // 只收缩道具尺寸、不动碰撞时刻与接触点，把跨球穿模修掉；单球不进这段，逐点保持旧版。
+  // 只缩有冲突的道具，在第一个可用尺寸停下，接触点和时间不动。
   if (NB > 1) {
-    const foreign = smp.filter((s) => s.a >= 0);
-    for (let pass = 0; pass < 2; pass++) {
-      let changed = false;
-      for (const h of hits) {
-        const sh = PROPS[h.prop];
-        if (h.s <= sh.smin + 1e-6) continue;
-        const near = foreign.filter((s) => owner.get(s.a) !== h.ball && Math.abs(s.x - h.cx) < 1.6 && Math.abs(s.y - h.cy) < 1.6);
-        if (!near.length) continue;
-        let good = h.s;
-        for (let step = 1; step <= 8; step++) {
-          const cand = sh.smin + (h.s - sh.smin) * (1 - step / 8);
-          const o = setGeom({ ...h, s: cand });
-          if (near.some((s) => surfDist(o, s.x, s.y) < R * 0.9)) continue;
-          good = cand;
-        }
-        if (good < h.s - 1e-6) { h.s = good; setGeom(h); changed = true; }
+    for (const h of hits) {
+      if (!crosses(setGeom(h), h.ball)) continue;
+      const size = h.s;
+      for (let step = 1; step <= 8; step++) {
+        h.s = size + (PROPS[h.prop].smin - size) * step / 8;
+        if (!crosses(setGeom(h), h.ball)) break;
       }
-      if (!changed) break;
     }
   }
   const finalObst = obst.filter((o) => o.id < 0);
@@ -1004,7 +1385,7 @@ function generate(plan, ev, beats, seed, d0, items) {
     if (!(s.a >= 0)) continue;          // 轨道 / 挡销的采样不属于任何一颗球（a<0），不计球与球的穿模
     const bk = owner.get(s.a);
     for (const o of finalObst) {
-      if (o.id < 0) continue;
+      if (o.id < 0 || Math.abs(o.x - s.x) > 1 || Math.abs(o.y - s.y) > 1) continue;
       const ow = owner.get(o.id);
       if (ow === undefined || ow === bk) continue;
       if (surfDist(o, s.x, s.y) < R * 0.9) { penCross++; break; }
@@ -1050,6 +1431,7 @@ function triArr(src, K) {
 }
 
 export function attach(lv) {
+  if (lv.ensemble) return attachEnsemble(lv);
   registerPics(lv.pics);
   const { T0, T1 } = lv;
   const balls = lv.balls && lv.balls.length
@@ -1214,7 +1596,16 @@ function decorate(lv, plan, manifest) {
       for (const [tx, k] of [[alt, 0.92], [text, 0.8], [alt, 0.76]]) {
         if (!tx || dc.c >= 0.2) continue;
         const b = place(tx, size * k, ax, ay, search);
-        if (b.c > dc.c + 0.08) dc = b;
+        if (b.c > dc.c + 0.08 || (lv.ballCount > 1 && o.kind === 'lyric' && b.ok && !dc.ok)) dc = b;
+      }
+    }
+    // 多球占满行首附近的空间时，在同一镜头内再检查下半屏，仍保留原行的起音。
+    if (lv.ballCount > 1 && o.kind === 'lyric' && !dc.ok) {
+      const cy = lv.camAt(o.t + 0.3)[1];
+      for (const tx of [text, twoLines(text)]) {
+        if (!tx || dc.ok) continue;
+        const b = place(tx, size * 0.8, ax, cy, { ...o, xr: 2.8, yr: 4 });
+        if (b.c > dc.c) dc = b;
       }
     }
     decals.push(dc);
@@ -1235,7 +1626,8 @@ function decorate(lv, plan, manifest) {
         for (const dc of decals) {
           if (Math.abs(dc.y - y) < dc.hh + hh + 0.5 && Math.abs(dc.x - x) < dc.hw + hw + 0.6) c = Math.min(c, -0.5);
         }
-        const score = Math.min(c, cap) - 0.14 * Math.hypot(gx, gy * 1.2);
+        const score = Math.min(c, cap) - 0.14 * Math.hypot(gx, gy * 1.2)
+          + (lv.ballCount > 1 && o.kind === 'lyric' && c > 0.05 ? 1 : 0);
         if (!best || score > best.score) best = { score, x, y, c };
       }
     }
@@ -1243,7 +1635,23 @@ function decorate(lv, plan, manifest) {
   };
 
   const c0 = lv.camAt(lv.T0);
-  if (plan.title) {
+  // Keep lyrics below the active balls. Opening lettering sits above them.
+  const caption = (text, kind, t, tEnd, size, dy, color) => {
+    const width = Math.max(2, textWidth(text));
+    size = Math.min(size, 4.9 / width);
+    const [x, y] = lv.camAt(t);
+    decals.push({ text, kind, t, tEnd, size, dy, color, x, y: y + dy,
+      hw: width * size / 2, hh: size * .62, rot: 0, ok: true });
+  };
+  const credits = (text, sub, t, end, color, y = -2.65) => {
+    if (end <= t) return;
+    caption(text, 'title', t, end, .78, y, color);
+    if (sub) caption(sub, 'sub', t, end, .37, y - .78);
+  };
+  const phrases = lv.ensemble ? lv.items.filter(i => i.kind !== 'cta') : [];
+  if (plan.title && lv.ensemble) {
+    credits(plan.title, plan.subtitle ?? plan.artist, lv.T0, Math.min(1.5, phrases[0]?.t0 ?? Infinity), plan.titleColor, 2.65);
+  } else if (plan.title) {
     const size = clamp(4.6 / Math.max(2, textWidth(plan.title)), 0.5, 1.5);
     const tt = put(plan.title, size, c0[0], c0[1] + 2.6, { xr: 0.8, yr: 1.2, cap: 1.6, rot: -0.05, kind: 'title', cx: c0[0], color: plan.titleColor });
     const sub = plan.subtitle ?? plan.artist;
@@ -1257,7 +1665,10 @@ function decorate(lv, plan, manifest) {
     n++;
   }
   const ending = plan.ending === false ? null : { text: plan.title, sub: plan.artist, ...(plan.ending || {}) };
-  if (ending?.text && lv.cup) {
+  if (ending?.text && lv.cup && lv.ensemble) {
+    const start = Math.max(lv.cup.tLand + .15, phrases.at(-1)?.t1 ?? 0);
+    if (lv.T1 - start > .5) credits(ending.text, ending.sub, start, lv.T1, ending.color, 2.35);
+  } else if (ending?.text && lv.cup) {
     const cu = lv.cup;
     const size = ending.size ?? clamp(3.2 / Math.max(2, textWidth(ending.text)), 0.45, 0.9);
     const tt = put(ending.text, size, cu.x, cu.y + 2.7, { t: cu.tLand + 0.15, xr: 1.6, yr: 1.2, cap: 1.2, kind: 'title', color: ending.color, cx: lv.camAt(lv.T1)[0] });
@@ -1265,11 +1676,20 @@ function decorate(lv, plan, manifest) {
   }
 
   // 整句歌词：写在上下两个道具之间空出来的那条横带里，唱到的时候弹出来
+  let phraseIndex = 0;
   for (const it of lv.items || []) {
     const sec = lv.secs[lv.secAt((it.t0 + it.t1) / 2)];
     const color = it.color || (it.kind === 'cta' ? (/关注|订阅/.test(it.rows[0].text) ? '#74c0fc' : /藏/.test(it.rows[0].text) ? '#ffd43b' : '#ffa8b8') : sec.accent);
     const ic = it.kind === 'cta' ? CTA_ICON : 0;      // 提示前面带一个小图标（爱心 / 加号），占一个多字宽
     if (it.hit === undefined && it.kind === 'cta') continue;      // 提示没挑到宽敞的横带就不写，不往道具旁边挤
+    if (lv.ensemble) {
+      const next = phrases[++phraseIndex];
+      const end = Math.min(it.t1, next?.t0 ?? Infinity);
+      for (const [i, row] of it.rows.entries()) {
+        caption(row.text, 'lyric', Math.min(row.t, Math.max(it.t0, end - .18)), end, .48, -2.8 + ((it.rows.length - 1) / 2 - i) * .69, color);
+      }
+      continue;
+    }
     if (it.hit === undefined) {      // 没挑到合适的落差：退回老办法，挤在道具旁边
       const c = lv.camAt(it.t0 + 0.3);
       for (const [r, row] of it.rows.entries()) put(row.text, Math.min(it.size, 0.44), c[0], c[1] + 1.2 - r * 0.7, { t: row.t, color, xr: 1.6, yr: 2.4, cx: c[0], kind: 'lyric' });
@@ -1309,8 +1729,20 @@ function decorate(lv, plan, manifest) {
   if (manifest) {
     const used = {};
     let side = rnd() < 0.5 ? 1 : -1;
+    // Reserve the full lane for the fixed shelves and moving ball. Include depth
+    // parallax and use the sticker's full rotating diagonal below.
+    const lanes = lv.ensemble && lv.balls.map(b => ({
+      x: b.lane, reach: Math.max(...b.hits.map(h => Math.abs(h.x - b.lane) + Math.max(R, h.reach))),
+    }));
+    const relay = lv.ensemble?.input === 'relay';
     const clearAt = (x, y) => {
       let c = 1e9;
+      // With a known alternating route, use the swept path rather than
+      // excluding both entire columns. Allow for depth parallax and spin.
+      if (relay) {
+        near(path, y, 4, p => { c = Math.min(c, Math.hypot(p[0]-x, p[1]-y) - R - .36); });
+        near(obst, y, 4, p => { c = Math.min(c, Math.hypot(p[0]-x, p[1]-y) - p[2] - .35); });
+      } else if (lanes) for (const lane of lanes) c = Math.min(c, Math.abs(lane.x - x) - lane.reach - .26);
       near(obst, y, 4, b => { c = Math.min(c, Math.hypot(b[0] - x, b[1] - y) - b[2]); });
       for (let i = stickers.length - 1; i >= Math.max(0, stickers.length - 12); i--) {
         const s = stickers[i];
@@ -1322,6 +1754,20 @@ function decorate(lv, plan, manifest) {
     // 循环片：最后一次碰撞之后是一段空墙（落回开头），那里不贴贴纸，开头那一屏的副本由 scene.js 照搬
     const win = stickerSamplingWindow({ plan, T0: lv.T0, T1: lv.T1, loop: !!lv.loop, lastHitT: lv.loop?.tLeave })
     const tStick = win.tStick, yStick = lv.loop ? hits[hits.length - 1].y - 1.2 : -1e9;
+    // Anchor the opening with the same illustrated night stickers as
+    // the lyric-driven paper wall. Recheck against the actual seeded path.
+    if (relay && lv.secs[0].stickers?.includes('night')) {
+      for (const [name, x, y, r] of [
+        ['meteor', -2.68, 4.02, .85], ['star', 2.40, 3.95, .49],
+        ['fireflyjar', -2.53, 1.16, .76], ['nightwindow', 0, -1.48, .76],
+        ['owl', -2.55, -5.18, .69], ['stars', 2.58, -3.86, .76],
+      ]) {
+        const f = manifest.night?.find(icon => icon.file.endsWith('/' + name + '.webp'));
+        const size = Math.min(r, clearAt(x,y) / 1.14);
+        if (f && size > .35) stickers.push({ file:f.file, x, y, r:size, ar:f.w/f.h,
+          rot:x > 0 ? -.08 : .12, hit:-1, tw:0 });
+      }
+    }
     for (let tm = win.T0 + 0.2; tm < win.tStick; tm += win.every) {
       const sec = lv.secs[lv.secAt(tm)];
       const names = [].concat(sec.stickers || []).filter(s => manifest[s]?.length);
@@ -1332,7 +1778,7 @@ function decorate(lv, plan, manifest) {
       for (const sd of [side, -side]) {
         for (let gy = -1.6; gy <= 1.6; gy += 0.4) {
           for (let gx = 1.3; gx <= 2.9; gx += 0.4) {
-            const x = c[0] + sd * gx, y = c[1] - 0.8 + gy;
+            const x = c[0] + sd * (relay ? gx - .16 : lanes ? gx + .12 : gx), y = c[1] - 0.8 + gy;
             if (y < yStick) continue;
             const cl = clearAt(x, y);
             const score = Math.min(cl, 1.15) - 0.12 * Math.abs(gy) - 0.1 * Math.abs(gx - 2.2) - (sd !== side ? 0.25 : 0);
@@ -1348,7 +1794,8 @@ function decorate(lv, plan, manifest) {
       let idx;
       do idx = Math.floor(rnd() * list.length); while (used[set].includes(idx) && used[set].length < list.length);
       used[set].push(idx);
-      const r = clamp(best.cl * 0.92, 0.5, sec.stickerSize ?? 1.0);
+      const r = lanes ? Math.min(best.cl / (Math.SQRT2 * 1.13), sec.stickerSize ?? 1)
+        : clamp(best.cl * 0.92, 0.5, sec.stickerSize ?? 1.0);
       const f = list[idx];
       // 找最近的一次碰撞，被球震一下
       let hb = -1, hd = 1e9;
@@ -1444,7 +1891,7 @@ function ctaItems(plan, lyrics, ev) {
 export async function buildLevel(plan, beats, manifest, lyrics, pics, director = null, onProgress = null) {
   registerPics(pics);
   const ev = selectHits(plan, beats, lyrics);
-  if (ev.length < 2) throw new Error('可用的拍点太少，检查 plan.sections 的时间和 beats.json');
+  if (ev.length < (plan.ensemble ? 1 : 2)) throw new Error('可用的拍点太少，检查 plan.sections 的时间和 beats.json');
   const mode = plan.lyricMode || 'wall';      // wall = 写在墙上（默认）；hud = 画面下方卡拉OK；none = 不显示
   const lyr = lyrics && mode === 'wall' ? lyricItems(lyrics, plan) : [];
   // 歌词只借用同球相邻两跳间的横带。密集段没有空间时由 decorate 在道具旁寻位，保留全部碰撞。
@@ -1498,6 +1945,7 @@ export async function buildLevel(plan, beats, manifest, lyrics, pics, director =
     await yieldTask()
   }
   const lv = best;
+  if (lv.ensemble && lv.penCross) throw Error('合奏空间不足，请校对分轨或切换分球方式');
   // 诊断：实际跑了几版、预算多少、入选版号、是否锁定版、旧 deadlineMs 是否被忽略、逐版违规数
   // （线上 `__dropTiming` 与巡检靠这几个数判断「建台慢」是版数问题还是引擎问题）
   lv.build = {

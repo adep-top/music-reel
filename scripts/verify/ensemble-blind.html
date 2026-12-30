@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动态合奏 · 盲听标注 __SEAT__</title>
+<style>
+:root{--ink:#182640;--dim:#556682;--paper:#f6f7f9;--rule:#d8dfe8;--teal:#00796f;--amber:#a65310}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+main{max-width:1060px;margin:auto;padding:24px 24px 48px}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:.03em}h2{font-size:17px}p,small{color:var(--dim);font-size:13px}
+button,.button,select,input{font:inherit;color:inherit;background:white;border:1px solid var(--rule);border-radius:9px;padding:8px 14px;min-height:42px}
+button,select,.button{cursor:pointer}button:not(:disabled):hover,.button:hover{border-color:#7895ad;filter:brightness(.97)}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #db9519;outline-offset:2px}
+.row,header,.tools,.choices{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+.brand{display:flex;align-items:center;gap:14px}.mark{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:3px;background:var(--ink)}
+.mark i{background:#7ae1cb;width:3px;border-radius:4px;height:12px}.mark i:nth-child(2){height:24px}.mark i:nth-child(3){height:18px}.mark i:nth-child(4){height:29px}
+.primary{background:var(--ink);color:white;border-color:transparent;font-weight:600}.pill{display:inline-block;border-radius:20px;padding:3px 12px;font-size:14px;background:#d9f1ec;color:#095d57}
+#status{margin:12px 0;font-size:13px;min-height:21px;overflow-wrap:anywhere}#status.error{color:#af330e}
+.deck{background:#182640;color:#f6ffff;padding:20px 24px;border-radius:18px}.deck small{color:#b2c6de}.deck button,.deck select{background:#223653;color:white;border-color:#455a76}
+.deck #play{color:#102540;background:#8ae5d0;min-width:98px;border-color:#8ae5d0;font-weight:700}
+.clock{font:600 22px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+#wave{width:100%;height:157px;display:block;touch-action:none;cursor:crosshair;margin:6px 0}
+#seek{width:100%;height:16px;min-height:0;padding:0;accent-color:#81e2ca;cursor:pointer;margin:4px 0 12px}
+.box{margin-top:16px;border:1px solid var(--rule);border-radius:16px;background:white;padding:18px 23px}
+progress{height:8px;accent-color:var(--teal);width:130px}
+.choices{margin:14px 0 10px}.choices button{flex:1;min-width:96px;font-weight:600;padding:11px 5px}.choices kbd{font:13px monospace;opacity:.75;margin-right:7px}
+[data-role=lead]{background:#e2f6f1;color:#00675f;border-color:#bee5dc}[data-role=backing]{background:#fff1dd;color:var(--amber);border-color:#f9d7aa}
+[aria-pressed=true]{box-shadow:inset 0 0 0 2px currentColor}
+input[type=number]{width:106px;padding:8px}input[type=checkbox]{min-height:0;accent-color:var(--teal)}label{cursor:pointer}#ranges{margin:14px 0 0}
+.track{display:flex;align-items:center;gap:12px;font-size:13px;margin:6px 0}.track span{width:58px}.rail{position:relative;height:12px;background:#edf1f6;border-radius:5px;flex:1;overflow:hidden}.rail b{position:absolute;height:100%;background:var(--color)}
+#chips{display:flex;gap:5px;flex-wrap:wrap;margin:12px 0;max-height:155px;overflow:auto}#chips button{font-size:13px;min-height:32px;padding:3px 9px}
+#edit{margin-top:12px}details{margin:14px 0}summary{cursor:pointer;color:var(--dim);font-size:14px}details p{margin-top:8px}#save{min-width:110px}
+@media(max-width:650px){main{padding:14px 12px 36px}h1{font-size:21px}.mark{width:38px;height:38px}.box,.deck{padding:14px 13px}.row,.choices,.tools{gap:7px}button,select,.button{font-size:14px;padding:8px 10px}.choices button{min-width:80px}.choices kbd,progress{display:none}#wave{height:143px}#edit input{width:88px;font-size:14px}header .tools{width:100%}header .tools button{flex:1}#status{margin:10px 0}.clock{font-size:19px}}
+</style></head>
+<body><main>
+<header><div class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+<div><h1>合奏盲听 <span class="pill">评审 __SEAT__</span></h1><p>只听原曲，独立判断声部</p></div></div>
+<div class="tools"><button id="load">继续标注</button><input type="file" id="file" accept=".json" hidden><button id="undo" disabled>撤销</button><button class="primary" id="save">保存草稿</button></div></header>
+<p role="status" id="status">进度只保留在当前页。请下载草稿，下次点「继续标注」载入。</p>
+<div class="deck">
+<div class="row spread"><div><span id="clock" class="clock"></span> <small id="duration"></small></div><small id="window"></small></div>
+<canvas id="wave" aria-label="原曲局部波形，点击定位最近起音，拖动框选区间"></canvas>
+<input id="seek" aria-label="全曲定位" type="range" min="0" step="1" value="0">
+<div class="row spread"><div class="row"><button id="play">▶ 播放</button><button id="repeat">循环此击</button>
+<select id="speed" aria-label="播放速率"><option value="1">1.0×</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select></div>
+<small>点波形选起音，拖动选区间</small></div>
+</div>
+<section class="box">
+<div class="row spread"><h2>01　起音归属</h2><div class="row"><progress id="progress"></progress><small id="count"></small></div></div>
+<div class="row spread" style="margin-top:12px"><strong id="event"></strong><div class="row"><button id="prev">上一击</button><button id="next">下一击</button><button id="skip">下个未标</button></div></div>
+<div class="choices"><button data-role="lead"><kbd>1</kbd>主旋律</button><button data-role="backing"><kbd>2</kbd>伴奏</button><button data-role="?"><kbd>3</kbd>听不清</button></div>
+<div class="row spread"><small id="summary"></small><label><input type="checkbox" id="advance" checked> 标完自动前进</label></div>
+</section>
+<section class="box">
+<div class="row spread"><h2>02　声部活动区间</h2><small>可同时标记两条声部。长音标到声音消失为止。</small></div>
+<div class="row" id="edit"><select id="lane" aria-label="区间类型"></select>
+<input aria-label="开始秒数" id="start" type="number" min="0" step=".001" value="0">至
+<input aria-label="结束秒数" id="end" type="number" min="0" step=".001" value="1">秒
+<button id="in">记起点</button><button id="out">记终点</button><button id="listen">试听区间</button><button id="add" class="primary">添加</button></div>
+<div id="ranges"></div><div id="chips"></div>
+<label><input id="confirmed" type="checkbox"> 我已核对整曲的延音、休止、过渡与不确定区间</label>
+</section>
+<details><summary>标注口径与快捷键</summary>
+<p>把最能连成主句的起音标为主旋律，把低音、和弦或铺底标为伴奏。不要只凭高低音判断。听不出单一归属时选「听不清」。可用左右键换起音，数字 1、2、3 标注，空格循环此击。</p>
+<p>先选声部，再按起止秒数添加发声区间。相邻或重叠的同类区间会合并，点时间标签的 × 删除。进退过渡只从同屏评测中扣除，听不清的区间也会从归属及活动评测中扣除。核对完所有起音和区间后下载标注文件。</p></details>
+<audio preload="auto" id="audio"></audio>
+</main><script>/*ENTRY*/</script></body></html>

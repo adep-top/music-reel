@@ -24,7 +24,7 @@
 <script type="module">
   // 宿主页：把「关卡构建 → 3D 逐帧渲染」封成一个纯函数式画布，供父页面（Vue）逐帧调用。
   // 时间 t 是音乐时间（秒，片头导入段为负），画面是 t 的纯函数，所以可以任意跳帧、逐帧导出。
-  import { buildLevel, attach, enableProfile } from './js/level.js'
+  import { buildLevel, attach, enableProfile, LEVEL_VERSION } from './js/level.js'
   import { Stage } from './js/scene.js'
 
   const canvas = document.getElementById('stage')
@@ -67,8 +67,10 @@
             .map((e) => ({ name: e.name.split('/').pop(), start: +e.startTime.toFixed(2), end: +e.responseEnd.toFixed(2), dur: +e.duration.toFixed(2) }))
         } catch { bootRes = [] }
         this.info = {
+          levelVersion: LEVEL_VERSION,
           T0: level.T0, T1: level.T1, hits: level.hits.length, secs: level.secs.length,
           // M3 多球：球数与每颗球的外观/碰撞数（父页面 __dropTiming 观测用）
+          ensemble: level.ensemble || null,
           balls: level.ballCount,
           ballHits: level.balls.map((b) => b.n),
           ballInfo: level.balls.map((b) => ({

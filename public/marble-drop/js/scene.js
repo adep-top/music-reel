@@ -97,11 +97,19 @@ function shapeTextures() {
   return tex;
 }
 
-function ballTextures(hex) {
+function ballTextures(hex, pattern) {
   const base = new THREE.Color(hex), dark = base.clone().multiplyScalar(0.38), light = base.clone().lerp(new THREE.Color('#ffffff'), 0.55);
   const css = (c) => '#' + c.getHexString(THREE.SRGBColorSpace);
   const W = 512, H = 256;
   const bands = (g, width, color) => {
+    if (pattern && pattern !== 'stripe') {
+      const n = pattern === 'rib' ? 9 : pattern === 'double' ? 2 : 1;
+      for (let i = 1; i <= n; i++) {
+        g.fillStyle = color;
+        g.fillRect(0, H * i / (n + 1) - width * .28, W, width * .56);
+      }
+      return;
+    }
     g.strokeStyle = color; g.lineWidth = width; g.lineCap = 'butt';
     for (let i = -3; i < 8; i++) {
       g.beginPath(); g.moveTo(i * 128 + 20, -10);
@@ -176,7 +184,9 @@ function decalMesh(d, font, trash, dark = false) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(d.x, d.y, 0.02);
   m.rotation.z = d.rot || 0;
-  m.receiveShadow = true;
+  // VSM also puts shadow receivers into the depth pass. A foreground
+  // caption would otherwise cast its entire transparent canvas rectangle.
+  m.receiveShadow = !(d.dy < 0);
   m.renderOrder = 2;
   return m;
 }
@@ -590,7 +600,7 @@ export class Stage {
     this._ballGeo = ballGeo;
     this.balls = ballSpecs.map((b) => {
       const colorHex = b.color || baseBallColor;
-      const tex = ballTextures(colorHex);
+      const tex = ballTextures(colorHex, b.pattern);
       const group = new THREE.Group();
       const spin = new THREE.Group();
       const mesh = new THREE.Mesh(ballGeo, new THREE.MeshPhysicalMaterial({
@@ -635,7 +645,7 @@ export class Stage {
     if (lv.pics) await loadPics(lv.pics, [...new Set(lv.hits.map(h => h.prop))]);
     const propOpts = { awaken: this.hitStyle === 'awaken', dark: isDark };
     const addProp = (h) => {
-      const p = makeProp(h, lv.secs[h.sec].palette, propOpts);
+      const p = makeProp(h, lv.ensemble ? [h.color] : lv.secs[h.sec].palette, propOpts);
       p.theta = p.group.rotation.z;
       p.cull = { obj: p.group, x: h.x, y: h.y, r: 1.2, on: false };
       this.cull.push(p.cull);
@@ -675,7 +685,8 @@ export class Stage {
     const addDecal = (d) => {
       const wallHex = d.t !== undefined ? (lv.secs[lv.secAt(d.t)]?.wall || meta.wall) : (lv.secs[0]?.wall || meta.wall);
       const m = decalMesh(d, font, this.trash, isDark || isDarkHex(wallHex));
-      this.cull.push({ obj: m, x: d.x, y: d.y, r: d.hw + 1, on: false });
+      if (d.dy !== undefined) root.add(m);
+      else this.cull.push({ obj: m, x: d.x, y: d.y, r: d.hw + 1, on: false });
       return { d, m };
     };
     // v3.58：setLevel 细分（geo / 字体等待 / 贴纸等待）默认就记，不依赖 ?profile=1；
@@ -804,6 +815,17 @@ export class Stage {
     const fxs = this.fxState(t);
     // 每颗球各自查表取位置与自转（N=1 时即 lv.posAt / lv.spinAt，与旧版一致）
     for (const b of this.balls) {
+      if (lv.ensemble) {
+        const state = b.spec.sampleAt(t);
+        b.group.visible = !!state;
+        b.lifeId = state?.lifeId;
+        if (state) {
+          b.group.position.set(state.x, state.y, state.z);
+          b.spin.rotation.z = state.spin;
+          b.mat.emissiveIntensity = .2 + .56 * state.energy;
+        }
+        continue;
+      }
       const p = b.spec.posAt ? b.spec.posAt(t) : [0, 0];
       b.group.position.set(p[0], p[1], ZB);
       b.spin.rotation.z = b.spec.spinAt ? b.spec.spinAt(t) : 0;
@@ -830,7 +852,8 @@ export class Stage {
     this.hemi.intensity = 0.9 * (0.6 + 0.4 * light) * (1 + 0.9 * fxs.bolt);
 
     // 镜头：跟着平滑后的球走，慢慢左右晃；重拍轻轻推一下
-    const [cx, cy] = lv.camAt(t);
+    const frame = lv.ensemble ? lv.framingAt(t) : null;
+    const [cx, cy] = frame ? [frame.x, frame.y] : lv.camAt(t);
     const co = meta.camera || {};
     const yaw = (co.yaw ?? 0.17) * Math.sin(this.sway[0] * t + 0.4) + v.yaw;
     const pitch = (co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch;
@@ -842,14 +865,15 @@ export class Stage {
     if (hi >= 0) {
       const h = lv.hits[hi], age = t - h.t;
       ownerBall = this.ballById.get(h.ball) || this.balls[0] || null;
-      if (h.acc > 0.45) {
+      if (lv.ensemble) punch = frame.punchScale * co.punch * lv.groupAt(t).acc * Math.exp(-age / .11);
+      else if (h.acc > 0.45) {
         const mul = ownerBall && ownerBall.melody ? 2 : 1;
         punch = (co.punch ?? 0.014) * h.acc * mul * Math.exp(-age / 0.11);
       }
     }
     // 多球视距适度拉远：dist = base × (1 + 0.10 × (ballCount − 1))；N=1 系数为 1，与旧版一致
     const bc = lv.ballCount || this.balls.length;
-    const distFactor = 1 + 0.10 * (bc - 1);
+    const distFactor = frame ? frame.distance : 1 + 0.10 * (bc - 1);
     const tx = cx + v.dx, ty = cy - 0.9 + v.dy, tz = 0.5, dist = this.dist / v.zoom * (1 - punch) * distFactor;
     const cam = this.camera;
     cam.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), tz + dist * Math.cos(yaw) * Math.cos(pitch));
@@ -862,7 +886,10 @@ export class Stage {
     this.sun.target.updateMatrixWorld();
 
     // 单盏球灯：N=1 即旧版固定在球上；多球跟随最近碰撞归属球，换球后 0.16s 内从上一颗平滑过渡（不再瞬移跳变）
-    if (this.ballLight) {
+    if (lv.ensemble) {
+      // Emissive surfaces and simultaneous local glows provide the lighting.
+      this.ballLight.intensity = 0;
+    } else if (this.ballLight) {
       const ob = ownerBall || this.balls[0];
       if (ob) {
         const bl = this.ballLight;
@@ -888,6 +915,7 @@ export class Stage {
 
     const spanX = 9 * Math.max(1, cam.aspect) + 4;
     for (const c of this.cull) {
+      // Cull outside the camera margin, independently of event time.
       const on = Math.abs(c.x - tx) < spanX + c.r && Math.abs(c.y - ty) < 12 + c.r;
       if (on !== c.on) { c.on = on; if (on) this.root.add(c.obj); else this.root.remove(c.obj); }
     }
@@ -895,7 +923,7 @@ export class Stage {
     // 刮风下雨时道具跟着风轻轻晃（没风的时候正好回到原位）
     const sway = fxs.wind * (0.6 + 0.4 * Math.sin(0.8 * t));
     for (const list of [this.props, this.ghosts]) {
-      for (const p of list) if (p.cull.on) p.group.rotation.z = p.theta + (sway ? sway * 0.045 * Math.sin(t * (3.2 + 2 * p.hit.r2) + p.hit.r1 * 40) : 0);
+      for (const p of list) if (p.cull.on && !p.hit.fixed) p.group.rotation.z = p.theta + (sway ? sway * 0.045 * Math.sin(t * (3.2 + 2 * p.hit.r2) + p.hit.r1 * 40) : 0);
     }
 
     // 道具反应
@@ -925,6 +953,12 @@ export class Stage {
       // 太阳这类会一直慢慢转的道具：在画面附近的都跟着 t 转（副本按“下一圈的时间”转，和第一帧对得上）
       for (const p of this.props) if (p.cull.on && !p.live && p.hit.prop === 'sun') p.update(100, t);
       for (const p of this.ghosts) if (p.cull.on && p.hit.prop === 'sun') p.update(100, t - this.period);
+    }
+    if (lv.ensemble) {
+      for (let i = active.length - 1; i >= 0; i--) {
+        const h = active[i].p.hit;
+        if (this.ballById.get(h.ball).lifeId !== h.lifeId) active.splice(i, 1);
+      }
     }
     active.sort((m, n) => m.age - n.age);
     // 动态彩色 3D PointLight 照墙（plan.hitLight = true 时激活）
@@ -999,6 +1033,7 @@ export class Stage {
         const h = lv.hits[i], age = t - h.t;
         if (age < 0) continue;
         if (age > 0.9) break;
+        if (lv.ensemble && this.ballById.get(h.ball).lifeId !== h.lifeId) continue;
         const m = this.afterglows[gi++];
         const ub = age / 0.9;
         const bb = this.ballById.get(h.ball) || this.balls[0];
@@ -1011,6 +1046,19 @@ export class Stage {
     }
     for (; gi < this.afterglows.length; gi++) this.afterglows[gi].visible = false;
 
+    // Keep the larger wall decorations clear of active lettering.
+    let captionWidth = 0;
+    if (lv.ensemble) for (const { d, m } of this.decals) {
+      if (d.dy === undefined) continue;
+      m.visible = t >= d.t && t < d.tEnd;
+      if (!m.visible) continue;
+      const fade = Math.min(.13, (d.tEnd - d.t) * .25);
+      const k = (d.kind === 'title' && d.t === lv.T0 ? 1 : smooth(d.t, d.t + fade, t)) * (1 - smooth(d.tEnd - fade, d.tEnd, t));
+      m.position.set(cx, cy + d.dy, d.dy < 0 ? ZB + .12 : .02);
+      m.scale.setScalar(.94 + .06 * k);
+      m.material.opacity = k;
+      if (d.dy < 0) captionWidth = Math.max(captionWidth, (d.hw + .15) * k);
+    }
     // 贴纸被附近的碰撞震一下
     for (const { s, g } of this.stickers) {
       let rot = s.rot, sc = 1;
@@ -1019,17 +1067,25 @@ export class Stage {
         if (age > 0 && age < 1.5) { rot += wob(age, 0.16 * (s.tw > 0.5 ? 1 : -1), 17, 4.5); sc += 0.13 * Math.exp(-age * 6); }
       }
       if (sway) rot += sway * 0.1 * Math.sin(t * (4.5 + 3 * s.tw) + s.tw * 50);      // 贴纸被风吹得一掀一掀
+      if (captionWidth) {
+        const dx = Math.max(0, Math.abs(s.x - cx) - captionWidth);
+        const dy = Math.max(0, Math.abs(s.y - cy + 2.9) - .9);
+        sc *= smooth(.06, s.r * 1.6 + .25, Math.hypot(dx, dy));
+      }
       g.rotation.z = rot;
       g.scale.setScalar(sc);
     }
     // 歌词关键词：唱到的时候弹出来
     for (const { d, m } of this.decals) {
+      if (d.dy !== undefined) continue;
       if (d.t === undefined) { m.visible = true; continue; }
       const age = t - d.t;
       m.visible = age > 0;
       if (age > 0) m.scale.setScalar((age > 1.2 ? 1 : 1 - Math.exp(-age * 9) * Math.cos(age * 15)) * (d.kind === 'cta' ? 1 + 0.05 * Math.sin(age * 7) * smooth(0.6, 1.4, age) : 1));      // 提示一直轻轻地一鼓一鼓
     }
-    if (this.cup) this.cup.update(t - lv.cup.tLand);
+    if (this.cup) {
+      this.cup.update(t - lv.cup.tLand);
+    }
     if (this.gate) this.gate.position.z = -(ZB + 0.5) * smooth(lv.gate.t - 0.14, lv.gate.t - 0.02, t);
 
     // 氛围粒子：位置都是 t 的纯函数，装在一个跟着镜头走的盒子里循环。风一律往左吹（和雨丝的斜向一致）
@@ -1088,7 +1144,7 @@ export class Stage {
     let wi = 0;
     if (fxs.wet > 0.02) {
       for (const p of this.props) {
-        if (!p.cull.on || wi >= this.splashes.length - 3) continue;
+        if (!p.cull.on || !p.group.visible || wi >= this.splashes.length - 3) continue;
         const hh = p.hit, P = 0.45 + 0.6 * hh.r2, ph = t / P + hh.r1 * 7, n = Math.floor(ph), age = (ph - n) * P;
         if (age > 0.34) continue;
         const rnd = mulberry32(hh.id * 977 + n * 131 + 5);
@@ -1106,7 +1162,7 @@ export class Stage {
     for (; wi < this.splashes.length; wi++) this.splashes[wi].visible = false;
 
     // 开头淡入、结尾淡出
-    const fade = meta.loop ? 1 : Math.min(smooth(0, meta.fadeIn || 0.001, t - lv.T0), 1 - smooth(lv.T1 - (meta.fadeOut || 0.001), lv.T1, t));
+    const fade = meta.loop ? 1 : Math.min(meta.fadeIn === 0 ? 1 : smooth(0, meta.fadeIn, t - lv.T0), 1 - smooth(lv.T1 - (meta.fadeOut || 0.001), lv.T1, t));
     this.renderer.toneMappingExposure = this.noFade ? 1 : fade;
     this.renderer.render(this.scene, cam);
 

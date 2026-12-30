@@ -83,6 +83,8 @@ steps.push(['P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍�
 steps.push(['P2-74 纸墙画风模板（9 档锁主题/球色/墙色，拍点不变）', 'bun', ['scripts/verify/verify-drop-styles.mjs']])
 steps.push(['P2-78 声部分析与缓存', 'node', ['scripts/verify/verify-bands.mjs']])
 steps.push(['P2-78 原始起音到多球最终碰撞', 'node', ['scripts/verify/verify-multi-balls.mjs']])
+steps.push(['动态合奏与多轨齐奏', 'node', ['scripts/verify/verify-ensemble.mjs']])
+steps.push(['动态合奏设置跨连接保存', 'bun', ['scripts/verify/ensemble-storage.mjs']])
 // 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s）。
 // 基线在 output/ 下不入库（.gitignore）：CI/新克隆没有基线时跳过，本地有基线照旧强制跑；
 // --with-snapshot 可强制跑（无基线会 exit 2，属预期）。

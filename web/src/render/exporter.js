@@ -7,9 +7,10 @@
 //
 // 音频两条路径完全相同：优先 OfflineAudioContext 离线混音（原曲 + 全部命中叮当声），失败回退为仅原曲音轨。
 
+import { strikeBus, strike } from './ensembleSound.js'
 import { createChimeBus, scheduleChime, velocityFromSpeed } from './pluck.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
-import { hasWebCodecs, exportPrecise, EXPORT_CANCELLED } from './preciseExport.js'
+import { hasWebCodecs, exportPrecise, muxRecordedMix, EXPORT_CANCELLED } from './preciseExport.js'
 
 export { EXPORT_CANCELLED }
 
@@ -115,7 +116,7 @@ function decodeAudio(arr, sr) {
 }
 
 /** 离线渲染整条音轨：原曲解码 + 全部命中事件的瓷片叮当声按时间点排入，混成一条 AudioBuffer。 */
-async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) {
+async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0, hitPadMs = padMs) {
   const arr = await fetchAudioBytes({ audioUrl, audioParts })
   const sr = 44100
   const decoded = await decodeAudio(arr, sr)
@@ -130,14 +131,27 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) 
   src.start(Math.max(0, padMs || 0) / 1000)
 
   if (hits?.length) {
-    const bus = createChimeBus(off)
+    const bus = hits[0].trackId ? strikeBus(off) : createChimeBus(off)
     for (const h of hits) {
-      const t = (Math.max(0, h.tMs) + Math.max(0, padMs || 0)) / 1000
+      const t = (Math.max(0, h.tMs) + Math.max(0, hitPadMs || 0)) / 1000
       if (t * sr >= length) continue
-      scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
+      if (h.trackId) strike(off, bus, h, t)
+      else scheduleChime(off, bus, t, h.index, { velocity: velocityFromSpeed(h.speed), pan: h.pan || 0 })
     }
   }
-  return off.startRendering()
+  const rendered = await off.startRendering()
+  if (hits?.[0]?.trackId) {
+    let peak = .98
+    for (let c = 0; c < rendered.numberOfChannels; c++) {
+      const ch = rendered.getChannelData(c)
+      for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]))
+    }
+    if (peak > .98) for (let c = 0; c < rendered.numberOfChannels; c++) {
+      const ch = rendered.getChannelData(c)
+      for (let i = 0; i < ch.length; i++) ch[i] *= .98 / peak
+    }
+  }
+  return rendered
 }
 
 /**
@@ -153,12 +167,15 @@ async function renderMixedTrack(audioUrl, audioParts, totalMs, hits, padMs = 0) 
  * @param {'webm'|'mp4'} [opts.format] 导出容器格式（默认 webm；mp4 需浏览器支持 H.264/AAC 编码）
  * @param {(info:{pipeline:'webcodecs'|'recorder',frames?:number,ms?:number})=>void} [opts.onPipeline] 实际使用的通道（诊断/巡检断言）
  * @param {number} [opts.audioPadMs] 片头静音垫（毫秒）：成片首帧对应歌曲 0s 之前时，音频整体后移
+ * @param {number} [opts.hitPadMs] 碰撞音在片头的提前量，默认与原声相同
+ * @param {boolean} [opts.ensemble] 合奏原曲必须保留片头垫，优先将实时画面与离线音轨封装
  * @param {AbortSignal} [opts.signal] 取消信号：精确通道逐帧检查；实时通道在渲染循环与停止阶段检查
  */
 export async function exportVideo({
   engine, audioUrl, audioParts = null, durationMs, onProgress, fps = 30,
-  hits = [], format = 'webm', onPipeline, audioPadMs = 0, highQuality = false, signal,
+  hits = [], format = 'webm', onPipeline, audioPadMs = 0, hitPadMs = audioPadMs, ensemble = false, highQuality = false, signal,
 }) {
+  if (signal?.aborted) throw cancelledError()
   let total = durationMs || 0
   const durationSec = (total || 30000) / 1000
   const videoBps = pickVideoBitrate(durationSec, { highQuality })
@@ -175,12 +192,15 @@ export async function exportVideo({
   let mixed = null
   if (total > 0) {
     try {
-      mixed = await renderMixedTrack(audioUrl, audioParts, total, hits, audioPadMs)
+      mixed = await renderMixedTrack(audioUrl, audioParts, total, hits, audioPadMs, hitPadMs)
     } catch (err) {
+      if (signal?.aborted) throw cancelledError()
+      if (ensemble || hits?.[0]?.trackId) throw Error('合奏音轨混音失败，请检查原曲后重试')
       console.warn('[export] 离线混音失败：', err)
     }
   }
 
+  if (signal?.aborted) throw cancelledError()
   // 诊断/巡检可用：window.__FORCE_RECORDER__ = true 强制走回退通道，验证老链路仍然可用
   const forceRecorder = typeof window !== 'undefined' && window.__FORCE_RECORDER__ === true
   if (mixed && hasWebCodecs() && !forceRecorder) {
@@ -200,19 +220,36 @@ export async function exportVideo({
       console.info(`[export] 精确帧导出完成：${res.frames} 帧 @ ${fps}fps · ${res.ms}ms · ${(res.blob.size / 1048576).toFixed(2)}MiB（${res.container}）`)
       return res.blob
     } catch (err) {
+      if (signal?.aborted || err?.code === EXPORT_CANCELLED) throw cancelledError()
       console.warn('[export] 精确帧通道失败，回退实时录制：', err)
     }
   }
 
   onPipeline?.({ pipeline: 'recorder' })
   return exportByRecorder({
-    engine, audioUrl, audioParts, total, hits, onProgress, fps, format, videoBps, mixed, signal,
+    onPipeline, engine, audioUrl, audioParts, total, hits, onProgress, fps, format, videoBps, mixed, ensemble, signal,
   })
 }
 
-/** 回退通道：canvas.captureStream + MediaRecorder（真实时钟驱动，老内核兼容）。 */
+// Suspended contexts may never resolve resume() without user activation.
+async function resumeAudio(ctx, signal) {
+  if (ctx.state !== 'suspended') return
+  let timer, abort
+  try {
+    await Promise.race([ctx.resume(), new Promise((_, reject) => {
+      abort = () => reject(cancelledError())
+      signal?.addEventListener('abort', abort, { once: true })
+      if (signal?.aborted) abort()
+      timer = setTimeout(() => reject(Error('浏览器未允许启用音频，请点击页面后重试')), 3000)
+    })])
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 async function exportByRecorder({
-  engine, audioUrl, audioParts, total, onProgress, fps, format, videoBps, mixed, signal,
+  hits, onPipeline, engine, audioUrl, audioParts, total, onProgress, fps, format, videoBps, mixed, ensemble, signal,
 }) {
   // 捕获策略：支持 requestFrame 的内核用 captureStream(0) 关闭自动捕获，由导出循环每帧显式 requestFrame，
   // 帧节奏/时间戳完全由导出循环决定（同时避免"自动捕获 + 手动补帧"双重推帧造成重复帧和重复时间戳）；
@@ -228,28 +265,46 @@ async function exportByRecorder({
 
   let actx = null
   let audio = null
-  let mixedSrc = null
-  let audioPlayed = false
+  let mixedSrc = null, audioPlayed = false
+  // Real-time Web Audio can start tens of milliseconds after canvas capture.
+  // For ensemble, preserve the offline timestamp even when resume() works.
+  let muxAfter = false
+  if (mixed && (ensemble || hits?.[0]?.trackId) && typeof AudioEncoder === 'function') {
+    try {
+      const config = { codec: format === 'mp4' ? 'mp4a.40.2' : 'opus',
+        sampleRate: mixed.sampleRate, numberOfChannels: mixed.numberOfChannels, bitrate: EXPORT_AUDIO_BPS }
+      muxAfter = (await AudioEncoder.isConfigSupported(config)).supported
+    } catch { /* 老内核继续走实时混音 */ }
+    if (signal?.aborted) { videoTrack.stop(); throw cancelledError() }
+  }
 
   // 路径 A：离线混音轨（原曲 + 叮当声）
-  if (mixed) {
+  if (mixed && !muxAfter) {
     try {
       actx = new (window.AudioContext || window.webkitAudioContext)()
-      if (actx.state === 'suspended') await actx.resume()
+      await resumeAudio(actx, signal)
       const dest = actx.createMediaStreamDestination()
       dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t))
       mixedSrc = actx.createBufferSource()
       mixedSrc.buffer = mixed
       mixedSrc.connect(dest)
     } catch (err) {
-      console.warn('[export] 实时通道挂载离线混音失败，回退为仅原曲音轨：', err)
       if (actx) { await actx.close().catch(() => {}); actx = null }
       mixedSrc = null
+      for (const t of stream.getAudioTracks()) { stream.removeTrack(t); t.stop() }
+      if (signal?.aborted) { videoTrack.stop(); throw cancelledError() }
+      // Record video only and mux the exact offline mix without playing it.
+      muxAfter = typeof AudioEncoder === 'function'
+      if (!muxAfter) console.warn('[export] 实时通道挂载离线混音失败：', err)
     }
   }
 
   // 路径 B（回退）：独立 audio 元素采集原曲音轨，不含碰撞声
-  if (!mixedSrc) {
+  if (!mixedSrc && !muxAfter && (ensemble || hits?.[0]?.trackId)) {
+    stream.getTracks().forEach(t => t.stop())
+    throw Error('实时录制无法挂载合奏音轨，请允许浏览器播放音频后重试')
+  }
+  if (!mixedSrc && !muxAfter) {
     audio = new Audio()
     // 分片歌曲先拼 Blob URL；单文件直链需同源或带 CORS 才能被 MediaElementSource 采到（跨域无 CORS 时此回退路径静音，主路径为离线混音）
     try { audio.src = await playableUrl(audioUrl, audioParts) } catch { audio.src = audioUrl }
@@ -257,13 +312,15 @@ async function exportByRecorder({
     await waitMetadata(audio)
     try {
       actx = new (window.AudioContext || window.webkitAudioContext)()
-      if (actx.state === 'suspended') await actx.resume()
+      await resumeAudio(actx, signal)
       const src = actx.createMediaElementSource(audio)
       const dest = actx.createMediaStreamDestination()
       src.connect(dest)
       dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t))
     } catch {
+      await actx?.close().catch(() => {})
       actx = null
+      if (signal?.aborted) { videoTrack.stop(); throw cancelledError() }
     }
     const metaMs = isFinite(audio.duration) ? audio.duration * 1000 : 0
     if (!total) total = metaMs
@@ -285,8 +342,8 @@ async function exportByRecorder({
   // 画面时间轴按真实时钟推进，与音频播放进度解耦：音频被限流或失效时
   // 仍按 elapsed 跑满总时长并保持逐帧动画；音频自然播完仅作提前退出条件。
   let t0
-  if (mixedSrc) {
-    mixedSrc.start()
+  if (mixedSrc || muxAfter) {
+    mixedSrc?.start()
     t0 = performance.now()
     audioPlayed = true
   } else {
@@ -299,10 +356,11 @@ async function exportByRecorder({
   let iv = null
   let rafId = 0
   let done = false
+  let renderedFrames = 0
   let exportErr = null
   try {
     await new Promise((resolve, reject) => {
-      let last = -1
+      let last = -frameMs
       const tick = () => {
         if (done) return
         if (signal?.aborted) {
@@ -315,6 +373,7 @@ async function exportByRecorder({
           if (elapsed - last >= frameMs) {
             const t = Math.min(elapsed, total)
             engine.render(t)
+            renderedFrames++
             // v3.19：按「渲染完成后的时刻」计算下一帧间隔，重帧渲染后主动让出主线程呼吸时间，
             // 避免 rAF 与 interval 连续无间隙追帧把页面拖死（导出仍由真实时钟 timeline 对齐音频）。
             last = performance.now() - t0
@@ -337,8 +396,11 @@ async function exportByRecorder({
         tick()
         if (!done) rafId = requestAnimationFrame(raf)
       }
-      rafId = requestAnimationFrame(raf)
-      iv = setInterval(tick, frameMs)
+      tick()
+      if (!done) {
+        rafId = requestAnimationFrame(raf)
+        iv = setInterval(tick, frameMs)
+      }
     })
   } catch (err) {
     exportErr = err
@@ -365,5 +427,9 @@ async function exportByRecorder({
   if (actx) await actx.close().catch(() => {})
   if (signal?.aborted) throw cancelledError()
   if (exportErr) throw exportErr
-  return new Blob(chunks, { type: mime })
+  const video = new Blob(chunks, { type: mime })
+  const result = muxAfter ? await muxRecordedMix(video, mixed, format, signal) : video
+  if (signal?.aborted) throw cancelledError()
+  onPipeline?.({ pipeline: 'recorder', frames: renderedFrames, ms: Math.round(performance.now() - t0) })
+  return result
 }

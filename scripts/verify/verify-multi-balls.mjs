@@ -2,7 +2,7 @@
 //   · 覆盖 100%：每个起音都有碰撞，碰撞数恒等于 selectHits 的拍点数；id 唯一且连续
 //   · 一音一球：每颗球的碰撞都是自己的、每颗球至少一次碰撞、各球碰撞数之和恒等于总数
 //   · 时序单调：每颗球自己的碰撞按时间严格递增；并集按时间升序
-//   · 跨球穿模：独立复算 penCross 并检查采样预算
+//   · 跨球穿模：独立复算 penCross 并以 120Hz 回放检查最终几何
 //   · 循环口径：N=1 保留 loop（首尾闭合），N≥2 走淡入淡出（lv.loop=null）
 //   · 确定性：同一 plan 建两次，hits 时间序列与 60Hz 位置采样逐点一致
 //   · 声部分球：plan.split='bands' 时归属与声部起音表对得上（±60ms），且不漏音
@@ -49,6 +49,33 @@ const surf = (o, x, y) => {
   return Math.hypot(x - o.x, y - o.y) - o.r
 }
 
+// 直接回放最终关卡，独立于引擎的九点采样和避障索引。包含开场、静止、滑轨、退场及落杯。
+function checkReplay(tag, lv) {
+  if (lv.ballCount < 2) return
+  const props = lv.obst.filter(o => o.id >= 0).sort((a, b) => a.id - b.id)
+  let misses = 0, cross = 0, first = ''
+  for (const b of lv.balls) {
+    const foreign = props.filter(o => lv.hits[o.id].ball !== b.id)
+    for (const h of b.hits) {
+      const [x, y] = b.posAt(h.t)
+      if (!(Math.hypot(x - h.x, y - h.y) < 1e-5 && Math.abs(surf(props[h.id], x, y) - R) < 1e-5)) misses++
+    }
+    for (let t = lv.T0; t < (b.exitAt ?? lv.T1); t += 1 / 120) {
+      const [x, y] = b.posAt(t)
+      for (const o of foreign) {
+        if (Math.abs(x - o.x) > 2 || Math.abs(y - o.y) > 2) continue
+        if (surf(o, x, y) < R * 0.9) {
+          cross++
+          first ||= `球 ${b.id} 道具 ${o.id} 时刻 ${t.toFixed(3)}s`
+          break
+        }
+      }
+    }
+  }
+  chk(tag + ' 逐拍接触属主道具', !misses && props.length === lv.hits.length, `未接触=${misses}`)
+  chk(tag + ' 跨球穿模为零', !cross && !lv.penCross, `九点=${lv.penCross} 120Hz=${cross} ${first}`)
+}
+
 console.log(`LEVEL_VERSION=${LEVEL_VERSION}`)
 const results = []
 const softBase = {}
@@ -65,6 +92,7 @@ for (const [name, s] of Object.entries(SAMPLES)) {
     const { built, lv } = await build({ split: 'count', balls: N, style: 'auto' }, rhythm, durMs, [])
     const ev = selectHits(built.plan, built.beats, built.lyrics)
     const tag = `[${name} N=${N}]`
+    checkReplay(tag, lv)
     const perBall = lv.balls.map((b) => b.n)
     const sum = perBall.reduce((a, b) => a + b, 0)
     console.log(`${tag} balls=${lv.ballCount} per=${perBall.join('/')} hits=${lv.hits.length} ev=${ev.length} viol=${lv.violations}(soft ${lv.soft}/pen ${lv.pen}) cross=${lv.penCross} T1=${lv.T1.toFixed(2)} loop=${!!lv.loop}`)
@@ -104,6 +132,20 @@ for (const [name, s] of Object.entries(SAMPLES)) {
   }
 }
 
+// 换种子覆盖六球快段入场、四球中途换手，以及未加载图片立牌的场景。
+for (const [seed, balls, sample] of [
+  [3, 6, { step: 120, n: 36, skip: () => false }],
+  [5, 4, SAMPLES.dense16],
+  [4, 2, { step: 120, n: 36, skip: () => false }],
+]) {
+  const rhythm = mkRhythm(sample)
+  const { lv } = await build({ seed, split: 'count', balls }, rhythm, 3300 + sample.n * sample.step, [])
+  const tag = `[seed=${seed} N=${balls} ${sample.step}ms]`
+  chk(tag + ' 缺图库也能按原始起音建台', lv.hits.length === rhythm.beats.length &&
+    lv.hits.every((h, i) => h.ball === i % balls && Math.abs(h.t * 1000 - rhythm.beats[i]) < 1))
+  checkReplay(tag, lv)
+}
+
 // 确定性：同一 plan 建两次逐点一致
 {
   const rhythm = mkRhythm(SAMPLES.mid)
@@ -129,6 +171,7 @@ for (const [name, s] of Object.entries(SAMPLES)) {
     { band: 2, name: '旋律', color: '#e0a44a', radius: 0.9, melody: true, onsets: secs.filter((_, i) => i % 4 !== 0) },
   ]
   const { built, lv } = await build({ split: 'bands', ballPlan: bp }, rhythm, 300 + 40 * 500 + 3000)
+  checkReplay('[bands]', lv)
   const g = built.beats.grid
   chk('[bands] 走声部分球', lv.split === 'bands' && lv.ballCount === 2, `split=${lv.split} n=${lv.ballCount}`)
   chk('[bands] 旋律球排 0 号（链 0 独占轨道）', lv.balls[0].melody === true, `ball0=${lv.balls[0].name}`)
@@ -164,6 +207,7 @@ for (const [step, n, text] of [[120, 10, ''], [130, 10, ''], [250, 24, '快歌�
   for (const mode of modes) {
     const { built, lv } = await build({ seed: 1, bandInfo, ...mode }, rhythm, n * step + 1500, text ? [{ startMs: 300, text }] : [])
     const tag = `[${step}ms × ${n} ${mode.split} ${mode.balls || (mode.disabledBands ? '禁主' : '全开')}]`
+    checkReplay(tag, lv)
     const counts = rhythm.beats.map(() => 0)
     let extra = 0, max = 0
     for (const h of lv.hits) {
@@ -226,6 +270,7 @@ for (const [step, n, text] of [[120, 10, ''], [130, 10, ''], [250, 24, '快歌�
   const rhythm = mkRhythm({ step: 800, n: 32, skip: () => false })
   const bandInfo = { active: [0, 1], melodyBand: 0, assign: rhythm.beats.map((_, i) => i < 13 || (i >= 21 && i < 25) ? 1 : 0) }
   const { lv } = await build({ split: 'bands', bandInfo }, rhythm, 27000, [])
+  checkReplay('[长静默]', lv)
   const visible = lv.hits.every(h => {
     const [x, y] = lv.balls[h.ball].posAt(h.t)
     const [cx, cy] = lv.camAt(h.t)
@@ -264,6 +309,7 @@ for (const [step, n, text] of [[120, 10, ''], [130, 10, ''], [250, 24, '快歌�
   chk('[long] 长曲 312 拍单球可建', one.lv.hits.length === 312, `hits=${one.lv.hits.length} ms=${one.ms.toFixed(0)}`)
   chk('[long] 长曲 B 档 3 声部可建且每球有声', band.lv.ballCount === 3 && band.lv.hits.length === 312 && band.lv.balls.every((b) => b.n > 0),
     `balls=${band.lv.ballCount} hits=${band.lv.hits.length} per=${band.lv.balls.map((b) => b.n).join('/')} ms=${band.ms.toFixed(0)}`)
+  checkReplay('[long]', band.lv)
   const budget = one.ms * 1.4 + 120
   chk('[long] 多球建台耗时 ≤ 单球 × 1.4（+120ms 余量）', band.ms <= budget, `${band.ms.toFixed(0)}ms ≤ ${budget.toFixed(0)}ms（单球 ${one.ms.toFixed(0)}ms）`)
 }

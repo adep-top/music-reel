@@ -107,6 +107,7 @@ export function buildExportReport(input = {}) {
   const verdict = issues.some((i) => i.level === 'warn') ? 'warn' : 'ok'
 
   const json = {
+    ...(input?.ensemble ? { ensemble: input.ensemble } : {}),
     schema: REPORT_SCHEMA,
     reportVersion: REPORT_VERSION,
     generatedAt: new Date(num(at, Date.now())).toISOString(),
@@ -164,6 +165,10 @@ export function buildExportReport(input = {}) {
   L.push(`- 结论：${verdict === 'ok' ? '✅ 可交付（对位与画面自检均无告警）' : `⚠️ 有 ${issues.filter((i) => i.level === 'warn').length} 项需要看一眼`}`)
   L.push(`- 生成时间：${stamp(at)}`)
   L.push(`- 报告格式：${REPORT_SCHEMA}（report v${REPORT_VERSION}）`)
+  if (json.ensemble) {
+    const e = json.ensemble
+    L.push(`- 动态合奏：${e.tracks} 个声部，${e.lives} 次出场，${e.events} 撞，${e.unisons} 组齐奏，碰撞音色${e.sound ? '开启' : '关闭'}`)
+  }
   L.push(`- 作品：id=${json.video.id ?? '—'} · 歌曲《${json.song.title || '—'}》${json.song.artist ? `— ${json.song.artist}` : ''}（${sec(json.song.durationMs / 1000, 1)}）`)
   L.push(`- 成片：${json.export.ext || '—'} · ${width || '—'}×${height || '—'} · ${fps}fps · ${frames || '—'} 帧 · ${sec(durationMs / 1000)} · ${mib(bytes)} · ${json.export.pipeline || '—'}${json.export.encodeMs ? ` · 编码 ${sec(json.export.encodeMs / 1000, 1)}` : ''}`)
   L.push('')

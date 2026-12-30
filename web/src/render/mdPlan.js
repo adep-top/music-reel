@@ -168,7 +168,7 @@ function expandPicProps(sections, allPics) {
       for (const n of hit) used[n] = allPics[n]
       return hit
     })
-    sec.prop = list.length === 1 ? list[0] : list
+    sec.prop = list.length > 1 ? list : (list[0] || 'note')
   }
   return used
 }
@@ -194,7 +194,7 @@ const NOT_WEATHER = /风化|风景|风格|风采|风流|风情|风光|风尘|风
 
 /** 标题清洗：墙上标题按字数自适应字号，过长会溢出屏幕，压到 10 字内并去掉括注/副标题。 */
 export function cleanTitle(raw = '') {
-  let t = String(raw || '').replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim()
+  let t = String(raw || '').replace(/^示例作品\s*·\s*/, '').replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim()
   t = t.split(/\s*[·•|｜—–-]\s*/)[0].trim() || t
   const chars = Array.from(t)
   return chars.length > 10 ? chars.slice(0, 10).join('') : t
@@ -536,7 +536,7 @@ export function resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disa
 export function buildDropData({
   title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
   offsetMs = 0, lineShifts = null, align = null, sectionEdits = null, style = 'auto',
-  split = 'auto', balls = null, ballPlan = null, bandInfo = null, disabledBands = [],
+  ensemble = null, split = 'auto', balls = null, ballPlan = null, bandInfo = null, disabledBands = [],
 }) {
   // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
   const styleKey = normalizeDropStyle(style)
@@ -671,8 +671,20 @@ export function buildDropData({
     // 引擎侧 selectHits 的同一个间隔下限（旧默认 0.19 会再吞一遍密集音节）
     minGap: DROP_BEAT_MIN_GAP,
   }
+  if (ensemble) {
+    plan.ensemble = ensemble
+    plan.split = 'ensemble'
+    delete plan.ballPlan
+    plan.balls = ensemble.tracks.filter(t => t.activeSpans.length).length
+    plan.tries = dropTries(ensemble.events.length).tries
+    plan.camera = { pitch: .23, yaw: .05, roll: .012, pitchSway: .025, punch: .009 }
+    plan.lead = .95
+    plan.fadeIn = ensemble.input === 'relay' ? 0 : .32
+    plan.fadeOut = .72
+    for (const s of sections) s.rail = false
+  }
   // 图片立牌：`pic:*` 展开成整组（缺图库时退化成普通道具，不让关卡直接崩）
-  const usedPics = pics ? expandPicProps(sections, pics) : {}
+  const usedPics = expandPicProps(sections, pics || {})
   // 手动改过墙色/道具时，贴纸图集要覆盖到所有出现的主题，否则新主题的贴纸会缺图
   return { plan, beats, lyrics, pics: usedPics, alignStats, offsetMs: offset }
 }

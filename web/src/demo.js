@@ -44,6 +44,13 @@ function looksLikeDemo(video) {
     && lines.every((l, i) => l?.text === DEMO_LYRICS[i].text)
 }
 
+// Upgrade only an uncustomized built-in demo. Saved split/voice choices win.
+export function useDemoDuet(video) {
+  const d = video?.config?.drop || {}
+  return video?.title === DEMO_TITLE && looksLikeDemo(video) && !d.ensemble &&
+    (!d.split || d.split === 'auto') && d.balls == null && !d.disabledBands?.length
+}
+
 /** 复用当前访客已有的示例作品（先看本机缓存 id，再看名下有无比对一致的示例）；否则新建一条，并把 id 记在本机。返回 video id。 */
 export async function openDemoProject() {
   const available = async (id) => {

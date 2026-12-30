@@ -29,7 +29,7 @@ const _hann = (() => {
 })()
 
 // 原地复 FFT（radix-2，N 必须是 2 的幂）
-function fftInPlace(re, im) {
+export function fftInPlace(re, im) {
   const n = re.length
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1
