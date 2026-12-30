@@ -222,6 +222,7 @@ bun run verify:wait-predicates # 等待谓词跨页残留陷阱回归（H21 / v3
 bun run verify:gallery-batch # P2-83 作品库批量删除（需 bun run dev，浏览器按需，36 项：静态口径 + 后端 400/归属隔离/重复幂等/级联三 scope 告警/删行失败 + 浏览器勾选/全选 12 条跨 10+2 分批/筛选态全选/部分失败保留/390×844 无溢出；本地 sim 造数，不造生产）
 bun run verify:gallery   # 作品库全生命周期 + 规模与删除诚实性（需 bun run dev，浏览器按需，56 项：空态/多条/搜索/占位/排序 + 删除闭环四项（列表移除/分享 404/布局与分享行清空/存储列举）+ 确认文案不可恢复 + 500/中断错误态重试（错误态与列表互斥）+ 62 条跨 50 线游标分页（total 真值/无重无漏/同 updated_at 组跨线不丢/加载更多/第二页失败可读重试）+ 删除告警三 scope 面板（列表不被吞、禁「彻底」「已清理」）+ ≥30 条规模；本地 sim 造数据，不造生产）
 bun run verify:topbar    # 顶栏窄屏分层常驻断言（需 bun run dev，浏览器按需：320 纯图标 ✦ / 360·375·390 显余额数字，四档无横向溢出、五入口在视口、首链接完整可见；等 account-entry 落定后稳态取样）
+bun run verify:wechat-login  # 微信登录交互回归（需 bun run dev：桌面弹窗握手/取消恢复/跨刷新提示、普通手机降级与微信引导、微信内置浏览器入口与 mode=wechat）
 bun run verify:mobile-sticky-export # P2-10 纸墙导出条吸底常驻（需 bun run dev，浏览器按需：390×844 / 360×800 各 14 项——fixed 贴底常驻、无溢出、主按钮可见未禁、安全区规则、末尾不遮挡、遮罩取消按钮不被压、toast 层级更高；桌面 1440×900 4 项：非 fixed、留头部原位、按钮可见、无溢出）
 bun run verify:ops-entry  # canOps 页脚入口显隐（需 bun run dev，浏览器按需：运营态可见并直达 #/ops，非运营态链接不进 DOM）
 bun run verify:prod-markers-env # prod-markers 抓取判定离线反证（stub：取不到记 unknown 不派生「不一致」红，真缺标记才红；不联网）
@@ -321,7 +322,8 @@ music-reel/
 | `AI_MUSIC_POINTS_COST` | 站点统一 AI 音乐生成每首扣积分（PAY-02）；缺省 `10`，设 `0` 免费；非法值/负数/非整数回落默认 `10`；BYOK 与站点未配置时不扣费 | `10` |
 | `ADEP_ACCOUNT_BASE_URL` / `ADEP_ACCOUNT_PROJECT_ID` / `ADEP_ACCOUNT_API_KEY` | 平台账号服务（PAY-09）；缺省回落 `ADEP_PAYMENT_*`，生产复用支付 env 无需新增；Key 只在服务端请求头，不下发前端 / 授权 URL / 日志 | 回落 `ADEP_PAYMENT_*` |
 | `ADEP_ACCOUNT_REDIRECT_ORIGIN` | 登录回调允许 origin；开放重定向防护仅同域 + 本机回环（127.0.0.1/localhost）；缺省回落 `APP_PUBLIC_URL` | `APP_PUBLIC_URL` |
-| `ACCOUNT_SESSION_DAYS` | 账号会话有效期（天）；过期 / 撤销后旧 token 一律 401，不回落游客态 | `30` |
+| `ACCOUNT_SESSION_DAYS` | 账号会话有效期（天）；过期 / 撤销后旧 token 一律 401，不回落游客态；剩余不足一半时滑动续期一个完整周期；`logout { all: true }` 撤销该账号全部会话 | `30` |
+| `ACCOUNT_WECHAT_LOGIN` | 微信登录入口开关：`off`/`false`/`0`/`disabled` 强制关闭（前端降级通用「登录」），`on`/`true`/`1` 强制开启，留空按平台公开能力端点探测（5 分钟缓存 + 并发合并，失败降级 false） | 留空（自动探测） |
 | `POINTS_RECONCILE_SECRET` | 对账受保护端点密钥（PAY-11）；缺省回落 `POINTS_ADMIN_SECRET`；两者都未配置 → 端点 503；常量时间比较，明文只在平台 secret 配置 | 空 |
 | `POINTS_RECONCILE_ENABLED` | 对账开关；缺省 `1`，`0` 时 `/run` 返回 200 skipped disabled，不执行 / 不告警 / 不落 run | `1` |
 | `POINTS_RECONCILE_LOOKBACK_HOURS` | 无范围参数时的扫描窗口（小时）；缺省 `48` | `48` |

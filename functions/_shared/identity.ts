@@ -67,9 +67,23 @@ export function sessionInvalidResp() {
   }
 }
 
+const SESSION_SLIDE_DAYS_DEFAULT = 30
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** 滑动续期窗口：会话有效期取自 ACCOUNT_SESSION_DAYS（缺省 30 天，非法回落 30）。 */
+function sessionDaysOf(ctx: AdepContext): number {
+  const raw = ctx.env?.['ACCOUNT_SESSION_DAYS']
+  if (raw === undefined || raw === '') return SESSION_SLIDE_DAYS_DEFAULT
+  const n = Math.floor(Number(raw))
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return n
+}
+
 /**
  * 解析本次请求身份。
  * 返回 `SESSION_INVALID` 时调用方必须直接 401，不得再按访客读取数据。
+ * 滑动续期：有效期剩余不足一半时自动把到期时间顺延一个完整周期（长期活跃会话不中断），
+ * 同时更新 last_seen_at；续期写库失败不阻断本次身份解析。
  */
 export async function resolveIdentity(ctx: AdepContext): Promise<Identity | typeof SESSION_INVALID> {
   const visitor = visitorIdOf(ctx)
@@ -77,17 +91,26 @@ export async function resolveIdentity(ctx: AdepContext): Promise<Identity | type
   if (!raw) return { owner: visitor, visitor, loggedIn: false, session: null }
   if (!SESSION_TOKEN_RE.test(raw)) return SESSION_INVALID
 
+  const nowMs = now()
   const tokenHash = await hashToken(raw)
   const row = await ctx.cloud.db.table('account_sessions').where('token_hash', tokenHash).first()
-  if (!row || row.revoked_at || Number(row.expires_at) <= now()) return SESSION_INVALID
+  if (!row || row.revoked_at || Number(row.expires_at) <= nowMs) return SESSION_INVALID
 
-  // 记录最近一次有效使用时间；更新失败不阻断身份解析（last_seen_at 仅为排查读数）。
-  await ctx.cloud.db.table('account_sessions').where('id', String(row.id)).update({ last_seen_at: now() }).catch(() => undefined)
+  const days = sessionDaysOf(ctx)
+  const fullMs = days * DAY_MS
+  const remaining = Number(row.expires_at) - nowMs
+  const shouldRenew = fullMs > 0 && remaining < fullMs / 2
+  const nextExpiresAt = shouldRenew ? nowMs + fullMs : Number(row.expires_at)
+  await ctx.cloud.db
+    .table('account_sessions')
+    .where('id', String(row.id))
+    .update(shouldRenew ? { last_seen_at: nowMs, expires_at: nextExpiresAt } : { last_seen_at: nowMs })
+    .catch(() => undefined)
 
   return {
     owner: String(row.account_ref),
     visitor,
     loggedIn: true,
-    session: row as AccountSessionRow,
+    session: { ...(row as AccountSessionRow), expires_at: nextExpiresAt, last_seen_at: nowMs },
   }
 }

@@ -10,6 +10,7 @@ const Editor = () => import('./pages/Editor.vue')
 const Gallery = () => import('./pages/Gallery.vue')
 const Drop = () => import('./pages/Drop.vue')
 const AuthCallback = () => import('./pages/AuthCallback.vue')
+const AuthPopup = () => import('./pages/AuthPopup.vue')
 const PointsPage = () => import('./pages/PointsPage.vue')
 const OpsPage = () => import('./pages/OpsPage.vue')
 import Home from './pages/Home.vue'
@@ -30,6 +31,8 @@ const router = createRouter({
     { path: '/drop/:id', component: Drop, props: true },
     // 账号登录回调（平台回跳携带 code/state；页面内完成换票与归并）
     { path: '/auth/callback', component: AuthCallback },
+    // 微信登录弹窗启动页（生成 state 并跳转平台登录页）
+    { path: '/auth/popup', component: AuthPopup },
     // PAY-13 积分中心独立页面（可深链 ?tab=orders&order=...）；旧浮层入口保留供页面内快捷唤起
     { path: '/points', component: PointsPage },
     // PAY-14 积分运营后台（#/ops）：页面本身门禁 + 所有 /api/points-ops/* 接口强制 x-ops-secret 鉴权与审计

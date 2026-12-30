@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { closePointsCenter, DEFAULT_EXPORT_HD_COST, pointsState, pointsUi, refreshPoints } from '../points.js'
-import { accountState, loginWithAdep, logoutAndReset } from '../account.js'
+import { accountState, loginWithAdep, logoutAndReset, logoutAllAndReset, canUseWechatLogin, needsWechatBrowserGuide } from '../account.js'
+import ConfirmDialog from './ConfirmDialog.vue'
 import {
   POINT_REASON_LABELS,
   ORDER_STATUS_LABELS,
@@ -40,6 +41,17 @@ const creatingId = ref('')
 const errorText = ref('')
 const notice = ref('')
 const guestPaidCta = ref(false)
+// 退出二次确认：普通退出 / 退出全部设备（后者撤销该账号所有会话）
+const logoutConfirmOpen = ref(false)
+const logoutAllConfirmOpen = ref(false)
+function confirmLogout() {
+  logoutConfirmOpen.value = false
+  logoutAndReset()
+}
+function confirmLogoutAll() {
+  logoutAllConfirmOpen.value = false
+  logoutAllAndReset()
+}
 const pay = ref(null)
 const syncing = ref(false)
 const payStatusText = ref('')
@@ -641,11 +653,18 @@ async function doCheckin() {
   }
 }
 
+// 微信入口可用时按钮文案切「微信登录」，统一走 account.js 的登录入口（桌面弹窗 / 移动整页）
+const wechatEntry = computed(() => canUseWechatLogin())
+// 普通手机浏览器且平台已开微信能力：给出到微信打开 / 电脑扫码的引导
+const wechatGuide = computed(() => needsWechatBrowserGuide())
+
 async function mpLogin() {
   if (mpLoginBusy.value) return
   mpLoginBusy.value = true
   try {
-    await loginWithAdep()
+    const res = await loginWithAdep()
+    // 桌面弹窗模式不会整页跳转，接口返回后复位忙碌态；整页跳转时页面即将卸载
+    if (res && res.mode === 'popup') mpLoginBusy.value = false
   } catch (e) {
     mpLoginBusy.value = false
     toast(mpErrorText(e, '登录跳转失败，请稍后重试'), 'error')
@@ -1387,12 +1406,14 @@ onBeforeUnmount(() => {
           <span class="account-bar-name">{{ accountState.account?.displayName || '已登录' }}</span>
           <span class="account-bar-tag">账号已绑定</span>
           <span class="account-bar-hint" data-testid="account-ownership-hint">资产归属：平台账号（跨设备同步；游客资产已归并）</span>
-          <button type="button" class="account-bar-btn" @click="logoutAndReset">退出登录</button>
+          <button type="button" class="account-bar-btn" @click="logoutConfirmOpen = true">退出登录</button>
+          <button type="button" class="account-bar-btn" title="撤销该账号在所有设备上的登录态（含本机）" @click="logoutAllConfirmOpen = true">退出全部设备</button>
         </template>
         <template v-else>
           <p class="account-bar-hint" data-testid="account-ownership-hint">资产归属：当前游客（仅本浏览器保存）。清除浏览器数据或更换设备将无法找回；登录后积分 / 订单 / 发票跨设备同步，游客先充值 / 开票再登录会自动归并到账号。</p>
-          <button type="button" class="account-bar-btn" @click="loginWithAdep">登录账号</button>
+          <button type="button" class="account-bar-btn" @click="loginWithAdep">{{ wechatEntry ? '微信登录' : '登录账号' }}</button>
         </template>
+        <p v-if="wechatGuide" class="account-bar-hint wechat-guide" data-testid="wechat-browser-guide">在微信中打开本站，或用电脑微信扫码，即可使用「微信登录」；当前浏览器将使用通用账号登录。</p>
       </div>
 
       <p v-if="notice" class="points-notice" data-testid="points-notice">{{ notice }}</p>
@@ -1402,7 +1423,7 @@ onBeforeUnmount(() => {
           <span>当前积分仅保存在本浏览器，清除浏览器数据或更换设备将无法找回；登录后自动归并到账号并跨设备同步。</span>
         </div>
         <div class="guest-paid-actions">
-          <button type="button" class="btn-mini guest-paid-login-btn" data-testid="guest-paid-login-btn" @click="loginWithAdep">登录账号保存积分</button>
+          <button type="button" class="btn-mini guest-paid-login-btn" data-testid="guest-paid-login-btn" @click="loginWithAdep">{{ wechatEntry ? '微信登录保存积分' : '登录账号保存积分' }}</button>
           <button type="button" class="btn-ghost" data-testid="guest-paid-dismiss" @click="guestPaidCta = false">暂不登录</button>
         </div>
       </div>
@@ -1552,7 +1573,7 @@ onBeforeUnmount(() => {
               <div v-if="!accountState.loggedIn" class="mp-login" data-testid="mp-login-required">
                 <p class="hint">免费积分奖励绑定平台账号（跨设备同步），登录后即可参与；游客充值与订单不受影响。</p>
                 <button type="button" class="btn-mini earn-action" :disabled="mpLoginBusy" data-testid="mp-login-btn" @click="mpLogin">
-                  {{ mpLoginBusy ? '正在跳转…' : '登录账号后领取' }}
+                  {{ mpLoginBusy ? '正在跳转…' : (wechatEntry ? '微信登录后领取' : '登录账号后领取') }}
                 </button>
               </div>
 
@@ -2140,6 +2161,24 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    <ConfirmDialog
+      :open="logoutConfirmOpen"
+      title="退出登录"
+      message="退出后将回到游客状态，并轮换本机访客标识；其他设备上的登录不受影响。"
+      confirm-text="退出登录"
+      danger
+      @confirm="confirmLogout"
+      @cancel="logoutConfirmOpen = false"
+    />
+    <ConfirmDialog
+      :open="logoutAllConfirmOpen"
+      title="退出全部设备"
+      message="将撤销该账号在所有设备上的登录态（含本机），之后每台设备都需要重新登录。"
+      confirm-text="全部退出"
+      danger
+      @confirm="confirmLogoutAll"
+      @cancel="logoutAllConfirmOpen = false"
+    />
   </div>
 </template>
 
@@ -2161,6 +2200,8 @@ onBeforeUnmount(() => {
   color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .account-bar-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+.account-bar-btn + .account-bar-btn { margin-left: 0; }
+.wechat-guide { flex-basis: 100%; }
 
 .points-overlay {
   position: fixed; inset: 0; z-index: 4000;

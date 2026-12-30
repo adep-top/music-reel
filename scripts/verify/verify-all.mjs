@@ -165,6 +165,9 @@ if (!run('P2-83 作品库批量删除（归属隔离/级联告警/10 条分批/�
 if (!run('P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）', 'bun', ['scripts/verify/verify-topbar.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:topbar 失败'); finish(1)
 }
+if (!run('微信登录交互（桌面弹窗握手/取消恢复/手机降级/微信内入口）', 'bun', ['scripts/verify/verify-wechat-login.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:wechat-login 失败'); finish(1)
+}
 if (!run('P2-10 移动端纸墙导出条吸底常驻（fixed 安全区/无溢出/末尾不遮挡/遮罩不压/桌面不变）', 'bun', ['scripts/verify/verify-mobile-sticky-export.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:mobile-sticky-export 失败'); finish(1)
 }

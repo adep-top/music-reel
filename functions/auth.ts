@@ -4,11 +4,12 @@
 //   POST /api/auth/adep/callback 一次性 code 换票 → 冲突判定 → 平台合并 → 本地资产归并 → 签发会话
 //   POST /api/auth/logout        撤销当前会话（幂等）
 // 安全口径：项目 Key 只在服务端请求头出现；响应/日志不落 token/code/Key/邮箱；冲突拒绝不调平台、不改本地数据、不发 token。
-import { pathSegments, visitorIdOf } from './_shared/util'
+import { now, pathSegments, visitorIdOf } from './_shared/util'
 import { resolveIdentity, SESSION_INVALID, sessionInvalidResp, SESSION_HEADER, hashToken, type AccountSessionRow } from './_shared/identity'
 import {
   resolveAccountConfig,
   accountConfigured,
+  wechatLoginAvailable,
   platformExchange,
   bindVisitorToAccount,
   createAccountSession,
@@ -93,9 +94,11 @@ export default async function auth(ctx: AdepContext) {
   if (ctx.method === 'GET' && sub === 'me') {
     const identity = await resolveIdentity(ctx)
     if (identity === SESSION_INVALID) return sessionInvalidResp()
-    const loginEnabled = accountConfigured(ctx)
+    const { config: meCfg } = resolveAccountConfig(ctx)
+    const loginEnabled = meCfg !== null
+    const wechatLoginEnabled = meCfg !== null ? await wechatLoginAvailable(ctx, meCfg) : false
     if (!identity.loggedIn || !identity.session) {
-      return json(200, { ok: true, loggedIn: false, account: null, loginEnabled, canOps: false })
+      return json(200, { ok: true, loggedIn: false, account: null, loginEnabled, wechatLoginEnabled, canOps: false })
     }
     const s = identity.session
     return json(200, {
@@ -109,11 +112,12 @@ export default async function auth(ctx: AdepContext) {
       },
       canOps: canOpsFor(s, ctx),
       loginEnabled,
+      wechatLoginEnabled,
       visitor: identity.visitor || null,
     })
   }
 
-  // ---------- GET /api/auth/adep/start?redirectUri=&state= ----------
+  // ---------- GET /api/auth/adep/start?redirectUri=&state=&mode=wechat ----------
   if (ctx.method === 'GET' && sub === 'adep' && segs[1] === 'start') {
     const { config: cfg } = resolveAccountConfig(ctx)
     if (!cfg) return json(503, { ok: false, error: 'ACCOUNT_NOT_CONFIGURED', message: '账号服务尚未配置，请稍后再试' })
@@ -121,13 +125,19 @@ export default async function auth(ctx: AdepContext) {
     const query = (ctx.query ?? {}) as Record<string, unknown>
     const redirectUri = strParam(query.redirectUri || query.redirect_uri)
     const state = strParam(query.state)
+    const mode = strParam(query.mode)
+    if (mode !== '' && mode !== 'wechat') {
+      return json(400, { ok: false, error: 'BAD_MODE', message: '不支持的登录方式' })
+    }
     const target = validateRedirectUri(redirectUri, cfg)
     if (!target) return json(400, { ok: false, error: 'BAD_REDIRECT_URI', message: '回调地址不被允许，请从本站登录' })
     if (!STATE_RE.test(state)) return json(400, { ok: false, error: 'BAD_STATE', message: '登录状态参数不正确，请重试' })
 
-    const url =
+    let url =
       `${cfg.baseUrl}/api/v1/projects/${encodeURIComponent(cfg.projectId)}/auth/authorize` +
       `?redirect_uri=${encodeURIComponent(target)}&state=${encodeURIComponent(state)}`
+    // mode=wechat：每次强制平台登录页（避免共用设备静默登成平台当前会话），并由登录页首屏自动拉起微信扫码浮窗。
+    if (mode === 'wechat') url += '&prompt=login&auto=wechat'
     // 项目 Key 只在后续服务端换票 / 合并请求头出现，绝不进入前端跳转 URL。
     return json(200, { ok: true, url, state })
   }
@@ -137,16 +147,25 @@ export default async function auth(ctx: AdepContext) {
     const visitor = visitorIdOf(ctx)
     if (!visitor) return json(400, { ok: false, error: 'VISITOR_REQUIRED', message: '缺少访客标识（x-visitor-id），请刷新页面后重试' })
 
-    const body = (ctx.body ?? {}) as { code?: unknown }
+    const body = (ctx.body ?? {}) as { code?: unknown; mode?: unknown }
     const code = typeof body.code === 'string' ? body.code.trim() : ''
     if (!code) return json(400, { ok: false, error: 'ACCOUNT_CODE_INVALID', message: '授权码缺失或已失效，请重新登录' })
+    const mode = typeof body.mode === 'string' ? body.mode.trim() : ''
+    if (mode !== '' && mode !== 'wechat') {
+      return json(400, { ok: false, error: 'BAD_MODE', message: '不支持的登录方式' })
+    }
 
     const { config: cfg } = resolveAccountConfig(ctx)
     if (!cfg) return json(503, { ok: false, error: 'ACCOUNT_NOT_CONFIGURED', message: '账号服务尚未配置，请稍后再试' })
 
     try {
       const user = await platformExchange(ctx, cfg, code)
-      const result = await bindVisitorToAccount(ctx, visitor, user)
+      const result = await bindVisitorToAccount(
+        ctx,
+        visitor,
+        user,
+        mode === 'wechat' ? '微信登录并归并资产' : '账号绑定并归并资产',
+      )
       const accountRef = user.externalUserRef
       const { token, session } = await createAccountSession(ctx, cfg, accountRef, user)
       const merged = result.kind === 'merged' ? result.merged : null
@@ -170,13 +189,32 @@ export default async function auth(ctx: AdepContext) {
     }
   }
 
-  // ---------- POST /api/auth/logout ----------
+  // ---------- POST /api/auth/logout（body { all: true } 撤销该账号全部会话） ----------
   if (ctx.method === 'POST' && sub === 'logout') {
+    const body = (ctx.body ?? {}) as { all?: unknown }
+    const logoutAll = body.all === true
     const token = sessionTokenOf(ctx)
     if (token) {
       // 审计留痕：先按摘要查到会话（账号归属 / 游客），再撤销；找不到 / 已撤销幂等成功。
       const tokenHash = await hashToken(token)
       const row = await ctx.cloud.db.table('account_sessions').where('token_hash', tokenHash).first()
+      if (logoutAll && row?.account_ref) {
+        const sessions = await ctx.cloud.db.table('account_sessions').where('account_ref', String(row.account_ref)).get()
+        let revoked = 0
+        for (const s of sessions) {
+          if (s.revoked_at) continue
+          await ctx.cloud.db.table('account_sessions').where('id', String(s.id)).update({ revoked_at: now() })
+          revoked += 1
+        }
+        await writeAccountAudit(ctx, {
+          action: 'logout',
+          accountRef: String(row.account_ref),
+          visitor: visitorIdOf(ctx),
+          outcome: 'revoked',
+          detail: `退出全部设备（共撤销 ${revoked} 个会话）`,
+        })
+        return json(200, { ok: true, revoked }, { 'cache-control': 'no-store' })
+      }
       await revokeSessionByToken(ctx, token)
       await writeAccountAudit(ctx, {
         action: 'logout',

@@ -836,10 +836,10 @@ export const api = {
     me: () => request('auth/me'),
     /** 生成平台授权跳转 URL：{ redirectUri, state } → { url, state }；Key 不进入 URL。 */
     start: (params) => request('auth/adep/start', { query: params }),
-    /** 一次性 code 换票并归并游客资产：{ code } → { token, account, merged }。 */
-    callback: (code) => request('auth/adep/callback', { method: 'POST', json: { code } }),
-    /** 撤销当前会话（幂等）。 */
-    logout: () => request('auth/logout', { method: 'POST' }),
+    /** 一次性 code 换票并归并游客资产：{ code, mode? } → { token, account, merged }。 */
+    callback: (code, mode = '') => request('auth/adep/callback', { method: 'POST', json: mode ? { code, mode } : { code } }),
+    /** 撤销当前会话（幂等）；all=true 撤销该账号全部会话（退出全部设备）。 */
+    logout: (all = false) => request('auth/logout', { method: 'POST', ...(all ? { json: { all: true } } : {}) }),
   },
   // PAY-05 发票：服务端代理平台发票 API，项目 Key 不下发前端；访客隔离由服务端 x-visitor-id 强制。
   invoices: {

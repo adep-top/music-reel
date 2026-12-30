@@ -6,10 +6,12 @@ import RepoStar from './components/RepoStar.vue'
 import MarbleMascot from './components/MarbleMascot.vue'
 import AiConfigDialog from './components/AiConfigDialog.vue'
 import PointsCenter from './components/PointsCenter.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
 import { aiConfigState, hasUserAiConfig, openAiConfig } from './aiConfig.js'
 import { pointsState } from './points.js'
-import { accountState, initAccount, loginWithAdep, logoutAndReset } from './account.js'
+import { accountState, initAccount, loginWithAdep, logoutAndReset, canUseWechatLogin, isAuthPopupContext, consumeLoginNotice } from './account.js'
+import { friendlyError, toast } from './ui.js'
 import { resetScrollTopInstant } from './router.js'
 
 const aiConfigured = computed(() => hasUserAiConfig(aiConfigState.config))
@@ -24,6 +26,26 @@ function onPageEntered() {
   resetScrollTopInstant()
 }
 const isEditor = computed(() => route.path.startsWith('/editor'))
+// 微信登录弹窗（/auth/popup 或弹窗内回调页）不渲染站点头尾与浮层，保持干净登录窗口
+const isAuthStandalone = computed(() =>
+  route.path === '/auth/popup' || (route.path === '/auth/callback' && isAuthPopupContext()),
+)
+const wechatEntry = computed(() => canUseWechatLogin())
+const loginLabel = computed(() => (wechatEntry.value ? '微信登录' : '登录'))
+const loginTitle = computed(() => {
+  const base = '登录后积分/订单/发票跨设备同步；游客先充值/开票再登录会自动归并到账号'
+  return wechatEntry.value ? `微信扫码${base}` : base
+})
+function handleLogin() {
+  Promise.resolve(loginWithAdep()).catch((err) => {
+    toast(friendlyError(err, '登录跳转失败，请稍后重试'), 'error')
+  })
+}
+const logoutConfirmOpen = ref(false)
+function confirmLogout() {
+  logoutConfirmOpen.value = false
+  logoutAndReset()
+}
 // v3.117 / P0-3：纸墙详情页桌面端也把 toast 收进顶栏下方空白带，避免导出成功提示压在底部/安全区
 const isDrop = computed(() => route.path.startsWith('/drop/'))
 watchEffect(() => {
@@ -37,6 +59,9 @@ const topbarRef = ref(null)
 let topbarRO = null
 onMounted(() => {
   initAccount()
+  // 弹窗登录成功后主页 reload：取一次性提示补展示（内存 toast 不跨刷新）
+  const notice = consumeLoginNotice()
+  if (notice) toast(notice, 'success')
   const el = topbarRef.value
   if (!el) return
   const setH = () => document.documentElement.style.setProperty('--topbar-h', `${Math.round(el.getBoundingClientRect().height)}px`)
@@ -65,7 +90,7 @@ onBeforeUnmount(() => {
     <i class="grain"></i>
   </div>
 
-  <header ref="topbarRef" class="topbar">
+  <header v-if="!isAuthStandalone" ref="topbarRef" class="topbar">
     <RouterLink class="brand" to="/">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 40 40" width="34" height="34">
@@ -119,18 +144,20 @@ onBeforeUnmount(() => {
           <span class="account-name" :title="accountState.account?.externalUserRef || ''">
             {{ accountState.account?.displayName || '已登录' }}
           </span>
-          <button type="button" class="account-logout-btn" aria-label="退出登录" @click="logoutAndReset">退出</button>
+          <button type="button" class="account-logout-btn" aria-label="退出登录" @click="logoutConfirmOpen = true">退出</button>
         </template>
         <button
           v-else
           type="button"
           class="account-login-btn"
-          aria-label="登录"
-          title="登录后积分/订单/发票跨设备同步；游客先充值/开票再登录会自动归并到账号"
-          @click="loginWithAdep"
+          :class="{ wechat: wechatEntry }"
+          :aria-label="loginLabel"
+          :title="loginTitle"
+          :disabled="accountState.loginBusy"
+          @click="handleLogin"
         >
-          <Icon name="user" :size="15" />
-          <span class="account-login-text">登录</span>
+          <Icon :name="wechatEntry ? 'wechat' : 'user'" :size="15" />
+          <span class="account-login-text">{{ accountState.loginBusy ? '等待登录…' : loginLabel }}</span>
         </button>
       </div>
       <button
@@ -158,16 +185,27 @@ onBeforeUnmount(() => {
     </RouterView>
   </main>
 
-  <footer class="footer">
+  <footer v-if="!isAuthStandalone" class="footer">
     <span class="footer-brand">Music Reel</span>
     <span>© 2026 云驿柯站</span>
     <span>由 adep 驱动 · <a href="https://github.com/adep-top/music-reel" target="_blank" rel="noopener noreferrer">源码已开源</a><RouterLink v-if="accountState.canOps" to="/ops" data-testid="ops-entry-link"> · 运营后台</RouterLink></span>
   </footer>
 
   <ToastHost />
-  <MarbleMascot />
-  <AiConfigDialog />
-  <PointsCenter />
+  <template v-if="!isAuthStandalone">
+    <MarbleMascot />
+    <AiConfigDialog />
+    <PointsCenter />
+    <ConfirmDialog
+      :open="logoutConfirmOpen"
+      title="退出登录"
+      message="退出后将回到游客状态，并轮换本机访客标识；其他设备上的登录不受影响。"
+      confirm-text="退出登录"
+      danger
+      @confirm="confirmLogout"
+      @cancel="logoutConfirmOpen = false"
+    />
+  </template>
 </template>
 
 <style scoped>
@@ -190,7 +228,7 @@ onBeforeUnmount(() => {
 }
 .account-login-btn,
 .account-logout-btn {
-  display: inline-flex; align-items: center; padding: 7px 12px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px;
   background: rgba(139, 232, 192, 0.1); border: 1px solid rgba(139, 232, 192, 0.34);
   color: var(--mint); font-size: 12.5px; font-weight: 600; cursor: pointer;
   white-space: nowrap; flex: none; justify-content: center;
@@ -202,6 +240,11 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.055); border-color: var(--line-2); color: var(--text-2);
 }
 .account-logout-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.28); }
+.account-login-btn.wechat {
+  background: rgba(7, 193, 96, 0.14); border-color: rgba(7, 193, 96, 0.42); color: #7ee2a8;
+}
+.account-login-btn.wechat:hover { background: rgba(7, 193, 96, 0.24); border-color: rgba(7, 193, 96, 0.65); }
+.account-login-btn:disabled { opacity: 0.7; cursor: default; }
 /* P2-65 ≤430 顶栏紧凑：积分 / 登录 / 退出降为纯图标（aria-label 保留），按钮内边距在 scoped 内覆盖以压过基础样式。
    余额数字分层见 style.css：<360px 隐藏，≥360px 显；本块只藏「积分」二字与登录文案。 */
 @media (max-width: 430px) {

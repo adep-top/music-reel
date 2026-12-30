@@ -41,10 +41,11 @@ function mockResponse(status, body, { headers = {} } = {}) {
   }
 }
 
-/** 换票码 → 平台用户；invalid-code 400，unauthorized-code 401。 */
+/** 换票码 → 平台用户；invalid-code 400，unauthorized-code 401；code-W 模拟旧平台漏出微信占位邮箱。 */
 const EXCHANGE_USERS = {
   'code-A': { id: 'u-1001', externalUserRef: 'adep_user_u-1001', name: '云驿柯', email: 'yunke@example.com' },
   'code-B': { id: 'u-2002', externalUserRef: 'adep_user_u-2002', name: '另一账号', email: 'other@example.com' },
+  'code-W': { id: 'u-3003', externalUserRef: 'adep_user_u-3003', name: '微信用户', email: 'wx-oX9aBcDeFg@social.adep.invalid' },
 }
 
 async function mockPlatform(url, init) {
@@ -52,7 +53,12 @@ async function mockPlatform(url, init) {
   const parts = u.pathname.split('/').filter(Boolean)
   const auth = init?.headers?.authorization ?? null
   const body = init?.body ? JSON.parse(init.body) : {}
-  wire.requests.push({ method: init?.method ?? 'GET', path: u.pathname, auth, body })
+  wire.requests.push({ method: init?.method ?? 'GET', path: u.pathname, host: u.hostname, auth, body })
+
+  // 平台微信登录能力公开端点（hostname 含 off 模拟未启用微信登录）
+  const wechatOn = !u.hostname.includes('off')
+  if (u.pathname === '/api/v1/wechat/login/status') return mockResponse(200, { enabled: wechatOn, method: 'qr' })
+  if (u.pathname === '/api/v1/auth/registration-invite/status') return mockResponse(200, { wechatOpenEnabled: wechatOn })
 
   // POST /auth/exchange
   if (parts[5] === 'exchange' && parts.length === 6 && (init?.method ?? 'POST') === 'POST') {
@@ -227,6 +233,43 @@ async function main() {
     const resp = await call(makeCtx(db))
     ok(resp.status === 200 && resp.body.loggedIn === false && resp.body.account === null, 'me 未登录返回 loggedIn:false')
     ok(resp.body.loginEnabled === true, 'me 下发 loginEnabled 状态')
+    ok(resp.body.wechatLoginEnabled === true, '平台微信能力可用时 me 下发 wechatLoginEnabled:true')
+  }
+
+  // 1.2b me：平台未开微信能力 / 探测失败时降级 wechatLoginEnabled:false 且接口仍 200
+  {
+    const db = makeDb()
+    const offEnv = { ...ENV, ADEP_PAYMENT_BASE_URL: 'https://platform-off.local' }
+    const resp = await call(makeCtx(db, { env: offEnv }))
+    ok(resp.status === 200 && resp.body.loginEnabled === true && resp.body.wechatLoginEnabled === false, '平台关闭微信能力时 wechatLoginEnabled:false 且 me 仍 200')
+    const badEnv = { ...ENV, ADEP_PAYMENT_BASE_URL: 'https://platform-down.local' }
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async () => { throw new Error('NETWORK_DOWN') }
+    let downResp
+    try { downResp = await auth(makeCtx(db, { env: badEnv })) } finally { globalThis.fetch = prevFetch }
+    ok(downResp?.__adepHttp?.status === 200 && downResp.__adepHttp.body.wechatLoginEnabled === false, '能力探测网络失败时降级 false（不阻断 me）')
+  }
+
+  // 1.2c 能力探测：并发合并为一次、5 分钟内缓存命中、ACCOUNT_WECHAT_LOGIN 显式开关优先
+  {
+    const db = makeDb()
+    const concEnv = { ...ENV, ADEP_PAYMENT_BASE_URL: 'https://platform-concur.local' }
+    const probeCount = () => wire.requests.filter((r) => r.host === 'platform-concur.local' &&
+      (r.path === '/api/v1/wechat/login/status' || r.path === '/api/v1/auth/registration-invite/status')).length
+    const [r1, r2] = await Promise.all([call(makeCtx(db, { env: concEnv })), call(makeCtx(db, { env: concEnv }))])
+    ok(r1.body.wechatLoginEnabled === true && r2.body.wechatLoginEnabled === true, '并发 me 都得到 wechatLoginEnabled:true')
+    ok(probeCount() === 2, '并发探测合并为一次（两个公开端点各请求 1 次）')
+    await call(makeCtx(db, { env: concEnv }))
+    ok(probeCount() === 2, '5 分钟缓存内再次 me 不重复探测')
+
+    const flagEnv = { ...ENV, ADEP_PAYMENT_BASE_URL: 'https://platform-flag.local', ACCOUNT_WECHAT_LOGIN: 'off' }
+    const offResp = await call(makeCtx(db, { env: flagEnv }))
+    ok(offResp.status === 200 && offResp.body.wechatLoginEnabled === false, 'ACCOUNT_WECHAT_LOGIN=off 强制关闭微信入口')
+    ok(wire.requests.filter((r) => r.host === 'platform-flag.local').length === 0, '强制关闭时不请求平台能力端点')
+    const onEnv = { ...ENV, ADEP_PAYMENT_BASE_URL: 'https://platform-on.local', ACCOUNT_WECHAT_LOGIN: 'on' }
+    const onResp = await call(makeCtx(db, { env: onEnv }))
+    ok(onResp.body.wechatLoginEnabled === true, 'ACCOUNT_WECHAT_LOGIN=on 强制开启微信入口')
+    ok(wire.requests.filter((r) => r.host === 'platform-on.local').length === 0, '强制开启时不请求平台能力端点')
   }
 
   // 1.3 start 拒绝非法 redirectUri
@@ -258,6 +301,20 @@ async function main() {
     ok(url.includes('state=state-abcdef'), '授权 URL 携带 state')
     ok(!url.includes(ENV.ADEP_PAYMENT_API_KEY), '授权 URL 不含项目 Key')
     ok(!bodyLeak(resp.body, ENV.ADEP_PAYMENT_API_KEY), 'start 响应不泄露 Key / 项目 ID')
+    ok(!url.includes('prompt=') && !url.includes('auto='), '默认 start URL 不含 prompt/auto（旧调用不变）')
+  }
+
+  // 1.5b start mode=wechat：追加 prompt=login&auto=wechat；非法 mode 400
+  {
+    const db = makeDb()
+    const redirect = 'https://music-reel.adep.top/#/auth/callback'
+    const ctx = makeCtx(db, { method: 'GET', path: '/api/auth/adep/start', query: { redirectUri: redirect, state: 'state-abcdef', mode: 'wechat' } })
+    const resp = await call(ctx)
+    const url = resp.body?.url || ''
+    ok(resp.status === 200 && url.includes('prompt=login') && url.includes('auto=wechat'), 'mode=wechat 授权 URL 含 prompt=login&auto=wechat')
+    ok(!url.includes(ENV.ADEP_PAYMENT_API_KEY), 'mode=wechat 授权 URL 仍不含项目 Key')
+    const bad = await call(makeCtx(db, { method: 'GET', path: '/api/auth/adep/start', query: { redirectUri: redirect, state: 'state-abcdef', mode: 'wechat-h5' } }))
+    ok(bad.status === 400 && bad.body.error === 'BAD_MODE', '非法 mode → 400 BAD_MODE')
   }
 
   // 1.6 me 无效 token 401 SESSION_INVALID
@@ -289,6 +346,7 @@ async function main() {
   ok(callbackResp.status === 200 && callbackResp.body.ok === true, 'callback 换票成功 200')
   ok(typeof callbackResp.body.token === 'string' && callbackResp.body.token.startsWith('mrs_'), '返回 mrs_ 前缀会话 token')
   ok(callbackResp.body.account?.externalUserRef === ACCOUNT_A, '账号归属为 adep_user_u-1001')
+  ok(callbackResp.body.account?.email === 'yunke@example.com', '真实邮箱原样保留在账号响应')
   ok(callbackResp.headers['cache-control'] === 'no-store', '回调响应 no-store')
 
   // 平台 merge：from/to 正确、鉴权头 Bearer Key、响应不泄露 Key
@@ -390,6 +448,59 @@ async function main() {
     const resp = await call(ctx, points)
     ok(resp.status === 200 && Number(resp.body.balance) === 50, '账号会话看到合并后余额 50')
     ok(resp.body.orders.length === 1, '账号会话看到合并后订单（1 条）')
+  }
+
+  // 3.3b 微信占位邮箱兜底过滤（平台漏出也不落进 music-reel 会话 / 响应）
+  {
+    const wDb = makeDb()
+    const resp = await call(makeCtx(wDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-W' }, visitor: 'visitor-W' }))
+    ok(resp.status === 200 && resp.body.ok === true, '微信占位邮箱账号换票成功 200')
+    ok(resp.body.account?.email === null, '占位邮箱 @social.adep.invalid 被过滤为 null')
+    ok(resp.body.account?.displayName === '微信用户', '微信账号昵称保留')
+    const session = await wDb.table('account_sessions').where('account_ref', 'adep_user_u-3003').first()
+    ok(!!session && session.email === null, '会话行不落占位邮箱')
+    ok(!JSON.stringify(resp.body).includes('social.adep.invalid'), '响应不含占位邮箱 / openid 形态标识')
+  }
+
+  // 3.3c 登录方式审计（mode=wechat 落到 login_success.detail；非法 mode 400）
+  {
+    const mDb = makeDb()
+    const wx = await call(makeCtx(mDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-W', mode: 'wechat' }, visitor: 'visitor-WX' }))
+    ok(wx.status === 200, '带 mode=wechat 的换票成功 200')
+    const audit = await rows(mDb, 'account_audit', { action: 'login_success' })
+    ok(audit.length === 1 && String(audit[0].detail).includes('微信登录'), '审计 login_success 记录微信登录方式')
+    const bad = await call(makeCtx(mDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-W', mode: 'sms' }, visitor: 'visitor-WX2' }))
+    ok(bad.status === 400 && bad.body.error === 'BAD_MODE', '非法登录方式 mode → 400 BAD_MODE')
+  }
+
+  // 3.4 会话滑动续期：剩余不足一半自动顺延完整周期
+  {
+    const rDb = makeDb()
+    const login = await call(makeCtx(rDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-A' }, visitor: 'visitor-R' }))
+    const token = login.body.token
+    const sess = await rDb.table('account_sessions').where('token_hash', await hashToken(token)).first()
+    const near = Date.now() + 24 * 60 * 60 * 1000
+    await rDb.table('account_sessions').where('id', sess.id).update({ expires_at: near, last_seen_at: 1 })
+    const rMe = await call(makeCtx(rDb, { method: 'GET', path: '/api/auth/me', token }))
+    ok(rMe.status === 200 && rMe.body.loggedIn === true, '临近到期会话访问 me 仍有效')
+    const after = await rDb.table('account_sessions').where('id', sess.id).first()
+    ok(Number(after.expires_at) > Date.now() + 20 * 24 * 60 * 60 * 1000, '滑动续期：到期时间顺延一个完整周期')
+    ok(Number(after.last_seen_at) > 1, '滑动续期同时更新 last_seen_at')
+  }
+
+  // 3.5 退出全部设备：撤销该账号全部会话
+  {
+    const lDb = makeDb()
+    const a = await call(makeCtx(lDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-A' }, visitor: 'visitor-L1' }))
+    const b = await call(makeCtx(lDb, { method: 'POST', path: '/api/auth/adep/callback', body: { code: 'code-A' }, visitor: 'visitor-L2' }))
+    ok(a.status === 200 && b.status === 200, '同一账号两台设备各自登录成功')
+    const out = await call(makeCtx(lDb, { method: 'POST', path: '/api/auth/logout', body: { all: true }, token: a.body.token }))
+    ok(out.status === 200 && out.body.revoked === 2, 'logout all 撤销该账号全部会话（revoked=2）')
+    const r1 = await call(makeCtx(lDb, { method: 'GET', path: '/api/auth/me', token: a.body.token }))
+    const r2 = await call(makeCtx(lDb, { method: 'GET', path: '/api/auth/me', token: b.body.token }))
+    ok(r1.status === 401 && r2.status === 401, '退出全部设备后两台设备旧 token 均 401')
+    const audit = await rows(lDb, 'account_audit', { action: 'logout' })
+    ok(audit.length === 1 && String(audit[0].detail).includes('退出全部设备'), '审计记录退出全部设备')
   }
 
   // 3.3 平台 merge 失败：不落绑定、不发会话、审计 failure
@@ -517,6 +628,30 @@ async function main() {
   ok(appVue.includes('loginWithAdep') && appVue.includes('logoutAndReset'), '顶栏含登录/退出入口')
   ok(appVue.includes('登录后积分/订单/发票跨设备同步'), '顶栏登录提示文案存在')
   ok(pointsCenterVue.includes('accountState') && pointsCenterVue.includes('账号已绑定'), '积分中心含账号状态与绑定标识')
+
+  // 微信登录交互（弹窗 + 整页回退）
+  const routerJs = read('../../web/src/router.js')
+  const authPopupVue = read('../../web/src/pages/AuthPopup.vue')
+  ok(accountJs.includes('wechatLoginEnabled') && accountJs.includes('loginBusy'), 'account.js 状态含 wechatLoginEnabled / loginBusy')
+  ok(accountJs.includes('canUseWechatLogin') && accountJs.includes('isAuthPopupContext'), 'account.js 提供微信入口能力与弹窗上下文判定')
+  ok(accountJs.includes('window.open') && accountJs.includes('AUTH_POPUP_MESSAGE_SOURCE') && !accountJs.includes('postMessage('), 'account.js 弹窗打开且只接收 postMessage（不发送敏感数据）')
+  ok(accountJs.includes('event.origin !== location.origin') && accountJs.includes('event.source !== popup'), '弹窗消息校验 origin 与来源窗口')
+  ok(accountJs.includes("startFullPageLogin('wechat'") && accountJs.includes("startFullPageLogin(''"), '整页回退按能力区分微信 / 通用模式')
+  ok(authPopupVue.includes("mode: 'wechat'") && authPopupVue.includes('location.replace'), 'AuthPopup 调 start(mode=wechat) 并整页 replace')
+  ok(routerJs.includes("path: '/auth/popup'"), '路由注册 #/auth/popup')
+  ok(callbackVue.includes('postMessage') && callbackVue.includes('window.close'), '回调页在弹窗内 postMessage 结果并尝试关窗')
+  ok(callbackVue.includes('consumeReturnPath') && callbackVue.includes('登录成功，请关闭此窗口'), '整页模式回原路由；弹窗关不掉给出提示')
+  ok(appVue.includes('wechatEntry') && appVue.includes('isAuthStandalone'), '顶栏按微信能力切换入口并在弹窗页隐藏站点头尾')
+  ok(pointsCenterVue.includes('wechatEntry') && pointsCenterVue.includes('微信登录'), '积分中心入口文案随微信能力切换')
+
+  // 优化项：跨刷新提示 / 重新引导 / 退出确认与退出全部设备 / 登录方式传递
+  ok(apiJs.includes('mode') && apiJs.includes('all: true'), 'api.js 回调支持登录方式、退出支持全部设备')
+  ok(accountJs.includes('ACCOUNT_NOTICE_KEY') && accountJs.includes('consumeLoginNotice'), '登录成功提示落 sessionStorage 跨刷新展示')
+  ok(accountJs.includes('needsWechatBrowserGuide') && accountJs.includes('logoutAllAndReset'), 'account.js 提供手机微信引导与退出全部设备')
+  ok(accountJs.includes('已取消登录') && accountJs.includes('弹窗被拦截'), '取消 / 弹窗被拦有明确提示')
+  ok(authPopupVue.includes('saveAuthMode') && callbackVue.includes('takeAuthMode'), '登录方式在弹窗/整页与回调间传递')
+  ok(appVue.includes('ConfirmDialog') && appVue.includes('consumeLoginNotice') && appVue.includes('logoutConfirmOpen'), '顶栏退出二次确认与登录成功提示接入')
+  ok(pointsCenterVue.includes('退出全部设备') && pointsCenterVue.includes('wechat-browser-guide'), '积分中心提供退出全部设备与手机微信引导')
 
   console.log(`\n${fails === 0 ? '✅ verify-account 全部通过' : `❌ verify-account 失败 ${fails} 项`}`)
   process.exit(fails === 0 ? 0 : 1)

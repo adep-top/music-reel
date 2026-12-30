@@ -51,6 +51,7 @@
     "verify:invoices": "bun scripts/verify/verify-invoices.mjs",
     "verify:points-risk": "bun scripts/verify/verify-points-risk.mjs",
     "verify:account": "bun scripts/verify/verify-account.mjs",
+    "verify:wechat-login": "bun scripts/verify/verify-wechat-login.mjs",
     "verify:reconcile": "bun scripts/verify/verify-reconcile.mjs",
     "reconcile:run": "bun scripts/verify/reconcile-run.mjs",
     "smoke:points": "bun scripts/verify/smoke-points-prod.mjs",

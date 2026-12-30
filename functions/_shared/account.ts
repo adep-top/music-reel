@@ -55,6 +55,83 @@ export function accountConfigured(ctx: AdepContext): boolean {
   return resolveAccountConfig(ctx).config !== null
 }
 
+// ---------- 平台微信登录能力探测（复用既有公开状态端点，缓存 5 分钟） ----------
+
+const WECHAT_CAP_TTL_MS = 5 * 60 * 1000
+const WECHAT_CAP_TIMEOUT_MS = 2500
+const wechatCapCache = new Map<string, { value: boolean; expiresAt: number }>()
+/** 同一 baseUrl 的并发探测合并为一次（避免 me 并发把公开端点打爆）。 */
+const wechatCapInflight = new Map<string, Promise<boolean>>()
+
+/** 环境开关 ACCOUNT_WECHAT_LOGIN：off/false/0/disabled 强制关闭微信入口；on/true/1 强制开启；空=按平台能力探测。 */
+function explicitWechatSwitch(ctx: AdepContext): boolean | null {
+  const raw = envOf(ctx, 'ACCOUNT_WECHAT_LOGIN').toLowerCase()
+  if (raw === '') return null
+  if (raw === '0' || raw === 'false' || raw === 'off' || raw === 'disabled' || raw === 'no') return false
+  if (raw === '1' || raw === 'true' || raw === 'on' || raw === 'enabled' || raw === 'yes') return true
+  return null
+}
+
+async function probeWechatEndpoint(
+  ctx: AdepContext,
+  cfg: AccountRuntimeConfig,
+  path: string,
+  field: 'enabled' | 'wechatOpenEnabled',
+): Promise<boolean> {
+  try {
+    const resp = await withTimeout(
+      externalFetch(ctx, `${cfg.baseUrl}${path}`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+      }),
+      WECHAT_CAP_TIMEOUT_MS,
+    )
+    if (!resp.ok) return false
+    const data = (await resp.json()) as Record<string, unknown>
+    return data?.[field] === true
+  } catch {
+    // 单个端点失败不阻断：另一个端点命中任一即可；都失败按不可用降级为通用登录。
+    return false
+  }
+}
+
+/**
+ * 平台是否提供可用的微信登录入口（桌面扫码 / 开放平台 / 微信内 H5 任一可用）。
+ * 仅用公开能力端点，不带 Key、不读用户数据；结果按平台 baseUrl 缓存 5 分钟。
+ * 探测失败一律 false（music-reel 前端降级为通用「登录」，不伪造微信入口）。
+ */
+export async function wechatLoginAvailable(
+  ctx: AdepContext,
+  cfg: AccountRuntimeConfig,
+): Promise<boolean> {
+  // 显式开关优先于缓存与探测（可随时紧急关闭入口，无需等 5 分钟缓存过期）
+  const forced = explicitWechatSwitch(ctx)
+  if (forced !== null) return forced
+
+  const nowMs = now()
+  const cached = wechatCapCache.get(cfg.baseUrl)
+  if (cached && cached.expiresAt > nowMs) return cached.value
+
+  const inflight = wechatCapInflight.get(cfg.baseUrl)
+  if (inflight) return inflight
+
+  const probe = (async () => {
+    const [qrEnabled, openEnabled] = await Promise.all([
+      probeWechatEndpoint(ctx, cfg, '/api/v1/wechat/login/status', 'enabled'),
+      probeWechatEndpoint(ctx, cfg, '/api/v1/auth/registration-invite/status', 'wechatOpenEnabled'),
+    ])
+    const value = qrEnabled || openEnabled
+    wechatCapCache.set(cfg.baseUrl, { value, expiresAt: now() + WECHAT_CAP_TTL_MS })
+    return value
+  })()
+  wechatCapInflight.set(cfg.baseUrl, probe)
+  try {
+    return await probe
+  } finally {
+    wechatCapInflight.delete(cfg.baseUrl)
+  }
+}
+
 // ---------- 异常类型 ----------
 
 /** 账号网关错误：status 透传业务冲突（400/409），网络 / 上游 5xx 落 502 友好文案。 */
@@ -129,8 +206,19 @@ export async function platformExchange(ctx: AdepContext, cfg: AccountRuntimeConf
     id: String(user?.id ?? ''),
     externalUserRef: ref,
     name: typeof user?.name === 'string' ? user.name : '',
-    email: typeof user?.email === 'string' && user.email ? user.email : null,
+    email: normalizeAccountEmail(user?.email),
   }
+}
+
+/**
+ * 项目可见邮箱归一：微信 / QQ 等无邮箱账号在平台用 `wx-<openid>@social.adep.invalid` 占位，
+ * 不是真实邮箱且可能暴露 openid 形态标识。平台换票已过滤，这里再兜底一次（兼容旧平台 / 旧 code）。
+ */
+function normalizeAccountEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  if (value === '' || value.toLowerCase().endsWith('@social.adep.invalid')) return null
+  return value
 }
 
 /**
@@ -324,6 +412,7 @@ export async function bindVisitorToAccount(
   ctx: AdepContext,
   visitor: string,
   user: PlatformUser,
+  auditDetail = '账号绑定并归并资产',
 ): Promise<BindResult> {
   const accountRef = user.externalUserRef
   assertAccountRef(accountRef)
@@ -400,7 +489,7 @@ export async function bindVisitorToAccount(
     accountRef,
     visitor,
     outcome: 'success',
-    detail: '账号绑定并归并资产',
+    detail: auditDetail,
   })
   return { kind: 'merged', merged: summary }
 }
