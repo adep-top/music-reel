@@ -1699,4 +1699,12 @@
 - [x] 实现要点：`directorPlan.js` 升 `CAMERA_DIRECTOR_VERSION=2`，macro/ensemble 锚点 `pitch` 由 0.38/0.31 降至 0.03/0.025 rad（punch 不变）；`scene.js` 总俯仰 `clamp(..., 0.28, 0.62)` 并记 `lastCam`；`host.html` `draw(t)` 暴露只读 `window.__debugCamera`；SW `md-v37 → md-v38` 并同步四处 SW 版本断言。
 - [x] 取舍与限制：保留 E-01 六档运镜与强拍锚点语义，用均匀推镜（punch）替代俯冲来表现强拍，不引入非确定性镜头、不改弹道/碰撞/物理；经典引擎路径未改。
 - [x] 验收：`verify:camera` 全绿（锚点俯仰 ≤0.05、总俯仰封顶）；新增 `verify:wall-stability` 并串入 `verify:all`：示例曲 macro 32 个锚点俯仰跳变 max=0.0295 rad、透视高度比 min=0.9816，首强拍前后贴纸像素纵横比 0.963（修复前 0.71）；`bun run build`、`verify:render-mode` 26/26、`verify:render-mode:browser` 11/11、`verify:instrument`、`verify:anomaly` 56/56、`verify:preview-quality`、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:static-hygiene` 全绿。
-- [ ] 待办：本次改动尚未提交/发布上线；后续多球自然度专项继续逐项修复。
+- [x] 提交与上线（2027-01-01）：`224c3ea` 已提交到 `main` 并通过 `bun run release` 发布上线（线上 `md-v38` / `verify:prod-markers` 全绿）。
+
+### 编排台控制面板重设计（v3.200，2027-01-01）
+
+- [x] 需求：调节下方参数时不必滚回顶部才能播放；面板排版紧凑、层次清晰，不再冗长杂乱。
+- [x] 根因：`PlaybackControls` 随侧栏滚动滚出视口；E-31 拆分漏迁 `.quality-row` / `.camera-grid` / `.diag-lanes` / `.cover-candidate` / `.instrument-role-grid` / `.structure-list` / `.preset-box` / `.version-list` / `.anomaly-list` 等样式，块级 `.style-chip` 与诊断车道竖排撑出 4190px 侧栏。
+- [x] 实现要点：`PlaybackControls.vue` 压缩三行；`Drop.vue` 新增 `.side-dock` 常驻播放坞与六组导航（`jumpToGroup` 仅滚参数容器，坞高实测写 `--dock-h`），六组默认全展开 + 可收起；补齐漏迁样式并统一 `.split-box` / `.card` 卡片外观，收紧间距与控件高度。
+- [x] 取舍与限制：保留全部既有 `data-testid` 与默认可见性，不破坏 17 段浏览器门禁；移动端保留触控目标 ≥40–44px，坞贴 `var(--topbar-h)` 避免被 sticky 顶栏遮挡；不改引擎、拍点、碰撞、物理或导出链路。
+- [x] 验收：`verify:control-panel` 全绿（静态 15 项 + 桌面/移动端实测；经典侧栏 4190→2790px、坞 185px、滚到底播放可见、导航 gap=8px、移动端零溢出）；`verify:drop-split` / `verify:drop-lyrics` 61 / `verify:preview-quality` / `verify:preview-loop` / `verify:slowmo` / `verify:mobile-sticky-export` / `verify:render-mode` 26/26 / `verify:render-mode:browser` 11/11 / `verify:wall-stability` / `verify:drop-hits` 31/31 / `verify:drop-styles` 54/54 / `verify:camera` / `verify:instrument` / `verify:anomaly` 56/56 / `verify:topbar` / `verify:static-hygiene` / `bun run build` 全绿；`verify:drop` 除本机上传通道 8 项环境失败外其余全绿。

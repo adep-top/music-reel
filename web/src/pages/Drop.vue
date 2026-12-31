@@ -105,6 +105,41 @@ const ambientCanvas = ref(null)
 // P2-10：移动端吸底导出条——实测条高写入 CSS 变量，页面底部预留等高空隙
 const stickyEl = ref(null)
 const pageEl = ref(null)
+// v3.200：侧栏常驻播放坞 + 分组快捷导航，实测坞高写入 --dock-h 供分组锚点 scroll-margin-top
+const sideDockEl = ref(null)
+const panelGroups = [
+  { id: 'visual', label: '画面' },
+  { id: 'multi', label: '多球', multi: true },
+  { id: 'align', label: '对位' },
+  { id: 'lyrics', label: '歌词' },
+  { id: 'sections', label: '分段' },
+  { id: 'tools', label: '校验·版本' },
+]
+const collapsedGroups = reactive({})
+const activeGroup = ref('visual')
+function jumpToGroup(id) {
+  collapsedGroups[id] = false
+  activeGroup.value = id
+  const side = pageEl.value?.querySelector('.drop-side')
+  const el = side?.querySelector(`[data-group="${id}"]`)
+  if (!el || !side) return
+  // 只滚参数面板本身（桌面侧栏内层滚动 / 移动端页面滚动），不让预览画布跟着滚走
+  const dockH = sideDockEl.value?.getBoundingClientRect().height || 0
+  if (side.scrollHeight > side.clientHeight + 4) {
+    const top = el.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop - dockH - 8
+    side.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  } else {
+    const topbarH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 0
+    const top = el.getBoundingClientRect().top + window.scrollY - dockH - topbarH - 8
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  }
+}
+function toggleGroup(id) { collapsedGroups[id] = !collapsedGroups[id] }
+function syncDockHeight() {
+  if (sideDockEl.value && pageEl.value) {
+    pageEl.value.style.setProperty('--dock-h', `${Math.ceil(sideDockEl.value.getBoundingClientRect().height)}px`)
+  }
+}
 const video = ref(null)
 const song = ref(null)
 const title = ref('')
@@ -3195,10 +3230,12 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('beforeunload', onBeforeUnload)
   if (typeof ResizeObserver !== 'undefined') {
-    stickyRO = new ResizeObserver(syncStickyHeight)
+    stickyRO = new ResizeObserver(() => { syncStickyHeight(); syncDockHeight() })
     if (stickyEl.value) stickyRO.observe(stickyEl.value)
+    if (sideDockEl.value) stickyRO.observe(sideDockEl.value)
   }
   syncStickyHeight()
+  syncDockHeight()
 })
 
 onBeforeUnmount(() => {
@@ -3428,105 +3465,160 @@ onBeforeUnmount(() => {
       </div>
 
       <aside class="drop-side" :class="{ locked: exporting }" :inert="exporting" :aria-disabled="exporting ? 'true' : undefined">
-        <FrostGuardCard :verdict="frostGuard.verdict" :show="!!(frostGuard.verdict && !frostGuard.ok)" :max-chars="MARBLE_LIMITS.maxChars"
-          @split-lines="applyAutoSplitDrop" @fit-lines="applyAutoFitDrop" @open-lyrics="openLyrics" @pure-music="toPureMusicDrop" />
-        <LyricNotes :lyrics-off="cfg.lyricsOff" :fit="lyricsFit" :fit-text="lyricsFitText"
-          :auto-style="cfg.autoStyle" :lyrics-orig="cfg.lyricsOrig"
-          @enable-lyrics="enableLyricsFromPure" @open-lyrics="openLyrics" @pure="toPureMusicDrop"
-          @switch-style="switchAutoStyle" @restore-original="restoreOriginalLyrics" />
-        <PlaybackControls :playing="playing" :loading="loading" :exporting="exporting" :stage-ready="!!stage"
-          :playback-speed="playbackSpeed" :preview-quality="previewQuality" :preview-quality-reason="previewQualityReason"
-          :preview-quality-suggest="previewQualitySuggest" :preview-quality-fps="previewQualityFps"
-          :pct="pct" :time-label="timeLabel" :section-count="sections.length" :line-count="originLines.length"
-          @play="togglePlay" @rebuild="rebuild" @speed="setPlaybackSpeed" @quality="setPreviewQuality"
-          @seek="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)" />
+        <!-- v3.200 常驻播放坞：播放/进度/速度/画质与分组导航一起吸顶，调节任意参数都不必滚回顶部 -->
+        <div class="side-dock" ref="sideDockEl" data-testid="side-dock">
+          <PlaybackControls :playing="playing" :loading="loading" :exporting="exporting" :stage-ready="!!stage"
+            :playback-speed="playbackSpeed" :preview-quality="previewQuality" :preview-quality-reason="previewQualityReason"
+            :preview-quality-suggest="previewQualitySuggest" :preview-quality-fps="previewQualityFps"
+            :pct="pct" :time-label="timeLabel" :section-count="sections.length" :line-count="originLines.length"
+            @play="togglePlay" @rebuild="rebuild" @speed="setPlaybackSpeed" @quality="setPreviewQuality"
+            @seek="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)" />
+          <nav class="side-nav" aria-label="参数分组">
+            <button v-for="g in panelGroups" :key="g.id" v-show="!g.multi || !isClassic" type="button"
+              class="nav-chip" :class="{ active: activeGroup === g.id }"
+              :data-testid="`panel-nav-${g.id}`" @click="jumpToGroup(g.id)">{{ g.label }}</button>
+          </nav>
+        </div>
 
-        <StyleTemplatePanel :style="styleKey" :scheme-name="currentStyle.name" :styles="DROP_STYLES"
-          :current="currentStyle" :swatch="styleSwatch" :loading="loading" :exporting="exporting"
-          @change="setStyle" />
-        <ModePanel title="效果模式" testid="render-mode" :current="renderModeKey" :modes="RENDER_MODES"
-          :info="renderModeInfo" aria-label="效果模式" :hint="renderModeHint"
-          :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-          @change="setRenderMode" />
-        <StyleCompareCard :items="compareViews" :busy="compareBusy" :active-key="compareActive"
-          @refresh="refreshStyleCompare" @preview="refreshStyleCompare" @apply="previewAndApplyCompare" />
-        <template v-if="!isClassic">
-          <SplitPanel :duet="duet" :can-duet="canDuet" :ensemble-enabled="cfg.ensemble.enabled"
-            :ensemble-events="ensemble?.events.length || 0" :ensemble-plan="ensemble" :settings="cfg.ensemble"
-            :split-key="splitKey" :split-effective="splitEffective" :balls-effective="ballsEffective"
-            :split-fallback="splitFallback" :save-state="saveState"
-            :active-bands="activeBands" :enabled-bands="enabledBands" :band-info="bandInfo"
-            :disabled-bands="cfg.disabledBands || []" :balls="cfg.balls" :sections="sections"
-            :duration-ms="durationMs" :time="Math.round(stageTimeAt(currentT) * 1000)"
-            :looping="!!audition" :ensemble-note="ensembleNote"
-            :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @split="setSplit" @toggle-duet="toggleDuet" @ensemble="changeEnsemble"
-            @listen="listenTo" @sound="setSound" @toggle-band="toggleBand" @balls="setBalls"
-            @flush-save="cfgWrites.flush()" />
-          <CameraModePanel :current="currentCameraMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setCameraMode" />
-          <SceneWorldPanel :current="sceneMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setScene" />
-          <MaterialPanel :current="currentMaterialMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setMaterial" />
-          <InstrumentPanel :plan="instrumentPlanData" :label="instrumentLabel" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @mode="setInstrumentMode" @role="setInstrumentRole" />
-          <BallIdentityPanel :current="ballTrailMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setBallTrail" />
-          <ModePanel title="音乐驱动环境" testid="music-ambient" :current="musicAmbientMode" :modes="AUTO_STYLE_MODES" :info="musicAmbientModeInfo"
-            :aria-label="`音乐驱动环境`" :hint="musicAmbientHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setMusicAmbient" />
-          <ModePanel title="创意片头片尾" testid="intro-outro" :current="introOutroMode" :modes="INTRO_OUTRO_MODES" :info="introOutroModeInfo"
-            :aria-label="`创意片头片尾`" :hint="introOutroHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setIntroOutro" />
-          <ModePanel title="机关连锁" testid="chain" :current="chainMode" :modes="CHAIN_MODES" :info="chainModeInfo"
-            :aria-label="`机关连锁`" :hint="chainHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-            @change="setChain" />
-        </template>
+        <section class="drop-group" data-group="visual">
+          <div class="group-head">
+            <h2>画面与风格</h2>
+            <button type="button" class="mini" @click="toggleGroup('visual')">{{ collapsedGroups.visual ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.visual" class="group-body">
+            <StyleTemplatePanel :style="styleKey" :scheme-name="currentStyle.name" :styles="DROP_STYLES"
+              :current="currentStyle" :swatch="styleSwatch" :loading="loading" :exporting="exporting"
+              @change="setStyle" />
+            <ModePanel title="效果模式" testid="render-mode" :current="renderModeKey" :modes="RENDER_MODES"
+              :info="renderModeInfo" aria-label="效果模式" :hint="renderModeHint"
+              :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setRenderMode" />
+            <StyleCompareCard :items="compareViews" :busy="compareBusy" :active-key="compareActive"
+              @refresh="refreshStyleCompare" @preview="refreshStyleCompare" @apply="previewAndApplyCompare" />
+          </div>
+        </section>
 
-        <AlignmentPanel :running="autoAlign.running" :ab="autoAlign.ab" :report="autoAlign.report"
-          :disabled="loading || exporting || !stage" :slider-disabled="loading || !stage"
-          :offset-ms="offMs()" :max-shift="MAX_SHIFT_MS" :suggested="suggested"
-          :snap="cfg.snap" :snap-ms="SNAP_MS" :low-conf="LOW_CONF"
-          :has-line-shifts="!!cfg.lineShifts.length" :vocal-label="vocalLabel" :align-label="alignLabel"
-          @auto-align="runAutoAlign" @ab="playAB" @offset="onOffsetChangeValue"
-          @apply-suggested="applySuggested" @zero="cfg.offsetMs = 0; drawAt(currentT)"
-          @reset-shifts="resetLineShifts" @update:snap="onSnapToggle"
-          @wave-down="onWaveDown" @wave-move="onWaveMove" @wave-up="onWaveUp" @canvas-ready="bindWaveEl" />
+        <section v-if="!isClassic" class="drop-group" data-group="multi">
+          <div class="group-head">
+            <h2>多球与机关</h2>
+            <button type="button" class="mini" @click="toggleGroup('multi')">{{ collapsedGroups.multi ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.multi" class="group-body">
+            <SplitPanel :duet="duet" :can-duet="canDuet" :ensemble-enabled="cfg.ensemble.enabled"
+              :ensemble-events="ensemble?.events.length || 0" :ensemble-plan="ensemble" :settings="cfg.ensemble"
+              :split-key="splitKey" :split-effective="splitEffective" :balls-effective="ballsEffective"
+              :split-fallback="splitFallback" :save-state="saveState"
+              :active-bands="activeBands" :enabled-bands="enabledBands" :band-info="bandInfo"
+              :disabled-bands="cfg.disabledBands || []" :balls="cfg.balls" :sections="sections"
+              :duration-ms="durationMs" :time="Math.round(stageTimeAt(currentT) * 1000)"
+              :looping="!!audition" :ensemble-note="ensembleNote"
+              :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @split="setSplit" @toggle-duet="toggleDuet" @ensemble="changeEnsemble"
+              @listen="listenTo" @sound="setSound" @toggle-band="toggleBand" @balls="setBalls"
+              @flush-save="cfgWrites.flush()" />
+            <CameraModePanel :current="currentCameraMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setCameraMode" />
+            <SceneWorldPanel :current="sceneMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setScene" />
+            <MaterialPanel :current="currentMaterialMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setMaterial" />
+            <InstrumentPanel :plan="instrumentPlanData" :label="instrumentLabel" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @mode="setInstrumentMode" @role="setInstrumentRole" />
+            <BallIdentityPanel :current="ballTrailMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setBallTrail" />
+            <ModePanel title="音乐驱动环境" testid="music-ambient" :current="musicAmbientMode" :modes="AUTO_STYLE_MODES" :info="musicAmbientModeInfo"
+              :aria-label="`音乐驱动环境`" :hint="musicAmbientHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setMusicAmbient" />
+            <ModePanel title="创意片头片尾" testid="intro-outro" :current="introOutroMode" :modes="INTRO_OUTRO_MODES" :info="introOutroModeInfo"
+              :aria-label="`创意片头片尾`" :hint="introOutroHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setIntroOutro" />
+            <ModePanel title="机关连锁" testid="chain" :current="chainMode" :modes="CHAIN_MODES" :info="chainModeInfo"
+              :aria-label="`机关连锁`" :hint="chainHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+              @change="setChain" />
+          </div>
+        </section>
 
-        <LyricPanel :panel="lyricPanel" :source="lyricsSource" :source-label="lyricsSourceLabel"
-          :line-count="originLines.length" :lyrics-off="cfg.lyricsOff"
-          @toggle="openLyrics" @search="doSearch" @apply="applyResult"
-          @import="importPasted" @file="onLyricFile" @clear="clearLyrics" />
+        <section class="drop-group" data-group="align">
+          <div class="group-head">
+            <h2>节拍与对位</h2>
+            <button type="button" class="mini" @click="toggleGroup('align')">{{ collapsedGroups.align ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.align" class="group-body">
+            <AlignmentPanel :running="autoAlign.running" :ab="autoAlign.ab" :report="autoAlign.report"
+              :disabled="loading || exporting || !stage" :slider-disabled="loading || !stage"
+              :offset-ms="offMs()" :max-shift="MAX_SHIFT_MS" :suggested="suggested"
+              :snap="cfg.snap" :snap-ms="SNAP_MS" :low-conf="LOW_CONF"
+              :has-line-shifts="!!cfg.lineShifts.length" :vocal-label="vocalLabel" :align-label="alignLabel"
+              @auto-align="runAutoAlign" @ab="playAB" @offset="onOffsetChangeValue"
+              @apply-suggested="applySuggested" @zero="cfg.offsetMs = 0; drawAt(currentT)"
+              @reset-shifts="resetLineShifts" @update:snap="onSnapToggle"
+              @wave-down="onWaveDown" @wave-move="onWaveMove" @wave-up="onWaveUp" @canvas-ready="bindWaveEl" />
+          </div>
+        </section>
 
-        <StructureCard v-if="structureInfo" :info="structureInfo" :label-for="structureLabelFor" @change-label="setStructureLabel" />
-        <SectionPanel :sections="sections" :structure-label-for="structureLabelFor" :theme-of-section="themeOfSection"
-          :prop-options="propOptions" :prop-label="propLabel" :off-sec="offSec" :current-t="currentT"
-          :lost-edits="lostEdits" :exporting="exporting" :busy="loading"
-          @edit="editSection" @reset="resetSection" @clear-lost="clearLostEdits" />
+        <section class="drop-group" data-group="lyrics">
+          <div class="group-head">
+            <h2>歌词与适配</h2>
+            <button type="button" class="mini" @click="toggleGroup('lyrics')">{{ collapsedGroups.lyrics ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.lyrics" class="group-body">
+            <FrostGuardCard :verdict="frostGuard.verdict" :show="!!(frostGuard.verdict && !frostGuard.ok)" :max-chars="MARBLE_LIMITS.maxChars"
+              @split-lines="applyAutoSplitDrop" @fit-lines="applyAutoFitDrop" @open-lyrics="openLyrics" @pure-music="toPureMusicDrop" />
+            <LyricNotes :lyrics-off="cfg.lyricsOff" :fit="lyricsFit" :fit-text="lyricsFitText"
+              :auto-style="cfg.autoStyle" :lyrics-orig="cfg.lyricsOrig"
+              @enable-lyrics="enableLyricsFromPure" @open-lyrics="openLyrics" @pure="toPureMusicDrop"
+              @switch-style="switchAutoStyle" @restore-original="restoreOriginalLyrics" />
+            <LyricPanel :panel="lyricPanel" :source="lyricsSource" :source-label="lyricsSourceLabel"
+              :line-count="originLines.length" :lyrics-off="cfg.lyricsOff"
+              @toggle="openLyrics" @search="doSearch" @apply="applyResult"
+              @import="importPasted" @file="onLyricFile" @clear="clearLyrics" />
+          </div>
+        </section>
 
-        <PrecheckCard :precheck="precheck" :precheck-anomaly="precheck.anomaly" :ensemble="!!ensemble"
-          :loop="cfg.loop" :safe="cfg.safe" :ignore-precheck="cfg.ignorePrecheck"
-          :busy="loading || exporting" :stage-ready="!!stage"
-          @run="runPrecheck()" @ignore="ignorePrecheckIssue" @restore="restorePrecheckIssue"
-          @update:loop="cfg.loop = $event" @update:safe="cfg.safe = $event"
-          @update:ignore-precheck="cfg.ignorePrecheck = $event" />
-        <DiagnosticTimeline v-if="diagnosticTimeline" :timeline="diagnosticTimeline" :zoom="diagnosticZoom"
-          :center-sec="diagnosticCenterSec()" :loop="diagnosticLoop" :problems="problemTimes(diagnosticTimeline)"
-          :off-sec="offSec"
-          @zoom="setDiagnosticZoom" @jump="jumpToProblem" @clear-loop="clearDiagnosticLoop"
-          @seek="seekTo(stageT0 + $event - offSec())" />
-        <CoverCard :items="coverCandidates" :selected="coverSelected" :busy="loading || exporting"
-          :stage-ready="!!stage" :stage-t0="stageT0" :fmt-time="fmtTime"
-          @refresh="buildCoverCandidates" @choose="chooseCover" @clear="clearCover"
-          @download="downloadCover" />
-        <VersionPanel :export-state="exportState" :can-undo="versionHistory.canUndo" :can-redo="versionHistory.canRedo"
-          :has-exported="!!video?.resultUrl" :versions="savedVersions" :presets="presetList" :preset-label="presetLabel"
-          :loading="loading" :exporting="exporting" :copying="copying"
-          @undo="undoVersion" @redo="redoVersion" @copy="copyVersion" @restore-export="restoreExportConfig"
-          @save-version="saveCurrentVersion" @restore-version="restoreVersion" @delete-version="deleteVersion"
-          @save-preset="saveCurrentPreset" @apply-preset="applySavedPreset" @rename-preset="renameSavedPreset"
-          @delete-preset="deleteSavedPreset" @update:preset-label="presetLabel = $event" />
+        <section class="drop-group" data-group="sections">
+          <div class="group-head">
+            <h2>分段与墙色</h2>
+            <button type="button" class="mini" @click="toggleGroup('sections')">{{ collapsedGroups.sections ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.sections" class="group-body">
+            <StructureCard v-if="structureInfo" :info="structureInfo" :label-for="structureLabelFor" @change-label="setStructureLabel" />
+            <SectionPanel :sections="sections" :structure-label-for="structureLabelFor" :theme-of-section="themeOfSection"
+              :prop-options="propOptions" :prop-label="propLabel" :off-sec="offSec" :current-t="currentT"
+              :lost-edits="lostEdits" :exporting="exporting" :busy="loading"
+              @edit="editSection" @reset="resetSection" @clear-lost="clearLostEdits" />
+          </div>
+        </section>
+
+        <section class="drop-group" data-group="tools">
+          <div class="group-head">
+            <h2>校验与作品</h2>
+            <button type="button" class="mini" @click="toggleGroup('tools')">{{ collapsedGroups.tools ? '展开' : '收起' }}</button>
+          </div>
+          <div v-show="!collapsedGroups.tools" class="group-body">
+            <PrecheckCard :precheck="precheck" :precheck-anomaly="precheck.anomaly" :ensemble="!!ensemble"
+              :loop="cfg.loop" :safe="cfg.safe" :ignore-precheck="cfg.ignorePrecheck"
+              :busy="loading || exporting" :stage-ready="!!stage"
+              @run="runPrecheck()" @ignore="ignorePrecheckIssue" @restore="restorePrecheckIssue"
+              @update:loop="cfg.loop = $event" @update:safe="cfg.safe = $event"
+              @update:ignore-precheck="cfg.ignorePrecheck = $event" />
+            <DiagnosticTimeline v-if="diagnosticTimeline" :timeline="diagnosticTimeline" :zoom="diagnosticZoom"
+              :center-sec="diagnosticCenterSec()" :loop="diagnosticLoop" :problems="problemTimes(diagnosticTimeline)"
+              :off-sec="offSec"
+              @zoom="setDiagnosticZoom" @jump="jumpToProblem" @clear-loop="clearDiagnosticLoop"
+              @seek="seekTo(stageT0 + $event - offSec())" />
+            <CoverCard :items="coverCandidates" :selected="coverSelected" :busy="loading || exporting"
+              :stage-ready="!!stage" :stage-t0="stageT0" :fmt-time="fmtTime"
+              @refresh="buildCoverCandidates" @choose="chooseCover" @clear="clearCover"
+              @download="downloadCover" />
+            <VersionPanel :export-state="exportState" :can-undo="versionHistory.canUndo" :can-redo="versionHistory.canRedo"
+              :has-exported="!!video?.resultUrl" :versions="savedVersions" :presets="presetList" :preset-label="presetLabel"
+              :loading="loading" :exporting="exporting" :copying="copying"
+              @undo="undoVersion" @redo="redoVersion" @copy="copyVersion" @restore-export="restoreExportConfig"
+              @save-version="saveCurrentVersion" @restore-version="restoreVersion" @delete-version="deleteVersion"
+              @save-preset="saveCurrentPreset" @apply-preset="applySavedPreset" @rename-preset="renameSavedPreset"
+              @delete-preset="deleteSavedPreset" @update:preset-label="presetLabel = $event" />
+          </div>
+        </section>
       </aside>
     </main>
     <ShareDialog :open="shareOpen" :video="video" @close="shareOpen = false" />
@@ -3571,7 +3663,7 @@ onBeforeUnmount(() => {
 .drop-page .export-bar .amb .dot { width: 6px; height: 6px; border-radius: 50%; background: #6b657f; }
 .drop-page .export-bar .amb.on .dot { background: #b9a6ff; box-shadow: 0 0 6px rgba(185,166,255,.85); }
 .drop-page .export-bar .fmt-field { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; margin: 0; }
-.drop-page .export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; }
+.drop-page .export-bar .fmt-field .lab { font-size: 11px; color: #8f88ad; white-space: nowrap; }
 /* P2-62：能力不足时的可读降级——格式受限说明 + 全不可用面板，禁止静默置灰 */
 .drop-page .fmt-note { margin: 0; font-size: 11.5px; color: #e6c9a6; text-align: right; max-width: 420px; }
 .drop-page .fmt-unsupported {
@@ -3700,7 +3792,7 @@ onBeforeUnmount(() => {
 .drop-page .leave-mask { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0,0,0,.55); }
 .drop-page .leave-box { max-width: 320px; padding: 18px 20px; border-radius: 14px; background: #1c2130; border: 1px solid rgba(255,255,255,.12); }
 .drop-page .leave-box p { margin: 0 0 10px; font-size: 13px; }
-.drop-page .drop-side { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; transition: opacity .2s; }
+.drop-page .drop-side { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 110px); overflow: auto; padding-right: 2px; transition: opacity .2s; }
 /* v3.113：导出/生成中锁定侧栏交互（避免点「播放 / 换一套 / 改分段」没反应或改到正在导出的配置） */
 .drop-page .drop-side.locked { opacity: .5; pointer-events: none; user-select: none; }
 .drop-page .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
@@ -3885,5 +3977,144 @@ onBeforeUnmount(() => {
     clip-path: inset(50%); white-space: nowrap;
   }
   .drop-page .export-bar .fmt, .drop-page .export-bar .quality { min-width: 0; }
+}
+
+/* ============================================================
+   v3.200 编排台控制面板重设计：
+   ① 常驻播放坞（播放/进度/速度/画质 + 分组导航吸顶，调参数随时能播）
+   ② 补齐 E-31 组件拆分漏迁的容器样式，消除竖排/无边框的混乱排版
+   ③ 分组信息架构 + 卡片化统一 + 紧凑间距，默认全展开兼容既有门禁
+   ============================================================ */
+.drop-page .side-dock {
+  position: sticky; top: 0; z-index: 15;
+  display: flex; flex-direction: column; gap: 7px;
+  margin: -4px -4px 0; padding: 6px 4px 8px;
+  background: rgba(16, 13, 26, .94);
+  backdrop-filter: blur(14px) saturate(.9);
+  -webkit-backdrop-filter: blur(14px) saturate(.9);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .22);
+}
+.drop-page .side-dock .playbar { padding: 9px 10px; border-radius: 12px; }
+.drop-page .pb-top { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
+/* 覆盖全局 .row > * { flex:1; min-width:140px }，否则「换一套」被撑宽把速度档挤成第二行 */
+.drop-page .pb-top > * { flex: 0 0 auto; min-width: 0; }
+.drop-page .pb-top .btn { height: 32px; padding: 0 9px; font-size: 12px; border-radius: 9px; flex: 0 0 auto; }
+.drop-page .pb-top .play-btn { min-width: 72px; }
+.drop-page .pb-top .speed-row { display: flex; flex-wrap: nowrap; gap: 3px; margin: 0 0 0 auto; }
+.drop-page .speed-chip, .drop-page .quality-chip {
+  min-height: 28px; padding: 2px 7px; border-radius: 8px; font-size: 11px; white-space: nowrap;
+}
+.drop-page .quality-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.drop-page .quality-row .lab { font-size: 11px; color: #8f88ad; margin-right: 1px; }
+.drop-page .quality-row .hint { margin: 0 0 0 auto; font-size: 10.5px; opacity: .62; }
+.drop-page .pb-seek .seek { margin-top: 5px; height: 12px; }
+.drop-page .pb-seek .meta { margin-top: 0; font-size: 10px; opacity: .55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drop-page .side-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.drop-page .nav-chip {
+  min-height: 26px; padding: 2px 9px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.045);
+  color: #a9a3c2; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.drop-page .nav-chip:hover { background: rgba(255,255,255,.09); color: #f3eeff; }
+.drop-page .nav-chip.active { border-color: rgba(143,212,255,.5); background: rgba(143,212,255,.14); color: #d6f2ff; font-weight: 650; }
+
+/* 分组：锚点跳转避开常驻坞；组标题轻量化，与卡片拉开层级 */
+.drop-page .drop-group { display: flex; flex-direction: column; gap: 7px; scroll-margin-top: calc(var(--dock-h, 152px) + 8px); }
+.drop-page .group-head { display: flex; align-items: center; justify-content: space-between; padding: 3px 2px 0; }
+.drop-page .group-head h2 { margin: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: #b9a6ff; opacity: .95; }
+.drop-page .group-head .mini { font-size: 11px; opacity: .7; }
+.drop-page .group-body { display: flex; flex-direction: column; gap: 7px; }
+.drop-page .drop-side .card { padding: 11px 12px; border-radius: 13px; }
+.drop-page .group-body > .split-box {
+  margin-top: 0; padding: 11px 12px; border-radius: 13px; border: 1px solid rgba(255,255,255,.1);
+  background: rgba(255,255,255,.05);
+}
+.drop-page .group-body > .split-box + .split-box { margin-top: 0; }
+.drop-page .split-box h3 { font-size: 12.5px; }
+.drop-page .split-box .hint { font-size: 10.5px; line-height: 1.45; }
+.drop-page .hint { margin-top: 6px; font-size: 10.5px; line-height: 1.45; opacity: .58; }
+.drop-page .hint.tight { margin-top: 5px; }
+.drop-page .meta { font-size: 11.5px; line-height: 1.5; }
+.drop-page .seek { margin-top: 7px; }
+.drop-page .wave { height: 72px; }
+.drop-page .secs { max-height: 240px; gap: 6px; }
+.drop-page .check { margin-top: 6px; }
+.drop-page .style-grid { gap: 6px; margin: 7px 0 4px; }
+.drop-page .style-chip { min-height: 36px; padding: 5px 8px; font-size: 11.5px; }
+.drop-page .style-chip .sw { flex-basis: 22px; width: 22px; height: 22px; border-radius: 7px; }
+.drop-page .speed-row { margin-top: 6px; }
+.drop-page .split-modes { gap: 6px; margin: 7px 0 4px; }
+.drop-page .split-chip, .drop-page .ball-num, .drop-page .band-seg { min-height: 34px; border-radius: 9px; font-size: 11.5px; }
+.drop-page .ball-num { min-width: 34px; }
+
+/* E-31 漏迁样式补齐：避免 style-chip / diag-lane 等块级竖排撑出几千像素侧栏 */
+.drop-page .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 7px 0 4px; }
+.drop-page .camera-chip { min-height: 34px; padding: 5px 8px; justify-content: center; }
+.drop-page .diag-lanes {
+  display: flex; flex-wrap: wrap; gap: 4px; max-height: 180px; overflow: auto;
+  margin: 7px 0; padding: 6px; border-radius: 9px; background: rgba(0,0,0,.22);
+}
+.drop-page .diag-lane {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
+  border-radius: 7px; background: rgba(255,255,255,.06); font-size: 11px; cursor: pointer;
+  border: 1px solid transparent;
+}
+.drop-page .diag-lane:hover { border-color: rgba(143,212,255,.45); }
+.drop-page .diag-lane.warn { background: rgba(255,190,120,.14); color: #ffd9a8; }
+.drop-page .diag-lane.problem { background: rgba(255,120,120,.16); color: #ffc0c0; }
+.drop-page .diag-t { font-variant-numeric: tabular-nums; opacity: .65; }
+.drop-page .diag-kind { font-weight: 600; }
+.drop-page .cover-thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.drop-page .cover-candidate {
+  padding: 0; border: 1px solid rgba(255,255,255,.12); border-radius: 8px;
+  background: rgba(255,255,255,.04); color: inherit; cursor: pointer; overflow: hidden; text-align: left;
+}
+.drop-page .cover-candidate img { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; }
+.drop-page .cover-candidate .cap { display: block; padding: 3px 4px; font-size: 9.5px; opacity: .72; }
+.drop-page .cover-candidate.active { border-color: #8fd4ff; box-shadow: 0 0 0 1px rgba(143,212,255,.6); }
+.drop-page .instrument-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.drop-page .instrument-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 7px; }
+.drop-page .instrument-role-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; opacity: .85; }
+.drop-page .structure-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.drop-page .structure-list li { display: grid; grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr); gap: 6px; align-items: center; font-size: 11.5px; }
+.drop-page .structure-list .t { opacity: .65; font-variant-numeric: tabular-nums; }
+.drop-page .structure-list .conf { opacity: .55; font-size: 10.5px; }
+.drop-page .version-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.drop-page .version-list li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; background: rgba(255,255,255,.04); font-size: 11.5px; }
+.drop-page .version-list .v-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drop-page .version-list .dim { opacity: .55; font-size: 10.5px; white-space: nowrap; }
+.drop-page .version-state { background: rgba(143,212,255,.18); color: #bfeaff; }
+.drop-page .preset-box { margin-top: 9px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.1); }
+.drop-page .preset-input {
+  flex: 1 1 140px; min-width: 0; height: 32px; padding: 0 8px; border-radius: 8px;
+  background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.14); color: inherit; font-size: 11.5px;
+}
+.drop-page .anomaly-box { margin-top: 8px; }
+.drop-page .anomaly-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.drop-page .anomaly-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border-radius: 7px; background: rgba(255,255,255,.05); font-size: 11px; }
+.drop-page .anomaly-list li.warn { background: rgba(255,190,120,.1); color: #ffd9a8; }
+.drop-page .anomaly-ignored-list { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+
+/* 移动端保留触控友好尺寸，同时把常驻坞压到一屏可用高度 */
+@media (max-width: 760px) {
+  .drop-page .side-dock {
+    top: var(--topbar-h, 51px); z-index: 29;
+    margin: -8px -8px 0; padding: 6px 8px 8px;
+  }
+  .drop-page .side-dock .playbar { padding: 8px 10px; }
+  .drop-page .pb-top .btn { height: 40px; font-size: 13px; }
+  .drop-page .pb-top .speed-row { flex-wrap: wrap; }
+  .drop-page .speed-chip, .drop-page .quality-chip { min-height: 36px; padding: 4px 9px; font-size: 12px; }
+  .drop-page .quality-row .lab { display: none; }
+  .drop-page .quality-row .hint { font-size: 11px; }
+  .drop-page .pb-seek .meta { display: none; }
+  .drop-page .nav-chip { min-height: 34px; padding: 5px 10px; font-size: 12px; }
+  .drop-page .style-chip, .drop-page .split-chip, .drop-page .ball-num, .drop-page .band-seg, .drop-page .camera-chip { min-height: 44px; }
+  .drop-page .drop-group { scroll-margin-top: calc(var(--topbar-h, 51px) + var(--dock-h, 190px) + 8px); }
+  .drop-page .drop-side .card, .drop-page .group-body > .split-box { padding: 14px; }
+  .drop-page .hint { font-size: 12px; line-height: 1.55; opacity: .68; }
+  .drop-page .diag-lanes { max-height: 240px; }
 }
 </style>
