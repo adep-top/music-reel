@@ -1692,3 +1692,11 @@
 - [x] 验收：`bun run verify:render-mode` 26/26（默认 classic、v1 逐字节同源、经典关卡单球且碰撞全贴真实起音、接线与 SW 前缀）；`bun run verify:render-mode:browser` 11/11（经典宿主 `LEVEL_VERSION=2` / 单球 / 画布均值 215.9 标准差 29.2 → 显式切多球 `LEVEL_VERSION=11` / 均值 211 标准差 38.6 → 切回经典逐值复现）；`bun run build`（manifest 8/8）、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:determinism`、`verify:static-hygiene` 全绿；`verify:drop` 已补经典默认断言与多球段显式切模式，经典首段 / 多球段 / 缓存隔离段全绿，剩余 11 项为本机无头 Chrome 缺视频编码器的已知导出环境失败。
 - [x] 上线（`3f6b234`）：发布前 `verify:all` 全绿（含 17 段浏览器门禁；顺带修复 E-19 `runPostCheck` 定义嵌套与 P2-83 批量删除汇总/退出竞态），线上 `verify:prod-markers` 8 标记 + 5 缓存头全绿、`release --status` sha 一致、`/marble-drop/classic/host.html` 与 `/marble-drop/classic/js/level.js` 均 200。
 - [ ] 待办：浏览器真机 A/B 逐帧确认经典模式与 v1 线上成片一致；multi 模式的多球自然度问题另立专项逐步修复。
+
+### 多球墙面贴纸防压扁（v3.199，2027-01-01）
+
+- [x] 需求：多球模式墙面图标间距与图标本身在强拍瞬间被压矮约 29%，随后恢复；需消除俯仰突增造成的透视纵向压缩，同时保留强拍冲击感。
+- [x] 实现要点：`directorPlan.js` 升 `CAMERA_DIRECTOR_VERSION=2`，macro/ensemble 锚点 `pitch` 由 0.38/0.31 降至 0.03/0.025 rad（punch 不变）；`scene.js` 总俯仰 `clamp(..., 0.28, 0.62)` 并记 `lastCam`；`host.html` `draw(t)` 暴露只读 `window.__debugCamera`；SW `md-v37 → md-v38` 并同步四处 SW 版本断言。
+- [x] 取舍与限制：保留 E-01 六档运镜与强拍锚点语义，用均匀推镜（punch）替代俯冲来表现强拍，不引入非确定性镜头、不改弹道/碰撞/物理；经典引擎路径未改。
+- [x] 验收：`verify:camera` 全绿（锚点俯仰 ≤0.05、总俯仰封顶）；新增 `verify:wall-stability` 并串入 `verify:all`：示例曲 macro 32 个锚点俯仰跳变 max=0.0295 rad、透视高度比 min=0.9816，首强拍前后贴纸像素纵横比 0.963（修复前 0.71）；`bun run build`、`verify:render-mode` 26/26、`verify:render-mode:browser` 11/11、`verify:instrument`、`verify:anomaly` 56/56、`verify:preview-quality`、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:static-hygiene` 全绿。
+- [ ] 待办：本次改动尚未提交/发布上线；后续多球自然度专项继续逐项修复。

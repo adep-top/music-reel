@@ -211,5 +211,8 @@ if (!run('P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 
 if (!run('P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）', 'bun', ['scripts/verify/verify-card-templates.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:card-templates 失败'); finish(1)
 }
+if (!run('E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突增、像素纵横比稳定）', 'node', ['scripts/verify/verify-wall-stability.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:wall-stability 失败'); finish(1)
+}
 console.log('\n✓ verify:all 全量通过（含浏览器抽帧与端到端导出）')
 finish(0)

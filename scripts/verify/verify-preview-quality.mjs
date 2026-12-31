@@ -67,7 +67,7 @@ ok(report.includes('fps: previewQuality.fps'), '报告记录预览实测 fps')
 
 console.log('\n== 6. 缓存与门禁 ==')
 const sw = read('../../public/sw.js')
-ok(/CACHE_VERSION = 'md-v3[567]'/.test(sw), '引擎预览档变更递增 SW 缓存版本')
+ok(/CACHE_VERSION = 'md-v38'/.test(sw), '引擎预览档变更递增 SW 缓存版本')
 const pkg = JSON.parse(read('../../package.json'))
 ok(typeof pkg.scripts['verify:preview-quality'] === 'string', 'package.json 提供 verify:preview-quality')
 ok(read('../../scripts/verify/verify-all.mjs').includes('scripts/verify/verify-preview-quality.mjs'), '验证串入 verify:all')

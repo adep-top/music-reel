@@ -183,7 +183,7 @@ console.log('\n== 5. 只改外观 / 保存与 UI ==')
   ok(versions.includes('out.instrument = normalizeInstrument(src.instrument)') && versions.includes("assign('instrument', snap.instrument)"), '机关映射进入版本指纹与撤销恢复')
   ok(presets.includes('instrument: normalizeInstrument(src.instrument)') && presets.includes('cfg.instrument = normalizeInstrument(view.instrument)'), '个人模板保存并应用机关映射')
   ok(report.includes('乐器机关：${instrumentMapLabel(compositionInstrument)}') && report.includes('instrument,'), '导出报告记录机关映射')
-  ok(sw.includes("const CACHE_VERSION = 'md-v37'"), 'SW 缓存版本递增（md-v37）')
+  ok(sw.includes("const CACHE_VERSION = 'md-v38'"), 'SW 缓存版本递增（md-v38）')
 }
 
 console.log('\n== 6. 门禁与注册 ==')
@@ -191,7 +191,7 @@ console.log('\n== 6. 门禁与注册 ==')
   const pkg = JSON.parse(read('../../package.json'))
   ok(typeof pkg.scripts['verify:instrument'] === 'string', 'package.json 提供 verify:instrument')
   ok(read('../../scripts/verify/verify-all.mjs').includes('scripts/verify/verify-instrument.mjs'), '验证串入 verify:all')
-  ok(read('../../scripts/verify/verify-camera.mjs').includes("md-v37"), '运镜门禁同步当前缓存版本')
+  ok(read('../../scripts/verify/verify-camera.mjs').includes("md-v38"), '运镜门禁同步当前缓存版本')
 }
 
 if (fails) { console.error(`\n✗ verify:instrument 失败 ${fails} 项`); process.exit(1) }

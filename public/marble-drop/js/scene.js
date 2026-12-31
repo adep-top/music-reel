@@ -935,7 +935,8 @@ export class Stage {
     const directorPitch = dirAnchor ? dirAnchor.pitch * dirFade : 0;
     const directorPunch = dirAnchor ? dirAnchor.punch * dirFade : 0;
     const yaw = (co.yaw ?? 0.17) * Math.sin(this.sway[0] * t + 0.4) + v.yaw;
-    const pitch = (co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch + directorPitch;
+    // 总俯仰封顶：墙面是斜视平面，俯仰过大/短时跳变会让墙面贴纸与间距被透视压矮再弹回（v3.199）。
+    const pitch = clamp((co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch + directorPitch, 0.28, 0.62);
     const roll = (co.roll ?? 0.05) * Math.sin(this.sway[2] * t + 2.2);
     // 冲击归属：取最近一次碰撞所属的那颗球；旋律球（melody=true）冲击强度 ×2，其余 ×1
     let punch = 0;
@@ -954,6 +955,7 @@ export class Stage {
     const bc = lv.ballCount || this.balls.length;
     const distFactor = frame ? frame.distance : 1 + 0.10 * (bc - 1);
     const tx = cx + v.dx, ty = cy - 0.9 + v.dy, tz = 0.5, dist = this.dist / v.zoom * (1 - punch) * distFactor;
+    this.lastCam = { pitch, yaw, roll, dist, punch };
     const cam = this.camera;
     cam.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), tz + dist * Math.cos(yaw) * Math.cos(pitch));
     cam.up.set(Math.sin(roll), Math.cos(roll), 0);

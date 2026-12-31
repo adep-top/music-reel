@@ -131,7 +131,7 @@
       const visible = stage.stickers.filter((x) => x.g.visible).length;
       return { total, visible, hidden: total - visible };
     },
-    draw(t) { stage.render(t) },
+    draw(t) { stage.render(t); window.__debugCamera = stage.lastCam || null; },
     png(t) { stage.render(t); return canvas.toDataURL('image/png') },
     dispose() {
       try { stage?.dispose?.() } catch { /* 忽略 */ }

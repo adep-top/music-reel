@@ -39,6 +39,9 @@ console.log('\n== 3. 真实拍点锚点 ==')
   ok(macro.anchors.every(a => Number.isFinite(a.pitch) && Number.isFinite(a.punch)), '锚点参数完整')
   const ensemble = cameraPlan('ensemble', { grid })
   ok(ensemble.anchors.length >= 1 && ensemble.mode === 'ensemble', '合奏全景按中强拍规划')
+  ok(CAMERA_DIRECTOR_VERSION === 2, `俯仰防压扁版本 v2（${CAMERA_DIRECTOR_VERSION}）`)
+  ok([macro, ensemble].every(p => p.anchors.every(a => Math.abs(a.pitch) <= 0.05)),
+    '拍点俯仰幅度 ≤0.05 rad，避免墙面贴纸被透视压矮后弹回')
 }
 
 console.log('\n== 4. 只影响镜头 ==')
@@ -48,6 +51,7 @@ console.log('\n== 4. 只影响镜头 ==')
   ok(level.includes('lv.director = director || plan.director || null;'), '导演计划进入关卡')
   ok(scene.includes('const directorPitch = dirAnchor ? dirAnchor.pitch * dirFade : 0;'), '拍点锚点只修正镜头俯仰')
   ok(scene.includes('const directorPunch = dirAnchor ? dirAnchor.punch * dirFade : 0;'), '拍点锚点只加强撞击推镜')
+  ok(/const pitch = clamp\([\s\S]*?0\.28,\s*0\.62\)/.test(scene), '镜头总俯仰封顶 0.28~0.62 rad，墙面间距不被压扁')
   ok(!level.includes('hitTimeOverride') && !level.includes('posOverride'), '不改碰撞时刻与弹道')
 }
 
@@ -69,7 +73,7 @@ console.log('\n== 6. 版本与门禁 ==')
   const level = read('../../public/marble-drop/js/level.js')
   const sw = read('../../public/sw.js')
   ok(level.includes('export const LEVEL_VERSION = 11'), `引擎版本递增（${/LEVEL_VERSION = (\d+)/.exec(level)?.[1]}）`)
-  ok(sw.includes("const CACHE_VERSION = 'md-v37'"), 'SW 缓存版本递增')
+  ok(sw.includes("const CACHE_VERSION = 'md-v38'"), 'SW 缓存版本递增')
   const pkg = JSON.parse(read('../../package.json'))
   ok(typeof pkg.scripts['verify:camera'] === 'string', 'package.json 提供 verify:camera')
   ok(read('../../scripts/verify/verify-all.mjs').includes('scripts/verify/verify-camera.mjs'), '验证串入 verify:all')
