@@ -2967,8 +2967,6 @@ function cancelExport() {
   if (exportCtrl) { try { exportCtrl.abort() } catch { /* 已中止 */ } }
 }
 
-/** 导出那一刻的全部判据 → 一份可下载的自检报告（纯文案生成在 exportReport.js 里，这里只取快照）。 */
-function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
 // E-19 编码后复核：解码已编码产物，区分「渲染提交帧数」与「媒体实际帧数」，只进报告不阻断导出。
 async function runPostCheck(blob, pipe, totalMs) {
   const result = await postCheckBlob(blob, { durationMs: totalMs, fps: 30, expectedFrames: pipe.frames })
@@ -2979,6 +2977,9 @@ async function runPostCheck(blob, pipe, totalMs) {
     postCheck: { ran: true, ms: 0, stats: result.stats, issues: result.issues },
   })
 }
+
+/** 导出那一刻的全部判据 → 一份可下载的自检报告（纯文案生成在 exportReport.js 里，这里只取快照）。 */
+function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
   const st = alignStats.value || {}
   const anomaly = precheck.anomaly
   const anomalyInfo = filterAnomalies(anomaly, anomalyIgnored.value)
