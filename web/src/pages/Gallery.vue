@@ -295,6 +295,8 @@ async function confirmBatchRemove() {
     }
     batchResult.value = agg
     deleteWarnings.value = agg.warnings
+    // 全部成功时与汇总卡同一步退出批量模式，避免「汇总已出、批量条仍在」的中间态
+    if (!agg.failed.length) batchMode.value = false
     if (agg.failed.length) {
       toast(`已删除 ${agg.deleted.length} 个，${agg.failed.length} 个删除失败`, 'error')
     } else if (agg.warnings.length) {
