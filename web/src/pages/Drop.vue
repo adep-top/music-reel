@@ -20,6 +20,9 @@ import {
   DENSITY_OPTIONS, propOptions, propLabel, lostSectionEdits, dropTries, dropVariants,
   DROP_STYLES, normalizeDropStyle, dropStyle, normalizeSplit, resolveDropSplit, toDropBeats,
 } from '../render/mdPlan.js'
+// 经典 v1 效果：与多球版 mdPlan 隔离，沿用 v1 的拍点/分段/道具/歌词布局实现
+import { buildDropData as buildClassicDropData } from '../render/mdPlanClassic.js'
+import { RENDER_MODES, DEFAULT_RENDER_MODE, normalizeRenderMode } from '../render/renderMode.js'
 import { analyzeBands, compactBandsResult, matchesBandCache } from '../render/analyzeBands.js'
 import { pickBestSeed, getLevelVersion } from '../render/dropPick.js'
 import EnsemblePanel from '../components/EnsemblePanel.vue'
@@ -206,6 +209,8 @@ const lyricsSource = ref('song')   // song | lrclib | import | auto
 const lyricsFit = ref(null)
 let wantAutoLyrics = false
 const cfg = reactive({
+  // 效果模式：默认 classic（v1 自然单球效果）；multi 为显式开启的多球增强实验特性
+  renderMode: DEFAULT_RENDER_MODE,
   offsetMs: 0, lineShifts: [], snap: true, lyrics: null, lyricsOrig: null, sections: [],
   safe: true, loop: true, ambient: false, ignorePrecheck: false, lyricsOff: false,
   style: 'auto', autoStyle: 'default',
@@ -218,6 +223,20 @@ const cfg = reactive({
   scheme: 'ensemble',
   ratio: '9:16',
 })
+
+// 效果模式：经典（v1）与多球各走各自的 mdPlan 与引擎；默认经典，多球由用户显式开启
+const renderModeKey = computed(() => normalizeRenderMode(cfg.renderMode))
+const isClassic = computed(() => renderModeKey.value === DEFAULT_RENDER_MODE)
+const planBuilder = computed(() => (isClassic.value ? buildClassicDropData : buildDropData))
+const renderModeInfo = (k) => RENDER_MODES.find((m) => m.key === normalizeRenderMode(k)) || RENDER_MODES[0]
+const renderModeHint = '默认使用与 v1 一致的自然单球效果；多球增强为可选实验特性，开启后按声部/数量分球并启用新视觉层（仍在打磨）。'
+function setRenderMode(mode) {
+  const k = normalizeRenderMode(mode)
+  if (k === renderModeKey.value) return
+  cfg.renderMode = k
+  if (k === DEFAULT_RENDER_MODE) cfg.ensemble.enabled = false
+  scheduleRebuild(0)
+}
 
 // 多球分球（P2-78）：声部归属紧凑结果来自 songs.bands_json 缓存或前端现算 analyzeBands
 const bandInfo = ref(null)
@@ -303,7 +322,7 @@ async function prepareEnsemble(lines, rhythm) {
         source = result.source
       } else source = 'memory'
     }
-    const base = buildDropData({ lines, rhythm, durationMs, lineShifts: cfg.lineShifts,
+    const base = planBuilder.value({ lines, rhythm, durationMs, lineShifts: cfg.lineShifts,
       align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null })
     const sections = base.plan.sections.map(s => ({ startMs: Math.round(s.t * 1000) }))
     const plan = ensemblePlan({ identity, settings, sections, durationMs, beats, analysis: lastAnalysis?.analysis })
@@ -1217,10 +1236,10 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const manifest = await loadStickerManifest()
   // 长曲（312 拍）一版关卡就上秒，候选 seed 从 5 收到 2–3（v3.39，见 mdPlan.dropVariants）
   // 导出沿用本次预览的分轨，包括分析失败时已展示的普通分球，避免二次分析改变撞点。
-  const ensemblePlanData = size === EXPORT ? ensemble.value : await prepareEnsemble(lines, rhythm)
+  const ensemblePlanData = isClassic.value ? null : (size === EXPORT ? ensemble.value : await prepareEnsemble(lines, rhythm))
   const beatN = ensemblePlanData?.events.length || rhythm?.beats?.length || 0
   // P2-49 布局缓存：先取引擎版本号与指纹键；命中则复用 seed + 入选版号，跳过比选
-  const levelVer = await getLevelVersion()
+  const levelVer = await getLevelVersion(renderModeKey.value)
   if (disposed) return
   const fp = layoutFingerprint(lines, beatN, manifest, picLib)
   fp.edits += ensembleSignature(ensemblePlanData, cfg.ensemble.edits)
@@ -1266,7 +1285,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   const startSeed = layoutEntry ? layoutEntry.seed : cached || nextSeed
   const count = layoutEntry || cached ? 1 : dropVariants(beatN, Math.max(1, Math.min(variants, 5)))
   const cands = Array.from({ length: count }, (_, i) => ((startSeed - 1 + i) % 5) + 1)
-  const makeData = (sd) => buildDropData({
+  const makeData = (sd) => planBuilder.value({
     ensemble: ensemblePlanData,
     title: title.value,
     artist: song.value?.artist || '',
@@ -1289,7 +1308,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     loadingText.value = '正在比选镜头最稳的一版…'
     const pickT0 = performance.now()
     mark('pick-start')
-    picked = await pickBestSeed({ makeData, seeds: cands, manifest, budget: dropTries(beatN, { pick: true }) })
+    picked = await pickBestSeed({ makeData, seeds: cands, manifest, budget: dropTries(beatN, { pick: true }), renderMode: renderModeKey.value })
     pickMs = Math.round(performance.now() - pickT0)
     mark('pick-done')
     if (disposed) return
@@ -1315,15 +1334,19 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     onProgress: applyProgress,
     // E-21 预览画质：只改预览开销，导出重建仍用满档。
     quality: previewQualityPlan(previewQuality.value),
+    // 效果模式：classic 走 v1 经典引擎，multi 走多球引擎
+    renderMode: renderModeKey.value,
   })
   const stageMs = Math.round(performance.now() - stageClock)
   mark('stage-done')
   if (disposed) { s.dispose(); return }
-  try {
-    assertEnsembleStage(data.plan, s.host.info, levelVer)
-  } catch (err) {
-    s.dispose()
-    throw err
+  if (!isClassic.value) {
+    try {
+      assertEnsembleStage(data.plan, s.host.info, levelVer)
+    } catch (err) {
+      s.dispose()
+      throw err
+    }
   }
   const best = s
   const bestData = data
@@ -1400,6 +1423,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       lyricsSource: lyricsSource.value, lyricsOff: cfg.lyricsOff, lyricsFit: lyricsFit.value ? { ...lyricsFit.value } : null,
       lyricsStyle: cfg.autoStyle,
       size: `${size.w}x${size.h}`, buildSeq: window.__dropBuildSeq,
+      renderMode: renderModeKey.value, levelVersion: levelVer,
       offsetMs: offMs(), snapped: bestData.alignStats?.snapped || 0,
       onsets: onsets.value.length, lineShifts: (cfg.lineShifts || []).filter((v) => v).length,
       snap: cfg.snap, lowConfidence: bestData.alignStats?.lowConfidence || 0,
@@ -1575,7 +1599,7 @@ function applyOnsets(list, peaks, source, ms) {
   vocalStatus.value = list.length ? 'ready' : 'failed'
   // 注意要拿「没吸附过」的时间轴来估：吸附已经把每个字拽到起音上了，再估就是 0，
   // 而真正要修的是「整句系统性偏早/偏晚」这件事（超过 ±80ms 的那部分吸附管不到）。
-  const built = buildDropData({
+  const built = planBuilder.value({
     title: title.value, artist: song.value?.artist || '', durationMs,
     lines: originLines.value, rhythm: rhythmCache, seed: seed.value, pics: picLib,
     offsetMs: 0, lineShifts: cfg.lineShifts, align: null, sectionEdits: cfg.sections, style: styleKey.value,
@@ -2196,8 +2220,11 @@ function loadCfgFrom(videoRow) {
       maxTracks: e.maxTracks === 4 || e.maxTracks === 3 ? e.maxTracks : 2,
       edits: e.edits || {}, identity: e.identity, score: e.score, gains: e.gains || {}, sound: e.sound === true })
   }
+  cfg.renderMode = normalizeRenderMode(d.renderMode)
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
+  // 经典模式下不让示例合奏作品自动打开多球（v1 效果必须单球）
+  if (isClassic.value) cfg.ensemble.enabled = false
   // 只在内容变化时才赋新数组：否则 mount 时即触发 deep watch → 白跑一次 PUT 保存（无改动也写库）
   const db = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
   if (db.join(',') !== (cfg.disabledBands || []).join(',')) cfg.disabledBands = db
@@ -2206,6 +2233,7 @@ function loadCfgFrom(videoRow) {
 
 function snapshotDrop() {
   return {
+    renderMode: renderModeKey.value,
     offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
     lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
     sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
@@ -3415,8 +3443,13 @@ onBeforeUnmount(() => {
         <StyleTemplatePanel :style="styleKey" :scheme-name="currentStyle.name" :styles="DROP_STYLES"
           :current="currentStyle" :swatch="styleSwatch" :loading="loading" :exporting="exporting"
           @change="setStyle" />
+        <ModePanel title="效果模式" testid="render-mode" :current="renderModeKey" :modes="RENDER_MODES"
+          :info="renderModeInfo" aria-label="效果模式" :hint="renderModeHint"
+          :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+          @change="setRenderMode" />
         <StyleCompareCard :items="compareViews" :busy="compareBusy" :active-key="compareActive"
           @refresh="refreshStyleCompare" @preview="refreshStyleCompare" @apply="previewAndApplyCompare" />
+        <template v-if="!isClassic">
           <SplitPanel :duet="duet" :can-duet="canDuet" :ensemble-enabled="cfg.ensemble.enabled"
             :ensemble-events="ensemble?.events.length || 0" :ensemble-plan="ensemble" :settings="cfg.ensemble"
             :split-key="splitKey" :split-effective="splitEffective" :balls-effective="ballsEffective"
@@ -3448,6 +3481,7 @@ onBeforeUnmount(() => {
           <ModePanel title="机关连锁" testid="chain" :current="chainMode" :modes="CHAIN_MODES" :info="chainModeInfo"
             :aria-label="`机关连锁`" :hint="chainHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
             @change="setChain" />
+        </template>
 
         <AlignmentPanel :running="autoAlign.running" :ab="autoAlign.ab" :report="autoAlign.report"
           :disabled="loading || exporting || !stage" :slider-disabled="loading || !stage"

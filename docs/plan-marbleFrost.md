@@ -1683,3 +1683,11 @@
 - [ ] 首批候选收口：精彩片段（E-14）、智能电影运镜（E-01）、弹珠材质（E-03）与乐器机关（E-02）已首闭环。
 - [ ] 前置条件：先完成动态合奏真机帧率、独立听评、实际像素遮挡、生产上传登记与真实浏览器缓存切换复验。
 - [ ] 本节只是候选路线，不是需求基线；任一项落地前必须重新拍板范围，并按硬约束同步四类文档与验证门禁。
+
+### v1 经典效果恢复 + 多球可选（v3.198，2026-12-31）
+
+- [x] 需求：main 在多球改造后生成的 MV 不如 v1 自然；main 必须能生成与 v1 完全一致的内容，多球作为用户显式开启的可选特性，其问题后续再修。
+- [x] 实现要点：`renderMode.js` 定义 `classic`（默认）/ `multi`（显式）；`public/marble-drop/classic/` 保存 v1 引擎 4 个差异文件（共享主引擎字体/贴纸/道具/vendor three，仅 2 处资源路径改写 + `host.info` 兼容观测字段）；`mdPlanClassic.js` 为 v1 `mdPlan.js` 逐字节副本；`Drop.vue` 新增「效果模式」卡、按模式切换编排/候选 seed 关卡模块/宿主 iframe/布局缓存版本，经典模式隐藏多球面板并跳过合奏分析；`video.config.drop.renderMode` 防抖持久化；SW `md-v36 → md-v37`。
+- [x] 取舍与限制：选择「独立经典引擎路径」而非在现有多球引擎里堆开关，因主引擎 `level.js`/`scene.js` 已重写、难以保证与 v1 逐像素等价；经典引擎只增加 4 个文件（约 220KB），不复制 28MB 静态素材。经典模式不涉及新视觉层（场景世界、乐器机关、片头片尾、材质等），多球模式保留 main 全部现有能力。
+- [x] 验收：`bun run verify:render-mode` 26/26（默认 classic、v1 逐字节同源、经典关卡单球且碰撞全贴真实起音、接线与 SW 前缀）；`bun run verify:render-mode:browser` 11/11（经典宿主 `LEVEL_VERSION=2` / 单球 / 画布均值 215.9 标准差 29.2 → 显式切多球 `LEVEL_VERSION=11` / 均值 211 标准差 38.6 → 切回经典逐值复现）；`bun run build`（manifest 8/8）、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:determinism`、`verify:static-hygiene` 全绿；`verify:drop` 已补经典默认断言与多球段显式切模式，经典首段 / 多球段 / 缓存隔离段全绿，剩余 11 项为本机无头 Chrome 缺视频编码器的已知导出环境失败。
+- [ ] 待办：浏览器真机 A/B 逐帧确认经典模式与 v1 线上成片一致；multi 模式的多球自然度问题另立专项逐步修复。

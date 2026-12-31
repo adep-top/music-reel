@@ -44,6 +44,8 @@
     "verify:multi-balls": "node scripts/verify/verify-multi-balls.mjs",
     "verify:drop-styles": "node scripts/verify/verify-drop-styles.mjs",
     "verify:card-templates": "node scripts/verify/verify-card-templates.mjs",
+    "verify:render-mode": "node scripts/verify/verify-render-mode.mjs",
+    "verify:render-mode:browser": "node scripts/verify/verify-render-mode-browser.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",
     "marble:snapshot": "bun scripts/build/snapshot-250.mjs",
     "verify:probe": "bun scripts/verify/probe-layout.mjs",

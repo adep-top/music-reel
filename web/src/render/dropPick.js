@@ -6,7 +6,10 @@
 // 一遍）再销毁，线上冷启动 3 版串行要 16s；而 camShift 只是 level.camAt 的差值，纯数学，不需要 GPU。
 // 现在候选可以放宽到 5 版（比原来 3 版挑得更细），但只真建 1 版。
 
-let modP = null
+import { LEVEL_BY_MODE, normalizeRenderMode } from './renderMode.js'
+
+// 按模式分别缓存：经典引擎（LEVEL_VERSION=2）与多球引擎（LEVEL_VERSION=11）不能混用。
+const modP = new Map()
 
 // 让出一次真实绘制：rAF 对齐帧边界 + 50ms 超时兜底（页面不可见 rAF 不回调时回落，绝不挂住）；
 // Node 无 rAF 走 setTimeout。不改变任何选版输入。
@@ -24,22 +27,24 @@ const yieldTask = () => new Promise((resolve) => {
  * 走 fetch + Blob URL 取，避免 Vite 把 public 目录的 JS 当源码转译（dev 下会 500）。
  * 这个模块自身没有 import，所以当 blob 模块加载是安全的。
  */
-export function loadLevelModule() {
-  if (!modP) {
-    modP = fetch('/marble-drop/js/level.js')
+export function loadLevelModule(renderMode = 'multi') {
+  const mode = normalizeRenderMode(renderMode)
+  const src = LEVEL_BY_MODE[mode]
+  if (!modP.has(mode)) {
+    modP.set(mode, fetch(src)
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`level.js ${r.status}`))))
       .then((code) => {
         const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
         return import(/* @vite-ignore */ url)
-      })
+      }))
   }
-  return modP
+  return modP.get(mode)
 }
 
 /** 读取引擎版本号（LEVEL_VERSION）：布局缓存键必须带上它；取不到退 0（缓存按引擎版本失配处理） */
-export async function getLevelVersion() {
+export async function getLevelVersion(renderMode = 'multi') {
   try {
-    const mod = await loadLevelModule()
+    const mod = await loadLevelModule(renderMode)
     return Number(mod.LEVEL_VERSION) || 0
   } catch { return 0 }
 }
@@ -51,9 +56,9 @@ export async function getLevelVersion() {
  * @param {{tries?:number}} [budget] 版数预算覆盖（长曲用更粗的预算，只要能排镜头顺序；P2-49 起不再有墙钟 deadlineMs）
  * @returns {Promise<{seed:number, camShift:number, data:object}|null>} 失败返回 null，调用方退化成「直接建第一版」
  */
-export async function pickBestSeed({ makeData, seeds, manifest, budget = null }) {
+export async function pickBestSeed({ makeData, seeds, manifest, budget = null, renderMode = 'multi' }) {
   try {
-    const { buildLevel, attach } = await loadLevelModule()
+    const { buildLevel, attach } = await loadLevelModule(renderMode)
     let best = null
     const all = []
     for (const sd of seeds) {

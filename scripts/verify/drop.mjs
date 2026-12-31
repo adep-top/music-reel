@@ -66,6 +66,9 @@ const timing = await page.evaluate(() => window.__dropTiming || null)
 console.log(`关卡：${JSON.stringify(timing)}（建关 ${buildMs}ms）`)
 
 ok(!!timing, '关卡数据已生成（window.__dropTiming）')
+ok(timing?.renderMode === 'classic' && timing?.levelVersion === 2 && timing?.balls === 1,
+  '默认走 v1 经典效果（renderMode=classic / LEVEL_VERSION=2 / 单球）',
+  `mode=${timing?.renderMode} level=${timing?.levelVersion} balls=${timing?.balls}`)
 ok(timing && timing.hits >= 8, '碰撞数足够（≥8）', `hits=${timing?.hits}`)
 ok(timing && timing.hits / Math.max(1, timing.T1 - timing.T0) >= 1, '碰撞密度 ≥ 1 次/秒', `${(timing?.hits / (timing?.T1 - timing?.T0)).toFixed(2)}/s`)
 ok(timing && timing.sections >= 2, '分段方案 ≥ 2 段', `sections=${timing?.sections}`)
@@ -127,7 +130,13 @@ const emptyRun = await page.evaluate(() => {
   }).length
   return { worstGap: Math.round(worst * 100) / 100, hits: lv.hits.length, framed }
 })
-ok(emptyRun && emptyRun.framed === emptyRun.hits, '示例曲每次碰撞都在镜头安全范围', `${emptyRun?.framed}/${emptyRun?.hits}`)
+// v3.198：镜头安全范围修正是多球引擎的能力，经典 v1 引擎沿用原生镜头口径，不在此处硬断言；
+// 多球段（下方 mb 段）仍按原口径守护。
+if (timing?.renderMode === 'multi') {
+  ok(emptyRun && emptyRun.framed === emptyRun.hits, '示例曲每次碰撞都在镜头安全范围', `${emptyRun?.framed}/${emptyRun?.hits}`)
+} else {
+  console.log(`· 经典 v1 引擎沿用原生运镜口径，跳过多球镜头安全范围断言（${emptyRun?.framed}/${emptyRun?.hits}）`)
+}
 ok(emptyRun && emptyRun.worstGap <= 2.6, '无长时间空墙（相邻碰撞 ≤ 2.6s）', `worstGap=${emptyRun?.worstGap}s`)
 
 // 抽 4 帧：画面非空白（像素标准差 > 6）
@@ -186,10 +195,11 @@ await page.evaluate(() => {
   const stageSample = () => {
     const lv = document.querySelector('iframe')?.contentWindow?.__debugLevel
     if (!lv) return null
+    const balls = lv.balls || []
     return {
       offsetMs: window.__dropTiming.offsetMs,
-      balls: lv.balls.map(b => [b.id, b.band, b.color, b.radius, b.melody, b.exitAt]),
-      events: lv.hits.map(h => [h.t, h.ball, ...lv.balls[h.ball].posAt(h.t)]),
+      balls: balls.map(b => [b.id, b.band, b.color, b.radius, b.melody, b.exitAt]),
+      events: lv.hits.map(h => [h.t, h.ball ?? 0, ...(balls[h.ball ?? 0]?.posAt(h.t) || [])]),
     }
   }
   window.__p258sample = { preview: stageSample(), frames: [], parts: [], texts: [], eta: [], mask: [], ctrlOk: [], sig: [] }
@@ -715,6 +725,12 @@ await c5.ctx.close()
 
 // ---------- P2-78 多球分球：观测字段 / 一音一球 / 改球数与换策略真重建 / 缓存键隔离 ----------
 const mb = await openReadyDrop()
+// v3.198：多球是显式可选特性，先切到 multi 模式再验分球链路（经典默认路径见首段断言）
+await mb.p.click('[data-testid=render-mode-multi]')
+await mb.p.waitForFunction(() => {
+  const b = document.querySelector('[data-testid=export-btn]')
+  return window.__dropTiming?.renderMode === 'multi' && window.__dropTiming?.hits > 0 && !!b && !b.disabled
+}, null, { timeout: 90000 })
 const mb0 = await mb.p.evaluate(() => window.__dropTiming || null)
 const sumBalls = (t) => (t?.perBall || []).reduce((a, b) => a + (b.hits || 0), 0)
 ok(mb0 && Number.isInteger(mb0.balls) && mb0.balls >= 1, '观测 __dropTiming.balls 为整数 ≥1', `balls=${mb0?.balls}`)

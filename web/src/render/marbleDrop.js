@@ -5,7 +5,8 @@
 // 放 iframe 里按原样跑最稳，也不污染主应用的打包与全局。
 // 为什么能逐帧取画面：引擎的画面是时间 t 的纯函数（stage.render(t)），渲染后同一任务内 drawImage 即可拿到像素。
 
-const HOST_SRC = '/marble-drop/host.html'
+import { HOST_BY_MODE, normalizeRenderMode } from './renderMode.js'
+
 const DEFAULTS = { w: 1080, h: 1920, shadowSize: 2048 }
 // P2-53：引擎建台（buildLevel + Stage 构造 + setLevel）无响应超时。今天 host.build 没有超时可无限挂，
 // 这里给一道可读超时；120s 覆盖长曲 312 拍首建（实测 ~9s）与慢机余量，超时归因「3D 引擎建台超时」。
@@ -108,9 +109,9 @@ export class DropStage {
 
   /** 建舞台：plan/beats/lyrics 见 mdPlan.buildDropData；stickerAll=A/B 强制旧行为（全解后才首帧）；
    *  onProgress 接收引擎逐版进度（{phase,version,tries,used,violations,ms,locked}），异常静默。 */
-  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false, profile = false, onProgress = null }) {
+  static async create({ plan, beats, lyrics = null, manifest = {}, pics = {}, w = DEFAULTS.w, h = DEFAULTS.h, shadowSize = DEFAULTS.shadowSize, stickerAll = false, profile = false, onProgress = null, renderMode = 'classic' }) {
     const iframe = document.createElement('iframe')
-    iframe.src = HOST_SRC
+    iframe.src = HOST_BY_MODE[normalizeRenderMode(renderMode)]
     iframe.setAttribute('aria-hidden', 'true')
     iframe.tabIndex = -1
     // 放到视口外，但保持渲染尺寸（WebGL 需要真实尺寸；display:none / 0 尺寸会让渲染变成空白）
