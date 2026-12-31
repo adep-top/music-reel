@@ -70,6 +70,20 @@ ok(timing && timing.hits >= 8, '碰撞数足够（≥8）', `hits=${timing?.hits
 ok(timing && timing.hits / Math.max(1, timing.T1 - timing.T0) >= 1, '碰撞密度 ≥ 1 次/秒', `${(timing?.hits / (timing?.T1 - timing?.T0)).toFixed(2)}/s`)
 ok(timing && timing.sections >= 2, '分段方案 ≥ 2 段', `sections=${timing?.sections}`)
 
+// 建台完成但尚未播放：必须直接检查页面自己的画布，不能先由测试手动画帧。
+const initialUi = await page.evaluate(() => {
+  const canvas = document.querySelector('.stage-canvas')
+  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  let sum = 0, n = 0
+  for (let i = 0; i < pixels.length; i += 4 * 97) { sum += pixels[i] + pixels[i + 1] + pixels[i + 2]; n += 3 }
+  const grid = getComputedStyle(document.querySelector('.style-grid'))
+  const chip = getComputedStyle(document.querySelector('[data-testid="style-auto"]'))
+  const quality = getComputedStyle(document.querySelector('[data-testid="preview-quality-full"]'))
+  return { mean: sum / n, grid: grid.display, chipRadius: parseFloat(chip.borderRadius), qualityRadius: parseFloat(quality.borderRadius) }
+})
+ok(initialUi.mean > 8, '未播放时预览画布显示内容', JSON.stringify(initialUi))
+ok(initialUi.grid === 'grid' && initialUi.chipRadius >= 8 && initialUi.qualityRadius >= 8, '拆分组件的模板和预览画质按钮保留样式')
+
 // P2-53：真实进度——版次单调不减、预算 N 取 dropTries 真值、构建期间采样的每条遮罩文本无脏值
 const prog = await page.evaluate(() => (window.__dropProgress && window.__dropProgress()) || null)
 ok(!!prog, '进度序列已生成（__dropProgress）')
