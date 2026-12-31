@@ -82,6 +82,67 @@ CREATE TABLE IF NOT EXISTS video_shares (
 
 CREATE INDEX IF NOT EXISTS idx_video_shares_owner ON video_shares (owner);
 
+-- E-29 每周主题挑战：管理员发布当前主题，访客投稿（投稿行挂在主动公开的 share code 上，不自动公开草稿）。
+-- 主题只包含标题 / 描述 / 时间窗（毫秒时间戳）/ 场景标签 / 封面；投稿只记录 code + 访客归属，不携带音频歌词。
+-- 主题结束（end_at 已过）不再接受新投稿，历史投稿不自动清理；投稿列表按 code 聚合，只回公开可见作品摘要。
+CREATE TABLE IF NOT EXISTS theme_challenges (
+  id           TEXT PRIMARY KEY,
+  title        TEXT NOT NULL,
+  description  TEXT,
+  start_at     INTEGER NOT NULL,
+  end_at       INTEGER NOT NULL,
+  scene        TEXT,                                 -- 场景标签（云端音乐盒 / 赛博都市 …）
+  cover_url    TEXT,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_theme_challenges_end ON theme_challenges (end_at);
+
+-- E-29 主题投稿：只记录 theme_id + 访客归属 + 分享 code（不携带音频歌词，不泄露归属）。
+-- 列表按 owner 聚合回公开可见作品摘要；作品删除 / 关闭分享后投稿行保留但展示层自动过滤。
+CREATE TABLE IF NOT EXISTS theme_submissions (
+  id           TEXT PRIMARY KEY,
+  theme_id     TEXT NOT NULL,
+  owner        TEXT NOT NULL,
+  code         TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_theme_submissions_theme ON theme_submissions (theme_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_theme_submissions_owner ON theme_submissions (theme_id, owner);
+
+-- E-30 模板市场 · 社区模板：用户发布 / 版本 / 下架 / 举报。
+-- 模板只落视觉与编排白名单字段（config_json），绝不携带歌词 / 分段 / 起音 / 音频 / 归属凭据。
+-- status: published（公开可展示）| removed（作者下架，仅本人可见）；跨归属读写按 404，不泄露存在性。
+CREATE TABLE IF NOT EXISTS community_templates (
+  id            TEXT PRIMARY KEY,
+  owner         TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  description   TEXT,
+  config_json   TEXT NOT NULL,
+  version       INTEGER NOT NULL DEFAULT 1,
+  status        TEXT NOT NULL DEFAULT 'published',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  published_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_templates_status ON community_templates (status, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_community_templates_owner ON community_templates (owner, updated_at DESC);
+
+-- E-30 模板举报：同一访客对同一模板只记一条（幂等），不携带举报人展示信息。
+CREATE TABLE IF NOT EXISTS template_reports (
+  id           TEXT PRIMARY KEY,
+  template_id  TEXT NOT NULL,
+  reporter     TEXT NOT NULL,
+  reason       TEXT,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_template_reports_tid ON template_reports (template_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_template_reports_once ON template_reports (template_id, reporter);
+
 -- 素材：可复用的背景图 / 装饰图。
 CREATE TABLE IF NOT EXISTS assets (
   id           TEXT PRIMARY KEY,

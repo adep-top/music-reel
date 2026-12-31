@@ -17,6 +17,7 @@ import {
 } from './_shared/uploads'
 
 export interface VideoConfig {
+  scheme?: string
   template: 'mist' | 'wind' | 'marble' | 'marbleGlass' | 'marbleFrost' | 'clean' | 'neon' | 'film' | 'stage'
   palette: 'pink' | 'mint' | 'sunset' | 'night'
   background: { kind: 'gradient' | 'image'; color?: string; imageUrl?: string; mist: number }
@@ -25,6 +26,9 @@ export interface VideoConfig {
   text: { size: number; color: string; stroke: boolean; scatter: boolean }
   ball: { enabled: boolean; size: number }
   lyricMode: 'cards' | 'plain' | 'none'
+  drop?: Record<string, unknown>
+  /** E-32 配置版本：结构演进时递增；旧作品缺省时按 1 兼容，新写入时落库。 */
+  configVersion?: number
 }
 
 // 新作品默认使用当前主推模板「弹珠落片 · 霜玻风铃」（推荐档位 球 160 / 重力 680）：
@@ -38,6 +42,18 @@ const DEFAULT_CONFIG: VideoConfig = {
   text: { size: 44, color: '#ffffff', stroke: true, scatter: true },
   ball: { enabled: true, size: 160 },
   lyricMode: 'cards',
+}
+
+// E-32 配置版本迁移：当前结构版本。破坏性结构调整时递增，并补一个迁移函数。
+export const CONFIG_VERSION = 1
+
+/** 读取侧兼容：合并默认值、确保 configVersion 存在；只在内存里补全，不落库。 */
+export function migrateConfig(raw: unknown): { config: VideoConfig; version: number } {
+  const base = jsonParseSafe<Partial<VideoConfig>>(typeof raw === 'string' ? raw : raw ?? {}, {})
+  const config: VideoConfig = { ...DEFAULT_CONFIG, ...base }
+  const version = Number.isInteger(config.configVersion) && (config.configVersion as number) > 0 ? (config.configVersion as number) : CONFIG_VERSION
+  config.configVersion = version
+  return { config, version }
 }
 
 /** 成片分片清单 { mime, urls } → 归一化 url；非法 / 空返回 null（R3-01）。 */
@@ -59,7 +75,7 @@ function rowToVideo(r: Record<string, unknown>) {
     id: r.id,
     title: r.title,
     songId: r.song_id,
-    config: { ...DEFAULT_CONFIG, ...jsonParseSafe<Partial<VideoConfig>>(r.config_json, {}) },
+    ...migrateConfig(r.config_json),
     status: r.status,
     resultUrl: fromStoredUrl(r.result_url),
     // R3-01：大文件成片分片清单（>3MB 导出时由 upload-result-chunk + upload-result-complete 写入）；旧单文件记录为 null
@@ -228,7 +244,7 @@ export default async function videos(ctx: AdepContext) {
     }
     const vid = genId()
     const title = normalizeText(body.title || '未命名 MV')
-    const config = { ...DEFAULT_CONFIG, ...(body.config ?? {}) }
+    const config = { ...DEFAULT_CONFIG, ...(body.config ?? {}), configVersion: CONFIG_VERSION }
     const ts = now()
     await db.insert({
       id: vid,
@@ -458,7 +474,7 @@ export default async function videos(ctx: AdepContext) {
     const patch: Record<string, unknown> = { updated_at: now() }
     if (body.title !== undefined) patch.title = normalizeText(body.title)
     if (body.config !== undefined) {
-      const merged = { ...DEFAULT_CONFIG, ...jsonParseSafe<Partial<VideoConfig>>(existing?.config_json, {}), ...body.config }
+      const merged = { ...DEFAULT_CONFIG, ...jsonParseSafe<Partial<VideoConfig>>(existing?.config_json, {}), ...body.config, configVersion: CONFIG_VERSION }
       patch.config_json = JSON.stringify(merged)
     }
     if (body.status !== undefined) patch.status = body.status

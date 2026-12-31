@@ -2,6 +2,7 @@
 // 局部坐标：原点是碰撞瞬间的球心，局部 +y 是挡板法线（flat 类整体转过去；round 类只跟着歪一点）。
 import * as THREE from 'three';
 import { R, ZB, PROPS } from './level.js';
+import { createInstrument } from './instruments.js';
 
 const ENV = { map: null };
 export const setEnvMap = (tex) => { ENV.map = tex; };
@@ -1115,13 +1116,40 @@ export function makeProp(h, palette, opts = {}) {
   group.rotation.z = theta;
   const pal = PROPS[h.prop].pic ? ['#ffffff'] : (palette && palette.length ? palette : DEFAULT_PALETTE[h.prop]);
   const color = new THREE.Color(pal[Math.floor(h.r1 * pal.length) % pal.length]);
-  const rawUpdate = (BUILD[h.prop] || pic)(h, group, color, theta);
+  const baseUpdate = (BUILD[h.prop] || pic)(h, group, color, theta);
+  const propRad = PROPS[h.prop].rad * h.s;
+  const instrument = opts.instrument ? createInstrument(opts.instrument, h, opts.instrumentColor || color, {
+    kind: PROPS[h.prop].kind,
+    rad: propRad,
+    scale: Math.max(0.48, Math.min(0.9, propRad * 1.02)),
+    x: PROPS[h.prop].kind === 'flat' ? (h.off || 0) * propRad : 0,
+    y: PROPS[h.prop].kind === 'flat' ? -R - 0.04 : -R - propRad,
+    z: 0.34,
+  }) : null;
+  if (instrument) group.add(instrument.group);
+  if (instrument) {
+    group.traverse((obj) => {
+      if (obj.isMesh && !instrument.group.getObjectById(obj.id)) obj.visible = false;
+    });
+  }
+  const rawUpdate = (age, t = 0) => {
+    baseUpdate(age, t);
+    if (instrument) instrument.update(age, t);
+  };
   const awaken = !!opts.awaken;
   const dark = !!opts.dark;
 
   if (!awaken) {
-    rawUpdate(100, 0);
-    return { group, hit: h, color, update: rawUpdate, dirty: false, live: false, awaken: false };
+    baseUpdate(100, 0);
+    if (instrument) instrument.update(-1, 0);
+    return {
+      group, hit: h, color, instrument,
+      update: (age, t = 0) => {
+        baseUpdate(age, t);
+        if (instrument) instrument.update(age, t);
+      },
+      dirty: false, live: false, awaken: false,
+    };
   }
 
   // 永久觉醒模式：收集本道具独有的材质（跳过金属杆等共享材质），记录未碰休眠态与撞后永久点亮态
@@ -1130,7 +1158,7 @@ export function makeProp(h, palette, opts = {}) {
   group.traverse((obj) => {
     const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
     for (const mat of mats) {
-      if (!mat || seen.has(mat) || SHARED_MATS.has(mat) || !mat.isMeshStandardMaterial) continue;
+      if (!mat || seen.has(mat) || SHARED_MATS.has(mat) || mat.userData?.instrumentFx || !mat.isMeshStandardMaterial) continue;
       seen.add(mat);
       const hitColor = h.prop === 'cloud' ? CLOUD_SUNNY.clone() : mat.color.clone();
       const restColor = h.prop === 'cloud'
@@ -1151,6 +1179,7 @@ export function makeProp(h, palette, opts = {}) {
   const update = (age, t = 0) => {
     if (age < 0) {
       rawUpdate(100, t);
+      if (instrument) instrument.update(-1, t);
       group.scale.setScalar(sRest);
       for (const m of morphs) {
         m.mat.color.copy(m.restColor);

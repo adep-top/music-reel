@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 10; // 合奏按入射、出射速度定板面
+export const LEVEL_VERSION = 11; // 合奏按入射、出射速度定板面
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -1982,10 +1982,16 @@ export async function buildLevel(plan, beats, manifest, lyrics, pics, director =
     title: plan.title || '', artist: plan.artist || '', subtitle: plan.subtitle ?? plan.artist ?? '', lyricColor: plan.lyricColor || '', lyricY: plan.lyricY, lyricMode: mode, lead: -lv.T0, duration: beats.duration, bpm: beats.bpm,
     audio: plan.audio || '', ball: plan.ball || {}, font: plan.font || '', loop: !!lv.loop,
     fadeOut: lv.loop ? 0 : plan.fadeOut ?? 1.2, fadeIn: lv.loop ? 0 : plan.fadeIn ?? 0.5,      // 循环片不淡入淡出
+    introOutro: plan.introOutro || 'off',
     wall: plan.wall || '#e4dcd2', camera: plan.camera || {},
     themeMode: plan.themeMode || 'pastel',
     hitStyle: plan.hitStyle || 'flash',
     hitLight: !!plan.hitLight,
+    instrument: plan.instrument || null,
+    chain: plan.chain || 'auto',
+    scene: plan.scene || 'none',
+    ballIdentity: plan.ballIdentity || { version: 1, trail: 'auto', label: 'none', colors: {} },
+    musicAmbient: plan.musicAmbient || 'auto',
   };
   return lv;
 }

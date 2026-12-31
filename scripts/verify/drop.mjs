@@ -28,6 +28,8 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
 const logs = []
 page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`))
 page.on('pageerror', (e) => fails.push(`pageerror: ${e.message}`))
+page.on('requestfailed', (r) => logs.push(`[requestfailed] ${r.method()} ${r.url()} ${r.failure()?.errorText || ''}`))
+page.on('response', (r) => { if (r.status() >= 400) logs.push(`[response ${r.status()}] ${r.url()}`) })
 
 await page.goto(`${DEV_URL}/#/`, { waitUntil: 'domcontentloaded' })
 const VIDEO_ID = process.env.VIDEO_ID || await ensureDemoVideo(page)
@@ -43,10 +45,22 @@ await page.evaluate(() => {
   }, 20)
 })
 await page.goto(`${DEV_URL}/#/drop/${VIDEO_ID}`, { waitUntil: 'domcontentloaded' })
-await page.waitForFunction(() => {
-  const b = document.querySelector('.drop-actions button.btn.primary')
-  return !!b && !b.disabled
-}, null, { timeout: 180000 })
+try {
+  await page.waitForFunction(() => {
+    const b = document.querySelector('.drop-actions button.btn.primary')
+    return !!b && !b.disabled
+  }, null, { timeout: 180000 })
+} catch (err) {
+  console.error('页面未就绪，日志：', logs.slice(-80).join('\n'))
+  const state = await page.evaluate(() => ({
+    href: location.href,
+    ready: document.readyState,
+    body: (document.body?.innerText || '').slice(0, 3000),
+    dropTiming: window.__dropTiming || null,
+  }))
+  console.error('页面状态：', JSON.stringify(state, null, 2))
+  throw err
+}
 const buildMs = Date.now() - t0
 const timing = await page.evaluate(() => window.__dropTiming || null)
 console.log(`关卡：${JSON.stringify(timing)}（建关 ${buildMs}ms）`)
@@ -133,6 +147,22 @@ async function waitForDemoPreview(p) {
   }, null, { timeout: 180000 })
 }
 if (!process.env.VIDEO_ID) await waitForDemoPreview(page)
+
+// E-16 / E-16 候选 UI：候选必须来自真实关卡且可人工点选；点选后导出会用该帧。
+const cover = { count: 0, selected: false, active: false }
+try {
+  await page.click('[data-testid=cover-refresh]')
+  await page.waitForSelector('[data-testid=cover-candidate]', { timeout: 30000 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=cover-candidate]').length > 0, null, { timeout: 30000 })
+  cover.count = await page.$$eval('[data-testid=cover-candidate]', els => els.length)
+  await page.click('[data-testid=cover-candidate]')
+  await page.waitForSelector('[data-testid=cover-selected]', { timeout: 30000 })
+  cover.selected = true
+  cover.active = await page.$eval('[data-testid=cover-candidate]', el => el.classList.contains('active'))
+} catch (err) { cover.err = err.message }
+ok(cover.count > 0, '智能封面候选已生成', `count=${cover.count}`)
+ok(cover.selected, '可点选封面候选', cover.err || '')
+ok(cover.active, '点选后候选高亮', cover.active ? '' : cover.err || '')
 
 // 导出
 await page.selectOption('select.fmt', FORMAT)
@@ -238,6 +268,50 @@ if (got) {
     n: document.querySelectorAll('[data-testid=export-report] button').length,
   }))
   ok(btns.card && btns.n >= 2, '报告卡与下载按钮出现在页面', `buttons=${btns.n}`)
+
+  // E-17 作品版本管理：导出后状态标签必须是「已导出」，改一次编排后必须变成「有未导出的修改」。
+  // 先等导出/上传链路落定（phase=done），否则读到的可能是 upload 完成前的旧状态（仍 draft）。
+  await page.waitForFunction(() => {
+    const e = window.__dropExport?.()
+    return !!e && ['done', 'error', 'cancelled'].includes(e.phase)
+  }, null, { timeout: 600000 }).catch(() => {})
+  {
+    const state = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid=export-state]')
+      return { text: (el?.innerText || '').trim(), key: el?.className || '' }
+    })
+    ok(state.text === '已导出', '导出成功后版本状态显示「已导出」', state.text)
+    const undoBtn = await page.$('[data-testid=undo-btn]')
+    ok(!!undoBtn, '撤销入口存在')
+    // 改一次编排（换画风）后，状态必须变成「有未导出的修改」，撤销后应回到「已导出」。
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid=style-moon]')
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid=export-state]')
+      return (el?.innerText || '').trim() === '有未导出的修改'
+    }, null, { timeout: 30000 }).catch(() => {})
+    const after = await page.evaluate(() => (document.querySelector('[data-testid=export-state]')?.innerText || '').trim())
+    ok(after === '有未导出的修改', '导出后改编排 → 提示「有未导出的修改」', after)
+    // 等版本记录 timer（700ms）把改动前快照压进历史后，撤销按钮才可用。
+    await page.waitForFunction(() => {
+      const btn = document.querySelector('[data-testid=undo-btn]')
+      return !!btn && !btn.disabled
+    }, null, { timeout: 10000 }).catch(() => {})
+    const undoState = await page.evaluate(async () => {
+      const btn = document.querySelector('[data-testid=undo-btn]')
+      if (!btn || btn.disabled) return { clicked: false, state: (document.querySelector('[data-testid=export-state]')?.innerText || '').trim() }
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      // 撤销后等版本基线更新 + cfgWrites flush + rebuild 完成，再读状态。
+      await new Promise(r => setTimeout(r, 3000))
+      return { clicked: true, state: (document.querySelector('[data-testid=export-state]')?.innerText || '').trim() }
+    })
+    ok(undoState.clicked && undoState.state === '已导出', '撤销后回到「已导出」', JSON.stringify(undoState))
+    // 撤销只回放编排，不改拍点与碰撞数量
+    const hitsAfter = await page.evaluate(() => window.__dropTiming?.hits)
+    ok(hitsAfter === timing.hits, '撤销后碰撞数量不变', `${hitsAfter} / ${timing.hits}`)
+  }
 
   // P2-64：导出登记成功后当前会话必须立刻出「分享」入口（登记响应的作品行要回写本地）。
   // 修复前实测：服务端 resultUrl/coverUrl 已就位，但 v-if="video?.resultUrl" 仍按上传前的空值判隐藏，

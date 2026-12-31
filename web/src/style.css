@@ -1217,10 +1217,30 @@ kbd {
   .topbar-right { flex: 1; min-width: 0; justify-content: flex-end; gap: 2px; }
   .nav { flex: 0 1 auto; gap: 1px; padding: 2px; }
   .nav a { padding: 4px 3px; font-size: 10px; gap: 1px; }
+  /* v3.176：模板市场入口默认隐藏，避免第 6 个导航项把窄屏导航推出视口；桌面端（>430px）仍显。
+     用 `.nav a.nav-templates` 提高特异性，压过基础 `.nav a { display:inline-flex }`。 */
+  .nav a.nav-templates { display: none; }
   .points-entry-label { display: none; }
   .account-name { display: none; }
   .ai-cfg-label { display: none; }
   .repo-link { flex: none; padding: 4px 5px; }
+}
+/* v3.172/v3.173：新增第 4/5 个导航项（我的公开 / 主题挑战）后，窄屏导航总宽抬升，
+   积分按钮被压缩到 <46px 且首页链接被推出视口。这里只收紧导航内边距/字号，
+   不动导航文案、开源星数，也不为塞积分按钮牺牲 AI 入口。 */
+@media (max-width: 430px) {
+  .nav { gap: 0; padding: 1px; }
+  .nav a { padding: 2px 0; font-size: 8px; }
+  .points-entry-btn { flex: none; min-width: 46px; }
+  .repo-link { padding: 3px 3px; }
+}
+@media (min-width: 431px) {
+  .nav a.nav-templates { display: inline-flex; }
+}
+/* v3.173：<360 档导航内容仍比可用宽度宽，「首页」被推出视口；只允许导航在窄档收缩到视口内。 */
+@media (max-width: 359.98px) {
+  .nav { width: 100%; max-width: 100%; overflow: hidden; }
+  .nav a { padding: 1px 0; font-size: 7.5px; }
 }
 @media (max-width: 359.98px) {
   .points-entry-balance { display: none; }

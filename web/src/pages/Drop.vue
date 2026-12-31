@@ -35,6 +35,29 @@ import { parseLyricsAny, searchLrclib, linesFromResult } from '../lyricsSources.
 import { startAmbient, stopAmbient, disposeAmbient, resizeAmbient } from '../render/ambient.js'
 import { exportVideo, exportFormats, EXPORT_CANCELLED } from '../render/exporter.js'
 import { buildExportReport, reportFileName } from '../render/exportReport.js'
+import { pickCoverCandidates } from '../render/coverPick.js'
+import { CAMERA_MODES, normalizeCameraMode } from '../render/directorPlan.js'
+import { MARBLE_MATERIALS, normalizeMaterial } from '../render/marbleMaterials.js'
+import { INSTRUMENT_MODES, INSTRUMENT_ROLES, INSTRUMENTS, normalizeInstrumentMode, normalizeInstrument, instrumentPlan } from '../render/instrumentPlan.js'
+import { SCENE_WORLDS, normalizeScene, sceneInfo } from '../render/sceneWorlds.js'
+import { normalizeChainMode } from '../render/sceneChain.js'
+import { CHAIN_MODES, chainModeInfo } from '../render/sceneChain.js'
+import { normalizeIntroOutroMode } from '../render/introOutro.js'
+import { INTRO_OUTRO_MODES, introOutroModeInfo } from '../render/introOutro.js'
+import { normalizeMusicAmbientMode } from '../render/musicAmbient.js'
+import { MUSIC_AMBIENT_MODES, musicAmbientModeInfo } from '../render/musicAmbient.js'
+import { BALL_TRAILS, normalizeBallTrail } from '../render/ballIdentity.js'
+import { createVersionHistory, exportStatus, configFingerprint, readExportedSnapshot, writeExportedSnapshot, readVersionStore, saveVersionToStore, removeVersionFromStore, applyVersionSnapshot } from '../render/dropVersions.js'
+import { PREVIEW_QUALITY_TIERS, detectPreviewQuality, normalizePreviewQuality, measurePreviewFps, previewQualityPlan } from '../render/previewQuality.js'
+import { readPresets, savePreset, renamePreset, deletePreset, applyPreset } from '../render/dropPresets.js'
+import { checkAnomalies, filterAnomalies } from '../render/anomalyCheck.js'
+import { COMPARE_STYLE_LIMIT, pickCompareTime, styleCompareView } from '../render/styleCompare.js'
+import { detectStructure, normalizeStructureSegment, STRUCTURE_LABELS } from '../render/structureDetect.js'
+import { SCHEME_PRESETS, normalizeScheme, schemePreset } from '../render/schemePresets.js'
+import { EXPORT_RATIOS, normalizeExportRatio, exportRatioInfo } from '../render/exportRatios.js'
+import { postCheckBlob } from '../render/postCheck.js'
+import { estimateExport, readExportEstimates, recordExportEstimate } from '../render/exportEstimate.js'
+import { DIAGNOSTIC_ZOOMS, buildDiagnosticTimeline, problemTimes } from '../render/diagnosticTimeline.js'
 import { fetchAudioBytes, playableUrl } from '../mediaSource.js'
 import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import { MARBLE_LIMITS, validateMarbleInput, guardVerdict, autoRepairLines, formatInputErrors } from '../render/marbleLimits.js'
@@ -42,6 +65,27 @@ import { buildAutoLyrics, normalizeAutoStyle, AUTO_LYRIC_STYLES } from '../autoL
 import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
 import Icon from '../components/Icon.vue'
 import ShareDialog from '../components/ShareDialog.vue'
+import QualityReport from '../components/drop/QualityReport.vue'
+import PrecheckCard from '../components/drop/PrecheckCard.vue'
+import CoverCard from '../components/drop/CoverCard.vue'
+import SectionPanel from '../components/drop/SectionPanel.vue'
+import DiagnosticTimeline from '../components/drop/DiagnosticTimeline.vue'
+import StructureCard from '../components/drop/StructureCard.vue'
+import VersionPanel from '../components/drop/VersionPanel.vue'
+import LyricPanel from '../components/drop/LyricPanel.vue'
+import PlaybackControls from '../components/drop/PlaybackControls.vue'
+import LyricNotes from '../components/drop/LyricNotes.vue'
+import CameraModePanel from '../components/drop/CameraModePanel.vue'
+import SceneWorldPanel from '../components/drop/SceneWorldPanel.vue'
+import ModePanel from '../components/drop/ModePanel.vue'
+import BallIdentityPanel from '../components/drop/BallIdentityPanel.vue'
+import MaterialPanel from '../components/drop/MaterialPanel.vue'
+import InstrumentPanel from '../components/drop/InstrumentPanel.vue'
+import FrostGuardCard from '../components/drop/FrostGuardCard.vue'
+import StyleTemplatePanel from '../components/drop/StyleTemplatePanel.vue'
+import StyleCompareCard from '../components/StyleCompareCard.vue'
+import AlignmentPanel from '../components/drop/AlignmentPanel.vue'
+import SplitPanel from '../components/drop/SplitPanel.vue'
 import { DEFAULT_EXPORT_HD_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 
 const props = defineProps({ id: { type: String, default: '' } })
@@ -86,6 +130,11 @@ const shareOpen = ref(false)
 const downloadName = ref('reel.mp4')
 // 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
 const exportReport = ref(null)
+const versionHistory = createVersionHistory()
+const savedVersions = ref([])
+const presetList = ref(readPresets())
+const presetLabel = ref('')
+const copying = ref(false)
 // P2-58 导出可感知 + 可恢复：真实帧数 / 片数 / 通道 / 失败分类 / 观测计数
 const exportFrames = reactive({ done: 0, total: 0 })
 const exportParts = reactive({ done: 0, total: 0 })
@@ -145,6 +194,10 @@ let rhythmResolvedAt = 0
 const alignStats = ref(null)
 const suggested = ref(null)        // 人声建议的全局相位（毫秒）
 const precheck = reactive({ items: [], loopDiff: null, ok: true, at: 0, running: false })
+const precheckAnomaly = ref(null)     // 视觉异常检测结果（只读关卡，不改排布）
+const anomalyIgnored = ref([])        // 用户忽略的异常类别 key
+const coverCandidates = ref([])      // 智能封面候选（真实碰撞帧）
+const coverSelected = ref(null)       // 已选封面候选
 const lyricPanel = reactive({ open: false, query: '', results: [], busy: false, text: '', err: '' })
 // 一键自动对位：歌词 → 起音 → 相位 → 吸附 → 预检，跑完留一份报告给用户核对（并支持 A/B 试听）
 const autoAlign = reactive({ running: false, report: null, prevOffsetMs: 0, ab: false, abRuns: 0 })
@@ -159,6 +212,11 @@ const cfg = reactive({
   // P2-78 多球分球：auto = 有 band 数据走按声部（默认 B 档），否则退按数量密度推荐
   ensemble: { enabled: false, relay: false, input: 'mix', maxTracks: 2, edits: {}, sound: false, gains: {} },
   split: 'auto', balls: null, disabledBands: [],
+  camera: 'auto', material: 'auto', instrument: null, scene: 'none',
+  chain: 'auto', ballIdentity: null, musicAmbient: 'auto', introOutro: 'off',
+  structure: [],
+  scheme: 'ensemble',
+  ratio: '9:16',
 })
 
 // 多球分球（P2-78）：声部归属紧凑结果来自 songs.bands_json 缓存或前端现算 analyzeBands
@@ -287,6 +345,36 @@ function toggleBand(id) {
 // 切换走整台重建（道具与贴纸都变了），但拍点与碰撞数不变。
 const styleKey = computed(() => normalizeDropStyle(cfg.style))
 const currentStyle = computed(() => dropStyle(cfg.style))
+const selectedSchemeName = computed(() => schemePreset(cfg.scheme).name)
+// 视觉扩展档位：运镜 / 材质 / 乐器机关 / 场景 / 连锁 / 片头片尾 / 音乐环境 / 弹珠个性化（只改视觉，不改拍点）
+const currentCameraMode = computed(() => normalizeCameraMode(cfg.camera))
+const currentMaterialMode = computed(() => normalizeMaterial(cfg.material))
+const instrumentPlanData = computed(() => instrumentPlan(cfg.instrument, styleKey.value))
+const instrumentLabel = computed(() => {
+  const modes = { auto: '按画风自动', manual: '手动映射', off: '关闭' }
+  return modes[instrumentPlanData.value.mode] || '按画风自动'
+})
+const sceneMode = computed(() => normalizeScene(cfg.scene))
+const musicAmbientMode = computed(() => normalizeMusicAmbientMode(cfg.musicAmbient))
+const introOutroMode = computed(() => normalizeIntroOutroMode(cfg.introOutro))
+const chainMode = computed(() => normalizeChainMode(cfg.chain))
+const musicAmbientInfo = computed(() => musicAmbientModeInfo(musicAmbientMode.value))
+const introOutroInfo = computed(() => introOutroModeInfo(introOutroMode.value))
+const chainInfo = computed(() => chainModeInfo(chainMode.value))
+const musicAmbientHint = computed(() => musicAmbientInfo.value?.desc || '')
+const introOutroHint = computed(() => introOutroInfo.value?.desc || '')
+const chainHint = computed(() => chainInfo.value?.desc || '')
+const AUTO_STYLE_MODES = MUSIC_AMBIENT_MODES
+const ballTrailMode = computed(() => normalizeBallTrail(cfg.ballIdentity?.trail || 'auto'))
+function setCameraMode(key) { cfg.camera = normalizeCameraMode(key); scheduleRebuild(0) }
+function setMaterial(key) { cfg.material = normalizeMaterial(key); scheduleRebuild(0) }
+function setInstrumentMode(key) { cfg.instrument = normalizeInstrumentMode(key); scheduleRebuild(0) }
+function setInstrumentRole(role, insKey) { cfg.instrument = { ...(cfg.instrument || {}), map: { ...(cfg.instrument?.map || {}), [role]: insKey } }; scheduleRebuild(0) }
+function setScene(key) { cfg.scene = normalizeScene(key); scheduleRebuild(0) }
+function setMusicAmbient(key) { cfg.musicAmbient = normalizeMusicAmbientMode(key); scheduleRebuild(0) }
+function setIntroOutro(key) { cfg.introOutro = normalizeIntroOutroMode(key); scheduleRebuild(0) }
+function setChain(key) { cfg.chain = normalizeChainMode(key); scheduleRebuild(0) }
+function setBallTrail(key) { cfg.ballIdentity = { ...(cfg.ballIdentity || {}), trail: normalizeBallTrail(key) }; scheduleRebuild(0) }
 function styleSwatch(s) {
   const cols = s.palette?.length ? s.palette : ['#f7c6dd', '#d9c6f7', '#c6dcf7', '#f7e2c6']
   return `linear-gradient(135deg, ${cols[0]} 0%, ${cols[1] || cols[0]} 45%, ${cols[2] || cols[3] || cols[0]} 100%)`
@@ -300,6 +388,37 @@ function setStyle(key) {
   scheduleRebuild(0)
 }
 
+// E-25 同曲风格对比：用当前真实舞台同一时刻截图，不重建舞台、不改拍点。
+const compareViews = ref([])
+const compareBusy = ref(false)
+const compareActive = ref('')
+function refreshStyleCompare() {
+  const lv = stage?.getLevel?.()
+  if (!stage || !lv) return
+  const views = styleCompareView({ T0: lv.T0, T1: lv.T1, ballCount: stage.host?.info?.ballCount || 1, hitTimes: (lv.hits || []).map((h) => ({ t: h.t, acc: h.acc })) }, DROP_STYLES)
+  compareViews.value = views
+}
+async function makeComparePreview(item) {
+  const c = document.createElement('canvas')
+  c.width = 240
+  c.height = 426
+  const g = c.getContext('2d')
+  stage.drawTo(g, item.t, 240, 426)
+  return c.toDataURL('image/jpeg', 0.7)
+}
+async function previewAndApplyCompare(item) {
+  if (!stage || compareBusy.value) return
+  compareBusy.value = true
+  try {
+    pause()
+    const views = compareViews.value.length ? compareViews.value : styleCompareView({ T0: stage.getLevel()?.T0 || 0, T1: stage.getLevel()?.T1 || 1, ballCount: 1, hitTimes: [] }, DROP_STYLES)
+    const previews = []
+    for (const item of views) previews.push(await makeComparePreview(item))
+    compareViews.value = views.map((v, i) => ({ ...v, url: previews[i] }))
+    compareActive.value = item.key
+    setStyle(item.key)
+  } finally { compareBusy.value = false }
+}
 let stage = null
 let ctx = null
 let audio = null
@@ -335,6 +454,31 @@ const fmtNote = computed(() => {
 })
 // PAY-12：免费基础导出保持「标准」；高清档按次预扣积分（价格由 GET /api/points pricing.exportHdCost 下发）
 const exportQuality = ref('standard')
+// E-18 多比例智能导出：比例只进入导出画幅与重建尺寸，不改拍点 / 弹道 / 碰撞数量。
+const exportRatio = ref('9:16')
+const exportRatioInfoValue = computed(() => exportRatioInfo(exportRatio.value))
+const exportSize = computed(() => ({ w: exportRatioInfoValue.value.w, h: exportRatioInfoValue.value.h }))
+// E-21 预览画质：自动按设备能力定档，用户可覆盖；持续掉帧只提示切流畅，导出画质不受影响。
+const previewQuality = ref('full')
+const previewQualityManual = ref(false)
+const previewQualitySuggest = ref(false)
+const previewQualityFps = ref(null)
+const previewQualityReason = ref(previewQualityPlan('full').label)
+const previewFrameSamples = ref([])
+function setPreviewQuality(tier) {
+  previewQuality.value = normalizePreviewQuality(tier, previewQuality.value)
+  previewQualityManual.value = true
+  previewQualitySuggest.value = false
+  previewQualityFps.value = null
+  previewFrameSamples.value = []
+  scheduleRebuild(0)
+}
+function applyPreviewQualityAuto() {
+  if (previewQualityManual.value) return
+  const info = detectPreviewQuality({})
+  previewQuality.value = info.tier
+  previewQualityReason.value = info.reason
+}
 const hdCost = computed(() => Math.max(0, Math.floor(Number(pointsState.pricing?.exportHdCost ?? DEFAULT_EXPORT_HD_COST) || 0)))
 const hdLabel = computed(() => (hdCost.value > 0 ? `高清（${hdCost.value} 积分）` : '高清（免费）'))
 // 预扣剩余 TTL 分钟数（面板提示「超时自动退还」；无到期时间不下发）
@@ -385,6 +529,33 @@ const stageTimeAt = (videoSec) => videoSec - offSec()
 const totalSec = computed(() => Math.max(0.1, stageT1.value - stageT0.value))
 const timeLabel = computed(() => `${fmtTime(Math.round(currentT.value * 1000))} / ${fmtTime(Math.round(totalSec.value * 1000))}`)
 const pct = computed(() => Math.max(0, Math.min(100, ((currentT.value - stageT0.value) / totalSec.value) * 100)))
+// E-09 超丝滑慢动作预览：只缩放预览画面时钟，音频仍按原速对轨；导出链路不受播放速度影响。
+const playbackSpeed = ref(1)
+function setPlaybackSpeed(rate) {
+  const v = rate === .25 || rate === .5 ? rate : 1
+  playbackSpeed.value = v
+  if (playing.value) {
+    clockT0 = currentT.value
+    clockStart = performance.now()
+  }
+}
+function normalizedSpeed(rate) { return rate === .25 || rate === .5 ? rate : 1 }
+// E-20 导出前预估：只用本设备历史真实导出样本估算，不足时显式「暂无法估算」。
+const exportEstimateText = computed(() => {
+  if (exporting.value) return ''
+  const estimate = estimateExport({
+    durationMs: Math.round(totalSec.value * 1000),
+    ext: /mp4/.test(exportFormat.value || '') ? 'mp4' : 'webm',
+    pipeline: exportChannel.value || 'webcodecs',
+    highQuality: exportQuality.value === 'hd',
+    width: exportRatioInfoValue.value.w,
+    height: exportRatioInfoValue.value.h,
+    samples: readExportEstimates(),
+  })
+  if (!estimate) return '暂无法估算（本设备真实导出样本不足）'
+  const mb = (v) => `${(v / 1048576).toFixed(1)}MB`
+  return `约 ${mb(estimate.sizeBytes)} · ${Math.round(estimate.timeMs / 1000)} 秒`
+})
 const exportHint = computed(() => {
   if (!exporting.value) return ''
   if (exportPhase.value === 'cancelled') return '已取消，未生成成片'
@@ -809,7 +980,7 @@ function onAudioEnded() {
 function songTimeAt(t) { return ensemble.value ? t : stageTimeAt(t) }
 function previewTime() {
   if (audioStarted && audio) return ensemble.value ? audio.currentTime : audio.currentTime + offSec()
-  return clockT0 + (performance.now() - clockStart) / 1000
+  return clockT0 + ((performance.now() - clockStart) / 1000) * playbackSpeed.value
 }
 function loop() {
   if (disposed || !playing.value || !stage) return
@@ -833,6 +1004,15 @@ function loop() {
     }
   }
   drawAt(t)
+  const now = performance.now()
+  const last = previewFrameSamples.value[previewFrameSamples.value.length - 1]
+  if (last === undefined || now - last.t >= 250) {
+    const gap = last ? now - last.at : 16.7
+    previewFrameSamples.value = [...previewFrameSamples.value, { t: now, at: gap }].slice(-240)
+    const measured = measurePreviewFps(previewFrameSamples)
+    previewQualityFps.value = measured.fps === null ? null : `${measured.fps} fps`
+    if (measured.suggest) previewQualitySuggest.value = true
+  }
   rafId = requestAnimationFrame(loop)
 }
 
@@ -947,7 +1127,7 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
   // P2-78：分球策略/球数/禁用声部也改变排布 → 追加进 edits（split/balls 不进键必须红）
   const style = styleKey.value
   const splitPart = splitLayoutSignature(splitBeats.value, selection.value, cfg.disabledBands)
-  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}${splitPart}`, align, sig, style }
+  return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}${splitPart}|camera:${currentCameraMode.value}|material:${currentMaterialMode.value}|instrument:${normalizeInstrument(cfg.instrument)}`, align, sig, style }
 }
 
 function readLayoutCache(key) {
@@ -1093,6 +1273,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     align: onsets.value.length && cfg.snap ? { onsets: onsets.value, maxShiftMs: SNAP_MS, snap: true } : null,
     sectionEdits: cfg.sections,
     style: styleKey.value,
+    camera: cfg.camera, material: cfg.material, instrument: cfg.instrument, scene: cfg.scene,
+    chain: cfg.chain, musicAmbient: cfg.musicAmbient, introOutro: cfg.introOutro,
+    ballIdentity: cfg.ballIdentity,
     split: splitEffective.value, balls: cfg.balls,
     bandInfo: bandInfo.value, disabledBands: cfg.disabledBands,
   })
@@ -1127,6 +1310,8 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     profile: /[?&]profile=1(?:&|$)/.test(window.location.search + window.location.hash),
     // P2-53 逐版进度回调（引擎真值；通道异常静默降级）
     onProgress: applyProgress,
+    // E-21 预览画质：只改预览开销，导出重建仍用满档。
+    quality: previewQualityPlan(previewQuality.value),
   })
   const stageMs = Math.round(performance.now() - stageClock)
   mark('stage-done')
@@ -1176,6 +1361,9 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   }
   stageT0.value = best.T0
   stageT1.value = best.T1
+  applyStructureDetection()
+  applyDiagnosticTimeline()
+  applyPreviewQualityAuto()
   if (canvasEl.value && !ctx) ctx = canvasEl.value.getContext('2d')
   if (canvasEl.value) { canvasEl.value.width = EXPORT.w; canvasEl.value.height = EXPORT.h }
   const resumeT = keepVisible ? Math.max(best.T0, Math.min(best.T1 - 0.05, currentT.value)) : best.T0
@@ -1572,6 +1760,22 @@ function onOffsetChange(ev) {
   drawWave()
 }
 
+function onOffsetChangeValue(v) {
+  if (exporting.value) return
+  cfg.offsetMs = Number(v) || 0
+  if (typeof window !== 'undefined' && window.__dropTiming) window.__dropTiming.offsetMs = cfg.offsetMs
+  if (stage) drawAt(currentT.value)
+  drawWave()
+}
+
+function onSnapToggle(v) {
+  cfg.snap = !!v
+  scheduleRebuild(0)
+}
+
+function bindWaveEl(el) {
+  waveEl.value = el
+}
 // ── 一键自动对位（歌词 → 起音 → 相位 → 吸附 → 预检）+ A/B 试听 ──────
 /**
  * 把原来要手动点五步的流程收成一个按钮：
@@ -1846,6 +2050,8 @@ async function runPrecheck({ quiet = false, signal } = {}) {
     precheck.items = items
     precheck.ok = !items.some((i) => i.blank)
     precheck.at = Date.now()
+    // 视觉异常检测：只读同源 iframe 关卡，纯提示不阻断空白帧判定
+    precheck.anomaly = runStageAnomaly()
     if (!quiet) {
       if (precheck.ok) toast('预检通过：7 帧都有画面', 'success')
       else toast('预检发现问题：有帧几乎是空白，先检查道具/主题再导出', 'error')
@@ -1855,6 +2061,84 @@ async function runPrecheck({ quiet = false, signal } = {}) {
     drawAt(currentT.value)
   }
   return precheck
+}
+
+function runStageAnomaly() {
+  const lv = stage?.getLevel?.()
+  if (!lv) return null
+  try { return checkAnomalies(lv) } catch { return null }
+}
+
+/** E-10 音乐结构候选：真实起音 + 波形能量包络估计段落，只作展示与人工修正，不改拍点。 */
+const structureInfo = ref(null)
+function applyStructureDetection() {
+  const lv = stage?.getLevel?.()
+  const info = detectStructure({ durationSec: (lv?.T1 || 0) - (lv?.T0 || 0), onsets: lv?.hits?.map((h) => ({ t: h.t, v: h.acc })) || [], peaks: null })
+  structureInfo.value = info ? { ...info, segments: info.segments.map((s) => normalizeStructureSegment(s, info.segments[info.segments.length - 1]?.endSec || 0)) } : null
+}
+
+function structureLabelFor(startSec) {
+  const label = (cfg.structure || []).find((s) => Math.abs(s.startSec - startSec) <= 0.001)
+  return label ? STRUCTURE_LABELS[label.label] || label.label : ''
+}
+
+function setStructureLabel(segment, label) {
+  const list = (cfg.structure || []).filter((s) => Math.abs(s.startSec - segment.startSec) > 0.001)
+  cfg.structure = [...list, { startSec: segment.startSec, endSec: segment.endSec, label }]
+}
+
+/** E-12 诊断时间线：真实起音 / 结构 / 分段 / 歌词 / 异常 / 低置信 / 吸附偏差汇成一条可缩放事件带。 */
+const diagnosticTimeline = ref(null)
+const diagnosticZoom = ref('full')
+const diagnosticLoop = ref(null)
+function applyDiagnosticTimeline() {
+  const lv = stage?.getLevel?.()
+  const total = (lv?.T1 || 0) - (lv?.T0 || 0)
+  const anomaly = precheck.anomaly
+  const lowConfidence = (alignStats.value?.lowUnits || []).map((u) => ({ t: u.t, confidence: u.confidence }))
+  const snapDrift = (alignStats.value?.drifts || []).map((d) => ({ t: d.t, driftMs: d.driftMs }))
+  diagnosticTimeline.value = buildDiagnosticTimeline({
+    durationSec: total,
+    onsets: lv?.hits?.map((h) => ({ t: h.t, v: h.acc })) || [],
+    structure: structureInfo.value?.segments || [],
+    sections: sections.value,
+    lines: originLines.value,
+    anomalies: anomaly?.issues?.map((i) => ({ at: i.at ?? i.t, label: i.label, text: i.text, level: i.level, key: i.key })) || [],
+    lowConfidence, snapDrift,
+  })
+}
+
+function setDiagnosticZoom(key) {
+  diagnosticZoom.value = key
+  if (diagnosticLoop.value) diagnosticLoop.value = null
+}
+
+function jumpToProblem() {
+  const problems = problemTimes(diagnosticTimeline.value)
+  if (!problems.length) return
+  const t = problems[0].t
+  seekTo(stageT0.value + t - offSec())
+}
+
+function clearDiagnosticLoop() {
+  diagnosticLoop.value = null
+}
+
+function diagnosticCenterSec() {
+  const spanMap = { full: 1, verse: .5, chorus: .4, tight: .2 }
+  const total = (stageT1.value || 0) - (stageT0.value || 0)
+  const span = (spanMap[diagnosticZoom.value] || 1) * total
+  return Math.max(0, Math.min(total, currentT.value - span / 2))
+}
+
+function ignorePrecheckIssue(key) {
+  if (!anomalyIgnored.value.includes(key)) anomalyIgnored.value = [...anomalyIgnored.value, key]
+  precheck.anomaly = runStageAnomaly()
+}
+
+function restorePrecheckIssue(key) {
+  anomalyIgnored.value = anomalyIgnored.value.filter((k) => k !== key)
+  precheck.anomaly = runStageAnomaly()
 }
 
 // ── 氛围底 ────────────────────────────────────────────────────────
@@ -1897,6 +2181,9 @@ function loadCfgFrom(videoRow) {
   if (typeof d.lyricsOff === 'boolean') cfg.lyricsOff = d.lyricsOff
   else if (typeof top.renderLyrics === 'boolean') cfg.lyricsOff = !top.renderLyrics && !wantAutoLyrics
   cfg.style = normalizeDropStyle(d.style)
+  cfg.scheme = normalizeScheme(d.scheme)
+  cfg.ratio = normalizeExportRatio(d.ratio)
+  if (Array.isArray(d.structure)) cfg.structure = d.structure.map((s) => ({ startSec: Number(s.startSec) || 0, endSec: Number(s.endSec) || 0, label: String(s.label || 'verse') }))
   cfg.autoStyle = normalizeAutoStyle(d.autoStyle)
   // P2-78 多球：老作品缺 split/balls 按 auto（不回写），有 band 数据默认 B 档按声部
   if (useDemoDuet(videoRow)) Object.assign(cfg.ensemble, { enabled: true, relay: true })
@@ -1921,16 +2208,127 @@ function snapshotDrop() {
     sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
     ambient: cfg.ambient, ignorePrecheck: cfg.ignorePrecheck, lyricsOff: cfg.lyricsOff,
     style: styleKey.value, autoStyle: cfg.autoStyle,
+    scheme: cfg.scheme,
+    ratio: normalizeExportRatio(cfg.ratio),
     split: cfg.split, balls: cfg.balls, disabledBands: cfg.disabledBands, ensemble: cfg.ensemble,
+    camera: currentCameraMode.value, material: currentMaterialMode.value, instrument: normalizeInstrument(cfg.instrument), scene: cfg.scene,
+    chain: cfg.chain, ballIdentity: cfg.ballIdentity, musicAmbient: cfg.musicAmbient, introOutro: cfg.introOutro,
+    structure: (cfg.structure || []).map((s) => ({ startSec: s.startSec, endSec: s.endSec, label: s.label })),
   }
 }
 
 // Avoid writing the hydrated config back as an edit. Later mutations
 // coalesce for 700ms, including changes to nested gains and manual edits.
 watch(cfg, () => {
-  if (cfgLoaded && video.value?.id) cfgWrites.schedule(snapshotDrop)
+  if (cfgLoaded && video.value?.id) { cfgWrites.schedule(snapshotDrop); recordVersionChange() }
 }, { deep: true, flush: 'sync' })
 
+// ── 作品版本管理（E-17）──────────────────────────────────────────────
+const exportFingerprint = computed(() => configFingerprint(snapshotDrop()))
+const exportState = computed(() => exportStatus({
+  status: video.value?.status,
+  exportedFingerprint: video.value?.config?.exportFingerprint || '',
+  currentFingerprint: exportFingerprint.value,
+}))
+async function persistExportFingerprint(videoId, fingerprint) {
+  if (!videoId || !fingerprint) return
+  try {
+    await api.videos.update(videoId, { config: { ...(video.value?.config || {}), exportFingerprint: fingerprint } })
+    if (video.value) video.value.config = { ...(video.value.config || {}), exportFingerprint: fingerprint }
+  } catch { /* 指纹写失败不阻断导出 */ }
+}
+
+/** 改动前把当前编排压进撤销栈（去重）。 */
+function recordVersionChange() {
+  if (!video.value?.id) return
+  versionHistory.push(snapshotDrop())
+}
+
+function undoVersion() {
+  const snap = versionHistory.undo(snapshotDrop())
+  if (!snap) return
+  applyVersionSnapshot(cfg, snap)
+  scheduleRebuild(0)
+}
+
+function redoVersion() {
+  const snap = versionHistory.redo(snapshotDrop())
+  if (!snap) return
+  applyVersionSnapshot(cfg, snap)
+  scheduleRebuild(0)
+}
+
+async function copyVersion() {
+  if (!video.value?.id) return
+  copying.value = true
+  try {
+    const base = JSON.parse(JSON.stringify(snapshotDrop()))
+    delete base.exportDurationMs
+    delete base.exportFingerprint
+    const res = await api.videos.create({
+      title: `${title.value}（副本）`,
+      songId: song.value?.id,
+      config: { ...base, template: 'marbleFrost' },
+    })
+    if (res?.video?.id) router.push(`#/drop/${res.video.id}`)
+  } catch { toast('另存副本失败，请检查网络', 'error') }
+  finally { copying.value = false }
+}
+
+function saveCurrentVersion() {
+  if (!video.value?.id) return
+  const snap = { ...snapshotDrop(), at: Date.now() }
+  const v = saveVersionToStore(video.value.id, snap, '手动保存')
+  if (v) { savedVersions.value = readVersionStore(video.value.id); toast('版本已保存', 'success') }
+}
+
+function restoreVersion(id) {
+  const store = readVersionStore(video.value.id)
+  const v = store.find((x) => x.id === id)
+  if (!v) return
+  applyVersionSnapshot(cfg, v.snapshot)
+  scheduleRebuild(0)
+}
+
+function deleteVersion(id) {
+  removeVersionFromStore(video.value.id, id)
+  savedVersions.value = readVersionStore(video.value.id)
+}
+
+function restoreExportConfig() {
+  const ex = readExportedSnapshot(video.value.id)
+  if (!ex) return
+  applyVersionSnapshot(cfg, ex.snapshot)
+  scheduleRebuild(0)
+}
+
+function saveCurrentPreset() {
+  const label = (presetLabel.value || '').trim() || `模板 ${new Date().toLocaleString('zh-CN', { hour12: false })}`
+  const snap = { ...snapshotDrop(), at: Date.now() }
+  const p = savePreset(snap, label)
+  if (p) { presetList.value = readPresets(); presetLabel.value = ''; toast('模板已保存', 'success') }
+}
+
+function applySavedPreset(id) {
+  const p = presetList.value.find((x) => x.id === id)
+  if (!p) return
+  applyPreset(cfg, p.snapshot)
+  scheduleRebuild(0)
+}
+
+function renameSavedPreset(id) {
+  const p = presetList.value.find((x) => x.id === id)
+  if (!p) return
+  const label = window.prompt('新模板名称', p.label)
+  if (label == null) return
+  renamePreset(id, label.trim() || p.label)
+  presetList.value = readPresets()
+}
+
+function deleteSavedPreset(id) {
+  deletePreset(id)
+  presetList.value = readPresets()
+}
 // 初始化歌词（v3.116）：在拿到节拍后、建台前统一处理三件事——
 // 1) 上传页开了「自动生成歌词」→ 按真实节拍生成合法氛围短句（不再 0 句）；
 // 2) 已存/歌曲自带歌词总字数超限（含 AI 生成长歌词、上一版遗留的 485 字歌词）→ 自动精简并落说明；
@@ -2288,7 +2686,9 @@ async function runExport(pcInfo, heldAttempt, isHd) {
   exportObs.encodeRuns += 1
   try {
     // 导出用满分辨率重建一次，保证成片 1080×1920（预览用小尺寸换帧率）
-    await buildStage(EXPORT, seed.value, { variants: 1, adoptSeed: false })
+    // E-18：按所选比例重建导出舞台（只改画幅，拍点 / 弹道 / 碰撞不变）。
+    const ratio = exportRatioInfoValue.value
+    await buildStage({ w: ratio.w, h: ratio.h, shadow: 3072 }, seed.value, { variants: 1, adoptSeed: false })
     if (exportCtrl?.signal?.aborted) throw exportCancelledError()
     // v3.50：等贴纸全解完再抽帧，否则前几帧会缺贴纸（预检也走这里）
     await stage.ensureStickers()
@@ -2299,11 +2699,11 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 之前导出帧直接画在预览 canvas 上，用户会看到预览「快速播放」又控制不了，以为页面失控；
     // 离屏画布同时保留静态预览帧与真实输出分辨率，精确/实时录制两条通道都用它。
     const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = EXPORT.w
-    exportCanvas.height = EXPORT.h
+    exportCanvas.width = ratio.w
+    exportCanvas.height = ratio.h
     const exportCtx = exportCanvas.getContext('2d')
     if (!exportCtx) throw new Error('导出画布初始化失败')
-    const adapter = asExportEngine(stage, exportCtx, EXPORT.w, EXPORT.h, startSec, {
+    const adapter = asExportEngine(stage, exportCtx, ratio.w, ratio.h, startSec, {
       loopFadeMs: !ensemble.value && cfg.loop ? 500 : 0,
       durationMs: totalMs,
     })
@@ -2344,8 +2744,13 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     downloadName.value = `reel.${ext}`
     const cover = await snapshotCover()
     cachedBlob = { blob, ext, cover, pipe, totalMs }
+    // E-20：只有真实成功导出的产物才落样本（ext / pipeline / 画质 / 画幅 / 体积 / 耗时）。
+    recordExportEstimate({ at: Date.now(), ext, pipeline: pipe.pipeline, highQuality: isHd, width: exportRatioInfoValue.value.w, height: exportRatioInfoValue.value.h, durationMs: totalMs, bytes: blob.size, encodeMs: pipe.encodeMs })
     // 报告与成片一一对应：编码产物在此生成一次；后续重试只补上传，不重算报告、不挂两份
     exportReport.value = makeExportReport({ blob, ext, pipe, totalMs, startSec, pc: pcInfo })
+    // E-19 编码后复核：解码已编码产物，区分「渲染提交帧数」与「媒体实际帧数」，只进报告不阻断导出。
+    const postCheck = await runPostCheck(blob, pipe, totalMs)
+    if (postCheck) exportReport.value = { ...exportReport.value, json: { ...exportReport.value.json, postCheck: postCheck.json }, markdown: postCheck.markdown, issues: postCheck.issues, verdict: postCheck.verdict }
     // 成片先挂上：后面上传失败也至少能下载
     if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value)
     downloadUrl.value = URL.createObjectURL(blob)
@@ -2354,6 +2759,12 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 否则当前会话报告卡/顶栏的「分享」入口一直按旧的空 resultUrl 判隐藏，作者出片后要刷新才能分享。
     if (uploaded?.video) video.value = { ...video.value, ...uploaded.video }
     await persistExportDuration(totalMs)
+    // E-17：导出成功落编排指纹，使状态判定「已导出 / 有未导出的修改」可工作；存上次导出配置供一键恢复。
+    if (video.value?.id) {
+      const fingerprint = exportFingerprint.value
+      persistExportFingerprint(video.value.id, fingerprint)
+      writeExportedSnapshot(video.value.id, snapshotDrop())
+    }
     // 成片已登记成功 → 结算预扣；结算失败重试，仍失败不重复扣费（预扣单保留由后续对账/人工处理）
     if (heldAttempt) {
       const settled = await settleHdHold(video.value.id, heldAttempt)
@@ -2527,14 +2938,26 @@ function cancelExport() {
 
 /** 导出那一刻的全部判据 → 一份可下载的自检报告（纯文案生成在 exportReport.js 里，这里只取快照）。 */
 function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
+// E-19 编码后复核：解码已编码产物，区分「渲染提交帧数」与「媒体实际帧数」，只进报告不阻断导出。
+async function runPostCheck(blob, pipe, totalMs) {
+  const result = await postCheckBlob(blob, { durationMs: totalMs, fps: 30, expectedFrames: pipe.frames })
+  if (!result) return null
+  return buildExportReport({
+    at: Date.now(),
+    exportInfo: { frames: pipe.frames, fps: 30, durationMs: totalMs, pipeline: pipe.pipeline },
+    postCheck: { ran: true, ms: 0, stats: result.stats, issues: result.issues },
+  })
+}
   const st = alignStats.value || {}
+  const anomaly = precheck.anomaly
+  const anomalyInfo = filterAnomalies(anomaly, anomalyIgnored.value)
   const rep = buildExportReport({
     at: Date.now(),
     video: { id: video.value?.id, title: title.value },
     song: { id: song.value?.id, title: song.value?.title, artist: song.value?.artist, durationMs },
     ensemble: stage?.ensemble ? { ...stage.ensemble, sound: cfg.ensemble.sound } : null,
     exportInfo: {
-      mime: blob.type, ext, width: EXPORT.w, height: EXPORT.h, fps: 30,
+      mime: blob.type, ext, width: exportRatioInfoValue.value.w, height: exportRatioInfoValue.value.h, fps: 30,
       frames: pipe.frames || 0,
       durationMs: totalMs, bytes: blob.size, encodeMs: pipe.encodeMs, pipeline: pipe.pipeline,
     },
@@ -2553,6 +2976,18 @@ function makeExportReport({ blob, ext, pipe, totalMs, startSec, pc }) {
     },
     precheck: pc,
     loop: !ensemble.value && cfg.loop, safe: cfg.safe, ambient: cfg.ambient,
+    anomaly: anomalyInfo,
+    previewQuality: { tier: previewQuality.value, label: previewQualityPlan(previewQuality.value).label, fps: previewQualityFps.value },
+    composition: {
+      scheme: cfg.scheme,
+      style: styleKey.value,
+      split: splitEffective.value,
+      balls: ballsEffective.value,
+      ensembleEnabled: cfg.ensemble.enabled,
+      soundEnabled: cfg.ensemble.sound,
+      instrument: instrumentPlanData.value,
+      introOutro: cfg.introOutro,
+    },
   })
   return { ...rep, at: rep.json.generatedAt ? Date.parse(rep.json.generatedAt) : Date.now(), startSec }
 }
@@ -2594,15 +3029,76 @@ async function copyReport() {
 /** 封面 = 第一帧（参考项目同款口径）。 */
 async function snapshotCover() {
   try {
+    const lv = stage?.getLevel?.()
+    const candidates = buildCoverCandidates()
+    const chosen = coverSelected.value || candidates[0]
+    if (!chosen) return snapshotCoverFallback()
+    const c = document.createElement('canvas')
+    c.width = exportSize.value.w
+    c.height = exportSize.value.h
+    const g = c.getContext('2d')
+    stage.drawTo(g, chosen.t, exportSize.value.w, exportSize.value.h)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
+    return blob
+  } catch { return null }
+}
+
+function buildCoverCandidates() {
+  const lv = stage?.getLevel?.()
+  if (!lv || !lv.hits?.length) return []
+  const hits = lv.hits.map((h) => ({ t: h.t, s: h.s, acc: h.acc, ball: h.ball, vocal: h.vocal, sec: h.sec }))
+  const picked = pickCoverCandidates(hits, { t0: lv.T0, t1: lv.T1, count: 6 })
+  coverCandidates.value = picked.map((p) => ({ ...p, url: coverDataUrl(p.t) }))
+  return coverCandidates.value
+}
+
+function coverDataUrl(t) {
+  try {
+    const c = document.createElement('canvas')
+    c.width = 240
+    c.height = 426
+    const g = c.getContext('2d')
+    stage.drawTo(g, t, 240, 426)
+    return c.toDataURL('image/jpeg', 0.7)
+  } catch { return '' }
+}
+
+function snapshotCoverFallback() {
+  try {
     const c = document.createElement('canvas')
     c.width = EXPORT.w
     c.height = EXPORT.h
     const g = c.getContext('2d')
     stage.drawTo(g, stageTimeAt(stageT0.value), EXPORT.w, EXPORT.h)
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
-    return blob
+    return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
   } catch { return null }
 }
+
+function chooseCover(c) {
+  coverSelected.value = c || null
+}
+
+function clearCover() {
+  coverSelected.value = null
+}
+
+async function downloadCover() {
+  const lv = stage?.getLevel?.()
+  if (!lv || !lv.hits?.length) return toast('当前关卡没有真实碰撞帧，无法选封面', 'error')
+  buildCoverCandidates()
+  const chosen = coverSelected.value || coverCandidates.value[0]
+  if (!chosen) return
+  try {
+    const c = document.createElement('canvas')
+    c.width = exportSize.value.w
+    c.height = exportSize.value.h
+    const g = c.getContext('2d')
+    stage.drawTo(g, candidate.t, exportSize.value.w, exportSize.value.h)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92))
+    if (blob) downloadBlob(blob, `${title.value || '封面'}.jpg`)
+  } catch { toast('封面生成失败', 'error') }
+}
+
 
 function onKey(e) {
   if (e.target && /input|textarea|select/i.test(e.target.tagName || '')) return
@@ -2727,6 +3223,12 @@ onBeforeUnmount(() => {
             <i class="dot" /><Icon name="sparkles" :size="14" />氛围底
           </button>
           <span class="vsep" />
+          <label class="fmt-field ratio-field">
+            <span class="lab">比例</span>
+            <select v-model="exportRatio" class="ratio" aria-label="导出比例" :disabled="exporting || loading" data-testid="export-ratio" :title="`${exportRatioInfoValue.label} · ${exportRatioInfoValue.safe}`">
+              <option v-for="r in Object.keys(EXPORT_RATIOS)" :key="r" :value="r">{{ EXPORT_RATIOS[r].label }}</option>
+            </select>
+          </label>
           <label class="fmt-field quality-field">
             <span class="lab">画质</span>
             <select v-model="exportQuality" class="quality" aria-label="画质" :disabled="exporting" data-testid="export-quality" title="标准导出免费；高清档更高码率（最高 12Mbps），按次消耗积分">
@@ -2751,6 +3253,7 @@ onBeforeUnmount(() => {
           <button v-if="!exporting && exportError.visible && exportError.kind !== 'cancelled'" class="btn primary retry-export" data-testid="retry-export-btn" @click="retryExport">
             <Icon :name="exportError.retryUpload ? 'upload' : 'film'" :size="15" />{{ exportError.retryUpload ? '只重试上传' : '重新编码' }}
           </button>
+          <span v-if="!exporting" class="export-estimate" data-testid="export-estimate" :title="exportEstimateText">{{ exportEstimateText }}</span>
           <button class="btn primary go export-btn" data-testid="export-btn" :disabled="exporting || loading || silentBuilding || !stage || !frostGuard.ok || exportDisabled" @click="onExport">
             <Icon :name="exporting ? 'loader' : 'film'" :size="15" :class="{ spin: exporting }" />
             {{ exporting ? exportHint : '导出并保存' }}
@@ -2887,377 +3390,105 @@ onBeforeUnmount(() => {
           安全区只是叠加提示，不进成片；氛围底也只铺在页面上，成片仍是纯代码渲染的纸墙画面。
         </p>
 
-        <div v-if="exportReport" class="report-card" data-testid="export-report">
-          <div class="rc-head">
-            <b :class="exportReport.verdict === 'ok' ? 'good' : 'warn'">
-              {{ exportReport.verdict === 'ok' ? '自检通过' : '自检有告警' }}
-            </b>
-            <span class="dim">
-              {{ (exportReport.json.export.ext || '').toUpperCase() }} · {{ exportReport.json.export.frames }} 帧
-              · {{ (exportReport.json.export.durationMs / 1000).toFixed(1) }}s
-              · {{ (exportReport.json.export.bytes / 1048576).toFixed(2) }}MiB
-            </span>
-          </div>
-          <p class="rc-line">
-            相位 {{ signed(exportReport.json.alignment.offsetMs) }}
-            · 吸附 {{ exportReport.json.alignment.snapped }}/{{ exportReport.json.alignment.total }} 字
-            · 低置信 {{ exportReport.json.alignment.lowConfidence }} 字
-            · 空白帧 {{ exportReport.json.precheck.blank }}/{{ exportReport.json.precheck.frames }}
-            · 首尾差 {{ exportReport.json.precheck.loopDiff ?? '—' }}
-          </p>
-          <ul v-if="exportReport.issues.length" class="rc-issues">
-            <li v-for="i in exportReport.issues" :key="i.key" :class="i.level">{{ i.text }}</li>
-          </ul>
-          <div class="rc-actions">
-            <button class="btn ghost sm" @click="downloadReport('md')">下载报告 .md</button>
-            <button class="btn ghost sm" @click="downloadReport('json')">.json</button>
-            <button class="btn ghost sm" @click="copyReport">复制结论</button>
-            <button v-if="video?.resultUrl" class="btn ghost sm" data-testid="share-entry" @click="shareOpen = true"><Icon name="share" :size="13" />分享</button>
-          </div>
-        </div>
+        <QualityReport :report="exportReport" :has-result="!!video?.resultUrl"
+          @download-md="downloadReport('md')" @download-json="downloadReport('json')"
+          @copy="copyReport" @share="shareOpen = true" />
       </div>
 
       <aside class="drop-side" :class="{ locked: exporting }" :inert="exporting" :aria-disabled="exporting ? 'true' : undefined">
-        <div v-if="frostGuard.verdict && !frostGuard.ok" class="card frost-guard">
-          <div class="guard-title">{{ frostGuard.verdict.headline }}</div>
-          <div class="guard-reason">{{ frostGuard.verdict.reason }}</div>
-          <div class="guard-suggest">{{ frostGuard.verdict.suggestion }}</div>
-          <div class="guard-actions">
-            <button v-if="frostGuard.verdict.action === 'split-lines'" type="button" class="btn sm primary" @click="applyAutoSplitDrop">
-              <Icon name="wand" :size="14" /> 自动拆成短句
-            </button>
-            <button v-if="frostGuard.verdict.action === 'fit-lines'" type="button" class="btn sm primary" data-testid="auto-fit-lyrics" @click="applyAutoFitDrop">
-              <Icon name="wand" :size="14" /> 自动精简到 {{ MARBLE_LIMITS.maxChars }} 字
-            </button>
-            <button type="button" class="btn sm" @click="openLyrics">换歌词</button>
-            <button type="button" class="btn sm ghost" @click="toPureMusicDrop">切纯音乐模式</button>
-          </div>
-          <details class="guard-detail">
-            <summary>诊断详情</summary>
-            <span v-if="frostGuard.verdict.detail">码：{{ frostGuard.verdict.detail.code }}<template v-if="frostGuard.verdict.detail.chars"> · 句长 {{ frostGuard.verdict.detail.chars }} 字</template><template v-if="frostGuard.verdict.detail.gapMs"> · 字间隔 {{ (frostGuard.verdict.detail.gapMs / 1000).toFixed(2) }}s</template></span>
-          </details>
-        </div>
-        <div v-if="cfg.lyricsOff" class="card lyric-pure-note" data-testid="lyric-pure-note">
-          <div class="fit-title">
-            <span class="fit-ico pure"><Icon name="music" :size="12" /></span>
-            <b>当前为纯音乐模式</b>
-          </div>
-          <p class="fit-text">不生成、不渲染歌词，只输出纯音乐氛围画面；可随时启用歌词，或先换歌词再开启。</p>
-          <div class="fit-actions">
-            <button type="button" class="btn sm" data-testid="enable-lyrics" @click="enableLyricsFromPure">启用歌词</button>
-            <button type="button" class="btn ghost sm" @click="openLyrics">换歌词 / 自动获取</button>
-          </div>
-        </div>
-        <div v-if="lyricsFit" class="card lyric-fit-note" data-testid="lyric-fit-note">
-          <div class="fit-title">
-            <span class="fit-ico"><Icon name="check" :size="12" /></span>
-            <b>{{ lyricsFit.auto ? '已按节拍生成歌词' : '歌词已自动适配' }}</b>
-          </div>
-          <p class="fit-text">{{ lyricsFitText }}</p>
-          <div v-if="lyricsFit.auto" class="auto-style-row" data-testid="auto-style-row">
-            <span class="dim">氛围词</span>
-            <button
-              v-for="s in AUTO_LYRIC_STYLES" :key="s.key" type="button"
-              class="style-chip" :class="{ active: cfg.autoStyle === s.key }"
-              :aria-checked="cfg.autoStyle === s.key" role="radio"
-              :data-testid="`autolyric-style-${s.key}`" :title="s.desc"
-              :disabled="loading || exporting" @click="switchAutoStyle(s.key)"
-            ><b>{{ s.name }}</b></button>
-          </div>
-          <details v-if="lyricsFit.fitted && cfg.lyricsOrig?.length" class="orig-lyrics" data-testid="orig-lyrics-detail">
-            <summary>查看原始歌词（{{ lyricsFit.originalChars }} 字 · {{ cfg.lyricsOrig.length }} 句）</summary>
-            <ol>
-              <li v-for="(l, i) in cfg.lyricsOrig" :key="i">{{ l.text }}</li>
-            </ol>
-          </details>
-          <div class="fit-actions">
-            <button v-if="lyricsFit.fitted && cfg.lyricsOrig?.length" type="button" class="btn ghost sm" data-testid="restore-original-lyrics" @click="restoreOriginalLyrics">恢复完整歌词</button>
-            <button type="button" class="btn ghost sm" @click="openLyrics">换歌词</button>
-            <button type="button" class="btn ghost sm" @click="toPureMusicDrop">切纯音乐模式</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="row">
-            <button class="btn primary wide" data-testid="play-btn" title="播完会自动回到第一帧继续播放，直到点暂停" :disabled="loading || exporting || !stage" @click="togglePlay">
-              <Icon :name="playing ? 'pause' : 'play'" :size="16" />{{ playing ? '暂停' : '播放' }}
-            </button>
-            <button class="btn ghost" :disabled="loading || exporting" @click="rebuild">换一套</button>
-          </div>
-          <input
-            class="seek" type="range" min="0" max="1000" step="1"
-            :value="pct * 10" :disabled="loading || exporting || !stage"
-            @input="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)"
-          >
-          <div class="meta">{{ timeLabel }} · {{ sections.length }} 段 · {{ originLines.length }} 句 · 播完自动回到开头循环</div>
-        </div>
+        <FrostGuardCard :verdict="frostGuard.verdict" :show="!!(frostGuard.verdict && !frostGuard.ok)" :max-chars="MARBLE_LIMITS.maxChars"
+          @split-lines="applyAutoSplitDrop" @fit-lines="applyAutoFitDrop" @open-lyrics="openLyrics" @pure-music="toPureMusicDrop" />
+        <LyricNotes :lyrics-off="cfg.lyricsOff" :fit="lyricsFit" :fit-text="lyricsFitText"
+          :auto-style="cfg.autoStyle" :lyrics-orig="cfg.lyricsOrig"
+          @enable-lyrics="enableLyricsFromPure" @open-lyrics="openLyrics" @pure="toPureMusicDrop"
+          @switch-style="switchAutoStyle" @restore-original="restoreOriginalLyrics" />
+        <PlaybackControls :playing="playing" :loading="loading" :exporting="exporting" :stage-ready="!!stage"
+          :playback-speed="playbackSpeed" :preview-quality="previewQuality" :preview-quality-reason="previewQualityReason"
+          :preview-quality-suggest="previewQualitySuggest" :preview-quality-fps="previewQualityFps"
+          :pct="pct" :time-label="timeLabel" :section-count="sections.length" :line-count="originLines.length"
+          @play="togglePlay" @rebuild="rebuild" @speed="setPlaybackSpeed" @quality="setPreviewQuality"
+          @seek="seekTo(stageT0 + (Number($event.target.value) / 1000) * totalSec)" />
 
-        <div class="card style-card" data-testid="style-card">
-          <div class="row between">
-            <h2>画风模板</h2>
-            <span class="dim" data-testid="style-current">{{ currentStyle.name }}</span>
-          </div>
-          <div class="style-grid" role="radiogroup" aria-label="画风模板">
-            <button
-              v-for="s in DROP_STYLES" :key="s.key" type="button"
-              class="style-chip" :class="{ active: styleKey === s.key }"
-              :aria-checked="styleKey === s.key" role="radio"
-              :disabled="loading || exporting"
-              :data-style="s.key" :data-testid="`style-${s.key}`"
-              :title="s.desc"
-              @click="setStyle(s.key)"
-            >
-              <span class="sw" :style="s.key === 'auto' ? null : { background: styleSwatch(s) }">
-                <Icon v-if="s.key === 'auto'" name="wand" :size="14" />
-              </span>
-              <b>{{ s.name }}</b>
-            </button>
-          </div>
-          <p class="hint tight">{{ currentStyle.desc }}</p>
-          <p class="hint tight">换模板只改贴纸 / 道具 / 墙色 / 氛围，拍点和碰撞次数不变；分段里手动改过的墙色、道具仍然优先。</p>
+        <StyleTemplatePanel :style="styleKey" :scheme-name="currentStyle.name" :styles="DROP_STYLES"
+          :current="currentStyle" :swatch="styleSwatch" :loading="loading" :exporting="exporting"
+          @change="setStyle" />
+        <StyleCompareCard :items="compareViews" :busy="compareBusy" :active-key="compareActive"
+          @refresh="refreshStyleCompare" @preview="refreshStyleCompare" @apply="previewAndApplyCompare" />
+          <SplitPanel :duet="duet" :can-duet="canDuet" :ensemble-enabled="cfg.ensemble.enabled"
+            :ensemble-events="ensemble?.events.length || 0" :ensemble-plan="ensemble" :settings="cfg.ensemble"
+            :split-key="splitKey" :split-effective="splitEffective" :balls-effective="ballsEffective"
+            :split-fallback="splitFallback" :save-state="saveState"
+            :active-bands="activeBands" :enabled-bands="enabledBands" :band-info="bandInfo"
+            :disabled-bands="cfg.disabledBands || []" :balls="cfg.balls" :sections="sections"
+            :duration-ms="durationMs" :time="Math.round(stageTimeAt(currentT) * 1000)"
+            :looping="!!audition" :ensemble-note="ensembleNote"
+            :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @split="setSplit" @toggle-duet="toggleDuet" @ensemble="changeEnsemble"
+            @listen="listenTo" @sound="setSound" @toggle-band="toggleBand" @balls="setBalls"
+            @flush-save="cfgWrites.flush()" />
+          <CameraModePanel :current="currentCameraMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setCameraMode" />
+          <SceneWorldPanel :current="sceneMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setScene" />
+          <MaterialPanel :current="currentMaterialMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setMaterial" />
+          <InstrumentPanel :plan="instrumentPlanData" :label="instrumentLabel" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @mode="setInstrumentMode" @role="setInstrumentRole" />
+          <BallIdentityPanel :current="ballTrailMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setBallTrail" />
+          <ModePanel title="音乐驱动环境" testid="music-ambient" :current="musicAmbientMode" :modes="AUTO_STYLE_MODES" :info="musicAmbientModeInfo"
+            :aria-label="`音乐驱动环境`" :hint="musicAmbientHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setMusicAmbient" />
+          <ModePanel title="创意片头片尾" testid="intro-outro" :current="introOutroMode" :modes="INTRO_OUTRO_MODES" :info="introOutroModeInfo"
+            :aria-label="`创意片头片尾`" :hint="introOutroHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setIntroOutro" />
+          <ModePanel title="机关连锁" testid="chain" :current="chainMode" :modes="CHAIN_MODES" :info="chainModeInfo"
+            :aria-label="`机关连锁`" :hint="chainHint" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
+            @change="setChain" />
 
-          <!-- P2-78 多球分球：默认按声部（B 档），按数量轮转为 A 档；均不改拍点 -->
-          <div class="split-box" data-testid="split-card">
-            <div class="row between">
-              <h3>分球方式</h3>
-              <span class="dim" data-testid="split-current">{{ duet && ensemble ? ensemble.events.length + ' 撞 · 双球合奏' : ensemble ? ensemble.events.length + ' 撞 · 动态合奏' : splitEffective === 'bands' ? `${ballsEffective} 颗球 · 按声部` : `${ballsEffective} 颗球 · 按数量` }}</span>
-            </div>
-            <div class="split-modes" role="radiogroup" aria-label="分球方式">
-              <button
-                type="button" class="split-chip" :class="{ active: !cfg.ensemble.enabled && splitKey !== 'count' }"
-                :aria-checked="!cfg.ensemble.enabled && splitKey !== 'count'" role="radio"
-                :disabled="loading || exporting" data-testid="split-auto" @click="setSplit('auto')"
-              >自动 · 按声部</button>
-              <button
-                type="button" class="split-chip" :class="{ active: !cfg.ensemble.enabled && splitKey === 'count' }"
-                :aria-checked="!cfg.ensemble.enabled && splitKey === 'count'" role="radio"
-                :disabled="loading || exporting" data-testid="split-count" @click="setSplit('count')"
-              >按数量</button>
-              <button type="button" class="split-chip" :class="{ active: duet }"
-                :aria-checked="duet" role="radio" data-testid="split-duet"
-                :disabled="loading || exporting || !canDuet" @click="!duet && toggleDuet()">双球合奏</button>
-              <button type="button" class="split-chip" :class="{ active: cfg.ensemble.enabled && !duet }"
-                :aria-checked="cfg.ensemble.enabled && !duet" role="radio" data-testid="split-ensemble"
-                :disabled="loading || exporting" @click="changeEnsemble({})">动态合奏 · 试验</button>
-            </div>
+        <AlignmentPanel :running="autoAlign.running" :ab="autoAlign.ab" :report="autoAlign.report"
+          :disabled="loading || exporting || !stage" :slider-disabled="loading || !stage"
+          :offset-ms="offMs()" :max-shift="MAX_SHIFT_MS" :suggested="suggested"
+          :snap="cfg.snap" :snap-ms="SNAP_MS" :low-conf="LOW_CONF"
+          :has-line-shifts="!!cfg.lineShifts.length" :vocal-label="vocalLabel" :align-label="alignLabel"
+          @auto-align="runAutoAlign" @ab="playAB" @offset="onOffsetChangeValue"
+          @apply-suggested="applySuggested" @zero="cfg.offsetMs = 0; drawAt(currentT)"
+          @reset-shifts="resetLineShifts" @update:snap="onSnapToggle"
+          @wave-down="onWaveDown" @wave-move="onWaveMove" @wave-up="onWaveUp" @canvas-ready="bindWaveEl" />
 
-            <p v-if="saveState === 'failed'" class="hint tight" role="alert" data-testid="drop-save-failed">
-              编排设置尚未保存，请检查网络。
-              <button type="button" class="btn ghost" @click="cfgWrites.flush()">重试保存</button>
-            </p>
-            <p v-else-if="cfg.ensemble.enabled && saveState" class="hint tight" role="status" data-testid="drop-save-state">
-              {{ saveState === 'pending' ? '正在保存编排设置…' : '编排设置已保存' }}
-            </p>
-            <EnsemblePanel v-if="cfg.ensemble.enabled" :inert="loading || exporting || silentBuilding"
-              :plan="ensemble" :settings="cfg.ensemble"
-              :sections="sections" :duration="durationMs" :time="Math.round(stageTimeAt(currentT) * 1000)"
-              :looping="!!audition" :message="ensembleNote"
-              @change="changeEnsemble" @listen="listenTo" @sound="setSound" />
-            <p v-if="!ensemble && splitFallback && !loading" class="hint tight" data-testid="split-fallback-note">{{ splitFallback }}</p>
-            <template v-if="!ensemble && splitEffective === 'bands'">
-              <div v-if="activeBands.length <= 1" class="hint tight" data-testid="split-single-note">
-                本次起音集中在一个频段，用 1 颗球
-              </div>
-              <template v-else>
-                <div class="band-row" data-testid="band-row">
-                  <button
-                    v-for="b in activeBands" :key="b.id" type="button"
-                    class="band-seg" :class="{ disabled: (cfg.disabledBands || []).includes(b.id) }"
-                    :disabled="loading || exporting || (enabledBands.length === 1 && enabledBands[0].id === b.id)"
-                    :aria-pressed="!cfg.disabledBands.includes(b.id)"
-                    :style="{ '--band-color': b.color }"
-                    :data-testid="`band-${b.id}`"
-                    :title="`点击${(cfg.disabledBands || []).includes(b.id) ? '启用' : '禁用'}${b.name}（音并入最近声部，不丢撞）`"
-                    @click="toggleBand(b.id)"
-                  >
-                    <i class="dot" />
-                    <span>{{ b.name }}<template v-if="b.id === bandInfo?.melodyBand">（主）</template></span>
-                    <em>{{ Math.round((b.share || 0) * 100) }}%</em>
-                  </button>
-                </div>
-                <p class="hint tight">按声部（低 / 中 / 高）分球，不是乐器分离。百分比表示频段功率占比。禁用后，起音并入最近的可用声部，选择随作品保存。</p>
-              </template>
-            </template>
+        <LyricPanel :panel="lyricPanel" :source="lyricsSource" :source-label="lyricsSourceLabel"
+          :line-count="originLines.length" :lyrics-off="cfg.lyricsOff"
+          @toggle="openLyrics" @search="doSearch" @apply="applyResult"
+          @import="importPasted" @file="onLyricFile" @clear="clearLyrics" />
 
-            <div v-else-if="!ensemble" class="balls-row" data-testid="balls-row">
-              <span class="dim">球数</span>
-              <button
-                type="button" class="ball-num" :class="{ active: cfg.balls === null }"
-                :disabled="loading || exporting" data-testid="balls-auto" @click="setBalls(null)"
-              >自动</button>
-              <button
-                v-for="n in 6" :key="n" type="button" class="ball-num" :class="{ active: cfg.balls === n }"
-                :disabled="loading || exporting" :data-testid="`balls-${n}`" @click="setBalls(n)"
-              >{{ n }}</button>
-            </div>
-          </div>
-        </div>
+        <StructureCard v-if="structureInfo" :info="structureInfo" :label-for="structureLabelFor" @change-label="setStructureLabel" />
+        <SectionPanel :sections="sections" :structure-label-for="structureLabelFor" :theme-of-section="themeOfSection"
+          :prop-options="propOptions" :prop-label="propLabel" :off-sec="offSec" :current-t="currentT"
+          :lost-edits="lostEdits" :exporting="exporting" :busy="loading"
+          @edit="editSection" @reset="resetSection" @clear-lost="clearLostEdits" />
 
-        <div class="card">
-          <h2>相位与对位校准</h2>
-          <div class="row wrap tight">
-            <button
-              class="btn primary sm" data-testid="auto-align"
-              :disabled="autoAlign.running || loading || exporting || !stage" @click="runAutoAlign"
-            >
-              <Icon :name="autoAlign.running ? 'loader' : 'sparkles'" :size="14" :class="{ spin: autoAlign.running }" />
-              {{ autoAlign.running ? '正在自动对位…' : '一键自动对位' }}
-            </button>
-            <button class="btn ghost sm" :disabled="!autoAlign.report || autoAlign.ab" @click="playAB">
-              {{ autoAlign.ab ? 'A/B 试听中…' : 'A/B 试听' }}
-            </button>
-          </div>
-          <div v-if="autoAlign.report" class="report">
-            <div>
-              相位 <b>{{ signed(autoAlign.report.offsetMs) }}</b>
-              <span class="dim">（原 {{ signed(autoAlign.report.prevOffsetMs) }}）</span>
-              · 吸附 {{ autoAlign.report.snapped }}/{{ autoAlign.report.total }} 字
-              · 平均 {{ autoAlign.report.meanShiftMs }}ms
-            </div>
-            <div>
-              低置信 {{ autoAlign.report.lowConfidence }} 字 · 空白帧 {{ autoAlign.report.blank }}
-              · 首尾差 {{ autoAlign.report.loopDiff }}
-              · {{ autoAlign.report.onsetsSource === 'cache' ? '起音缓存' : '起音现场分析' }}
-              · 用时 {{ (autoAlign.report.tookMs / 1000).toFixed(1) }}s
-            </div>
-            <p v-if="autoAlign.report.notes?.length" class="hint tight">{{ autoAlign.report.notes.join('；') }}</p>
-          </div>
-          <canvas
-            ref="waveEl" class="wave"
-            @pointerdown="onWaveDown" @pointermove="onWaveMove"
-            @pointerup="onWaveUp" @pointercancel="onWaveUp"
-          />
-          <p class="hint tight">拖竖线可以把这一句往前/往后挪（松手重建）；点空白处跳转播放头。</p>
-          <label class="slider-row">
-            <span>全局相位</span>
-            <b :class="{ warn: Math.abs(offMs()) > 120 }">{{ offMs() > 0 ? '+' : '' }}{{ offMs() }}ms</b>
-          </label>
-          <input
-            class="seek" type="range" :min="-MAX_SHIFT_MS" :max="MAX_SHIFT_MS" step="1"
-            :value="offMs()" :disabled="loading || !stage"
-            @input="onOffsetChange"
-          >
-          <div class="row wrap">
-            <button class="btn ghost sm" :disabled="suggested === null" @click="applySuggested">
-              按人声建议 {{ suggested === null ? '—' : `${suggested > 0 ? '+' : ''}${suggested}ms` }}
-            </button>
-            <button class="btn ghost sm" :disabled="!offMs()" @click="cfg.offsetMs = 0; drawAt(currentT)">归零</button>
-            <button class="btn ghost sm" :disabled="!cfg.lineShifts.length" @click="resetLineShifts">撤销逐句微调</button>
-          </div>
-          <label class="check">
-            <input type="checkbox" v-model="cfg.snap" @change="scheduleRebuild(0)">
-            人声门控逐字吸附（±{{ SNAP_MS }}ms）
-          </label>
-          <div class="meta">{{ vocalLabel }}<template v-if="alignLabel"> · {{ alignLabel }}</template></div>
-          <p class="hint">
-            吸附用中置声道 + 1–4kHz 强起音判断“这句到底从哪个音开始”，不加模型、不出网；
-            置信度低于 {{ LOW_CONF }} 的字（弱起音 / 贴着窗口边缘）会在波形上用琥珀点标出来，值得复核。
-          </p>
-        </div>
-
-        <div class="card">
-          <div class="row between">
-            <h2>歌词</h2>
-            <button class="btn ghost sm" @click="openLyrics">{{ lyricPanel.open ? '收起' : '换歌词 / 自动获取' }}</button>
-          </div>
-          <div class="meta">
-            当前：{{ lyricsSourceLabel }} · {{ originLines.length }} 句<template v-if="cfg.lyricsOff"> · 纯音乐模式</template>
-          </div>
-          <div v-if="lyricPanel.open" class="lyric-panel">
-            <div class="row">
-              <input v-model="lyricPanel.query" class="txt" placeholder="歌名 或 歌名 歌手" @keydown.enter="doSearch">
-              <button class="btn ghost sm" :disabled="lyricPanel.busy" @click="doSearch">
-                {{ lyricPanel.busy ? '检索中…' : 'lrclib 检索' }}
-              </button>
-            </div>
-            <ul v-if="lyricPanel.results.length" class="results">
-              <li v-for="r in lyricPanel.results" :key="r.id">
-                <button class="link" @click="applyResult(r)">
-                  <b>{{ r.title }}</b>
-                  <span>{{ r.artist || '未知歌手' }} · {{ fmtTime(r.durationMs) }}</span>
-                  <i :class="{ good: r.synced }">{{ r.synced ? '逐句同步' : '纯文本' }}</i>
-                </button>
-              </li>
-            </ul>
-            <p v-if="lyricPanel.err" class="err small">{{ lyricPanel.err }}</p>
-            <textarea v-model="lyricPanel.text" class="txt area" placeholder="也可以直接粘贴 LRC / SRT / VTT / 纯歌词文本…" />
-            <div class="row wrap">
-              <button class="btn ghost sm" :disabled="!lyricPanel.text.trim()" @click="importPasted">导入文本</button>
-              <label class="btn ghost sm file">
-                选择文件
-                <input type="file" accept=".lrc,.srt,.vtt,.txt" @change="onLyricFile">
-              </label>
-              <button v-if="lyricsSource !== 'song'" class="btn ghost sm" @click="clearLyrics">恢复歌曲歌词</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>分段方案</h2>
-          <ul class="secs">
-            <li
-              v-for="(s, i) in sections" :key="i"
-              :class="{ off: s.t + offSec() > currentT, manual: !s.auto }"
-            >
-              <div class="head">
-                <span class="dot" :style="{ background: s.wall }"></span>
-                <span class="t">{{ fmtTime(Math.round((s.t + offSec()) * 1000)) }}</span>
-                <span class="n">{{ s.name }}</span>
-                <span v-if="!s.auto" class="badge">手动</span>
-                <button v-if="!s.auto" class="mini" title="恢复自动" @click="resetSection(i)">↺</button>
-              </div>
-              <div class="edits">
-                <input
-                  type="color" class="color" :value="s.wall"
-                  @change="editSection(i, { wall: $event.target.value })"
-                >
-                <select class="sel" :value="Array.isArray(s.prop) ? s.prop[0] : s.prop" @change="editSection(i, { prop: $event.target.value })">
-                  <option v-for="p in propOptions(themeOfSection(s))" :key="p" :value="p">{{ propLabel(p) }}</option>
-                </select>
-                <select class="sel" :value="s.density || 'auto'" @change="editSection(i, { density: $event.target.value })">
-                  <option v-for="d in DENSITY_OPTIONS" :key="d.key" :value="d.key">{{ d.label }}</option>
-                </select>
-              </div>
-            </li>
-          </ul>
-          <p class="hint">墙色 / 道具 / 节奏改过的段会标「手动」，不参与自动轮换；↺ 恢复自动。设置按「该段起点时间」记着，段落被重切也不会串到别的段。</p>
-          <p v-if="lostEdits.length" class="hint warn">
-            {{ lostEdits.length }} 段手动设置因段落边界变化已失效（不会套到别的段上）。
-            <button class="mini" @click="clearLostEdits">清掉失效设置</button>
-          </p>
-        </div>
-
-        <div class="card">
-          <div class="row between">
-            <h2>渲染前预检</h2>
-            <button class="btn ghost sm" :disabled="precheck.running || loading || !stage" @click="runPrecheck()">
-              {{ precheck.running ? '抽帧中…' : '抽 7 帧' }}
-            </button>
-          </div>
-          <div v-if="precheck.items.length" class="thumbs">
-            <figure v-for="(it, i) in precheck.items" :key="i" :class="{ bad: it.blank }">
-              <img :src="it.url" :alt="`第 ${i + 1} 帧`">
-              <figcaption>{{ Math.round(it.r * 100) }}% · σ{{ it.sd }}</figcaption>
-            </figure>
-          </div>
-          <div v-if="precheck.loopDiff !== null" class="meta">
-            首尾帧差 {{ precheck.loopDiff }} / 255
-            <span :class="{ good: precheck.loopDiff < 24 }">{{ precheck.loopDiff < 24 ? '· 衔接顺滑' : '· 循环位会跳' }}</span>
-          </div>
-          <p v-if="ensemble" class="meta">合奏结束时，最后接拍的球落入杯中，画面淡出。</p>
-          <label v-else class="check">
-            <input type="checkbox" v-model="cfg.loop">
-            成片末尾 0.5s 淡回首帧（循环播放无缝）
-          </label>
-          <label class="check">
-            <input type="checkbox" v-model="cfg.safe">
-            显示平台安全区（上 8% / 下 20%）
-          </label>
-          <label class="check">
-            <input type="checkbox" v-model="cfg.ignorePrecheck">
-            忽略预检（有空白帧也导出）
-          </label>
-          <p class="hint">导出前会自动跑一遍抽帧预检：任何一帧几乎空白就拦下来，避免白渲染 30 秒。</p>
-        </div>
+        <PrecheckCard :precheck="precheck" :precheck-anomaly="precheck.anomaly" :ensemble="!!ensemble"
+          :loop="cfg.loop" :safe="cfg.safe" :ignore-precheck="cfg.ignorePrecheck"
+          :busy="loading || exporting" :stage-ready="!!stage"
+          @run="runPrecheck()" @ignore="ignorePrecheckIssue" @restore="restorePrecheckIssue"
+          @update:loop="cfg.loop = $event" @update:safe="cfg.safe = $event"
+          @update:ignore-precheck="cfg.ignorePrecheck = $event" />
+        <DiagnosticTimeline v-if="diagnosticTimeline" :timeline="diagnosticTimeline" :zoom="diagnosticZoom"
+          :center-sec="diagnosticCenterSec()" :loop="diagnosticLoop" :problems="problemTimes(diagnosticTimeline)"
+          :off-sec="offSec"
+          @zoom="setDiagnosticZoom" @jump="jumpToProblem" @clear-loop="clearDiagnosticLoop"
+          @seek="seekTo(stageT0 + $event - offSec())" />
+        <CoverCard :items="coverCandidates" :selected="coverSelected" :busy="loading || exporting"
+          :stage-ready="!!stage" :stage-t0="stageT0" :fmt-time="fmtTime"
+          @refresh="buildCoverCandidates" @choose="chooseCover" @clear="clearCover"
+          @download="downloadCover" />
+        <VersionPanel :export-state="exportState" :can-undo="versionHistory.canUndo" :can-redo="versionHistory.canRedo"
+          :has-exported="!!video?.resultUrl" :versions="savedVersions" :presets="presetList" :preset-label="presetLabel"
+          :loading="loading" :exporting="exporting" :copying="copying"
+          @undo="undoVersion" @redo="redoVersion" @copy="copyVersion" @restore-export="restoreExportConfig"
+          @save-version="saveCurrentVersion" @restore-version="restoreVersion" @delete-version="deleteVersion"
+          @save-preset="saveCurrentPreset" @apply-preset="applySavedPreset" @rename-preset="renameSavedPreset"
+          @delete-preset="deleteSavedPreset" @update:preset-label="presetLabel = $event" />
       </aside>
     </main>
     <ShareDialog :open="shareOpen" :video="video" @close="shareOpen = false" />
@@ -3526,6 +3757,8 @@ h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; opacity: .9; }
 }
 .style-chip.active { border-color: rgba(143,212,255,.65); background: rgba(143,212,255,.14); box-shadow: 0 0 0 1px rgba(143,212,255,.25); }
 .style-chip:disabled { opacity: .55; cursor: default; }
+.speed-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.speed-chip { min-height: 30px; padding: 3px 8px; border-radius: 9px; }
 /* P2-9 自动歌词氛围词小 chips（复用画风模板 chip 配色，更矮、横排换行） */
 .auto-style-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
 .auto-style-row .dim { font-size: 12px; opacity: .7; margin-right: 2px; }

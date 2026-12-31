@@ -125,6 +125,15 @@ onBeforeUnmount(() => {
         <RouterLink to="/gallery" active-class="active">
           <span class="nav-dot"></span>作品库
         </RouterLink>
+        <RouterLink to="/profile" active-class="active">
+          <span class="nav-dot"></span>我的公开
+        </RouterLink>
+        <RouterLink to="/challenges" active-class="active">
+          <span class="nav-dot"></span>主题挑战
+        </RouterLink>
+        <RouterLink to="/templates" active-class="active" class="nav-templates">
+          <span class="nav-dot"></span>模板市场
+        </RouterLink>
       </nav>
       <button
         type="button"

@@ -7,6 +7,8 @@
 // 纯函数、不碰 DOM / 网络：输入是导出时的快照，输出 markdown 与 json 两个可下载物。
 import { ONSET_VERSION } from './audioAlign.js'
 import { RHYTHM_VERSION } from './marbleRun.js'
+import { schemePreset } from './schemePresets.js'
+import { instrumentMapLabel, normalizeInstrument } from './instrumentPlan.js'
 
 export const REPORT_SCHEMA = 'music-reel/drop-report@1'
 export const REPORT_VERSION = 1
@@ -36,7 +38,7 @@ function escCell(v) {
  * 判定项：每条都写清「看到什么 → 为什么要注意」，而不是只丢一个红点。
  * 只有 warn 会影响最终结论；info 是「知道就行」的上下文。
  */
-function collectIssues({ exportInfo, alignment, precheck, sectionEdits, sections, loop }) {
+function collectIssues({ exportInfo, alignment, precheck, sectionEdits, sections, loop, postCheck, anomaly, previewQuality }) {
   const out = []
   const frames = int(precheck?.frames)
   const blank = int(precheck?.blank)
@@ -72,7 +74,43 @@ function collectIssues({ exportInfo, alignment, precheck, sectionEdits, sections
     out.push({ level: 'info', key: 'recorder-pipeline', text: '走的是实时录制回退通道，帧数不是精确值（浏览器不支持 WebCodecs 或混音失败）' })
   }
   if (!sections.length) out.push({ level: 'info', key: 'no-sections', text: '没有分段方案（单段到底）' })
+  if (postCheck?.ran) {
+    for (const issue of postCheck.issues || []) {
+      out.push({ level: issue.level === 'warn' ? 'warn' : 'info', key: `post-${issue.key}`, text: issue.text })
+    }
+  } else {
+    out.push({ level: 'info', key: 'post-check-skipped', text: '编码后媒体解码复核未执行（环境不支持或解码失败），实际帧数与音视频偏差未验证' })
+  }
+  const anomalyIssues = Array.isArray(anomaly?.issues) ? anomaly.issues : []
+  const anomalyIgnored = Array.isArray(anomaly?.ignored) ? anomaly.ignored : []
+  if (previewQuality && previewQuality.fps !== null && previewQuality.fps !== undefined && Number(previewQuality.fps) > 0 && Number(previewQuality.fps) < 45) {
+    out.push({ level: 'info', key: 'preview-fps-low', text: `预览实测 ${Math.round(Number(previewQuality.fps))} fps（预览画质档 ${String(previewQuality.tier || 'full')}，导出画质不受预览档影响）` })
+  }
+  if (anomaly?.ran) {
+    for (const issue of anomalyIssues) {
+      out.push({ level: issue.level === 'warn' ? 'warn' : 'info', key: `anomaly-${issue.key}`, text: String(issue.text || issue.label || issue.key || '') })
+    }
+    if (anomalyIgnored.length) {
+      out.push({
+        level: 'info',
+        key: 'anomaly-ignored',
+        text: `已忽略 ${anomalyIgnored.length} 项视觉异常提示（${anomalyIgnored.map((item) => item.label || item.key).join('、')}），忽略记录随报告保留`,
+      })
+    }
+  } else {
+    out.push({ level: 'info', key: 'anomaly-skipped', text: '视觉异常检测未执行（关卡不可读或环境不支持），悬空停滞 / 遮挡 / 丢球风险未验证' })
+  }
   return out
+}
+
+function compositionLine({ scheme, style, split, balls, ensembleEnabled, soundEnabled }) {
+  const parts = [schemePreset(scheme).name]
+  parts.push(style === 'auto' ? '自动画风' : `画风 ${style}`)
+  parts.push(split === 'bands' ? '按声部分球' : split === 'auto' ? '自动分球' : '按数量分球')
+  parts.push(`${int(balls, 1)} 颗球`)
+  if (ensembleEnabled) parts.push('动态合奏')
+  if (soundEnabled) parts.push('碰撞音色')
+  return parts.join(' · ')
 }
 
 /**
@@ -92,9 +130,13 @@ export function buildExportReport(input = {}) {
     sections = [],
     sectionEdits = {},
     precheck = {},
+    postCheck = {},
+    anomaly = {},
+    previewQuality = {},
     loop = false,
     safe = true,
     ambient = false,
+    composition = {},
   } = input || {}
 
   const frames = int(exportInfo.frames)
@@ -103,8 +145,16 @@ export function buildExportReport(input = {}) {
   const fps = int(exportInfo.fps, 30) || 30
   const durationMs = int(exportInfo.durationMs)
   const bytes = int(exportInfo.bytes)
-  const issues = collectIssues({ exportInfo, alignment, precheck, sectionEdits, sections, loop })
+  const issues = collectIssues({ exportInfo, alignment, precheck, sectionEdits, sections, loop, postCheck, anomaly, previewQuality })
   const verdict = issues.some((i) => i.level === 'warn') ? 'warn' : 'ok'
+  const compositionInstrument = composition.instrument && typeof composition.instrument === 'object'
+    ? composition.instrument
+    : normalizeInstrument(composition.instrument)
+  const instrument = {
+    enabled: compositionInstrument.enabled !== false && compositionInstrument.mode !== 'off',
+    mode: String(compositionInstrument.mode || 'auto'),
+    map: compositionInstrument.map && typeof compositionInstrument.map === 'object' ? { ...compositionInstrument.map } : {},
+  }
 
   const json = {
     ...(input?.ensemble ? { ensemble: input.ensemble } : {}),
@@ -154,8 +204,72 @@ export function buildExportReport(input = {}) {
       frames: int(precheck.frames),
       blank: int(precheck.blank),
       loopDiff: precheck.loopDiff === null || precheck.loopDiff === undefined ? null : int(precheck.loopDiff),
+      previewQuality: {
+        tier: String(previewQuality.tier || 'full'),
+        manual: !!previewQuality.manual,
+        fps: previewQuality.fps === null || previewQuality.fps === undefined ? null : num(previewQuality.fps),
+      },
+    },
+    postCheck: {
+      ran: !!postCheck.ran,
+      ms: int(postCheck.ms),
+      frames: int(postCheck.stats?.frames),
+      expectedFrames: int(postCheck.stats?.expectedFrames),
+      durationSec: num(postCheck.stats?.durationSec),
+      fpsDetected: num(postCheck.stats?.fpsDetected),
+      black: int(postCheck.stats?.black),
+      frozen: int(postCheck.stats?.frozen),
+      truncated: !!postCheck.stats?.truncated,
+      audioFrames: int(postCheck.stats?.audioFrames),
+      audioDurationSec: num(postCheck.stats?.audioDurationSec),
+      avGapMs: postCheck.stats?.avGapMs === null || postCheck.stats?.avGapMs === undefined ? null : int(postCheck.stats.avGapMs),
+      clipPeak: num(postCheck.stats?.clipPeak),
+      clippedSamples: int(postCheck.stats?.clippedSamples),
+      clipSampledValid: !!postCheck.stats?.clipSampledValid,
+      issues: (postCheck.issues || []).map((i) => ({ level: i.level === 'warn' ? 'warn' : 'info', key: String(i.key || ''), text: String(i.text || '') })),
+    },
+    anomaly: {
+      ran: !!anomaly.ran,
+      issues: (anomaly.issues || []).map((i) => ({
+        level: i.level === 'warn' ? 'warn' : 'info', key: String(i.key || ''),
+        label: String(i.label || ''), text: String(i.text || ''), count: int(i.count, 1),
+        at: i.at === undefined || i.at === null ? null : num(i.at),
+        samples: (i.samples || []).slice(0, 3).map((s) => ({
+          t: num(s.t), ...(s.ball === undefined ? {} : { ball: int(s.ball) }),
+          ...(s.span === undefined ? {} : { span: num(s.span) }),
+          ...(s.stepPx === undefined ? {} : { stepPx: num(s.stepPx) }),
+          ...(s.reason === undefined ? {} : { reason: String(s.reason) }),
+        })),
+      })),
+      ignored: (anomaly.ignored || []).map((i) => ({
+        key: String(i.key || ''), label: String(i.label || ''), text: String(i.text || ''),
+        count: int(i.count, 1), at: i.at === undefined || i.at === null ? null : num(i.at),
+      })),
+      stats: {
+        durationSec: num(anomaly.stats?.durationSec),
+        samples: int(anomaly.stats?.samples),
+        balls: int(anomaly.stats?.balls),
+        hits: int(anomaly.stats?.hits),
+        stallEvents: int(anomaly.stats?.stallEvents),
+        overlapEvents: int(anomaly.stats?.overlapEvents),
+        offscreenHits: int(anomaly.stats?.offscreenHits),
+        crowdEvents: int(anomaly.stats?.crowdEvents),
+        cameraJumps: int(anomaly.stats?.cameraJumps),
+        trajectoryEvents: int(anomaly.stats?.trajectoryEvents),
+        total: int(anomaly.stats?.total),
+      },
     },
     flags: { loop: !!loop, safe: !!safe, ambient: !!ambient },
+    composition: {
+      scheme: String(composition.scheme || 'ensemble'),
+      style: String(composition.style || 'auto'),
+      introOutro: String(composition.introOutro || 'off'),
+      split: String(composition.split || 'auto'),
+      balls: int(composition.balls, 1),
+      ensembleEnabled: !!composition.ensembleEnabled,
+      soundEnabled: !!composition.soundEnabled,
+      instrument,
+    },
     versions: { report: REPORT_VERSION, rhythm: RHYTHM_VERSION, onsets: ONSET_VERSION },
   }
 
@@ -169,6 +283,9 @@ export function buildExportReport(input = {}) {
     const e = json.ensemble
     L.push(`- 动态合奏：${e.tracks} 个声部，${e.lives} 次出场，${e.events} 撞，${e.unisons} 组齐奏，碰撞音色${e.sound ? '开启' : '关闭'}`)
   }
+  L.push(`- 创作方案：${compositionLine(json.composition)}`)
+  L.push(`- 乐器机关：${instrumentMapLabel(compositionInstrument)}`)
+  L.push(`- 创意片头片尾：${json.composition.introOutro === 'off' ? '关闭' : json.composition.introOutro === 'on' ? '开启（音乐盒出发 / 收藏杯汇聚）' : '柔和'}`)
   L.push(`- 作品：id=${json.video.id ?? '—'} · 歌曲《${json.song.title || '—'}》${json.song.artist ? `— ${json.song.artist}` : ''}（${sec(json.song.durationMs / 1000, 1)}）`)
   L.push(`- 成片：${json.export.ext || '—'} · ${width || '—'}×${height || '—'} · ${fps}fps · ${frames || '—'} 帧 · ${sec(durationMs / 1000)} · ${mib(bytes)} · ${json.export.pipeline || '—'}${json.export.encodeMs ? ` · 编码 ${sec(json.export.encodeMs / 1000, 1)}` : ''}`)
   L.push('')
@@ -188,6 +305,41 @@ export function buildExportReport(input = {}) {
   L.push(`| 空白帧 | ${json.precheck.blank}/${json.precheck.frames} |`)
   L.push(`| 首尾帧差 | ${json.precheck.loopDiff === null ? '—' : `${json.precheck.loopDiff}/255${json.precheck.loopDiff < LOOP_DIFF_WARN ? ' · 衔接顺滑' : ' · 循环位会跳'}`} |`)
   L.push(`| 画面保护 | 安全区 ${json.flags.safe ? '开（上 8% / 下 20%）' : '关'} · 首尾循环 ${json.flags.loop ? '开' : '关'} · 氛围底 ${json.flags.ambient ? '开' : '关'} |`)
+  L.push('')
+  L.push('## 视觉异常提示', '')
+  L.push('| 项 | 值 |', '| --- | --- |')
+  if (json.anomaly.ran) {
+    const a = json.anomaly
+    L.push(`| 是否跑过 | 是（只读关卡，${a.stats.samples} 采样 · ${a.stats.balls} 球 · ${a.stats.hits} 次撞击） |`)
+    L.push(`| 检测结果 | ${a.issues.length ? `${a.issues.length} 项提示（不阻断导出）` : '未发现异常'} |`)
+    L.push(`| 悬空停滞 / 球体遮挡 / 镜头丢球 | ${a.stats.stallEvents} / ${a.stats.overlapEvents} / ${a.stats.offscreenHits} |`)
+    L.push(`| 视觉拥挤 / 镜头突跳 / 异常弹道 | ${a.stats.crowdEvents} / ${a.stats.cameraJumps} / ${a.stats.trajectoryEvents} |`)
+    L.push(`| 已忽略 | ${a.ignored.length ? a.ignored.map((i) => `${escCell(i.label || i.key)}（${escCell(i.key)}）`).join('、') : '无'} |`)
+  } else {
+    L.push('| 是否跑过 | 否（关卡不可读或环境不支持） |')
+  }
+  L.push('')
+  if (json.precheck.previewQuality) {
+    L.push(`| 预览画质 | ${escCell(json.precheck.previewQuality.tier)}${json.precheck.previewQuality.manual ? '（手动）' : ''}${json.precheck.previewQuality.fps !== null ? ` · 实测 ${Math.round(json.precheck.previewQuality.fps)} fps` : ''} |`)
+  }
+  if (json.anomaly.issues.length) {
+    for (const issue of json.anomaly.issues) L.push(`- ${issue.level === 'warn' ? '⚠️' : 'ℹ️'} ${escCell(issue.text || issue.label)}`)
+    L.push('')
+  }
+  L.push('## 编码后媒体复核', '')
+  L.push('| 项 | 值 |', '| --- | --- |')
+  if (json.postCheck.ran) {
+    L.push(`| 是否跑过 | 是（${json.postCheck.ms}ms） |`)
+    L.push(`| 实际帧数 | ${json.postCheck.frames}${json.postCheck.expectedFrames ? ` / 预期 ${json.postCheck.expectedFrames}` : ''} |`)
+    L.push(`| 实际视频时长 | ${json.postCheck.durationSec.toFixed(2)}s · 识别帧率 ${json.postCheck.fpsDetected.toFixed(2)}fps |`)
+    L.push(`| 音频 | ${json.postCheck.audioFrames} 帧 · ${json.postCheck.audioDurationSec.toFixed(2)}s · 音视频偏差 ${json.postCheck.avGapMs === null ? '—' : `${json.postCheck.avGapMs > 0 ? '+' : ''}${json.postCheck.avGapMs}ms`} |`)
+    L.push(`| 黑帧 / 冻结帧 | ${json.postCheck.black} / ${json.postCheck.frozen}${json.postCheck.truncated ? ' · 达到安全上限截断' : ''} |`)
+    if (json.postCheck.clipSampledValid) {
+      L.push(`| 音频削波 | 峰值 ${json.postCheck.clipPeak.toFixed(3)} · 硬削波 ${json.postCheck.clippedSamples} 采样${json.postCheck.clippedSamples > 0 ? '（可能爆音）' : ''} |`)
+    }
+  } else {
+    L.push('| 是否跑过 | 否（环境不支持或解码失败） |')
+  }
   L.push('')
 
   if (json.sections.length) {

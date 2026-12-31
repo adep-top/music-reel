@@ -1,5 +1,46 @@
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
+- **✅ 现状核对更正（v3.196，二十个纯展示组件已全部接入 Drop.vue）**：本文件下方 v1.110–v1.132 各步声称拆分 Drop.vue 的报告卡 / 预检卡 / 封面卡 / 分段卡 / 诊断时间线 / 音乐结构 / 版本 / 歌词 / 播放控制 / 歌词说明 / 运镜 / 场景世界 / 模式选择 / 弹珠个性化 / 弹珠材质 / 乐器机关 / 超域守卫 / 画风模板 / 相位对位 / 分球方式卡已抽成纯展示组件且 `Drop.vue` 只保留编排。v3.196 已把二十个组件全部 import 并接入 `Drop.vue`，卡片 markup 全部外移、DOM / data-testid 不变，`verify:drop-split` 全绿；同时补齐方案 / 多比例 / 音乐结构 / 风格对比 / 慢动作 / 预览画质 / 编码后复核 / 导出前预估等此前未接线的功能，修复三处接入引入的运行时回归。
+- **v1.125（2026-12-31）** · [需求 v3.187](requirements-marbleFrost.md)。拆分 Drop.vue 十四步：弹珠个性化卡抽成纯展示组件 `BallIdentityPanel.vue`；`verify:ball-identity` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.133（2026-12-31）** · [需求 v3.195](requirements-marbleFrost.md)。作品嵌入分片渐进播放：`functions/share.ts` 分片页 `embed=1`（查询串 / 请求头双触发）追加浏览器内播放入口（客户端 concat 分片），`ShareDialog.vue` 分片作品嵌入自动带 embed=1；`verify:share` / `verify:all --no-browser` 全绿。
+- **v1.134（2026-12-31）** · [需求 v3.196](requirements-marbleFrost.md)。E-31 拆分 Drop.vue 二十组件全部接入：二十个纯展示组件全部 import 并接入 `Drop.vue`（报告卡 / 预检卡 / 封面卡 / 分段卡 / 诊断时间线 / 音乐结构 / 版本 / 歌词 / 播放控制 / 歌词说明 / 运镜 / 场景世界 / 模式选择 / 弹珠个性化 / 弹珠材质 / 乐器机关 / 超域守卫 / 画风模板 / 相位对位 / 分球方式 / 同曲风格对比），卡片 markup 全部外移；补齐方案 / 多比例 / 音乐结构 / 风格对比 / 慢动作 / 预览画质 / 编码后复核 / 导出前预估接线；修复三处运行时回归（`normalizeInstrument` 未导入、`ModePanel.info` computed 传函数、`previewQualityReason` computed 赋值）。`verify:drop-split` / `verify:scheme` / `verify:estimate` / `verify:export-ratios` / `verify:compare` / `verify:slowmo` / `verify:preview-quality` / `verify:postcheck` / `verify:structure` 全绿，`bun run build` 通过（manifest 8/8）。
+- **v1.132（2026-12-31）** · [需求 v3.194](requirements-marbleFrost.md)。拆分 Drop.vue 二十步：分球方式卡抽成纯展示组件 `SplitPanel.vue`（复用 `EnsemblePanel`），动作 emit 回父页面；`verify:drop-split` / 浏览器 `verify:drop` / `verify:all --no-browser` 全绿。
+- **v1.131（2026-12-31）** · [需求 v3.193](requirements-marbleFrost.md)。拆分 Drop.vue 十九步：相位与对位校准卡抽成纯展示组件 `AlignmentPanel.vue`，画布经 `canvas-ready` 回传、动作 emit 回父页面；`verify:drop-split` / `verify:all --no-browser` 全绿，浏览器 `verify:drop:calib` 校准链路通过（仅剩既有亚像素 flake）。
+- **v1.130（2026-12-31）** · [需求 v3.192](requirements-marbleFrost.md)。E-30 模板市场补全社区模板：`functions/templates.ts` + `community_templates` / `template_reports` 表 + `api.templates` + `TemplateMarket.vue` 发布 / 版本 / 下架 / 举报；`verify:templates` 新门禁串入 `verify:all --no-browser` 全绿。
+- **v1.128（2026-12-31）** · [需求 v3.190](requirements-marbleFrost.md)。拆分 Drop.vue 十七步：超域守卫卡抽成纯展示组件 `FrostGuardCard.vue`，动作 emit 回父页面；`verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.129（2026-12-31）** · [需求 v3.191](requirements-marbleFrost.md)。拆分 Drop.vue 十八步：画风模板卡抽成纯展示组件 `StyleTemplatePanel.vue`，动作 emit 回父页面；`verify:drop-styles` 保持 54/54、`verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.127（2026-12-31）** · [需求 v3.189](requirements-marbleFrost.md)。拆分 Drop.vue 十六步：乐器机关卡抽成纯展示组件 `InstrumentPanel.vue`，动作 emit 回父页面；`verify:instrument` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.126（2026-12-31）** · [需求 v3.188](requirements-marbleFrost.md)。拆分 Drop.vue 十五步：弹珠材质卡抽成纯展示组件 `MaterialPanel.vue`；`verify:material` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.124（2026-12-31）** · [需求 v3.186](requirements-marbleFrost.md)。拆分 Drop.vue 十三步：通用模式选择卡（音乐驱动环境 / 创意片头片尾 / 机关连锁）抽成 `ModePanel.vue`，动作 emit 回父页面；`verify:music-ambient` / `verify:intro-outro` / `verify:chain` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.123（2026-12-31）** · [需求 v3.185](requirements-marbleFrost.md)。拆分 Drop.vue 十二步：场景世界卡抽成纯展示组件 `SceneWorldPanel.vue`，动作 emit 回父页面；`verify:scenes` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.122（2026-12-31）** · [需求 v3.184](requirements-marbleFrost.md)。拆分 Drop.vue 十一步：运镜方式卡抽成纯展示组件 `CameraModePanel.vue`，动作 emit 回父页面；`verify:camera` / `verify:drop-split` / `verify:all --no-browser` 全绿。
+- **v1.121（2026-12-31）** · [需求 v3.183](requirements-marbleFrost.md)。拆分 Drop.vue 十步：纯音乐说明 + 歌词适配说明抽成纯展示组件 `LyricNotes.vue`，动作 emit 回父页面；`verify:drop-lyrics`（61 项）/ `verify:drop-split` 全绿。
+- **v1.120（2026-12-31）** · [需求 v3.182](requirements-marbleFrost.md)。拆分 Drop.vue 九步：播放控制卡抽成纯展示组件 `PlaybackControls.vue`，动作 emit 回父页面；`verify:slowmo` / `verify:preview-quality` / `verify:drop-split` 全绿；`verify:drop` 的导出链路失败为本地 dev server 上传接口环境问题（upload-url 404，与拆分无关，pristine 复现）。
+- **v1.119（2026-12-31）** · [需求 v3.181](requirements-marbleFrost.md)。拆分 Drop.vue 八步：歌词卡抽成纯展示组件 `LyricPanel.vue`，动作 emit 回父页面；`verify:drop-lyrics` / `verify:drop-split` / `verify:drop` 全绿。
+- **v1.118（2026-12-31）** · [需求 v3.180](requirements-marbleFrost.md)。拆分 Drop.vue 七步：作品版本卡（含个人模板）抽成纯展示组件 `VersionPanel.vue`，动作 emit 回父页面；`verify:versions` / `verify:preset` / `verify:drop-split` / `verify:drop` 全绿。
+- **v1.117（2026-12-31）** · [需求 v3.179](requirements-marbleFrost.md)。拆分 Drop.vue 六步：音乐结构候选卡抽成纯展示组件 `StructureCard.vue`，动作 emit 回父页面；`verify:structure` / `verify:drop-split` / `verify:drop` 全绿。
+- **v1.116（2026-12-31）** · [需求 v3.178](requirements-marbleFrost.md)。拆分 Drop.vue 五步：诊断时间线卡抽成纯展示组件 `DiagnosticTimeline.vue`，动作 emit 回父页面；`diagnosticTimeline.js` 新增导出 `PROBLEM_KINDS`；`verify:diagnostic` / `verify:drop-split` / `verify:drop` 全绿。
+- **v1.115（2026-12-31）** · [需求 v3.177](requirements-marbleFrost.md)。拆分 Drop.vue 四步：分段方案卡抽成纯展示组件 `SectionPanel.vue`，动作 emit 回父页面；修复导出链路 `anomalyInfo` 作用域回归与诊断时间线重复 key 警告；`verify:drop` / `verify:drop-split` 全绿。
+- **v1.114（2026-12-31）** · [需求 v3.176](requirements-marbleFrost.md)。模板市场首闭环：精选 + 本机收藏模板，应用生成新草稿不覆盖；顶栏第 6 导航项窄屏隐藏保 320 单行。
+- **v1.113（2026-12-31）** · [需求 v3.175](requirements-marbleFrost.md)。编码后复核补音频削波 / 爆音判定：硬削波 warn、接近满幅 info、未采样不误判；报告与 Markdown 新增「音频削波」。
+- **v1.112（2026-12-31）** · [需求 v3.174](requirements-marbleFrost.md)。拆分 Drop.vue 二/三步：预检卡、智能封面卡抽成纯展示组件；修复 scene.js trailOf 作用域回归，SW 缓存升 md-v36。
+- **v1.111（2026-12-31）** · [需求 v3.173](requirements-marbleFrost.md)。落地每周主题挑战首闭环（E-29）：主题发布 / 结束（x-ops-secret）、投稿基于主动公开作品、投稿列表按访客聚合且不泄露归属；同时修复新增导航项导致的顶栏窄屏回归。
+- **v1.110（2026-12-31）** · [需求 v3.171](requirements-marbleFrost.md)。拆分 Drop.vue 首步：报告卡抽成纯展示组件 `QualityReport.vue`，动作 emit 回父页面。
+- **v1.109（2026-12-31）** · [需求 v3.170](requirements-marbleFrost.md)。落地配置版本迁移与状态速览首闭环：`CONFIG_VERSION` + `migrateConfig` 读取侧兼容、新写入落库；新增 `docs/current-state.md`。
+- **v1.108（2026-12-31）** · [需求 v3.169](requirements-marbleFrost.md)。落地分享扩展首闭环：创作者主页接口 + `/#/profile`、作品嵌入代码、音乐可视化海报本地生成；不泄露归属、不新增依赖。
+- **v1.107（2026-12-31）** · [需求 v3.168](requirements-marbleFrost.md)。落地创意片头片尾首闭环，关闭 / 柔和 / 开启三档，片头音乐盒出发、片尾收藏杯汇聚，只叠加视觉不改命中 / 弹道 / 碰撞。
+- **v1.103（2026-12-31）** · [需求 v3.164](requirements-marbleFrost.md)。落地音乐可视化诊断时间线首闭环，整合真实事件并支持缩放 / 循环 / 只看问题。
+- **v1.106（2026-12-31）** · [需求 v3.167](requirements-marbleFrost.md)。落地音乐驱动环境首闭环，自动 / 柔和 / 关闭三档，幅度有上下限，环境光与星点有界叠加。
+- **v1.105（2026-12-31）** · [需求 v3.166](requirements-marbleFrost.md)。落地弹珠个性化首闭环，拖尾 / 标签 / 颜色覆盖默认按声部配置，只改球体外观与拖尾。
+- **v1.104（2026-12-31）** · [需求 v3.165](requirements-marbleFrost.md)。落地机关连锁反应首闭环，自动 / 柔和 / 关闭三档、密度自适应，只由真实命中触发。
+- **v1.103（2026-12-31）** · [需求 v3.164](requirements-marbleFrost.md)。落地音乐可视化诊断时间线首闭环，整合真实事件并支持缩放 / 循环 / 只看问题。
+- **v1.102（2026-12-31）** · [需求 v3.161](requirements-marbleFrost.md)。落地音乐结构识别候选首闭环，只标注与人工修正，不改拍点 / 分词 / 碰撞。
+- **v1.101（2026-12-31）** · [需求 v3.160](requirements-marbleFrost.md)。落地多比例智能导出首闭环，比例只改导出画幅与重建尺寸，不改拍点 / 物理。
+- **v1.100（2026-12-31）** · [需求 v3.159](requirements-marbleFrost.md)。落地移动端自适应预览画质首闭环，只调预览开销，不改拍点 / 物理 / 导出。
+- **v1.99（2026-12-31）** · [需求 v3.158](requirements-marbleFrost.md)。落地弹珠视觉异常检测首闭环，六类提示作为预检与导出报告信息，不阻断导出。
+- **v1.98（2026-12-31）** · [需求 v3.157](requirements-marbleFrost.md)。落地乐器机关与撞击演出首闭环，演出动画与拍点物理解耦。
+- **v1.97（2026-12-31）** · [需求 v3.155](requirements-marbleFrost.md)。补齐慢动作预览首闭环与回归门禁。
+- **v1.96（2026-12-31）** · [需求 v3.154](requirements-marbleFrost.md)。落地智能电影运镜首闭环，镜头只影响观察视角。
 - **v1.95（2026-12-31）** · 新增 [P7 体验扩展候选路线](roadmap-enhancements.md)。仅整理建议与验收方向，不改需求基线、不承诺排期。
 - **v1.94（2026-12-31）** · [需求 v3.143](requirements-marbleFrost.md)。复现 macOS 受限会话下 Chromium 启动失败，补验本地浏览器导出。
 - **v1.93（2026-12-30）** · [需求 v3.140](requirements-marbleFrost.md)。校验合奏引擎和每球撞击数，导出沿用已预览的分球结果。
@@ -858,6 +899,23 @@
 
 ## P2-59（v3.89 / v3.90 / v3.91）作品分享闭环 ✅（2026-12-24，本地门禁全绿；生产五条真值已实测归档；v3.91 修复媒体 URL 规范化缺陷，夹具复验后清零）
 
+### E-16（v3.144 / v3.145）智能封面首闭环 + 候选 UI ✅（2026-12-31，本地门禁全绿）
+
+**范围**：只补「从真实渲染帧挑封面」与「分享封面手动替换」，不做外部图像生成、标题排版和时间线手动选帧。
+
+**实现要点**：
+- `public/marble-drop/host.html` 将 `level.hits` 的 `{t,s,acc,ball,vocal,sec}` 只读映射到 `host.info.hitTimes`；`web/src/render/marbleDrop.js` 透出 `stage.hitTimes`。不改排布、选点、弹道和 `LEVEL_VERSION`；`public/sw.js` 升 `md-v28`。
+- `web/src/render/coverPick.js` 纯函数最多给出 6 个候选：强度占 62%，相邻 0.55 秒隔离占 18%，片内中段优先占 20%；先避开首尾 0.5 秒，候选间按时长保留最小间隔。`Drop.vue:snapshotCover` 在 160×284 缩略帧跑亮度 σ/均值剔除空白、近白、近黑，再回 1080×1920 出 JPEG；候选不可用时回退片头帧。
+- `ShareDialog.vue` 在已开启分享后显示当前封面与「更换封面」，图片经既有 `POST /api/share/<code>/cover` 上传；`GET /api/share/by-video/:id` 额外回传 `resolvePublicUrl` 后的 `coverUrl`，不泄露 owner。公开页优先级仍是自定义 `shares/` → 当前作品封面 → 快照封面 → 默认图。
+- **v3.145 UI**：`Drop.vue` 新增「智能封面」卡，可生成 6 张候选缩略图（相对时间 + 强度），点选后 `snapshotCover()` 直接用所选帧，并支持下载 1080×1920 JPEG；未选时沿用自动挑非空白最强帧。候选只在当前舞台上下文有效，重建/换套后需重新生成。
+
+**验收结果**：
+- 新增 `bun run verify:cover` 9 项：候选数、首尾避让、无 NaN、强人声优先、不固定第一帧、最高分候选、候选间隔、空碰撞回退、短舞台返回空全绿。
+- `bun run verify:share` 全绿（含自定义封面优先级、`%2F` 识别、`?v=` 击穿串、无 owner/邮箱泄漏）。
+- `bun run verify:drop` 浏览器全链路通过；MP4 1030 帧 / 24.87MiB、编码与上传各 1 次、分享入口/弹层正常，布局服务端缓存与失败重试路径无回归。
+
+**限制与下一步**：候选 UI 与手动点选已落地，但选择不持久化；暂无歌名/作者排版、遮挡与运动模糊检测、拖动时间线选帧、候选帧上下相邻微调。这些属于 E-16 后续，不得把本轮写成「智能封面完整版」。
+
 **目标**：作品导出后作者可生成一条公开只读链接，陌生无痕上下文可直接播放成片；关闭分享或删除作品后旧链接分别进 410 / 404 可读页；页面与接口不泄漏任何归属信息；OG 四字段真值可被爬虫抓取。
 
 **实现要点**：
@@ -1587,9 +1645,40 @@
 - [x] `scripts/verify/drop.mjs` 对内置示例等起音数据进入舞台、导出按钮可用后再操作，覆盖正常导出、失败重试和取消测试。保留首建统计，自选作品不强制要求有起音。
 - [x] 用当前工作区的临时副本和独立本地存储完整运行 `verify:drop`（MP4）。另跑 WebM 的导出、报告和本地登记部分，两种格式均为 1030 帧。没有改动产品导出逻辑或线上服务。
 
-### P7 —— 体验扩展与下一阶段路线（2026-12-31，待拍板）
+### P7 —— 体验扩展与下一阶段路线（2026-12-31，E-16 首闭环已落地）
 
 - [ ] 完整候选清单、优先级、验收方向与执行顺序见 [`roadmap-enhancements.md`](roadmap-enhancements.md)。
-- [ ] 首批候选：精彩片段（E-14）、智能电影运镜（E-01）、乐器机关与弹珠材质（E-02/E-03）、智能封面（E-16）、一键做同款（E-23）。
+- [x] **E-16 智能封面首闭环**：导出封面按真实碰撞候选自动选取，低分辨率剔除空白帧；分享弹层支持自定义封面上传并回显当前封面。实现与限制见下方「E-16」。
+- [x] **E-14 智能精彩片段首闭环**：上传页按真实起音推荐 15/30/60 秒候选；用户试听确认后客户端裁独立 WAV、上传新歌曲并创建草稿。不虚构拍点、不自动导出。`verify:highlight` 通过；真实长曲评分校准与片段报告溯源待后续。
+- [x] E-14 节拍修复：裁剪时用 `shiftRhythmForClip` 把窗口内真实起音平移成新歌 0 基拍点，并随上传元数据落库；`highlight` 记录来源 / 范围 / 命中数。`verify:highlight` 29 项全绿。
+- [x] **E-15 一首歌三方案首闭环**：音乐台提供治愈 / 合奏 / 炫酷三方案；方案只改画风与分球策略，歌词、分段、相位和手工校准不覆盖。纸墙展示方案并写入导出报告。`verify:scheme` 与 `bun run build` 通过。
+- [x] **E-23 一键做同款首闭环**：分享页直达 `Remix.vue`；用户上传自己的音频后，服务端白名单复制公开视觉与编排参数并创建草稿。原歌曲、歌词、相位、分段、手工合奏校对、score、identity、成片与封面不复制；不自动导出。`verify:share` 与 `bun run build` 通过，移动端真机待查。
+- [x] **E-20 导出前预估首闭环（v3.149）**：`exportEstimate.js` 使用本机最近 12 条真实成功导出样本，仅按同 ext / pipeline / 画质 / 1080×1920 分档估算体积与耗时；不足 3 条时 UI 显示「暂无法估算」。样本来自成功导出的 `blob.size`、`pipe.encodeMs` 与真实时长，不使用假定时器、不写入报告；标准档免费，高清档显示预扣分值。
+- [x] E-20 回归：新增 `verify:estimate` 23 项（非法样本剔除、3 条门槛、同档隔离、中位与区间、UI / 导出链路、verify-all 注册）全绿。
+- [x] **E-17 作品版本管理首闭环（v3.150）**：`dropVersions.js` 提供撤销 / 重做、另存副本、保存版本与三态状态（草稿 / 已导出 / 有未导出的修改）；导出成功后回写编排指纹到 config 顶层，UI 按当前编排指纹判定状态。不触碰拍点、碰撞数量与物理。`verify:versions` 28 项全绿；`verify:drop` 浏览器段新增导出后状态、改编排后状态与撤销回放断言。
+- [x] **E-19 编码后媒体复核首闭环（v3.151）**：`postCheck.js` 用 Mediabunny 解码已编码 blob，复核媒体真实帧数、视频时长、识别帧率、音频时长、音视频偏差、黑帧与冻结帧；结果进自检报告 `postCheck` 块与 Markdown 表。解码失败或环境不支持不阻断导出、只记 info。`verify:postcheck` 20 项全绿；音频削波 / 爆音按峰值与占比判定；真实长片真机复核为后续项。
+- [x] **E-24 个人模板收藏首闭环（v3.152）**：`dropPresets.js` 只保存画风 / 分球 / 球数 / 禁用声部 / 合奏开关与轨道数；本机 ≤10 条，支持命名、重命名、删除和应用。歌词、相位、分段、score 与手工改派不进模板；应用触发按新画风重建，不触碰拍点与物理。`verify:preset` 30 项全绿。
+- [x] **E-25 同曲风格对比首闭环（v3.153）**：`styleCompareView` 从当前舞台 `hitTimes` 选同一个真实最强起音（无起音取 25% 确定性帧），`StyleCompareCard` 串行渲染最多三张 9:16 预览；确认后只按候选画风重建当前唯一舞台。不并行建台、不改拍点与碰撞数量。`verify:compare` 22 项全绿，`bun run build` 通过。
+- [x] **E-03 弹珠材质系统首闭环（v3.156）**：`marbleMaterials.js` 提供 auto 继承与水晶 / 液态金属 / 黑曜石 / 琉璃 / 发光能量球 / 陶瓷六档；材质只改球体外观与命中光效，随版本、模板与布局缓存键保存和隔离。`verify:material` 通过。
+- [x] **E-02 乐器机关与撞击演出首闭环（v3.157）**：`instrumentPlan.js` 下发 8 种机关 × 主旋律 / 伴奏 / 和声 / 鼓点 × auto / manual / off 映射；`instruments.js` 用确定性动画在真实命中后演出，机关替换原道具本体（图片立牌除外），不改拍点、弹道、碰撞数量、音色或物理。映射随作品、版本指纹、个人模板、导出报告保存并隔离布局缓存。`verify:instrument` 104 项通过；SW 升 `md-v30`，`LEVEL_VERSION` 保持 11。
+- [x] **E-12 音乐可视化诊断时间线首闭环（v3.164）**：`diagnosticTimeline.js` 整合起音 / 结构 / 分段 / 歌词 / 异常 / 低置信 / 吸附偏差 / 运镜锚点，提供整曲 / 近景 / 逐击缩放、局部循环与「只看有问题的地方」跳转；`anomalyCheck.js` 新增 `anomalyTimeline` 展开异常样本。`Drop.vue` 只做诊断与预览、不绕过导出预检；普通起音不标为问题。`verify:diagnostic` 通过。
+- [x] **E-11 MIDI 文件导入首闭环（v3.163）**：`midiImport.js` 把 SMF format 0/1 解析成与 `normalizeScore` 兼容的多轨事件表，轨道名白名单映射 lead/backing/harmony/drums，无名轨按序号交替；事件时刻不插值、不抽稀、不静默合并，同轨同刻按既有规则合并、跨轨同刻保留。`EnsemblePanel` 同时接受 `.json` 与 `.mid/.midi`，首版仍限制两轨。`verify:midi` 通过。
+- [x] **E-30 模板市场首闭环（v3.176）**：`TemplateMarket.vue`（`#/templates`）展示精选（`SCHEME_PRESETS`）与我的模板（`readPresets`），应用走 `videos.create` 新建空草稿并跳编排台、不覆盖任何作品、不带歌曲；精选只含视觉 / 编排白名单字段，本机模板经 `presetView` 剥离私有字段；第 6 导航项 ≤430 隐藏保单行。`verify:template-market` 全绿。
+- [x] **E-19 补音频削波 / 爆音判定（v3.175）**：`postCheck.js` 解码 PCM 统计峰值与硬 / 接近满幅采样占比（硬削波 warn、接近满幅 info、未采样不误判），`exportReport.js` 的 `postCheck` 块与 Markdown 表新增「音频削波」行；`verify:postcheck` 扩到 28 项全绿。
+- [x] **E-31 拆分 Drop.vue 二/三步（v3.174）**：预检卡 `PrecheckCard.vue` 与智能封面卡 `CoverCard.vue` 抽成纯展示组件，动作 emit 回父页面；修复 `scene.js` 的 `trailOf` 从 setLevel 局部函数收敛为 `this._trailOf`（此前 render 里引用会 ReferenceError）；SW 缓存升 `md-v36`。`verify:drop-split` 扩到组件级断言。
+- [x] **E-29 每周主题挑战首闭环（v3.173）**：`challenges.ts` 提供主题发布 / 结束（x-ops-secret）、投稿、投稿列表；`theme_challenges` + `theme_submissions` 表；投稿基于主动公开作品、归属校验、不自动公开草稿；投稿列表按访客聚合、不泄露归属；主题结束不再接受新投稿、历史保留。`Challenges.vue`（`#/challenges`）展示当前 / 往期主题与投稿入口，`OpsPage.vue` 运营后台新增发布 / 结束表单。顺带修复新增导航项导致的顶栏窄屏回归。`verify:challenges` 通过。
+- [x] **E-32/E-33 配置版本迁移与状态速览首闭环（v3.170）**：`videos.ts` 新增 `CONFIG_VERSION=1` 与 `migrateConfig`（容错解析 + 合并默认 + 版本兜底），读取侧 `rowToVideo` 兼容旧结构、新建 / 保存落库 `configVersion`；新增 `docs/current-state.md` 集中记录版本与状态。`verify:config-migration` 通过。
+- [x] **E-26/E-27/E-28 分享扩展首闭环（v3.169）**：`share.ts` 新增 `GET /api/share/public-works`（访客隔离、只回公开作品、不泄露归属），`Profile.vue` 新增创作者主页与 `/profile` 路由，`ShareDialog.vue` 新增作品嵌入代码与本地 1080×1920 海报（封面 + 标题 + 本地二维码）；不新增图片生成模型或第三方依赖。`verify:share-ext` 通过。
+- [x] **E-08 创意片头片尾首闭环（v3.168）**：`introOutro.js` 提供关闭 / 柔和 / 开启三档，计划只记录档位与时长预算；引擎裁剪版叠加片头音乐盒外壳与片尾收藏杯汇聚光环，不吞掉最后一个真实命中、不改弹道、碰撞数量或物理；`mdPlan.buildDropData` 新增 `introOutro` 参数写入 `plan.introOutro`，`Drop.vue` 新增卡并持久化，签名进布局缓存键；导出报告记录档位。`verify:intro-outro` 通过。
+- [x] **E-04 场景世界系统首闭环（v3.162）**：首批落地云端音乐盒与赛博都市两个差异明显场景；`sceneWorlds.js` 的 `applyScene` 只覆盖主题 / 色板 / 墙色 / 光线 / 道具 / 氛围，不改拍点、弹道或碰撞；`mdPlan.buildDropData` 新增 `scene` 参数写入 `plan.scene`，`Drop.vue` 新增「场景世界」卡并持久化；场景签名进布局缓存键，变化自动失效旧缓存，未知场景回落无场景。`verify:scenes` 通过。
+- [x] **E-07 音乐驱动环境首闭环（v3.167）**：`musicAmbient.js` 提供自动 / 柔和 / 关闭三档，变化幅度有上下限（`MUSIC_AMBIENT_LIMITS`），低频不做整屏持续抖动；`scene.js` 在既有环境光与星点上做有界叠加（`ambientMode/ambientBoost/ambientLight`）；`mdPlan.buildDropData` 新增 `musicAmbient` 参数写入 `plan.musicAmbient`，`Drop.vue` 新增卡并持久化，签名进布局缓存键。`verify:music-ambient` 22 项通过。
+- [x] **E-06 弹珠个性化首闭环（v3.166）**：`ballIdentity.js` 提供无 / 柔和 / 明亮拖尾与可选名称标签，默认按声部配色、手动颜色覆盖优先，标签只进预览与可选成片层、不遮挡歌词；球身份计划进 `plan.ballIdentity`，引擎裁剪版 `public/marble-drop/js/ballIdentity.js` 按档位叠加球体纹理与拖尾强度；`Drop.vue` 新增卡并持久化，签名进布局缓存键。`verify:ball-identity` 29 项通过。
+- [x] **E-05 机关连锁反应首闭环（v3.165）**：`sceneChain.js` 提供自动 / 柔和 / 关闭三档，`chainLinksFor` 按段落命中密度自适应（稀疏高潮满连锁、密集段自动降为 0 或 1），`chainPlan` 只由真实命中聚合成连锁链接、不补点不延迟命中；`scene.js` 在真实命中窗口叠加相邻机关发光（`chainEnv`），不改命中选点、弹道、碰撞数量或物理；`Drop.vue` 新增卡并持久化，连锁签名进布局缓存键。`verify:chain` 21 项通过。
+- [x] **E-04 场景世界系统首闭环（v3.162）**：首批落地云端音乐盒与赛博都市两个差异明显场景；`sceneWorlds.js` 的 `applyScene` 只覆盖主题 / 色板 / 墙色 / 光线 / 道具 / 氛围，不改拍点、弹道或碰撞；`mdPlan.buildDropData` 新增 `scene` 参数写入 `plan.scene`，`Drop.vue` 新增「场景世界」卡并持久化；场景签名进布局缓存键，变化自动失效旧缓存，未知场景回落无场景。`verify:scenes` 通过。
+- [x] **E-10 音乐结构识别候选首闭环（v3.161）**：`structureDetect.js` 用真实起音密度 + 波形能量包络识别前奏 / 主歌 / 副歌 / 尾奏候选，证据不足返回 null；纸墙分段列表显示结构标签，结构卡支持人工修正白名单标签；结构修正写 `video.config.drop.structure`，不改拍点 / 歌词分词 / 碰撞数量。`verify:structure` 通过。
+- [x] **E-18 多比例智能导出首闭环（v3.160）**：`exportRatios.js` 提供 9:16（默认）/ 1:1 / 16:9 / 4:5 / 3:4 白名单与画幅映射，比例写入 `video.config.drop.ratio`；导出按所选比例重建满分辨率舞台，导出画布、智能封面与自检报告按真实画幅记录，不改拍点 / 弹道 / 碰撞数量 / 物理；导出预估按真实分辨率分组。`verify:export-ratios` 通过。
+- [x] **E-21 移动端自适应预览画质首闭环（v3.159）**：`previewQuality.js` 提供完整 / 均衡 / 流畅三档，自动档按移动端、小屏、高 DPR、低内存 / 弱 CPU 决策，用户可手动覆盖；`scene.js` 的 `setQuality()` 只映射预览像素比、阴影、粒子与反射开销，`host.html` 按档设置像素比；播放中按真实 rAF 帧间隔采样 fps，持续掉帧只提示切流畅、不自动改档。切档只重建预览舞台，不改拍点、弹道、碰撞数量、物理或导出配置；预览档与 fps 进导出报告。`verify:preview-quality` 通过，SW 升 `md-v31`。
+- [x] **E-13 弹珠视觉异常检测首闭环（v3.158）**：`anomalyCheck.js` 以 30Hz 确定性采样检查悬空停滞（非主动延音 1.5s 位移过小）、球体遮挡（持续重叠≥0.4s）、镜头丢球（撞击时球或接触点出画）、视觉拥挤、镜头突跳（相邻帧速度/加速度异常，排除 `director.anchors` 计划运镜）与异常弹道；阈值集中在 `ANOMALY_THRESHOLDS`，使用 FOV 30° 9:16 确定性投影。`DropStage.getLevel()` 只读关卡；结果进入 `exportReport.js` 的 `anomaly` 块与 Markdown 表，预检卡可忽略/恢复单类，未执行只记 info、不阻断导出。校准：moonlight 2 球 52 撞 / 32.31s / 971 帧 0 误报约 3ms，密集曲 2 球 31 撞 / 12.62s 0 误报，312 拍长曲 1 球 311 撞 / 183.8s / 5515 帧 0 误报约 19ms。`verify:anomaly` 56 项全绿并串入 `verify:all`；真机与更多曲风校准为后续项。
+- [ ] 首批候选收口：精彩片段（E-14）、智能电影运镜（E-01）、弹珠材质（E-03）与乐器机关（E-02）已首闭环。
 - [ ] 前置条件：先完成动态合奏真机帧率、独立听评、实际像素遮挡、生产上传登记与真实浏览器缓存切换复验。
 - [ ] 本节只是候选路线，不是需求基线；任一项落地前必须重新拍板范围，并按硬约束同步四类文档与验证门禁。

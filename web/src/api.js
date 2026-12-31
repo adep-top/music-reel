@@ -782,6 +782,32 @@ export const api = {
     open: (videoId) => request('share/open', { method: 'POST', json: { videoId } }),
     close: (code) => request('share/close', { method: 'POST', json: { code } }),
     cover: (code, form) => request(`share/${code}/cover`, { method: 'POST', form }),
+    remixInfo: (code) => request(`share/${code}/remix-info`),
+    remix: (code, body) => request(`share/${code}/remix`, { method: 'POST', json: body }),
+    /** E-26 创作者主页：当前访客的公开作品列表（服务端按访客隔离，只返回主动公开且成片可用的作品）。 */
+    publicWorks: (params) => request('share/public-works', { query: params }),
+  },
+  challenges: {
+    /** E-29 每周主题挑战：当前主题 + 近期主题（公开读，无需登录）。 */
+    list: () => request('challenges'),
+    /** 某主题的公开投稿列表（按访客聚合，只回公开可见作品摘要）。 */
+    submissions: (themeId) => request(`challenges/${themeId}/submissions`),
+    /** 当前访客投稿一个主动公开作品（仅归属访客；不自动公开草稿）。 */
+    submit: (themeId, code) => request(`challenges/submit/${themeId}`, { method: 'POST', json: { code } }),
+  },
+  templates: {
+    /** E-30 社区模板：已发布模板列表（公开；不泄露归属）。 */
+    community: () => request('templates'),
+    /** 我发布的模板（含已下架；仅归属）。 */
+    mine: () => request('templates/mine'),
+    /** 发布一个只含视觉 / 编排白名单字段的模板。 */
+    publish: (body) => request('templates', { method: 'POST', json: body }),
+    /** 更新模板（改配置即版本 +1；仅归属）。 */
+    update: (id, body) => request(`templates/${id}`, { method: 'PUT', json: body }),
+    /** 下架模板（作者本人；软删除）。 */
+    remove: (id) => request(`templates/${id}`, { method: 'DELETE' }),
+    /** 举报模板（同人同模板去重）。 */
+    report: (id, body) => request(`templates/${id}/report`, { method: 'POST', json: body }),
   },
   lyrics: {
     parse: (body) => request('lyrics/parse', { method: 'POST', json: body }),
@@ -869,5 +895,10 @@ export const api = {
     createVouchers: (body, secret, actor) => request('points-ops/vouchers', { method: 'POST', json: body, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
     setVoucherStatus: (id, status, secret, actor) => request(`points-ops/vouchers/${id}/status`, { method: 'POST', json: { status }, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
     grant: (body, secret, actor) => request('points-ops/grants', { method: 'POST', json: body, headers: { 'x-ops-secret': secret, 'x-ops-actor': encodeURIComponent(actor || 'ops-admin') } }),
+  },
+  // E-29 主题挑战（管理员写接口需 x-ops-secret；公开读无需鉴权）。
+  challengeOps: {
+    createTheme: (body, secret) => request('challenges', { method: 'POST', json: body, headers: { 'x-ops-secret': secret } }),
+    endTheme: (id, secret) => request(`challenges/${id}`, { method: 'DELETE', headers: { 'x-ops-secret': secret } }),
   },
 }

@@ -6,6 +6,14 @@
 
 import { buildRunNodes } from './marbleRun.js'
 import { snapUnits } from './audioAlign.js'
+import { normalizeCameraMode, cameraPlan as buildCameraDirector } from './directorPlan.js'
+import { normalizeScene, applyScene } from './sceneWorlds.js'
+import { normalizeChainMode } from './sceneChain.js'
+import { ballIdentityPlan } from './ballIdentity.js'
+import { normalizeMusicAmbientMode } from './musicAmbient.js'
+import { normalizeIntroOutroMode } from './introOutro.js'
+import { materialPlan, normalizeMaterial } from './marbleMaterials.js'
+import { instrumentPlan } from './instrumentPlan.js'
 
 // 主题 → 道具轮换 / 墙色 / 光线 / 氛围（照搬参考项目 auto_plan.py 的 THEMES 表）
 const THEMES = {
@@ -108,6 +116,7 @@ export const DROP_STYLES = [
     key: 'ocean', name: '深海漫游', theme: 'sea', fx: 'bubble', fxAmt: 0.75, light: 1.03,
     palette: ['#c2ecf7', '#b9e0ff', '#d6f7ef', '#fff0c9'], accent: '#3fb7d8', ball: '#3fb7d8',
     desc: '气泡上浮、蓝绿墙配鱼群与荷叶道具；适合夏日、海边、轻快流行。',
+    material: 'liquid',
   },
 ]
 
@@ -537,10 +546,19 @@ export function buildDropData({
   title = '', artist = '', durationMs = 30000, lines = [], rhythm = null, seed = 1, pics = null,
   offsetMs = 0, lineShifts = null, align = null, sectionEdits = null, style = 'auto',
   ensemble = null, split = 'auto', balls = null, ballPlan = null, bandInfo = null, disabledBands = [],
+  camera = 'auto',
+  material = 'auto',
+  instrument = null,
+  scene = 'none',
+  chain = 'auto',
+  ballIdentity = null,
+  musicAmbient = 'auto',
+  introOutro = 'off',
 }) {
   // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
   const styleKey = normalizeDropStyle(style)
   const styleDef = styleKey === 'auto' ? null : DROP_STYLE_MAP[styleKey]
+  const materialModeValue = normalizeMaterial(material)
   const offset = Math.max(-1000, Math.min(1000, Number(offsetMs) || 0))
   const shiftedRhythm = shiftRhythm(rhythm, offset)
   const shiftedLines = (lines || []).map((l, i) => ({
@@ -651,10 +669,13 @@ export function buildDropData({
   }
 
   applySectionEdits(sections, sectionEdits)
+  // E-04 场景世界：只覆盖视觉层（主题 / 色板 / 墙色 / 光线 / 道具 / 氛围），不改拍点、弹道或碰撞。
+  applyScene(sections, scene)
   // 手动开轨同样只能使用全曲真空档，不能让引擎为滑行删掉其他球的音。
   for (const sec of sections) if (sec.rail && !quietForRail(sec.t)) sec.rail = false
 
   const splitPlan = resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands })
+  const cameraModeValue = normalizeCameraMode(camera)
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     // 分球（v3.x 多球）：split=auto 时有声部数据就用声部分球，否则退到按密度轮流；球数按密度推荐值封顶
@@ -663,7 +684,12 @@ export function buildDropData({
     ...(splitPlan.ballPlan ? { ballPlan: splitPlan.ballPlan } : {}),
     stickerEvery: 1.5,
     style: styleKey,
-    ball: { color: styleDef?.ball || BALLS[sd % BALLS.length] },
+    scene: normalizeScene(scene),
+    chain: normalizeChainMode(chain),
+    ballIdentity: ballIdentity ? ballIdentityPlan(ballIdentity) : { version: 1, trail: 'auto', label: 'none', colors: {} },
+    musicAmbient: normalizeMusicAmbientMode(musicAmbient),
+    introOutro: normalizeIntroOutroMode(introOutro),
+    ball: { color: styleDef?.ball || BALLS[sd % BALLS.length], material: materialPlan(materialModeValue, styleDef?.material || 'auto') },
     sections,
     // 版数预算随曲长缩放：短曲 24 版（挑得细，实测 0.14s×24 也不到 1s）；长曲（≥160 拍）单版就 1s 以上，
     // 而 violations 常常停在同一数上不再下降 → 只给 8 版 + 6s 硬预算，避免「正在搭建 3D 舞台」卡到分钟级。
@@ -671,6 +697,8 @@ export function buildDropData({
     // 引擎侧 selectHits 的同一个间隔下限（旧默认 0.19 会再吞一遍密集音节）
     minGap: DROP_BEAT_MIN_GAP,
   }
+  plan.director = buildCameraDirector(cameraModeValue, beats)
+  plan.instrument = instrumentPlan(instrument, styleKey)
   if (ensemble) {
     plan.ensemble = ensemble
     plan.split = 'ensemble'

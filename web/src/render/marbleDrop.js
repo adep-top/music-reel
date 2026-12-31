@@ -92,6 +92,7 @@ export class DropStage {
     this.T1 = host.info.T1
     this.ensemble = host.info.ensemble
     this.hits = host.info.hits
+    this.hitTimes = host.info.hitTimes || []
     this.secs = host.info.secs
     // P2-78 多球：球数与每颗球的外观/碰撞数（__dropTiming 观测用）
     this.ballCount = host.info.balls || 1
@@ -172,6 +173,11 @@ export class DropStage {
   }
 
   get canvas() { return this.host.canvas }
+
+  /** 只读关卡引用：用于渲染前视觉异常检测（同源 iframe 的 __debugLevel，失败安全回落）。 */
+  getLevel() {
+    try { return this.win?.__debugLevel || null } catch { return null }
+  }
 
   /** 逐帧渲染（t 为关卡时间，秒；片头导入段可能为负） */
   render(t) { this.host.draw(t) }

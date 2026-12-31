@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { R, ZB, PROPS, CTA_ICON, mulberry32 } from './level.js';
 import { makeProp, makeCup, sharedMaterials, setEnvMap, loadPics } from './props.js';
+import { instrumentForHit } from './instruments.js';
+import { trailStrength, trailStrengthForColor } from './ballIdentity.js';
+import { makeIntroMusicBox, makeOutroConverge, normalizeIntroOutroMode } from './introOutro.js';
 import { DirectorFX } from './director_fx.js';
 
 const FOV = 30;
@@ -467,6 +470,8 @@ export class Stage {
     this.directorFx = null;
     this.fxCanvas = null;
     this.fxCtx = null;
+    // E-21 预览画质：只调预览渲染开销，不进关卡、不改物理/拍点/导出配置。
+    this.quality = { tier: 'full', pixelRatio: 2, shadowSize: 2048, particleScale: 1, reflection: true };
     this.fxTex = null;
     this.fxQuad = null;
     this.tmpProj = new THREE.Vector3();
@@ -593,20 +598,40 @@ export class Stage {
     // N=1 时位置/自转/外观/镜头与改动前逐像素一致。视觉半径 = 0.3 × radius，物理半径 R 不变。
     this._disposeBalls();
     const baseBallColor = meta.ball?.color || '#2f7df6';
+    const materialDef = meta.ball?.material && typeof meta.ball.material === 'object' ? meta.ball.material : null
+    const ballIdentity = meta.ballIdentity && typeof meta.ballIdentity === 'object' ? meta.ballIdentity : { trail: 'auto', label: 'none', colors: {} };
+    const ballTrailOverride = ballIdentity.colors && typeof ballIdentity.colors === 'object' ? ballIdentity.colors : {};
+    // E-31 修复：trailOf 原先是 setLevel 局部函数，render 里引用会 ReferenceError；收敛到 this._trailOf。
+    this._trailOf = (b) => {
+      const override = ballTrailOverride[String(b?.id ?? 0)];
+      if (typeof override === 'string' && override.trim()) return trailStrengthForColor(override);
+      return trailStrength(ballIdentity.trail || 'auto', { ballCount: ballSpecsCount, isLead: !!b?.melody });
+    };
     const ballSpecs = lv.balls && lv.balls.length
       ? lv.balls
       : [{ id: 0, radius: 1, melody: false, color: null, posAt: lv.posAt, spinAt: lv.spinAt }];
+    const ballSpecsCount = ballSpecs.length;
     const ballGeo = new THREE.SphereGeometry(R, 48, 32);
     this._ballGeo = ballGeo;
     this.balls = ballSpecs.map((b) => {
-      const colorHex = b.color || baseBallColor;
+      const colorHex = ballTrailOverride[String(b?.id ?? 0)] || b.color || baseBallColor;
       const tex = ballTextures(colorHex, b.pattern);
       const group = new THREE.Group();
       const spin = new THREE.Group();
       const mesh = new THREE.Mesh(ballGeo, new THREE.MeshPhysicalMaterial({
-        map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff, emissiveIntensity: 0.55,
-        roughness: 0.16, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 3,
+        map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff,
+        emissiveIntensity: materialDef?.surface?.emissiveIntensity ?? 0.55,
+        roughness: materialDef?.surface?.roughness ?? 0.16,
+        metalness: materialDef?.surface?.metalness ?? 0.1,
+        transmission: materialDef?.surface?.transmission ?? 0,
+        thickness: materialDef?.surface?.thickness ?? 0.3,
+        opacity: materialDef?.surface?.opacity ?? 1,
+        transparent: (materialDef?.surface?.opacity ?? 1) < 1,
+        clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 3,
       }));
+      mesh.material.userData = { ...(mesh.material.userData || {}), baseEnvMapIntensity: 3 };
+      if (!this.quality.reflection) mesh.material.envMapIntensity = 3 * 0.4;
+
       mesh.rotation.set(1.1, 0, 0.5);
       mesh.castShadow = true;
       spin.add(mesh);
@@ -615,7 +640,7 @@ export class Stage {
       scene.add(group);
       return {
         spec: b, id: b.id, melody: !!b.melody,
-        colorHex, color: new THREE.Color(colorHex),
+        colorHex, color: new THREE.Color(colorHex), materialKey: materialDef?.key || 'auto',
         group, spin, mesh, mat: mesh.material, tex,
       };
     });
@@ -645,7 +670,11 @@ export class Stage {
     if (lv.pics) await loadPics(lv.pics, [...new Set(lv.hits.map(h => h.prop))]);
     const propOpts = { awaken: this.hitStyle === 'awaken', dark: isDark };
     const addProp = (h) => {
-      const p = makeProp(h, lv.ensemble ? [h.color] : lv.secs[h.sec].palette, propOpts);
+      const instrument = !PROPS[h.prop]?.pic ? instrumentForHit(meta.instrument, h, lv) : null;
+      const ownerBall = this.ballById.get(h.ball);
+      const instrumentColor = lv.ensemble ? h.color : (lv.ballCount > 1 ? ownerBall?.color : null);
+      const opts = instrument ? { ...propOpts, instrument, instrumentColor } : propOpts;
+      const p = makeProp(h, lv.ensemble ? [h.color] : lv.secs[h.sec].palette, opts);
       p.theta = p.group.rotation.z;
       p.cull = { obj: p.group, x: h.x, y: h.y, r: 1.2, on: false };
       this.cull.push(p.cull);
@@ -679,6 +708,19 @@ export class Stage {
     if (lv.cup) {
       this.cup = makeCup(lv.cup, meta.ball?.cup || lv.secs[lv.secs.length - 1].accent || '#ffb347');
       this.cull.push({ obj: this.cup.group, x: lv.cup.x, y: lv.cup.y, r: 1.5, on: false });
+    }
+
+    // E-08 创意片头片尾：片头「音乐盒」外壳（装饰，不改球/拍点），片尾收藏杯汇聚光（只叠加视觉）。
+    const introOutroMode = normalizeIntroOutroMode(meta.introOutro);
+    this.introBox = null;
+    if (introOutroMode !== 'off' && lv.gate) {
+      this.introBox = makeIntroMusicBox(lv.gate.x, lv.gate.y, meta.secs?.[0]?.accent || '#ffb347');
+      this.cull.push({ obj: this.introBox.group, x: lv.gate.x, y: lv.gate.y, r: 1.6, on: false });
+    }
+    this.outroRing = null;
+    if (introOutroMode !== 'off' && lv.cup) {
+      this.outroRing = makeOutroConverge(lv.cup, meta.ball?.cup || lv.secs[lv.secs.length - 1].accent || '#ffb347');
+      this.cull.push({ obj: this.outroRing.group, x: lv.cup.x, y: lv.cup.y, r: 1.8, on: false });
     }
 
     // 文字
@@ -744,7 +786,8 @@ export class Stage {
     lv.secs.forEach((s, k) => this.secFx[k].forEach(({ layers }) => { for (const l in layers) need[l] = Math.max(need[l] || 0, layers[l] * s.fxAmt); }));
     for (const type in need) {
       const cfg = AMBIENT[type], rnd = mulberry32(type.length * 7919 + type.charCodeAt(0) * 31 + 13);
-      const items = Array.from({ length: Math.ceil(cfg.n * clamp(need[type], 1, 1.5)) }, () => {
+      const itemCount = Math.max(1, Math.round(Math.ceil(cfg.n * clamp(need[type], 1, 1.5)) * this.quality.particleScale));
+      const items = Array.from({ length: itemCount }, () => {
         const m = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: this.tex[cfg.tex], color: cfg.color, transparent: true, depthWrite: false, opacity: 0 }));
         m.visible = false; m.renderOrder = type === 'drip' ? 0.5 : 6;      // 水痕画在贴纸和字的下面
         scene.add(m);
@@ -794,6 +837,25 @@ export class Stage {
     this.fxQuad.position.set(this.W / 2, this.H / 2, -1);
   }
 
+  setQuality(plan = {}) {
+    this.quality = {
+      tier: String(plan.tier || 'full'),
+      pixelRatio: Number(plan.pixelRatio) > 0 ? Number(plan.pixelRatio) : 2,
+      shadowSize: Number(plan.shadowSize) > 0 ? Number(plan.shadowSize) : 2048,
+      particleScale: Number(plan.particleScale) > 0 ? Math.min(1, Number(plan.particleScale)) : 1,
+      reflection: plan.reflection !== false,
+    };
+    if (this.sun?.shadow) {
+      this.sun.shadow.mapSize.set(this.quality.shadowSize, this.quality.shadowSize);
+      if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    }
+    const envMul = this.quality.reflection ? 1 : 0.4;
+    for (const b of this.balls || []) {
+      if (b?.mat) b.mat.envMapIntensity = (b.mat.userData?.baseEnvMapIntensity ?? 3) * envMul;
+    }
+    return { ...this.quality };
+  }
+
   resize(w, h, dpr = 1) {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
@@ -822,7 +884,8 @@ export class Stage {
         if (state) {
           b.group.position.set(state.x, state.y, state.z);
           b.spin.rotation.z = state.spin;
-          b.mat.emissiveIntensity = .2 + .56 * state.energy;
+          const materialDef = lv.meta.ball?.material || null;
+          b.mat.emissiveIntensity = (materialDef?.surface?.emissiveIntensity ?? .55) + (materialDef?.surface?.pulse ?? .56) * state.energy;
         }
         continue;
       }
@@ -848,15 +911,31 @@ export class Stage {
     if (fxs.bolt > 0.003) wc.lerp(WHITE, 0.3 * Math.min(1, fxs.bolt));      // 闪电：整面墙亮一下
     this.wallMat.color.copy(wc);
     this.scene.background.copy(wc);
-    this.sun.intensity = 1.9 * light * (1 + 1.5 * fxs.bolt);
-    this.hemi.intensity = 0.9 * (0.6 + 0.4 * light) * (1 + 0.9 * fxs.bolt);
+    // E-07 音乐驱动环境：只对环境光与星点做有界叠加，不改墙色 / 弹道 / 命中。
+    const ambientMode = meta.musicAmbient || 'auto';
+    const energy = Array.isArray(lv.ensemble?.tracks) ? 0.5 : 0.35;
+    const band = fxs.bolt > 0.02 ? 0.6 : 0.2;
+    const ambientBoost = ambientMode === 'off' ? 0 : Math.min(0.22, ambientMode === 'soft' ? 0.1 : (energy * 0.6 + band * 0.4) * 0.22);
+    const ambientLight = ambientMode === 'off' ? 1 : Math.max(0.9, Math.min(1.12, 1 + ambientBoost * 0.12));
+    this.sun.intensity = 1.9 * light * ambientLight * (1 + 1.5 * fxs.bolt);
+    this.hemi.intensity = 0.9 * (0.6 + 0.4 * light) * ambientLight * (1 + 0.9 * fxs.bolt);
 
     // 镜头：跟着平滑后的球走，慢慢左右晃；重拍轻轻推一下
     const frame = lv.ensemble ? lv.framingAt(t) : null;
     const [cx, cy] = frame ? [frame.x, frame.y] : lv.camAt(t);
     const co = meta.camera || {};
+    const director = lv.director?.camera || {};
+    const dirAnchors = Array.isArray(lv.director?.anchors) ? lv.director.anchors : [];
+    let dirAnchor = null;
+    for (const a of dirAnchors) {
+      if (typeof a?.t === 'number' && a.t <= t && (!dirAnchor || a.t > dirAnchor.t)) dirAnchor = a;
+    }
+    const dirAge = dirAnchor ? t - dirAnchor.t : 99;
+    const dirFade = dirAge >= 0 && dirAge <= .45 ? 1 - dirAge / .45 : 0;
+    const directorPitch = dirAnchor ? dirAnchor.pitch * dirFade : 0;
+    const directorPunch = dirAnchor ? dirAnchor.punch * dirFade : 0;
     const yaw = (co.yaw ?? 0.17) * Math.sin(this.sway[0] * t + 0.4) + v.yaw;
-    const pitch = (co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch;
+    const pitch = (co.pitch ?? 0.47) + (co.pitchSway ?? 0.08) * Math.sin(this.sway[1] * t + 1.3) + v.pitch + directorPitch;
     const roll = (co.roll ?? 0.05) * Math.sin(this.sway[2] * t + 2.2);
     // 冲击归属：取最近一次碰撞所属的那颗球；旋律球（melody=true）冲击强度 ×2，其余 ×1
     let punch = 0;
@@ -868,7 +947,7 @@ export class Stage {
       if (lv.ensemble) punch = frame.punchScale * co.punch * lv.groupAt(t).acc * Math.exp(-age / .11);
       else if (h.acc > 0.45) {
         const mul = ownerBall && ownerBall.melody ? 2 : 1;
-        punch = (co.punch ?? 0.014) * h.acc * mul * Math.exp(-age / 0.11);
+        punch = (co.punch ?? 0.014) * h.acc * mul * Math.exp(-age / 0.11) + directorPunch;
       }
     }
     // 多球视距适度拉远：dist = base × (1 + 0.10 × (ballCount − 1))；N=1 系数为 1，与旧版一致
@@ -926,6 +1005,20 @@ export class Stage {
       for (const p of list) if (p.cull.on && !p.hit.fixed) p.group.rotation.z = p.theta + (sway ? sway * 0.045 * Math.sin(t * (3.2 + 2 * p.hit.r2) + p.hit.r1 * 40) : 0);
     }
 
+    // E-05 机关连锁：最近一小段时间内的真实命中密度带动相邻机关；密集段自动降低连锁强度。
+    const chainMode = meta.chain || 'auto';
+    let chainEnv = 0;
+    if (chainMode !== 'off') {
+      let recent = 0;
+      for (let i = Math.max(0, hi - 4); i <= hi; i++) {
+        const age = t - lv.hits[i].t;
+        if (age >= 0 && age < 0.5) recent += Math.exp(-age / 0.16);
+      }
+      const dense = recent >= 3.2;
+      const links = chainMode === 'soft' ? 1 : (dense ? 0 : (recent >= 1.8 ? 1 : 2));
+      chainEnv = Math.min(1, recent / 2.4) * (links === 0 ? 0.35 : 1) * (links === 2 ? 1 : 0.6);
+    }
+
     // 道具反应
     const active = [];
     const iA = Math.max(0, lv.hitBefore(t - 1.7) + 1), iB = hi;
@@ -960,6 +1053,21 @@ export class Stage {
         if (this.ballById.get(h.ball).lifeId !== h.lifeId) active.splice(i, 1);
       }
     }
+    // E-05：把连锁强度叠加到机关材质发光上（只放大发光，不改几何 / 弹道 / 命中时刻）。
+    if (chainEnv > 0.001) {
+      for (const list of [this.props, this.ghosts]) {
+        for (const p of list) {
+          if (!p.cull?.on) continue
+          p.group?.traverse?.((obj) => {
+            const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : []
+            for (const mat of mats) if (mat?.userData?.instrumentFx && Number.isFinite(mat.emissiveIntensity)) {
+              mat.emissiveIntensity = mat.emissiveIntensity * (1 + 0.8 * chainEnv) + 0.25 * chainEnv
+            }
+          })
+        }
+      }
+    }
+
     active.sort((m, n) => m.age - n.age);
     // 动态彩色 3D PointLight 照墙（plan.hitLight = true 时激活）
     for (let i = 0; i < this.hitLights.length; i++) {
@@ -1041,7 +1149,8 @@ export class Stage {
         m.position.set(h.x - h.nx * R, h.y - h.ny * R, ZB + 0.27);
         m.scale.setScalar((1.0 + 1.5 * (1 - (1 - ub) * (1 - ub))) * (0.8 + 0.45 * h.acc));
         m.material.color.copy(bb.color).lerp(WHITE, 0.25);
-        m.material.opacity = 0.62 * (1 - ub * ub) * (0.65 + 0.5 * h.acc);
+        const bbTrail = this._trailOf(this.ballById.get(h.ball) || {});
+        m.material.opacity = 0.62 * (1 - ub * ub) * (0.65 + 0.5 * h.acc) * (0.35 + 0.65 * bbTrail);
       }
     }
     for (; gi < this.afterglows.length; gi++) this.afterglows[gi].visible = false;
@@ -1086,6 +1195,9 @@ export class Stage {
     if (this.cup) {
       this.cup.update(t - lv.cup.tLand);
     }
+    // E-08 片头片尾演出：片头音乐盒随开场挡销淡入淡出；片尾收藏杯汇聚光在落杯后扩散。
+    if (this.introBox) this.introBox.update(t - lv.gate.t);
+    if (this.outroRing) this.outroRing.update(t - lv.cup.tLand);
     if (this.gate) this.gate.position.z = -(ZB + 0.5) * smooth(lv.gate.t - 0.14, lv.gate.t - 0.02, t);
 
     // 氛围粒子：位置都是 t 的纯函数，装在一个跟着镜头走的盒子里循环。风一律往左吹（和雨丝的斜向一致）
@@ -1124,7 +1236,8 @@ export class Stage {
           w = h = 0.2 + 0.14 * d; rot = t * (2 + 3 * d) + e * 6;
         } else if (type === 'spark' || type === 'star') {
           x = a * bw; y = b * BOXH; w = h = 0.12 + 0.2 * d; rot = t * 0.5 + e * 6;
-          op *= Math.pow(Math.max(0, Math.sin(t * (1.6 + 2 * c) + e * 6)), 2);
+          const twinkle = ambientMode === 'off' ? 1 : Math.max(0.55, Math.min(1.35, 1 + ambientBoost * 1.6));
+          op *= Math.pow(Math.max(0, Math.sin(t * (1.6 + 2 * c) + e * 6)), 2) * twinkle;
         } else if (type === 'note' || type === 'heart' || type === 'bubble') {
           x = a * bw + 0.35 * Math.sin(t * (0.7 + d) + e * 6); y = b * BOXH + (0.45 + 0.4 * c) * t;
           w = h = 0.2 + 0.12 * d; rot = 0.3 * Math.sin(t + e * 6);

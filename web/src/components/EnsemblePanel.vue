@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { normalizeScore } from '../render/ensemblePlan.js'
+import { parseMidiToEvents } from '../render/midiImport.js'
 import { ensembleLifeAt } from '../render/ensembleLives.js'
 
 const props = defineProps({
@@ -80,7 +81,15 @@ async function importScore(ev) {
   pendingScore.value = null
   warning.value = ''
   try {
-    if (file.size > 1024 * 1024) throw Error('文件超过 1 MB，请精简后再试')
+    if (file.size > 2 * 1024 * 1024) throw Error('文件超过 2 MB，请精简后再试')
+    if (/\.midi$/i.test(file.name) || file.type === 'audio/midi') {
+      const parsed = parseMidiToEvents(await file.arrayBuffer(), { durationMs: props.duration })
+      const events = normalizeScore(parsed.events, props.duration)
+      const ids = [...new Set(events.map(e => e.trackId))]
+      if (!import.meta.env.DEV && ids.length > 2) throw Error('当前最多展示两轨，请先分组或选择轨道。未导入 ' + ids.join('、'))
+      pendingScore.value = { rows: events, ids, count: events.length, meta: parsed.meta }
+      return
+    }
     const text = await file.text()
     if (revision !== fileRevision) return
     const raw = JSON.parse(text)
@@ -151,7 +160,7 @@ function applyScore() {
     <details>
       <summary>导入多轨事件表</summary>
       <p>选择与原曲同步的 JSON 数组。每项需含 trackId 和 tMs（毫秒），可选 endMs、strength（0–1）、eventId。可用轨道为 lead、backing、harmony 和 drums。同轨同刻的和弦合并。</p>
-      <input type="file" accept=".json" aria-label="导入多轨事件表" @change="importScore">
+      <input type="file" accept=".json,.mid,.midi" aria-label="导入多轨事件表" data-testid="ensemble-midi" @change="importScore">
       <div v-if="pendingScore" class="controls" role="group" aria-label="核对多轨事件">
         <p>将用 {{ pendingScore.ids.join('、') }} 共 {{ pendingScore.count }} 个事件驱动画面，保留原曲。确认后替换当前事件表。</p>
         <button type="button" data-testid="ensemble-confirm-import" @click="applyScore">确认导入</button>

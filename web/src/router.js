@@ -9,6 +9,10 @@ const Composer = () => import('./pages/Composer.vue')
 const Editor = () => import('./pages/Editor.vue')
 const Gallery = () => import('./pages/Gallery.vue')
 const Drop = () => import('./pages/Drop.vue')
+const Remix = () => import('./pages/Remix.vue')
+const Profile = () => import('./pages/Profile.vue')
+const Challenges = () => import('./pages/Challenges.vue')
+const TemplateMarket = () => import('./pages/TemplateMarket.vue')
 const AuthCallback = () => import('./pages/AuthCallback.vue')
 const AuthPopup = () => import('./pages/AuthPopup.vue')
 const PointsPage = () => import('./pages/PointsPage.vue')
@@ -29,6 +33,13 @@ const router = createRouter({
     { path: '/gallery', component: Gallery },
     // 3D 纸墙编排台（默认）：新作品的生成、试听、对位校准、导出都在这里
     { path: '/drop/:id', component: Drop, props: true },
+    { path: '/remix/:code', component: Remix, props: true },
+    // E-26 创作者主页：当前访客的公开作品列表
+    { path: '/profile', component: Profile },
+    // E-29 每周主题挑战：当前主题 + 投稿入口
+    { path: '/challenges', component: Challenges },
+    // E-30 模板市场：站内精选模板 + 本机收藏模板
+    { path: '/templates', component: TemplateMarket },
     // 账号登录回调（平台回跳携带 code/state；页面内完成换票与归并）
     { path: '/auth/callback', component: AuthCallback },
     // 微信登录弹窗启动页（生成 state 并跳转平台登录页）

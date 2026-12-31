@@ -23,6 +23,65 @@ const createdBatch = ref(null)
 const granting = ref(false)
 const actingVoucherId = ref('')
 const copying = ref(false)
+const themes = ref([])
+const themeForm = reactive({ title: '', description: '', scene: '', startAt: '', endAt: '', coverUrl: '' })
+const themeBusy = ref(false)
+
+async function loadThemes() {
+  try {
+    const r = await api.challenges.list()
+    themes.value = r.recent || []
+  } catch { themes.value = [] }
+}
+
+async function createTheme() {
+  if (themeBusy.value) return
+  const title = themeForm.title.trim()
+  const start = Date.parse(themeForm.startAt)
+  const end = Date.parse(themeForm.endAt)
+  if (!title) { toast('请填写主题标题', 'error'); return }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) { toast('请填写有效的起止时间（结束须晚于开始）', 'error'); return }
+  themeBusy.value = true
+  errorText.value = ''
+  try {
+    const res = await api.challengeOps.createTheme({
+      title,
+      description: themeForm.description.trim(),
+      scene: themeForm.scene.trim(),
+      startAt: start,
+      endAt: end,
+      coverUrl: themeForm.coverUrl.trim() || undefined,
+    }, secret.value)
+    toast('主题已发布', 'success')
+    themeForm.title = ''
+    themeForm.description = ''
+    themeForm.scene = ''
+    themeForm.startAt = ''
+    themeForm.endAt = ''
+    themeForm.coverUrl = ''
+    await loadThemes()
+  } catch (e) {
+    errorText.value = friendlyError(e, '发布主题失败')
+    toast(errorText.value, 'error')
+  } finally {
+    themeBusy.value = false
+  }
+}
+
+async function endTheme(id) {
+  if (themeBusy.value) return
+  themeBusy.value = true
+  try {
+    await api.challengeOps.endTheme(id, secret.value)
+    toast('主题已结束投稿', 'success')
+    await loadThemes()
+  } catch (e) {
+    errorText.value = friendlyError(e, '结束主题失败')
+    toast(errorText.value, 'error')
+  } finally {
+    themeBusy.value = false
+  }
+}
 
 const voucherForm = reactive({ points: 20, count: 1, maxUses: 1, expiresAt: '', note: '' })
 const grantForm = reactive({ owner: '', points: 10, requestId: '', note: '' })
@@ -214,6 +273,7 @@ onMounted(async () => {
   } catch { /* 忽略隐私模式 */ }
   if (!grantForm.requestId) grantForm.requestId = newRequestId()
   if (secret.value) await loadDashboard()
+  await loadThemes()
 })
 </script>
 
@@ -372,6 +432,31 @@ onMounted(async () => {
           <label class="wide"><span>备注（可选）</span><input v-model="grantForm.note" type="text" maxlength="200" placeholder="如：客诉补偿 / 活动奖励" data-testid="ops-grant-note" /></label>
           <button type="submit" class="btn-buy" :disabled="granting" data-testid="ops-grant-submit">{{ granting ? '发放中…' : '确认发放' }}</button>
         </form>
+      </section>
+
+      <!-- 每周主题挑战发布（E-29） -->
+      <section class="ops-section" data-testid="ops-theme-section">
+        <h2>每周主题挑战</h2>
+        <p class="ops-sub">发布当前主题（起止时间窗内接受投稿）；结束主题即不再接受新投稿，历史保留。</p>
+        <form class="ops-grid-form" data-testid="ops-theme-form" @submit.prevent="createTheme">
+          <label><span>主题标题</span><input v-model="themeForm.title" type="text" maxlength="60" required placeholder="如：云端音乐盒" data-testid="ops-theme-title" /></label>
+          <label><span>场景标签（可选）</span><input v-model="themeForm.scene" type="text" maxlength="40" placeholder="云端音乐盒 / 赛博都市 …" data-testid="ops-theme-scene" /></label>
+          <label><span>开始时间</span><input v-model="themeForm.startAt" type="datetime-local" required data-testid="ops-theme-start" /></label>
+          <label><span>结束时间</span><input v-model="themeForm.endAt" type="datetime-local" required data-testid="ops-theme-end" /></label>
+          <label class="wide"><span>主题描述（可选）</span><input v-model="themeForm.description" type="text" maxlength="500" placeholder="围绕哪一种场景或材质创作" data-testid="ops-theme-desc" /></label>
+          <label class="wide"><span>封面地址（可选）</span><input v-model="themeForm.coverUrl" type="text" maxlength="512" placeholder="https://…" data-testid="ops-theme-cover" /></label>
+          <button type="submit" class="btn-buy" :disabled="themeBusy" data-testid="ops-theme-submit">{{ themeBusy ? '发布中…' : '发布主题' }}</button>
+        </form>
+
+        <div v-if="themes.length" class="ops-theme-list">
+          <div v-for="t in themes" :key="t.id" class="ops-theme-item" :class="{ open: t.open }">
+            <div class="ops-theme-main">
+              <b>{{ t.title }}</b>
+              <span class="muted">{{ t.open ? '进行中 · ' : '已结束 · ' }}{{ t.scene || '未标注场景' }}</span>
+            </div>
+            <button v-if="t.open" type="button" class="btn-mini danger" :disabled="themeBusy" data-testid="ops-theme-end" @click="endTheme(t.id)">结束投稿</button>
+          </div>
+        </div>
       </section>
 
       <!-- 审计日志 -->

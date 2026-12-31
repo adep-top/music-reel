@@ -8,6 +8,8 @@
 //     POST /api/share/close             body { code }   → 关闭（status=revoked，旧链接进 410 页）
 //     GET  /api/share/by-video/:videoId 读取当前作品分享状态
 //     POST /api/share/<code>/cover      multipart jpeg → 上传分享封面（落 shares/<code>.jpg，公共对象）
+//     GET  /api/share/<code>/remix-info 公开返回可复制的画风摘要（不返回 owner / 原歌曲 / 私有校准）
+//     POST /api/share/<code>/remix      用当前访客自己的音频创建同款视觉草稿
 //
 // 口径：
 // - code 为 crypto 随机 8 位，去掉易混字符 0/O/1/l/I，不含 owner 任何标识；video_id 唯一。
@@ -15,7 +17,7 @@
 // - 页面 HTML 与响应体绝不出现 owner / visitor id / 昵称 / 邮箱 / account_ref。
 // - 分享页响应 `Cache-Control: no-store`：关闭后立刻生效，不被缓存住旧内容。
 import {
-  now, jsonParseSafe, normalizeText, pathSegments,
+  genId, now, jsonParseSafe, normalizeText, pathSegments,
   visitorRequiredResp, notFoundResp, toStoredUrl, fromStoredUrl,
 } from './_shared/util'
 import { resolveIdentity, SESSION_INVALID, sessionInvalidResp } from './_shared/identity'
@@ -95,6 +97,125 @@ function cacheBust(url: string | null, version: unknown): string | null {
   return `${url}${sep}v=${v}`
 }
 
+const REMIX_TEMPLATES = new Set(['mist', 'wind', 'marble', 'marbleGlass', 'marbleFrost', 'clean', 'neon', 'film', 'stage'])
+const REMIX_PALETTES = new Set(['pink', 'mint', 'sunset', 'night'])
+const REMIX_PARTICLE_KINDS = new Set(['leaf', 'bubble', 'glow'])
+const REMIX_LAYOUTS = new Set(['stagger', 'center'])
+const REMIX_LYRIC_MODES = new Set(['cards', 'plain', 'none'])
+const REMIX_SPLITS = new Set(['auto', 'count', 'bands'])
+const REMIX_ENSEMBLE_INPUTS = new Set(['mix', 'relay'])
+const REMIX_SCHEMES = new Set(['calm', 'ensemble', 'neon'])
+
+function remixObj(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function remixNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback
+}
+
+function remixColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback
+}
+
+function remixString(value: unknown, fallback: string, maxLen = 48): string {
+  return typeof value === 'string' && value.length <= maxLen ? value : fallback
+}
+
+function remixEnsemble(source: Record<string, unknown>): Record<string, unknown> {
+  const settings: Record<string, unknown> = {
+    enabled: false, relay: false, input: 'mix', maxTracks: 2,
+    edits: {}, sound: false, gains: {},
+  }
+  if (source.enabled === true && REMIX_ENSEMBLE_INPUTS.has(String(source.input))) {
+    settings.enabled = true
+    settings.relay = source.relay === true
+    settings.input = String(source.input)
+    settings.maxTracks = source.maxTracks === 4 || source.maxTracks === 3 ? source.maxTracks : 2
+  }
+  if (source.sound === true) {
+    settings.sound = true
+    const gains = remixObj(source.gains)
+    const safeGains: Record<string, number> = {}
+    for (const [key, value] of Object.entries(gains)) {
+      if (key.length <= 64 && Number.isFinite(Number(value))) safeGains[key] = remixNumber(value, 0.55, 0, 1)
+    }
+    settings.gains = safeGains
+  }
+  return settings
+}
+
+/** 只复制公开视觉与编排策略；歌词 / 相位 / 段落 / 手工合奏校对 / 原歌曲一律不复制。 */
+function remixConfig(sourceRaw: unknown): Record<string, unknown> {
+  const source = remixObj(sourceRaw)
+  const bg = remixObj(source.background)
+  const particles = remixObj(source.particles)
+  const card = remixObj(source.card)
+  const text = remixObj(source.text)
+  const ball = remixObj(source.ball)
+  const drop = remixObj(source.drop)
+  const bands = Array.isArray(drop.disabledBands)
+    ? [...new Set(drop.disabledBands.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n < 4))]
+    : []
+  return {
+    stage: 'drop',
+    scheme: REMIX_SCHEMES.has(String(source.scheme)) ? String(source.scheme) : 'ensemble',
+    template: REMIX_TEMPLATES.has(String(source.template)) ? String(source.template) : 'marbleFrost',
+    palette: REMIX_PALETTES.has(String(source.palette)) ? String(source.palette) : 'pink',
+    background: { kind: 'gradient', color: remixColor(bg.color, '#2b2740'), mist: remixNumber(bg.mist, 0.55, 0, 1) },
+    particles: {
+      enabled: particles.enabled === true,
+      kind: REMIX_PARTICLE_KINDS.has(String(particles.kind)) ? String(particles.kind) : 'leaf',
+      count: Math.round(remixNumber(particles.count, 18, 0, 120)),
+      speed: remixNumber(particles.speed, 1, 0.1, 3),
+    },
+    card: {
+      radius: remixNumber(card.radius, 22, 0, 40),
+      alpha: remixNumber(card.alpha, 0.28, 0, 1),
+      blur: remixNumber(card.blur, 14, 0, 40),
+      rotate: remixNumber(card.rotate, 6, -20, 20),
+      layout: REMIX_LAYOUTS.has(String(card.layout)) ? String(card.layout) : 'stagger',
+      swing: remixNumber(card.swing, 5, 0, 20),
+    },
+    text: {
+      size: Math.round(remixNumber(text.size, 44, 18, 120)),
+      color: remixColor(text.color, '#ffffff'),
+      stroke: text.stroke !== false,
+      scatter: text.scatter === true,
+    },
+    ball: { enabled: ball.enabled !== false, size: Math.round(remixNumber(ball.size, 160, 60, 260)) },
+    lyricMode: REMIX_LYRIC_MODES.has(String(source.lyricMode)) ? String(source.lyricMode) : 'cards',
+    drop: {
+      style: remixString(drop.style, 'auto', 48),
+      autoStyle: remixString(drop.autoStyle, 'default', 48),
+      split: REMIX_SPLITS.has(String(drop.split)) ? String(drop.split) : 'auto',
+      balls: Number.isInteger(Number(drop.balls)) && Number(drop.balls) >= 1 && Number(drop.balls) <= 6 ? Number(drop.balls) : null,
+      disabledBands: bands,
+      ensemble: remixEnsemble(drop.ensemble),
+    },
+  }
+}
+
+function remixInfo(configRaw: unknown): Record<string, unknown> {
+  const config = remixConfig(configRaw)
+  const drop = remixObj(config.drop)
+  const ensemble = remixObj(drop.ensemble)
+  return {
+    scheme: config.scheme,
+    template: config.template,
+    palette: config.palette,
+    style: drop.style,
+    split: drop.split,
+    balls: drop.balls,
+    ensembleEnabled: ensemble.enabled === true,
+    ensembleRelay: ensemble.relay === true,
+    soundEnabled: ensemble.sound === true,
+  }
+}
+
 function headerOf(headers: unknown, name: string): string {
   if (!headers) return ''
   const get = (headers as { get?: (k: string) => string | null }).get
@@ -170,6 +291,20 @@ function jsonResp(status: number, body: Record<string, unknown>) {
   return { __adepHttp: { status, headers: { 'content-type': 'application/json; charset=utf-8' }, body } }
 }
 
+function publicJsonResp(status: number, body: Record<string, unknown>) {
+  return {
+    __adepHttp: {
+      status,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex',
+      },
+      body,
+    },
+  }
+}
+
 function htmlResp(status: number, html: string) {
   return {
     __adepHttp: {
@@ -222,13 +357,14 @@ function snapshotMeta(videoRow: Record<string, unknown>, songRow: Record<string,
  * coverUrl 为已规范化封面直链；singleUrl 为单文件成片直链（分片为 null）；
  * partUrls 为分片逐片直链（单文件为 null）；cacheKey 为作品行 updated_at（媒体缓存击穿串）。
  */
-function renderSharePage(
+export function renderSharePage(
   share: Record<string, unknown>,
   origin: string,
   coverUrl: string | null,
   singleUrl: string | null,
   partUrls: string[] | null,
   cacheKey: unknown,
+  embed = false,
 ): string {
   const title = esc(share.title_snapshot)
   const meta = jsonParseSafe<Meta>(share.meta_json, { durationMs: null, durationApprox: false, lines: 0, chars: 0, beats: 0 })
@@ -263,12 +399,22 @@ function renderSharePage(
     // 分片成片：逐片下载全量列出，禁止把 part0 当完整成片；浏览器内不做 MSE 拼播
     const items = bustedParts.map((u, i) =>
       `<li><a class="btn dl" href="${esc(u)}" download>下载分片 ${i + 1}/${bustedParts.length}</a></li>`).join('')
+    // 作品嵌入场景不依赖 JS 也能逐片下载；embed 模式下追加一个可选的「浏览器内播放」入口，
+    // 客户端把全部分片按序 concat 成 blob 再交给 <video>，避免服务端拼片。云函数只列片，不读正文。
+    const playBtn = embed
+      ? `<button type="button" class="btn play" id="share-play" data-parts="${bustedParts.map(esc).join(',')}">${bustedParts.length} 段 · 浏览器内播放</button>`
+      : ''
+    const partsScript = embed
+      ? `<script>(function(){var b=document.getElementById('share-play');if(!b)return;var urls=b.getAttribute('data-parts').split(',').filter(Boolean);var v=document.createElement('video');v.controls=true;v.playsInline=true;v.className='player';v.preload='auto';b.replaceWith(v);var p=document.createElement('p');p.className='note';p.textContent='正在加载分片…';v.parentNode.insertBefore(p,v);var chunks=[];var i=0;function next(){if(i>=urls.length){v.src=URL.createObjectURL(new Blob(chunks,{type:'video/mp4'}));p.textContent='分片就绪，正在播放';v.play().catch(function(){});return}fetch(urls[i],{mode:'cors'}).then(function(r){if(!r.ok)throw new Error('分片加载失败');return r.blob()}).then(function(blob){chunks.push(blob);i++;next()}).catch(function(){p.textContent='浏览器内播放失败，请改为下载全部分片。'})}next()})()</script>`
+      : ''
     mediaBlock = `
       <p class="note">这支 MV 由多段分片组成，浏览器内不直接播放，请依次下载全部分片。</p>
       <ol class="parts">${items}</ol>`
+    mediaBlock = mediaBlock.replace('</ol>', `</ol>${playBtn}${partsScript}`)
   } else {
     mediaBlock = `<p class="note">暂时没有可播放的成片。</p>`
   }
+  const remixUrl = `${origin}/#/remix/${esc(share.code)}`
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -307,6 +453,7 @@ ${ogVideo ? `<meta property="og:video" content="${ogVideo}">
     touch-action: manipulation; }
   .btn:active { transform: scale(.98); filter: brightness(.94); }
   .btn.dl { margin-top: 14px; }
+  .btn.remix { margin-top: 18px; width: 100%; }
   .parts { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
   .parts .btn { margin-top: 0; }
   .foot { margin-top: 22px; font-size: 12px; opacity: .55; text-align: center; }
@@ -320,6 +467,7 @@ ${ogVideo ? `<meta property="og:video" content="${ogVideo}">
     <h1>${title}</h1>
     <div class="chips">${chips}</div>
     ${mediaBlock}
+    <a class="btn remix" href="${remixUrl}">用我的音乐做同款</a>
     <div class="foot">回到 <a href="${origin}/">首页</a> · 本站作品由创作者生成并公开分享</div>
   </div>
 </body>
@@ -400,7 +548,54 @@ export default async function share(ctx: AdepContext) {
       ? (await Promise.all(media.partUrls.map((p) => resolvePublicUrl(ctx, p, origin)))).filter((u): u is string => !!u)
       : null
     // 媒体缓存击穿串取作品行 updated_at：重导后 updated_at 变 → 媒体 URL 变 → 浏览器/CDN 必然 miss
-    return htmlResp(200, renderSharePage(row, origin, coverUrl, singleUrl, partUrls, video.updated_at))
+    // 作品嵌入：embed=1 时分片成片追加「浏览器内播放」入口（客户端 concat 分片，不依赖服务端拼片）；普通分享页保持只读下载。
+    // 入口：分享弹层给分片作品自动加 ?embed=1；也兼容 x-share-embed: 1 头。
+    const embedQuery = typeof ctx.query?.embed === 'string' ? ctx.query.embed.trim() : ''
+    const embed = embedQuery === '1' || headerOf(ctx.headers, 'x-share-embed') === '1'
+    return htmlResp(200, renderSharePage(row, origin, coverUrl, singleUrl, partUrls, video.updated_at, embed))
+  }
+
+  // ---------- 公开做同款摘要：只返回可见风格摘要，不返回归属、原歌曲与私有校准 ----------
+  if (ctx.method === 'GET' && CODE_RE.test(segs[0] || '') && segs[1] === 'remix-info') {
+    const row = await db.where('code', segs[0]).first()
+    if (!row || row.status !== 'active') return notFoundResp()
+    const video = await videos.where('id', row.video_id).first()
+    if (!video) return notFoundResp()
+    return publicJsonResp(200, {
+      ok: true,
+      title: normalizeText(String(row.title_snapshot || '未命名 MV')),
+      remix: remixInfo(jsonParseSafe(video.config_json, {})),
+    })
+  }
+
+  // ---------- E-26 创作者主页：当前访客的公开作品列表（访客隔离，只返主动公开且成片可用） ----------
+  if (ctx.method === 'GET' && segs[0] === 'public-works') {
+    const identity = await resolveIdentity(ctx)
+    if (identity === SESSION_INVALID) return sessionInvalidResp()
+    const owner = identity.owner
+    if (!owner) return visitorRequiredResp()
+    const limit = Math.max(1, Math.min(24, Math.floor(Number(segs[1]) || 12)))
+    const offset = Math.max(0, Math.floor(Number(segs[2]) || 0))
+    const shareRows = await db.where('owner', owner).order('created_at', 'desc').limit(limit + offset).get()
+    const rows = (shareRows || []).filter((r) => r.status === 'active')
+      .slice(offset, offset + limit)
+      .map(async (r) => {
+        const video = await videos.where('id', r.video_id).first()
+        if (!video) return null
+        const media = currentMedia(video)
+        if (!media.singleUrl && !media.partUrls) return null
+        const meta = jsonParseSafe<Meta>(r.meta_json, { durationMs: null, durationApprox: false, lines: 0, chars: 0, beats: 0 })
+        const coverUrl = await resolvePublicUrl(ctx, r.cover_url || video.cover_url, originOf(ctx))
+        return {
+          code: String(r.code || ''),
+          title: normalizeText(String(r.title_snapshot || video.title || '未命名 MV')),
+          coverUrl,
+          durationMs: meta.durationMs,
+          shareUrl: `${originOf(ctx)}/api/share/${r.code}`,
+        }
+      })
+    const items = (await Promise.all(rows)).filter((x): x is NonNullable<typeof x> => !!x)
+    return publicJsonResp(200, { ok: true, total: items.length, items })
   }
 
   // ---------- 以下为作者侧接口，必须有归属 ----------
@@ -421,10 +616,12 @@ export default async function share(ctx: AdepContext) {
     const video = await ownedVideo(segs[1])
     if (!video) return notFoundResp()
     const row = await db.where('video_id', segs[1]).first()
-    if (!row || row.status !== 'active') return jsonResp(200, { ok: true, shared: false })
+    if (!row || row.status !== 'active') return jsonResp(200, { ok: true, shared: false, coverUrl: null })
     return jsonResp(200, {
       ok: true, shared: true, code: row.code,
       url: `${originOf(ctx)}/api/share/${row.code}`,
+      coverUrl: await resolvePublicUrl(ctx, row.cover_url, originOf(ctx)),
+      parts: parsePartsRow(video).parts,
     })
   }
 
@@ -509,9 +706,41 @@ export default async function share(ctx: AdepContext) {
       visibility: 'public',
       contentType: isJpg ? 'image/jpeg' : (file.type || 'image/jpeg'),
     })
-    const coverUrl = toStoredUrl((await ctx.cloud.storage.getUrl(cpath)).url)
-    await db.where('code', code).update({ cover_url: coverUrl })
+    // 同路径替换会命中 1h fresh 副本；封面 URL 本体带上传时刻击穿串，公开页再叠作品 updated_at。
+    const coverStored = cacheBust(toStoredUrl((await ctx.cloud.storage.getUrl(cpath)).url), now())
+    await db.where('code', code).update({ cover_url: coverStored })
+    const coverUrl = await resolvePublicUrl(ctx, coverStored, originOf(ctx))
     return jsonResp(200, { ok: true, coverUrl })
+  }
+
+  // ---------- POST /api/share/<code>/remix —— 当前访客用自己的歌曲创建同款视觉草稿 ----------
+  if (ctx.method === 'POST' && CODE_RE.test(segs[0] || '') && segs[1] === 'remix') {
+    const code = segs[0]
+    const row = await db.where('code', code).first()
+    if (!row || row.status !== 'active') return notFoundResp()
+    const source = await videos.where('id', row.video_id).first()
+    if (!source) return notFoundResp()
+    const body = (ctx.body ?? {}) as { songId?: string; title?: string }
+    const songId = String(body.songId || '')
+    const song = songId ? await songs.where('id', songId).first() : null
+    if (!song || song.visitor_id !== owner) {
+      return jsonResp(404, { ok: false, error: 'SONG_NOT_FOUND', message: '请先上传你的音乐，再做同款' })
+    }
+    const vid = genId()
+    const ts = now()
+    await videos.insert({
+      id: vid,
+      visitor_id: owner,
+      title: normalizeText(String(body.title || song.title || `${row.title_snapshot} 同款`)),
+      song_id: songId,
+      config_json: JSON.stringify(remixConfig(jsonParseSafe(source.config_json, {}))),
+      status: 'draft',
+      result_url: null,
+      cover_url: null,
+      created_at: ts,
+      updated_at: ts,
+    })
+    return jsonResp(200, { ok: true, videoId: vid })
   }
 
   return { __adepHttp: { status: 405, body: { ok: false, error: 'METHOD_NOT_ALLOWED' } } }

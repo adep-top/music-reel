@@ -13,6 +13,8 @@ import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfi
 import { DEFAULT_AI_MUSIC_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 import { openDemoProject } from '../demo.js'
 import { preanalyzeAudioFile } from '../rhythm.js'
+import { clipAudioToWavFile, pickHighlightClips, shiftRhythmForClip } from '../render/highlightClips.js'
+import { SCHEME_PRESETS, applyScheme, normalizeScheme, schemePreset } from '../render/schemePresets.js'
 import { prefetchStickerPacks } from '../enginePrefetch.js'
 
 const route = useRoute()
@@ -216,6 +218,15 @@ const preRhythmLabel = computed(() => {
   return ''
 })
 
+// E-14：完整歌曲智能片段。候选在节拍预分析后生成；用户确认后客户端裁成独立 WAV，再上传建草稿。
+const highlights = ref([])
+const highlightBusy = ref(false)
+const highlightClipKey = ref('')
+const highlightClipProgress = ref(0)
+const highlightPreviewUrl = ref('')
+const highlightPreviewEl = ref(null)
+let highlightUrl = ''
+
 function startPreRhythm(f) {
   const token = ++preRhythmToken
   preRhythmState.value = 'analyzing'
@@ -238,6 +249,65 @@ function startPreRhythm(f) {
   })
   preRhythmPromise = p
   return p
+}
+
+function highlightCandidates() {
+  if (preRhythmState.value !== 'ok' || !preRhythm.value || !fileDurMs.value) return []
+  return pickHighlightClips({ rhythm: preRhythm.value, durationMs: fileDurMs.value })
+}
+
+function previewHighlight(item) {
+  const audio = highlightPreviewEl.value
+  if (!audio) return
+  audio.currentTime = Math.max(0, Number(item.startMs) / 1000)
+  audio.play().catch(() => {})
+}
+
+async function makeHighlightClip(item) {
+  const file = pickedFile.value
+  if (!file || highlightBusy.value) return
+  highlightBusy.value = true
+  highlightClipKey.value = item.key
+  highlightClipProgress.value = 0
+  uploadBusy.value = true
+  uploadPct.value = 0
+  setStatus(`正在裁剪${item.label}…`)
+  try {
+    const clipRhythm = shiftRhythmForClip(preRhythm.value, item.startMs, item.endMs)
+    const clipped = await clipAudioToWavFile(file, item.startMs, item.endMs, {
+      title: up.title || pickedFile.value?.name || item.label,
+    })
+    const durationMs = await audioDuration(clipped)
+    const { song: created } = await api.songs.uploadFile(clipped, { title: up.title, durationMs, rhythm: clipRhythm }, (done, total, info) => {
+      if (info?.phase === 'repack') return
+      const pct = Number(total) > 0 ? Math.round((done / total) * 100) : Number(done) || 0
+      highlightClipProgress.value = Math.max(highlightClipProgress.value, Math.min(100, pct))
+      uploadPct.value = highlightClipProgress.value
+      setStatus(`${item.label}上传中 ${highlightClipProgress.value}%`)
+    })
+    pendingVideoConfig = applyScheme({
+      renderLyrics: !!up.renderLyrics || !!up.genLyrics,
+      genLyrics: !!up.genLyrics,
+      autoLyrics: false,
+      stage: 'drop',
+      highlight: {
+        source: 'upload',
+        startMs: Math.round(Number(item.startMs) || 0),
+        endMs: Math.round(Number(item.endMs) || 0),
+        hits: Math.max(0, Math.round(Number(item.hits) || 0)),
+        label: item.label,
+      },
+    }, selectedScheme.value)
+    setStatus(`${item.label}草稿已创建，正在进入编排台…`, 'success')
+    const res = await api.videos.create({ title: created.title, songId: created.id, config: pendingVideoConfig })
+    router.push({ path: `/drop/${res.video.id}` })
+  } catch (err) {
+    setStatus(friendlyError(err, '精彩片段创建失败，请稍后重试'), 'error')
+  } finally {
+    highlightBusy.value = false
+    highlightClipKey.value = ''
+    uploadBusy.value = false
+  }
 }
 const demoBusy = ref(false)
 // R6-01 / R7-01 / R7-04 上传按钮/状态文案：
@@ -290,6 +360,7 @@ const ai = reactive({
 // 上传后的歌词默认策略（v3.17）：纯音乐默认「不自动生成歌词、不渲染歌词」，除非用户明确开启；
 // 用户自己填了歌词时自动打开「渲染歌词」（仍可手动关掉）。
 const up = reactive({ title: '', lyrics: '', genLyrics: false, renderLyrics: false })
+const selectedScheme = ref('ensemble')
 // 两个开关联动（v3.116）：打开「自动生成歌词」必然要渲染歌词；关掉「渲染歌词」则自动生成也失去意义。
 // 避免出现「生成开了、渲染没开」的互相矛盾配置（旧版进入纸墙后只看 renderLyrics，会静默不显示歌词）。
 watch(() => up.genLyrics, (v) => { if (v) up.renderLyrics = true })
@@ -418,13 +489,24 @@ function audioDuration(file) {
   })
 }
 
+function highlightRange(item) {
+  const fmt = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
+  return `${fmt(item.startMs)}–${fmt(item.endMs)}`
+}
+
 async function pickFile(f) {
   if (!f) return
   pickedFile.value = f
   uploadNotice.value = ''
-  // R8：解码本地 File + 节拍分析在后台并行开始（不等待、不阻塞选文件 / 上传按钮）
-  startPreRhythm(f)
+  if (highlightUrl) URL.revokeObjectURL(highlightUrl)
+  highlightUrl = URL.createObjectURL(f)
+  highlightPreviewUrl.value = highlightUrl
+  highlights.value = []
   fileDurMs.value = await audioDuration(f)
+  // R8：解码本地 File + 节拍分析在后台并行开始（不等待、不阻塞选文件 / 上传按钮）
+  startPreRhythm(f).then((rhythm) => {
+    if (rhythm?.beats?.length) highlights.value = highlightCandidates()
+  })
   setStatus('')
 }
 
@@ -447,6 +529,10 @@ function clearFile() {
   preRhythmState.value = 'idle'
   preRhythmBeats.value = 0
   preRhythm.value = null
+  highlights.value = []
+  highlightPreviewUrl.value = ''
+  if (highlightUrl) URL.revokeObjectURL(highlightUrl)
+  highlightUrl = ''
   if (fileInput.value) fileInput.value.value = ''
 }
 
@@ -625,7 +711,12 @@ async function upload(autoGenerate = false) {
       },
     )
     // 上传页的歌词开关随作品配置入库：默认两项都关（纯音乐：不生成歌词、不渲染歌词）
-    pendingVideoConfig = { renderLyrics: !!up.renderLyrics || !!up.genLyrics, genLyrics: !!up.genLyrics, autoLyrics: false, stage: 'drop' }
+    pendingVideoConfig = applyScheme({
+      renderLyrics: !!up.renderLyrics || !!up.genLyrics,
+      genLyrics: !!up.genLyrics,
+      autoLyrics: false,
+      stage: 'drop',
+    }, selectedScheme.value)
     showSong(created)
     if (autoGenerate) {
       // 一键生成：上传完成直接新建作品并进入编排台生成实时预览；不再自动导出/自动上传，用户确认效果后自己点「导出并保存」
@@ -643,7 +734,14 @@ async function upload(autoGenerate = false) {
 function showSong(created) {
   song.value = created
   clearGenFailure()
-  if (!pendingVideoConfig) pendingVideoConfig = { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
+  if (!pendingVideoConfig) {
+    pendingVideoConfig = applyScheme({
+      renderLyrics: true,
+      genLyrics: false,
+      autoLyrics: false,
+      stage: 'drop',
+    }, selectedScheme.value)
+  }
   endGen(true)
   aiBusy.value = false
   uploadBusy.value = false
@@ -665,7 +763,12 @@ function showSong(created) {
 
 async function goEditor() {
   try {
-    const config = pendingVideoConfig || { renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' }
+    const config = pendingVideoConfig || applyScheme({
+      renderLyrics: true,
+      genLyrics: false,
+      autoLyrics: false,
+      stage: 'drop',
+    }, selectedScheme.value)
     const res = await api.videos.create({ title: song.value.title, songId: song.value.id, config })
     router.push(`/drop/${res.video.id}`)
   } catch (err) {
@@ -705,6 +808,31 @@ onBeforeUnmount(() => {
         <button :class="{ active: mode === 'upload' }" role="tab" @click="switchMode('upload')">
           <Icon name="upload" :size="15" />上传音乐
         </button>
+      </div>
+
+      <!-- E-15：一首歌三种方案。卡片只是风格示意，选中后才创建唯一 WebGL 舞台。 -->
+      <div class="field-block scheme-block" data-testid="scheme-panel">
+        <span class="f-label">创作方案<small>三选一，进编排台后仍可调整</small></span>
+        <div class="scheme-grid" role="radiogroup" aria-label="创作方案">
+          <button
+            v-for="item in SCHEME_PRESETS"
+            :key="item.key"
+            type="button"
+            class="scheme-card"
+            :class="{ active: selectedScheme === item.key }"
+            :aria-checked="selectedScheme === item.key"
+            role="radio"
+            :data-testid="`scheme-${item.key}`"
+            @click="selectedScheme = normalizeScheme(item.key)"
+          >
+            <span class="scheme-preview" aria-hidden="true">
+              <i v-for="(color, index) in item.swatches" :key="color" :style="{ background: color, left: `${12 + index * 22}%` }"></i>
+            </span>
+            <b>{{ item.name }}</b>
+            <small>{{ item.desc }}</small>
+          </button>
+        </div>
+        <p class="hint">三个方案共用同一首歌、同一套歌词分词和真实拍点；只改画风与分球策略，不会创建多个预览舞台。</p>
       </div>
 
       <!-- AI 生成 -->
@@ -907,6 +1035,33 @@ onBeforeUnmount(() => {
             <template v-if="fileDurText">当前文件时长 {{ fileDurText }}。</template>
           </p>
           <p v-if="preRhythmLabel" class="hint pre-rhythm-hint" :data-state="preRhythmState" :style="preRhythmState === 'ok' ? 'color:#9be7c4' : 'color:#ffd9a8'">{{ preRhythmLabel }}</p>
+          <div v-if="highlights.length" class="note-card highlight-card" data-testid="highlight-panel">
+            <div class="guard-title">推荐精彩片段</div>
+            <p class="hint">先试听再确认；片段会裁成独立音频并创建草稿，不会自动导出。</p>
+            <audio
+              v-if="highlightPreviewUrl"
+              ref="highlightPreviewEl"
+              class="highlight-player"
+              :src="highlightPreviewUrl"
+              controls
+              preload="metadata"
+              data-testid="highlight-preview"
+            ></audio>
+            <div v-for="item in highlights" :key="item.key" class="highlight-row" data-testid="highlight-candidate">
+              <div class="highlight-main">
+                <b>{{ item.label }}</b>
+                <span>{{ highlightRange(item) }}</span>
+                <span>{{ item.hits }} 拍 · 强度 {{ Math.round(item.strength * 100) }}%</span>
+              </div>
+              <p class="hint tight">{{ item.reason }}</p>
+              <div class="highlight-actions">
+                <button type="button" class="btn sm" data-testid="highlight-preview-btn" @click="previewHighlight(item)">试听</button>
+                <button type="button" class="btn sm primary" :disabled="highlightBusy" data-testid="highlight-create" @click="makeHighlightClip(item)">
+                  {{ highlightClipKey === item.key ? `上传 ${highlightClipProgress}%` : '创建草稿' }}
+                </button>
+              </div>
+            </div>
+          </div>
           <p v-if="uploadNotice" class="hint" style="color:#9be7c4">{{ uploadNotice }}</p>
           <div v-if="frostVerdict && !frostVerdict.ok" class="note-card frost-guard" style="margin-top:10px;border-color:rgba(255,120,140,.32);color:#ffc9d0">
             <div class="guard-title">「弹珠落片 · 霜玻风铃」{{ frostVerdict.headline }}</div>
@@ -1094,6 +1249,20 @@ onBeforeUnmount(() => {
 .composer-main .field-block textarea { min-height: 86px; }
 .composer-main .field-block textarea.compact-tall { min-height: 96px; }
 .composer-main .field-block .hint { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; }
+.scheme-block { margin-bottom: 14px; }
+.scheme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 7px; }
+.scheme-card {
+  position: relative; min-height: 108px; padding: 10px; text-align: left; color: #f5f3ff;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14); border-radius: 14px;
+  cursor: pointer; overflow: hidden; transition: border-color .18s ease, transform .18s ease, background .18s ease;
+}
+.scheme-card:hover { transform: translateY(-2px); background: rgba(255,255,255,.09); }
+.scheme-card.active { border-color: rgba(143,212,255,.72); background: rgba(143,212,255,.13); }
+.scheme-preview { position: relative; display: block; height: 36px; border-radius: 9px; margin-bottom: 8px; background: rgba(0,0,0,.22); overflow: hidden; }
+.scheme-preview i { position: absolute; top: 38%; width: 13px; height: 13px; border-radius: 50%; box-shadow: 0 0 10px rgba(255,255,255,.24); }
+.scheme-card b { display: block; font-size: 13px; }
+.scheme-card small { display: block; margin-top: 3px; font-size: 11px; line-height: 1.4; color: rgba(255,255,255,.64); }
+.scheme-block .hint { margin-top: 8px; }
 .composer-main .chips-row { gap: 6px; margin-top: 7px; }
 .composer-main .chip { padding: 5px 11px; font-size: 12px; }
 .ai-pair-row { display: flex; gap: 12px; }
@@ -1134,6 +1303,15 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(20px) saturate(140%);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
 }
+
+.highlight-card { margin-top: 12px; border-color: rgba(143, 212, 255, .28); }
+.highlight-player { width: 100%; margin-top: 8px; }
+.highlight-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.highlight-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 13px; }
+.highlight-main b { font-size: 14px; }
+.highlight-main span { color: #d9d4ff; font-variant-numeric: tabular-nums; }
+.highlight-actions { display: flex; gap: 8px; margin-top: 8px; }
+.highlight-actions .btn { min-height: 38px; }
 
 /* 生成控制台：环形进度动画 + 阶段时间线 + 预计剩余时间 */
 .gen-console {
@@ -1195,6 +1373,8 @@ onBeforeUnmount(() => {
   .ai-form-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media (max-width: 760px) {
+  .scheme-grid { grid-template-columns: 1fr; }
+  .scheme-card { min-height: 92px; }
   .composer-layout { grid-template-columns: minmax(0, 1fr); }
   .head-pill { display: none; }
   /* 移动端表单较高：操作栏改为吸底常驻，首屏即可看到生成按钮与进度 */

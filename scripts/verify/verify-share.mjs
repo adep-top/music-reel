@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import share from '../../functions/share.ts'
+import { renderSharePage } from '../../functions/share.ts'
 
 let fails = 0
 const ok = (c, m) => { if (c) console.log('  ✓', m); else { fails++; console.error('  ✗', m) } }
@@ -255,9 +256,22 @@ console.log('\n== 5c. 媒体跟随最新导出 / 分片逐片下载 / 封面优�
   const dlChunk = [...htmlC.matchAll(/<a class="btn dl" href="([^"]+)"/g)].map((m) => m[1])
   ok(dlChunk.length === 3, `分片页下载入口数 == 片数（${dlChunk.length}/3）`)
   ok(!/<video/.test(htmlC), '分片页不挂播放器（part0 不当完整成片）')
+  ok(!/id="share-play"/.test(htmlC), '普通分片分享页默认不加浏览器内播放入口（保持只读下载口径）')
   ok(!/下载成片（分片）/.test(htmlC), '分片页不再把 part0 标为完整成片')
   ok(/下载分片 1\/3/.test(htmlC) && /下载分片 3\/3/.test(htmlC), '逐片列出 1/3…3/3')
   ok(!/og:video/.test(htmlC), '分片页不挂 og:video')
+  // 作品嵌入（embed=1）：分片页追加浏览器内播放入口，客户端按序 concat 分片成 blob 再播放；普通页保持只读下载。
+const embedShareRow = { code: 'ABCD1234', video_id: 'id_video001', owner: OWNER, status: 'active', title_snapshot: '深夜电台 MV', meta_json: '{}', media_json: '{}', created_at: 1700000000000, revoked_at: null }
+const embedHtml = renderSharePage(embedShareRow, 'https://adep.top', null, null, ['https://adep.top/files/vid.res.part0', 'https://adep.top/files/vid.res.part1'], 1798710000000, true)
+  ok(/id="share-play"/.test(embedHtml), 'embed=1 分片页出现浏览器内播放入口')
+  ok(/data-parts=/.test(embedHtml) && /part0/.test(embedHtml) && /part1/.test(embedHtml), 'embed 播放入口携带全部分片 URL（逐片 concat）')
+  ok(/Blob\(chunks/.test(embedHtml), 'embed 播放脚本按序 concat 分片为单一 blob（不拼服务端）')
+  ok(/浏览器内播放失败/.test(embedHtml), 'embed 播放失败回退提示改为下载全部分片')
+  // embed 入口同时支持 ?embed=1 查询串与 x-share-embed 头（分享弹层对分片作品自动带 ?embed=1）
+  const embedCall = resp(await call(dbC, { path: `/api/share/${openC.body.code}`, query: { embed: '1' }, headers: { host: 'music-reel.adep.top' } }))
+  ok(/id="share-play"/.test(embedCall.body), '?embed=1 查询串触发分片页浏览器内播放入口')
+  const embedHeaderCall = resp(await call(dbC, { path: `/api/share/${openC.body.code}`, headers: { host: 'music-reel.adep.top', 'x-share-embed': '1' } }))
+  ok(/id="share-play"/.test(embedHeaderCall.body), 'x-share-embed: 1 头同样触发分片页浏览器内播放入口')
   for (let i = 0; i < 3; i++) ok(dlChunk[i].includes(`id_chunk.res.part${i}`), `第 ${i + 1} 片直链在下载列表`)
 
   // 封面优先级：自定义 shares/ 封面 > 当前作品 cover_url > 快照封面
@@ -318,6 +332,84 @@ console.log('\n== 6. 未导出成片 → 拒绝开启 ==')
   ok(r.status === 400 && r.body.error === 'SHARE_NOT_EXPORTED', '草稿/未导出 → 400 SHARE_NOT_EXPORTED')
 }
 
+console.log('\n== 6b. 一键做同款：公开入口 / 白名单 / 归属隔离 ==')
+{
+  const PRIVATE_DROP = {
+    offsetMs: 1234, lineShifts: [1, 2], snap: false,
+    lyrics: [{ startMs: 1, text: '原作品歌词' }],
+    lyricsOrig: [{ startMs: 1, text: '原始歌词' }],
+    sections: [{ t: 1, title: '副歌' }],
+    style: 'aurora', autoStyle: 'crystal', split: 'bands', balls: 2,
+    disabledBands: [2, 2],
+    ensemble: { enabled: true, relay: false, input: 'score', maxTracks: 2,
+      edits: { events: [{ eventId: 'private' }] }, identity: { audioId: 'private-audio' },
+      score: [{ trackId: 'lead' }], sound: true, gains: { lead: 2, backing: 0.3 } },
+  }
+  const REMIX_VIDEO = {
+    ...VIDEO,
+    config_json: JSON.stringify({
+      scheme: 'calm',
+      template: 'marbleGlass', palette: 'night', lyricMode: 'plain',
+      background: { kind: 'image', imageUrl: 'songs/private.jpg', color: '#112233', mist: 9 },
+      particles: { enabled: true, kind: 'glow', count: 999, speed: 9 },
+      card: { radius: 99, alpha: 9, blur: 99, rotate: 99, layout: 'center', swing: 99 },
+      text: { size: 999, color: '#aabbcc', stroke: false, scatter: true },
+      ball: { enabled: true, size: 999 },
+      drop: PRIVATE_DROP,
+    }),
+  }
+  const db = makeDb({
+    videos: [REMIX_VIDEO],
+    songs: [
+      SONG,
+      { id: 'id_song_user1', visitor_id: OTHER, title: '我的新歌', duration_ms: 45000 },
+      { id: 'id_song_other', visitor_id: 'v_stranger_ccc333', title: '别人的歌' },
+    ],
+  })
+  const open = resp(await call(db, { method: 'POST', path: '/api/share/open', body: { videoId: REMIX_VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  const code = open.body.code
+  const page = resp(await call(db, { path: `/api/share/${code}`, headers: { host: 'music-reel.adep.top' } }))
+  ok(page.body.includes('用我的音乐做同款') && page.body.includes(`/#/remix/${code}`), '公开分享页含做同款入口')
+  ok(!/@[a-z0-9.-]+\.[a-z]{2,}/i.test(page.body), '做同款入口不引入邮箱泄漏')
+
+  const info = resp(await call(db, { path: `/api/share/${code}/remix-info`, headers: {} }))
+  ok(info.status === 200 && info.body.ok === true, '公开 remix-info 200')
+  ok(info.body.remix.template === 'marbleGlass' && info.body.remix.palette === 'night', 'remix-info 返回公开画风摘要')
+  ok(info.body.remix.scheme === 'calm', 'remix-info 返回已选创作方案')
+  ok(info.body.remix.split === 'bands' && info.body.remix.balls === 2, 'remix-info 返回分球摘要')
+  ok(!info.body.remix.edits && !info.body.remix.score && !info.body.remix.identity, 'remix-info 不返回手工校对')
+  ok(!JSON.stringify(info.body).includes(OWNER) && !JSON.stringify(info.body).includes('private-audio'), 'remix-info 无归属 / 私有身份')
+
+  const unowned = resp(await call(db, { method: 'POST', path: `/api/share/${code}/remix`, body: { songId: 'id_song_other', title: '不应创建' }, headers: { 'x-visitor-id': OTHER } }))
+  ok(unowned.status === 404, '使用他人歌曲做同款 → 404')
+  ok(db.table('videos').rows().length === 1, '失败请求不创建作品')
+
+  const r = resp(await call(db, { method: 'POST', path: `/api/share/${code}/remix`, body: { songId: 'id_song_user1', title: '我的同款' }, headers: { 'x-visitor-id': OTHER } }))
+  ok(r.status === 200 && /^[A-Za-z0-9_-]{8,64}$/.test(r.body.videoId || ''), '用自己的歌曲创建同款草稿 200')
+  const created = db.table('videos').rows().find((row) => row.id === r.body.videoId)
+  ok(created && created.visitor_id === OTHER && created.song_id === 'id_song_user1', '新草稿归属当前访客且指向自己的音频')
+  ok(created && created.status === 'draft' && !created.result_url && !created.cover_url, '新草稿不复制原成片 / 封面')
+  const config = JSON.parse(created.config_json)
+  ok(config.stage === 'drop' && config.scheme === 'calm' && config.template === 'marbleGlass' && config.palette === 'night', '复制公开方案 / 模板 / 调色板')
+  ok(config.background.kind === 'gradient' && config.background.color === '#112233' && !config.background.imageUrl, '不复制私有背景图，保留主色')
+  ok(config.particles.count === 120 && config.particles.speed === 3, '粒子参数钳制')
+  ok(config.card.radius === 40 && config.text.size === 120 && config.ball.size === 260, '视觉参数钳制')
+  ok(config.drop.style === 'aurora' && config.drop.autoStyle === 'crystal', '复制画风 / 自动歌词风格标签')
+  ok(config.drop.split === 'bands' && config.drop.balls === 2 && JSON.stringify(config.drop.disabledBands) === '[2]', '复制分球策略并去重')
+  ok(config.drop.offsetMs === undefined && config.drop.lineShifts === undefined, '不复制相位 / 逐句位移')
+  ok(config.drop.lyrics === undefined && config.drop.lyricsOrig === undefined && config.drop.sections === undefined, '不复制歌词 / 分段校准')
+  ok(config.drop.ensemble.enabled === false && config.drop.ensemble.edits && !Object.keys(config.drop.ensemble.edits).length, '私有 score / 校对不复制，合奏回落默认')
+  ok(config.drop.ensemble.sound === true && config.drop.ensemble.gains.lead === 1 && config.drop.ensemble.gains.backing === 0.3, '碰撞音色可复制且增益钳制')
+  ok(!JSON.stringify(created).includes('原作品歌词') && !JSON.stringify(created).includes('private-audio'), '草稿不携带原作品歌词 / 私有身份')
+
+  const closedDb = makeDb({ videos: [REMIX_VIDEO], songs: [SONG, { id: 'id_song_user1', visitor_id: OTHER, title: '我的新歌' }] })
+  const closedOpen = resp(await call(closedDb, { method: 'POST', path: '/api/share/open', body: { videoId: REMIX_VIDEO.id }, headers: { 'x-visitor-id': OWNER } }))
+  await call(closedDb, { method: 'POST', path: '/api/share/close', body: { code: closedOpen.body.code }, headers: { 'x-visitor-id': OWNER } })
+  const revokedInfo = resp(await call(closedDb, { path: `/api/share/${closedOpen.body.code}/remix-info`, headers: {} }))
+  const revokedRemix = resp(await call(closedDb, { method: 'POST', path: `/api/share/${closedOpen.body.code}/remix`, body: { songId: 'id_song_user1' }, headers: { 'x-visitor-id': OTHER } }))
+  ok(revokedInfo.status === 404 && revokedRemix.status === 404, '关闭分享后做同款不可用')
+}
+
 console.log('\n== 7. 静态约束：前端本地二维码 / 无外链 / 页面不回显私有字段 ==')
 {
   const shareFn = read('../../functions/share.ts')
@@ -334,6 +426,10 @@ console.log('\n== 7. 静态约束：前端本地二维码 / 无外链 / 页面�
   ok(schema.includes('CREATE TABLE IF NOT EXISTS video_shares'), 'schema 含 video_shares 表')
   const router = read('../../web/src/router.js')
   ok(!router.includes('/share/'), '分享页走函数路由，不进前端 hash 路由')
+  ok(router.includes("import('./pages/Remix.vue')") && router.includes("path: '/remix/:code'"), '做同款页按需加载并挂在 /remix/:code')
+  const remixPage = read('../../web/src/pages/Remix.vue')
+  ok(remixPage.includes('remix-audio') && remixPage.includes('remix-create') && remixPage.includes('remix-status'), '做同款页有音频选择 / 创建 / 状态入口')
+  ok(remixPage.includes('只复制公开画风与编排参数') && remixPage.includes('api.shares.remix'), '做同款页明示隐私口径并走专用接口')
 }
 
 if (fails) { console.error(`\n✗ verify:share 失败 ${fails} 项`); process.exit(1) }
