@@ -1726,6 +1726,7 @@
 - [x] 实现要点：`web/src/pages/Drop.vue` `makeData` 下发 `classicFlavorKey.value === 'classic'`、`snapshotDrop` 保存 `classicFlavor: cfg.classicFlavor === true`，提示文案明确碰撞目标道具保持多球原生选择；`web/src/render/mdPlan.js` 明确 `wallFlavor` 只供 `decorate()` 使用、碰撞目标选择独立；`scripts/verify/verify-render-mode.mjs` 新增真实双球合奏（2 球、31 碰撞）`classicFlavor:false/true` 对比，断言 `hits[].prop/fixed/motif` 与几何逐字段一致且全部为 `bar`，并对比分段道具、立牌、机关元数据与 `wallFlavor` 读取边界。
 - [x] 取舍与限制：不改 `public/marble-drop/*` 静态引擎、不改经典链路、不改拍点/碰撞数量/物理/弹道；`wallFlavor` 仅视觉装饰语义，`LEVEL_VERSION=12`、`CACHE_VERSION=md-v39` 保持不变。
 - [x] 验收：`verify:render-mode` 37/37（新增 2 项双球合奏碰撞目标运行时断言 + 2 项持久化/提示断言 + 1 项引擎读取边界断言）、`verify:multi-balls` 442/442、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54；`verify:all -- --no-browser` 全绿、`bun run build` 成功；`verify:render-mode:browser` 14/14（默认经典、显式多球保留双球入口、切回经典恢复单球与宿主）。
+- [x] 提交与上线（2027-01-01）：`e8ab3aa` 已推送 `origin/main`；`bun run release --skip-full-gate` 发布成功（manifest sha=`e8ab3aaff29f`，线上 index=`index-CAs-JgjR.js`、drop=`Drop-BNBKKa6W.js`、sw `md-v39`、level 12），`verify:prod-markers` 与 `bun run release --status` 复核通过。发布前 `verify:all -- --no-browser`、`bun run build`、`verify:render-mode:browser` 均已通过；`--skip-full-gate` 仅因可选 `verify:ai-music-e2e` 在无头 Chrome 缺视频编码器下 600 秒超时的已知环境限制。
 
 ### 编排台控制面板重设计（v3.200，2027-01-01）
 
