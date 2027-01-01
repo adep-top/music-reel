@@ -36,3 +36,6 @@ docs/reviews/**/shots/*.webm
 output
 
 .workbuddy
+
+# 真实歌曲质量回归临时音频（跑帧脚本拷贝进 public 供 dev server 服务，跑完即删）
+public/assets/audio/qc-real/

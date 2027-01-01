@@ -25,6 +25,8 @@
 
 > **v3.205 发布门禁收口**：`verify:ai-music-e2e` 导出段已做 envLimited 感知——导出前探测 WebCodecs/MediaRecorder 编码能力，点导出前等按钮可用并确认导出真正启动（避开静默重建窗口），轮询终态时进度停滞或超时按环境限制跳过并 exit 0，不再 600s 空等拖死常规 `bun run release`；只改门禁脚本，未动产品代码。
 >
+> **v3.207 真实歌曲经典模式质量回归**：新增 `bun run review:drop-quality-real`（需先 `bun run dev`）：10 首真实歌曲语料（慢歌 / 快歌 / 长句 / 纯音乐）在经典单球下各抽起始帧 + 5 个固定采样点，输出 6 帧 PNG、联系表、报告与问题清单列（导出守卫 / 可选 `--with-export` 导出探针）到 `output/review/real-songs/`（不入库）；问题清单草稿见 `docs/reviews/real-songs-quality.md`。夹具只读舞台，不改拍点、碰撞、物理或引擎；`Drop.vue` 新增 DEV-only `window.__dropBtnState` 诊断句柄（不进产物）。
+
 > **v3.206 转化漏斗埋点**：示例→播放→换一套→导出开始/成功→分享六事件接线（Home/Composer/AiConfigDialog/Drop/Gallery），客户端攒批离屏上送、服务端 `/api/funnel` 落 `funnel_events` 表（访客/账号归属取自身份层，全部尽力而为、不阻塞主流程）；新增 `bun run verify:funnel` 并接入 `verify:all`。数据只用于后续主流程优化决策。
 >
 > **v3.203 原版风味边界收紧**：多球「原版风味」只调整非碰撞墙面装饰、贴纸与歌词排版；球实际撞击的目标道具保持多球原生选择（双球合奏保持固定墙架 `bar` + `motif`），不改成经典模式的图片立牌/彩色道具。同时修复原版风味开关的布尔下发与配置持久化；拍点、碰撞与弹道不变。**v3.202 起**默认经典单球；经典模式隐藏并禁用舞台「双球合奏」，内置示例只在显式选择「多球增强」时自动启用双球。已保存的显式多球配置保持原选择。v3.203 已上线（`e8ab3aa`，线上 `index-CAs-JgjR.js` / `Drop-BNBKKa6W.js`，`md-v39` / level 12 不变）。
@@ -311,6 +313,7 @@ bun run verify:marble    # 硬门槛：纯布局 + 240Hz 物理模拟（无浏�
 bun run verify:render-mode # 41 项，v1 经典效果默认、多球可选、经典引擎/编排与 v1 逐字节同源、经典隐藏双球入口、原版风味不改双球碰撞目标、默认/实验徽标、三步出片引导、质量夹具注册与 SW 前缀
 bun run verify:render-mode:browser # 16 项，需先 bun run dev：经典建台→切多球→切回经典，宿主 iframe/引擎版本/画面非空白、普通播放入口与双球入口显隐、引导与默认/实验标识
 bun run review:drop-quality # 需先 bun run dev：人工视觉评审夹具，经典 / 多球 / 原版风味 × 5 个真实关卡时间点抽帧，输出联系表、逐帧 PNG、报告与指标到 output/（不入库）
+bun run review:drop-quality-real # 需先 bun run dev：真实歌曲语料（10 首）经典模式质量回归，抽帧 + 联系表 + 导出守卫/可选导出探针到 output/review/real-songs/（不入库）
 bun run verify:wall-stability # 5 项，需先 bun run dev：多球强拍俯仰跳变 ≤0.06 rad、墙面贴纸纵横比 0.94~1.06（防压扁）
 bun run verify:control-panel # 静态 15 项 + 桌面/移动端实测：常驻播放坞、分组导航、漏迁样式补齐、紧凑排版
 bun run verify:drop-hits   # 31 项，119/120/121/130 ms 边界、长音留空和真实起音

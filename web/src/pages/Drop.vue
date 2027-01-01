@@ -1554,6 +1554,19 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       error: { title: exportError.title, reason: exportError.reason, kind: exportError.kind, retryUpload: exportError.retryUpload, refundable: exportError.refundable, refunded: exportError.refunded, heldAmount: exportError.heldAmount },
       hold: { amount: heldAmount.value, attemptId: activeHoldAttempt || null },
     }))
+    // DEV 诊断：导出按钮禁用归因（排障 / 质量回归用，不进构建产物）
+    if (import.meta.env.DEV) window.__dropBtnState = () => JSON.parse(JSON.stringify({
+      hasStage: !!stage,
+      loading: loading.value,
+      exporting: exporting.value,
+      silentBuilding: silentBuilding.value,
+      _building,
+      frostOk: frostGuard.value.ok,
+      frostReason: frostGuard.value.ok ? null : (frostGuard.value.verdict?.reason || frostGuard.value.verdict?.suggestion || null),
+      exportDisabled: exportDisabled.value,
+      vocalStatus: vocalStatus.value,
+      buildSeq: window.__dropTiming?.buildSeq ?? null,
+    }))
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,

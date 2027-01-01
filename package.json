@@ -137,7 +137,8 @@
     "verify:config-migration": "bun scripts/verify/verify-config-migration.mjs",
     "verify:drop-split": "bun scripts/verify/verify-drop-split.mjs",
     "verify:funnel": "bun scripts/verify/verify-funnel.mjs",
-    "verify:template-market": "bun scripts/verify/verify-template-market.mjs"
+    "verify:template-market": "bun scripts/verify/verify-template-market.mjs",
+    "review:drop-quality-real": "node scripts/review/drop-quality-real.mjs"
   },
   "dependencies": {
     "@adep/cli": "0.5.18",
