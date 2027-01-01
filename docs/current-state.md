@@ -6,7 +6,7 @@
 ## 版本与发布标记
 
 - 本地需求基线最新：**v3.208**；行动计划最新：**v1.139**。
-- 当前线上版本：**v3.206**（commit `a1ae01f`，上线记录在 `output/release/2027-01-01T09-42-19-583Z`（前端）+ `2027-01-01T09-44-51-696Z`（函数），线上 index=`index-D7NTWd7A.js`、drop=`Drop-Ctb-YFeW.js`、sw=`md-v39`、level=12；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`a1ae01fa8a8f` 与本地 HEAD 一致，`/api/funnel` 冒烟 GET 405 / POST 空体 400 BAD_EVENTS）。
+- 当前线上版本：**v3.208**（commit `3a9a2b2`，上线记录在 `output/release/2027-01-01T11-20-38-484Z`（前端）+ `2027-01-01T11-21-26-692Z`（函数），线上 index=`index-B3AUnUqA.js`、drop=`Drop-BntcJan7.js`、sw=`md-v39`、level=12；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`3a9a2b2f8963` 与本地 HEAD 一致）。
 - 默认效果模式：**经典单球**（`renderMode=classic`，经典引擎 `LEVEL_VERSION=2`，与 v1 逐字节同源）；**多球增强是显式实验特性**（`renderMode=multi`，主引擎 `LEVEL_VERSION=12`）。经典模式隐藏多球分组与舞台「双球合奏」，内置示例只有显式 `multi` 才自动双球；已保存的显式多球配置保持原选择。
 - 引擎缓存版本：`CACHE_VERSION=md-v39`（`public/sw.js`）；v3.205/v3.206 未改 `public/marble-drop/*`，缓存版本与 `LEVEL_VERSION=12` 保持不变。
 - 报告 / 节奏 / 起音 / 分频版本：`report=1 · rhythm=2 · onsets=1 · bands=2`。
@@ -18,7 +18,7 @@
 - **效果模式边界（v3.198–v3.204）**：默认经典、显式多球实验；档位「默认 / 实验」徽标与侧栏三步出片引导；双球合奏碰撞目标保持多球原生 `bar` + `motif`，原版风味只改非碰撞墙面装饰/贴纸/歌词排版；`verify:render-mode` 41/41、`verify:render-mode:browser` 16/16，并已接入 `verify:all`。
 - **质量对照夹具（v3.204）**：`bun run review:drop-quality` 在本地示例实测生成 3 状态 × 5 帧（classic 1 球 51 撞 / multi 2 球 52 撞 / multi-original 2 球 52 撞），输出 `contact-sheet.png`、`report.md`、`metrics.json` 与 15 张单帧 PNG 到 `output/review/drop-quality/`（不入库）；只读真实舞台，不改配置/拍点/碰撞/物理/引擎。
 - **发布门禁 envLimited 收口（v3.205）**：`verify:ai-music-e2e` 导出段先做 WebCodecs/MediaRecorder 能力探测，点导出前等按钮可用并确认 `phase` 启动（避开静默重建守卫窗口、未启动重试 ≤5），轮询终态时 120s 无推进或 `AI_E2E_EXPORT_TIMEOUT_MS` 总时限（默认 600s）到时按 envLimited 跳过、exit 0，不再 600s 空等拖死常规发布；只改门禁脚本，未动产品代码；真浏览器实测导出 `phase=done frames=1482` + 分享页可播（parts=12）。
-- **碰撞道具默认回退 v1 外观（v3.208）**：多球模式乐器机关缺省档由「画风自动（主旋律→钢琴键）」改为「关闭机关（off）」，碰撞道具默认恢复 v1 原道具外观；修复 `normalizeInstrument` 不认字符串档位导致面板切「关闭机关」无效，`Drop.vue` 补读已保存的 `drop.instrument`，`TemplateMarket` 默认 `off`；`functions/videos.ts` `CONFIG_VERSION` 1→2，旧作品 `instrument.mode==='auto'` 读取时迁移为 `off`；显式选择「画风自动 / 自定义映射」仍可选且生效。classic 引擎不变；未改拍点/碰撞/物理/引擎，`md-v39` / level 12 不变；**尚未发布**。
+- **碰撞道具默认回退 v1 外观（v3.208）**：多球模式乐器机关缺省档由「画风自动（主旋律→钢琴键）」改为「关闭机关（off）」，碰撞道具默认恢复 v1 原道具外观；修复 `normalizeInstrument` 不认字符串档位导致面板切「关闭机关」无效，`Drop.vue` 补读已保存的 `drop.instrument`，`TemplateMarket` 默认 `off`；`functions/videos.ts` `CONFIG_VERSION` 1→2，旧作品 `instrument.mode==='auto'` 读取时迁移为 `off`；显式选择「画风自动 / 自定义映射」仍可选且生效。classic 引擎不变；未改拍点/碰撞/物理/引擎，`md-v39` / level 12 不变；已上线（前端 + videos 函数）。
 - **真实歌曲经典模式质量回归（v3.207）**：新增 `scripts/review/real-songs-corpus.mjs`（10 首：慢歌 / 快歌 / 长句 / 纯音乐）+ `review:drop-quality-real`（每首新页面 reload、建台完成与导出可用解耦、`__dropBtnState` DEV 诊断归因、`--with-export` 逗号多选）；全量 10/10 建台抽到 6 帧 + 联系表（页面异常 0 / 控制台错误 0），6/10 导出守卫通过、4/10 快段字距护栏拦截单列，3 首导出探针 `phase=done`（15s / 39s / 39s）；问题清单草稿见 `docs/reviews/real-songs-quality.md`（RS-01 导入歌词无自动适配待拍板、RS-03/04/05 待人工目检联系表）。未改引擎/拍点/碰撞/物理，无需发布。
 - **转化漏斗埋点（v3.206）**：示例→播放→换一套→导出开始/成功→分享六事件已接线（Home/Composer/AiConfigDialog 的 `demo_open`、Drop 的 `play`/`rebuild`/`export_start`/`export_done`、Drop+Gallery 的 `share_open`）；客户端 ring-buffer 攒批 keepalive 离屏上送，服务端 `/api/funnel` 落 `funnel_events` 表（身份取自身份层、尽力而为不阻断主流程）；`verify:funnel` 18 项接入 `verify:all`。
 - 创作与渲染：3D 纸墙默认方案、动态合奏、多球分球、节拍 / 起音 / 对位、容量守卫、确定性渲染。
