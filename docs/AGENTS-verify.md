@@ -26,8 +26,9 @@ bun run verify:mp3-duration               # P2-66 MP3/WAV 帧解析 + 魔数 + �
 bun run verify:ai-music-flow               # P2-66 AI 音乐生成链路离线门禁：成功/失败 stub 真链路 + 实测落库 + 预扣退回 + 30s 同源断言（不联网）
 bun run verify:ai-music-e2e                # P2-66 AI 音乐浏览器闭环门禁（需 dev server）：配置→生成→实测时长→纸墙→导出→分享 + HTML 失败 + 402 面板断言；实测约 26s
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
-bun run release                           # 统一发布入口：干净工作树 + 发布锁 + 隔离 worktree 构建 + 前置完整 verify:all 门禁（fullgate：独立 dev server 跑含浏览器段的 verify:all，失败中止不上传）+ 线上身份复核 + 账本/身份表；默认前端，--only functions 发函数，--dry-run 只构建预检不上传，--skip-full-gate 跳过门禁（留痕不静默），--simulate-gate-fail 反证门禁失败；本机 fake-ip 环境自动兜底 DNS（探测到 198.18.0.0/15 解析才注入仓库内 `scripts/release/dns-patch.cjs`，公网解析正常不动；开关 `RELEASE_DNS_PATCH=0` 关闭、`=1` 强制，目标 IP/域名集 env 覆盖，账本/meta 记 `dnsPatch`）
+bun run release                           # 统一发布入口：干净工作树 + 发布锁 + 隔离 worktree 构建 + 前置完整 verify:all 门禁（fullgate：独立 dev server 跑含浏览器段的 verify:all（v3.211 起默认并行 fullgate ~190s、整次发布 ~3.7 分钟、`--serial` 逃生、meta 记 totalMs/5min 预算告警），失败中止不上传）+ 线上身份复核 + 账本/身份表；默认前端，--only functions 发函数，--dry-run 只构建预检不上传，--skip-full-gate 跳过门禁（留痕不静默），--simulate-gate-fail 反证门禁失败；本机 fake-ip 环境自动兜底 DNS（探测到 198.18.0.0/15 解析才注入仓库内 `scripts/release/dns-patch.cjs`，公网解析正常不动；开关 `RELEASE_DNS_PATCH=0` 关闭、`=1` 强制，目标 IP/域名集 env 覆盖，账本/meta 记 `dnsPatch`）
 bun run verify:dns-patch                  # 运维11 release fake-ip DNS 兜底离线门禁（47 项，不联网：fake-ip 边界/决策矩阵/env 解析/NODE_OPTIONS 幂等注入/node 子进程补丁语义/反证）
+bun run verify:release-parallel           # v3.211 发布并行提速静态门禁（12 项，不联网）：verify:all 默认可并行 + --serial/VERIFY_ALL_JOBS + 墙钟门槛步骤独占集合 + release 默认不跳过 fullgate
 bun run verify:prod-markers                # 只读线上身份校验：8 条标记 + 版本 + 缓存头；标记缺失/版本/缓存头不符 exit 1，环境不可达记 unknown exit 0
 bun run patrol:lite                        # 弱网最小判活（只读、无浏览器、预算 50,000B）：以 release-manifest.json 为准，chunk HEAD 探活 + 版本 + 8 标记 + 缓存头；任一不可达/缺清单/清单陈旧/版本不符/标记缺失即 exit 1
 bun run dev:worktree [--branch=<名>|--detached] [--port=5174]  # 仓库外隔离 worktree + node_modules 软链 + dev server；端口已有实例拒绝并打印占用者

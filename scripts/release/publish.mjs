@@ -26,6 +26,7 @@ import {
 } from './dnsPatch.mjs'
 
 const LOCK_STALE_MS = 20 * 60 * 1000
+const RELEASE_BUDGET_MS = 5 * 60 * 1000 // v3.211 发布时长目标：≤5 分钟（仅告警/记账，不阻断发布）
 const DEFAULT_BASE = 'https://music-reel.adep.top'
 const LOCK_DIR = join(tmpdir(), 'music-reel-release', 'locks')
 const LOCK_FILE = join(LOCK_DIR, 'release.lock')
@@ -413,6 +414,7 @@ async function runFullGate({ root, wtDir, args, shortSha }) {
     status: code === 0 ? 'passed' : 'failed',
     ms, port, url,
     browserSegment: report?.browserSegment || 'unknown',
+    parallel: report?.parallel ? { enabled: !!report.parallel.enabled, jobs: report.parallel.jobs || 1, phases: report.parallel.phases || [] } : null,
     steps, exitCode: code,
     reason: code === 0 ? null : `verify:all 退出码 ${code}`,
     reportFile,
@@ -430,6 +432,7 @@ async function main() {
 
   // --status：纯只读诊断，不取锁、不建 worktree、不上传。
   if (args.status) { await reportStatus(root, args.base); return }
+  const releaseT0 = Date.now()
 
   // 运维11 / v3.122：fake-ip DNS 兜底决策（只读探测；公网解析正常时不劫持，行为与现状一致）。
   await setupDnsPatch()
@@ -607,10 +610,11 @@ async function main() {
     // 11) 账本 + 身份表（账本只记前端 chunk 身份；functions 发布不覆盖；dry-run 不落账；门禁未完成不记账本）
     const exp = readRepoExpectations(root)
     const fullGateLedger = fullGate
-      ? { status: fullGate.status, ms: fullGate.ms, port: fullGate.port ?? null, browserSegment: fullGate.browserSegment ?? null, reason: fullGate.reason ?? null, steps: (fullGate.steps || []).length, exitCode: fullGate.exitCode ?? null }
+      ? { status: fullGate.status, ms: fullGate.ms, port: fullGate.port ?? null, browserSegment: fullGate.browserSegment ?? null, parallel: fullGate.parallel ? { enabled: fullGate.parallel.enabled, jobs: fullGate.parallel.jobs } : null, reason: fullGate.reason ?? null, steps: (fullGate.steps || []).length, exitCode: fullGate.exitCode ?? null }
       : null
+    const totalMs = Date.now() - releaseT0
     const entry = {
-      sha, at: new Date().toISOString(), indexJs: localReport?.local.indexJs ?? null, dropJs: localReport?.local.dropJs ?? null,
+      sha, at: new Date().toISOString(), totalMs, indexJs: localReport?.local.indexJs ?? null, dropJs: localReport?.local.dropJs ?? null,
       swVersion: exp.swVersion, levelVersion: exp.levelVersion,
       runtime: localRuntime, runtimeChanged,
       fullGate: fullGateLedger,
@@ -641,6 +645,8 @@ async function main() {
       dnsPatch: dnsPatchRecord(),
       config: { base: args.base },
     }
+    meta.totalMs = totalMs
+    meta.budget = { targetMs: RELEASE_BUDGET_MS, totalMs, overBudget: totalMs > RELEASE_BUDGET_MS }
     if (!args.dryRun) writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta, null, 2))
 
     if (verificationComplete === false) {
@@ -657,6 +663,8 @@ async function main() {
       console.log(`身份表：output/release/${stamp}/meta.json；账本：output/release/ledger.json`)
     }
     if (postBaseline.junkFiles.length) console.warn(`⚠ 观测到平台侧垃圾文件：${postBaseline.junkFiles.map((j) => j.path).join(', ')}（仅记录，发布流程不做删除）`)
+    if (totalMs > RELEASE_BUDGET_MS) console.warn(`⚠ 本次发布耗时 ${(totalMs / 1000).toFixed(1)}s，超过 5 分钟目标（${(RELEASE_BUDGET_MS / 1000).toFixed(0)}s）；fullGate ${((fullGate?.ms || 0) / 1000).toFixed(1)}s，详见 meta.json。`)
+    else console.log(`✓ 本次发布耗时 ${(totalMs / 1000).toFixed(1)}s（≤5 分钟目标）`)
     setPhase(lock, 'done')
   } finally {
     // 只清理仍属于自己的锁/worktree；锁若已被判 stale 抢占，不得动新持有者的 worktree 与锁
@@ -704,7 +712,7 @@ async function reportStatus(root, base) {
   const ledger = readLedger(root)
   if (ledger?.latest) {
     const l = ledger.latest
-    console.log(`③ 账本最近发布：sha=${l.sha.slice(0, 12)} at=${l.at} index=${l.indexJs} drop=${l.dropJs} sw=${l.swVersion} level=${l.levelVersion}`)
+    console.log(`③ 账本最近发布：sha=${l.sha.slice(0, 12)} at=${l.at}${Number.isFinite(l.totalMs) ? ` total=${(l.totalMs / 1000).toFixed(1)}s` : ''} index=${l.indexJs} drop=${l.dropJs} sw=${l.swVersion} level=${l.levelVersion}`)
   } else {
     console.log('③ 账本：无本机发布记录')
   }

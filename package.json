@@ -25,6 +25,7 @@
     "verify:prod-markers": "bun scripts/verify/verify-prod-markers.mjs",
     "verify:prod-markers-env": "bun scripts/verify/verify-prod-markers-env.mjs",
     "verify:dns-patch": "bun scripts/verify/verify-dns-patch.mjs",
+    "verify:release-parallel": "bun scripts/verify/verify-release-parallel.mjs",
     "verify:ops-entry": "bun scripts/verify/verify-ops-entry.mjs",
     "verify:static-hygiene": "bun scripts/verify/verify-static-hygiene.mjs",
     "doctor": "adep doctor",

@@ -196,3 +196,9 @@ P2-51 遗留：lite 取 Drop 名依赖 `adep site info`，无 adep 时回落下�
 - `ensure` / `readStats` 缺方法时**显式抛错**（`host/ensureStickers 未就绪` / `host/stickerStats 未就绪`），不返回静默空值。
 - B 侧（`?stickerAll=1` 全解对照）同样挂 `pageerror` 监听并断言 0 错误；A/B t=8s / t=16s 逐像素差异 <1%（实测 0%）。
 - `ensureStickers` 后重读一次 stats，断言无残留 `visible=false`。
+
+## 9. v3.211 发布门禁并行提速（≤5 分钟目标）
+
+- **基线**：v3.210 上线（`2027-01-01T12-41-53-444Z`）的 fullGate=**348,149ms**（无浏览器 68 步 60.7s + 浏览器 20 步 281.6s 逐同步串行），整次 `bun run release` ~6 分钟，超过用户 5 分钟目标。
+- **方案（不放宽门槛、不删步骤）**：`scripts/verify/verify-all.mjs` 默认并行（`runPool`，并发默认 3，`VERIFY_ALL_JOBS` 调 1–8，`--serial` / `VERIFY_ALL_SERIAL=1` 退回串行）。带墙钟门槛的步骤独占串行：无浏览器 `verify-marble` / `verify-multi-balls` / `verify-anomaly` / `verify-ux` / `snapshot-250`；浏览器 `export-webm`（≤1.5×曲长）/ `export-twice`（首次 ≤1.5×曲长）/ `verify-render-mode-browser`（并发下曾见一次 waitMode 超时）。其余 64 个无浏览器 + 17 个浏览器步骤并发；失败判定不变（任一步非零则等已启动子进程退出后 finish(code)）。报告新增 `parallel: { enabled, jobs, phases[] }`。`publish.mjs` 写 `totalMs` + `budget(targetMs=300000, overBudget)`（超出仅 warn 不阻断），`--status` 显示最近发布 total。新增 `verify-release-parallel`（12 项静态门禁）守护并行/独占集合与发布默认不跳过 fullgate。
+- **实测（2027-01-01，commit `2645d17`）**：主树完整 `verify:all`（含浏览器段）**195s**（原 348.1s）；`--no-browser` **38s**（原 ~61s）；`bun run release --dry-run`（隔离 worktree，未上传、旧线上 sha 使末尾清单门禁按预期中止）fullgate **190.6s**（unit pool 15.0s / browser pool 79.1s + 独占导出 21.1s + 43.8s + 效果模式 3.0s），从启动到发布后复核 **214s**，报告 89 步全绿（20 浏览器 + 68 无浏览器 + 1 快照跳过）；预计真发布含上传与线上复核 ~3.7 分钟（≤5 分钟目标）。

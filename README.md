@@ -25,6 +25,8 @@
 
 > **v3.205 发布门禁收口**：`verify:ai-music-e2e` 导出段已做 envLimited 感知——导出前探测 WebCodecs/MediaRecorder 编码能力，点导出前等按钮可用并确认导出真正启动（避开静默重建窗口），轮询终态时进度停滞或超时按环境限制跳过并 exit 0，不再 600s 空等拖死常规 `bun run release`；只改门禁脚本，未动产品代码。
 >
+> **v3.211 发布门禁提速（≤5 分钟目标）**：`bun run release` 的完整 `verify:all` 前置于门禁默认并行调度（并发默认 3；带墙钟门槛的导出时长测试 export-webm/export-twice/效果模式切换与布局/物理/异常/verify-ux/250 快照保持独占串行，其余步骤并发；`--serial` 或 `VERIFY_ALL_SERIAL=1` 退回串行，`VERIFY_ALL_JOBS` 可调并发）；实测主树完整 verify:all 从 348.1s 降到 **195s**，`bun run release --dry-run` fullgate **190.6s**、启动到发布后复核 214s，整次发布预计约 3.7 分钟（≤5 分钟目标）。`publish.mjs` 在 meta/账本记录 `totalMs` 与 5 分钟目标（超出只 warn），`bun run release --status` 显示最近发布耗时；新增 `verify-release-parallel` 门禁守护并行口径与发布默认不跳过 fullgate。步骤集合/门槛/失败判定不变，未改引擎/拍点/碰撞/物理。
+
 > **v3.210 导入歌词自动过护栏（RS-01）**：纸墙初始化歌词时，对导入/旧作品配置里的时序超域（快段长句/短句、慢段字距）自动走 `fitLyricsToGuard` 句内分段，仅通过校验时自动套用并保留原文可一键恢复（`lyricsFit` 说明卡 + `lyricsOrig`）；未放宽任何阈值。真实歌曲 10 首复跑导出守卫 10/10、探针 7/7 done；`verify-drop-lyrics` 增补快段护栏纯函数与浏览器场景 D。未改引擎/拍点/碰撞/物理，`md-v40` / level 13 不变。
 
 > **v3.209 多球碰撞目标原版风味定稿**：多球模式移除「原版风味」切换开关，碰撞目标统一为原版（v1）分段道具（不再固定 `bar` 墙架/机关），墙面装饰/贴纸回 v1 口径（贴纸不再整列为多球球道让位，歌词保留多球可读性兜底）；多球 `LEVEL_VERSION=13`、`CACHE_VERSION=md-v40`；`bun run review:drop-quality` 改为经典 / 多球两态对照；经典 v1 链路逐字节不变，拍点/碰撞数量/物理/导出不变。
