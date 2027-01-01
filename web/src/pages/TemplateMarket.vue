@@ -33,7 +33,7 @@ function buildConfig(snap = {}, presetKey = '') {
   const config = {
     renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop',
     style: snap.style || 'auto', material: snap.material || 'auto', camera: snap.camera || 'auto',
-    instrument: snap.instrument || { mode: 'auto', map: {} },
+    instrument: snap.instrument || { mode: 'off', map: {} },
     split: snap.split || 'auto', balls: snap.balls ?? null, disabledBands: [...(snap.disabledBands || [])],
     ensemble: {
       enabled: ensemble.enabled === true, relay: ensemble.relay === true, input: 'mix',

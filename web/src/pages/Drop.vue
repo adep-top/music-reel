@@ -431,8 +431,8 @@ const currentCameraMode = computed(() => normalizeCameraMode(cfg.camera))
 const currentMaterialMode = computed(() => normalizeMaterial(cfg.material))
 const instrumentPlanData = computed(() => instrumentPlan(cfg.instrument, styleKey.value))
 const instrumentLabel = computed(() => {
-  const modes = { auto: '按画风自动', manual: '手动映射', off: '关闭' }
-  return modes[instrumentPlanData.value.mode] || '按画风自动'
+  const mode = instrumentPlanData.value.mode
+  return INSTRUMENT_MODES.find((m) => m.key === mode)?.name || '关闭机关'
 })
 const sceneMode = computed(() => normalizeScene(cfg.scene))
 const musicAmbientMode = computed(() => normalizeMusicAmbientMode(cfg.musicAmbient))
@@ -2299,6 +2299,8 @@ function loadCfgFrom(videoRow) {
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
   cfg.classicFlavor = d.classicFlavor === true
+  // v3.208：乐器机关档位随作品保存（此前漏读，重开作品后机关配置丢失）；缺省走 normalizeInstrument → 默认关闭机关
+  if (d.instrument !== undefined && d.instrument !== null) cfg.instrument = normalizeInstrument(d.instrument)
   // 经典模式下不让示例合奏作品自动打开多球（v1 效果必须单球）
   if (isClassic.value) {
     cfg.ensemble.enabled = false

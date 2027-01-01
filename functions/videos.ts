@@ -45,13 +45,22 @@ const DEFAULT_CONFIG: VideoConfig = {
 }
 
 // E-32 配置版本迁移：当前结构版本。破坏性结构调整时递增，并补一个迁移函数。
-export const CONFIG_VERSION = 1
+// v2（v3.208）：乐器机关默认改回关闭（保留 v1 原道具外观）；旧作品若存的是默认自动档（auto），读取时迁移为 off。
+export const CONFIG_VERSION = 2
 
 /** 读取侧兼容：合并默认值、确保 configVersion 存在；只在内存里补全，不落库。 */
 export function migrateConfig(raw: unknown): { config: VideoConfig; version: number } {
   const base = jsonParseSafe<Partial<VideoConfig>>(typeof raw === 'string' ? raw : raw ?? {}, {})
   const config: VideoConfig = { ...DEFAULT_CONFIG, ...base }
-  const version = Number.isInteger(config.configVersion) && (config.configVersion as number) > 0 ? (config.configVersion as number) : CONFIG_VERSION
+  const storedVersion = Number.isInteger(config.configVersion) && (config.configVersion as number) > 0 ? (config.configVersion as number) : 1
+  const drop = config.drop && typeof config.drop === 'object' ? config.drop as Record<string, unknown> : null
+  if (storedVersion < 2 && drop) {
+    const inst = drop.instrument
+    if (inst && typeof inst === 'object' && !Array.isArray(inst) && (inst as Record<string, unknown>).mode === 'auto') {
+      config.drop = { ...drop, instrument: { ...(inst as Record<string, unknown>), mode: 'off' } }
+    }
+  }
+  const version = storedVersion
   config.configVersion = version
   return { config, version }
 }

@@ -41,9 +41,9 @@ export const INSTRUMENT_STYLE_MAPS = Object.freeze({
 })
 
 export const INSTRUMENT_MODES = [
-  { key: 'auto', name: '画风自动', desc: '按当前画风自动给各声部配机关。' },
-  { key: 'manual', name: '自定义映射', desc: '主旋律、伴奏、和声、鼓点分别指定机关。' },
-  { key: 'off', name: '关闭机关', desc: '保留原有道具外观，不叠加机关演出。' },
+  { key: 'auto', name: '画风自动', desc: '按当前画风自动给各声部配机关（会替换碰撞道具外观）。' },
+  { key: 'manual', name: '自定义映射', desc: '主旋律、伴奏、和声、鼓点分别指定机关（会替换碰撞道具外观）。' },
+  { key: 'off', name: '关闭机关', desc: '默认；保留 v1 原有道具外观，不叠加机关演出。' },
 ].map(item => Object.freeze(item))
 
 const INSTRUMENT_MAP = new Map(INSTRUMENTS.map(item => [item.key, item]))
@@ -57,7 +57,7 @@ export function normalizeInstrumentKey(key, fallback = '') {
 
 export function normalizeInstrumentMode(mode) {
   const value = String(mode ?? '').trim()
-  return MODE_MAP.has(value) ? value : 'auto'
+  return MODE_MAP.has(value) ? value : 'off'
 }
 
 export function instrumentInfo(key) {
@@ -74,7 +74,9 @@ export function instrumentModeInfo(mode) {
 
 export function normalizeInstrument(input) {
   const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
-  const mode = normalizeInstrumentMode(src.mode)
+  // 兼容历史字符串档位（'auto' / 'manual' / 'off'）：此前 setInstrumentMode 直接把字符串存进 cfg.instrument，
+  // normalizeInstrument 只认对象会把 'off' 回落成默认档，导致「关闭机关」切换无效（v3.208 修复）。
+  const mode = normalizeInstrumentMode(typeof input === 'string' ? input : src.mode)
   const rawMap = src.map && typeof src.map === 'object' && !Array.isArray(src.map) ? src.map : {}
   const map = {}
   for (const role of INSTRUMENT_ROLES) {
