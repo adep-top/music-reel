@@ -25,6 +25,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const MB = 1024 * 1024
 const jsonResp = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } })
 
+// P1（审计）：共享假时钟——退避/看门狗等纯定时逻辑用虚拟时间驱动（真实墙钟零空等），
+// 真实媒体、帧率、性能与网络计时保持真实。advance(ms) 按虚拟时间依次触发到期定时器；
+// 用完必须 restore()，避免污染后续用例。6.8 停滞看门狗用例同此口径。
+function installFakeClock() {
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  const realNow = Date.now
+  let now = 0
+  let seq = 0
+  const timers = new Map()
+  globalThis.setTimeout = (fn, ms = 0, ...args) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn: () => fn(...args) }); return id }
+  globalThis.clearTimeout = (id) => { timers.delete(id) }
+  Date.now = () => now
+  const flush = async () => { for (let i = 0; i < 300; i++) await Promise.resolve() }
+  async function advance(ms) {
+    const target = now + ms
+    for (;;) {
+      let nextId = null
+      let nextAt = Infinity
+      for (const [id, t] of timers) if (t.at < nextAt) { nextAt = t.at; nextId = id }
+      if (nextId === null || nextAt > target) break
+      now = nextAt
+      const t = timers.get(nextId)
+      timers.delete(nextId)
+      try { t.fn() } catch { /* 忽略 */ }
+      await flush()
+    }
+    now = target
+    await flush()
+  }
+  return { advance, get now() { return now }, restore() { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout; Date.now = realNow } }
+}
+
 // 屏蔽被测代码里刻意的 console.warn，保持测试输出干净（同时验证技术原文确实只进了 warn）
 const realWarn = console.warn
 let warnCount = 0
@@ -367,6 +400,7 @@ console.log('\n== 6. R5 直传优先：≤45MB 签发 → XHR PUT（带进度）
 console.log('\n== 6.5 R6-01 直传 PUT 有界重试（网络波动 / 5xx / 403 / ABORTED / 回退分片） ==')
 {
   // 6.5.1 网络错误后重试成功：每次重试都重新 POST upload-url（新 uploadId + 新签名 URL），只登记 1 次，进度不归零
+  // P1（审计）：本 case 刻意保留真实时钟——与假时钟用例互为对照，证明真实 setTimeout 路径下退避同样成立（不虚拟化全部）。
   let issueSeq = 0
   const fetches = []
   globalThis.fetch = async (url, init = {}) => {
@@ -454,14 +488,19 @@ console.log('\n== 6.5 R6-01 直传 PUT 有界重试（网络波动 / 5xx / 403 /
   const xhr = installMockXHR(() => ({ networkError: true, steps: [44] }))
   const file = new File([new Uint8Array(10 * MB)], 'net3.wav', { type: 'audio/wav' })
   const progress = []
-  const t0 = Date.now()
-  const res = await api.songs.uploadFile(file, { title: '三次网络错误' }, (done, total, info) => progress.push({ done, total, ...info }))
-  const elapsed = Date.now() - t0
+  // P1（审计）：退避 1s + 2s 走假时钟（虚拟 ~3s，真实墙钟零空等），请求次数/幂等/回退证据不变
+  const clock = installFakeClock()
+  let res = null, err = null, done = false
+  api.songs.uploadFile(file, { title: '三次网络错误' }, (done_, total, info) => progress.push({ done: done_, total, ...info })).then((r) => { res = r }, (e) => { err = e }).then(() => { done = true })
+  for (let k = 0; k < 800 && !done; k++) await clock.advance(500)
+  const elapsed = clock.now
+  clock.restore()
   xhr.restore()
+  ok(!err, `三次网络错误最终回退分片成功${err ? '（' + err.message + '）' : ''}`)
   ok(issueCount === 3 && xhr.calls.length === 3, `首次 + 最多重试 2 次 = 3 次 PUT，每次都重新签发（签发 ${issueCount} / PUT ${xhr.calls.length}）`)
   ok(new Set(xhr.calls.map((c) => c.url)).size === 3, '3 次 PUT 分别用 3 个新 uploadId 的签名 URL')
   ok(elapsed >= 2800 && elapsed < 6000, `退避 1s + 2s 后放弃（实测 ${elapsed}ms）`)
-  ok(res.ok === true && res.song?.id === 'id_fallback_chunks' && log.chunkCalls.length === 4, '全部失败才回退：10MB 切成 4 片走分片上传并成功')
+  ok(!err && res?.ok === true && res.song?.id === 'id_fallback_chunks' && log.chunkCalls.length === 4, `全部失败才回退：10MB 切成 4 片走分片上传并成功${err ? '（' + err.message + '）' : ''}`)
   const fb = progress.find((p) => p.phase === 'chunks' && p.fallback === true)
   ok(!!fb && fb.pct === 0 && fb.total === 4, `回退分片前发布 fallback 事件（phase=chunks, fallback=true, total=4）→ UI 显示「改用分片上传 1/4」：${JSON.stringify(fb)}`)
   const lastIssued = progress.filter((p) => p.phase === 'direct').map((p) => p.pct)
@@ -558,11 +597,15 @@ console.log('\n== 6.7 R7-01 直传登记有界重试 + 幂等回读恢复 ==')
   const xhr = installMockXHR(() => ({ status: 201, steps: [40, 100] }))
   const file = new File([new Uint8Array(5 * MB)], 'reg-retry.m4a', { type: 'audio/mp4' })
   const progress = []
-  const t0 = Date.now()
-  const res = await api.songs.uploadFile(file, { title: '登记重试' }, (done, total, info) => progress.push({ done, total, ...info }))
-  const elapsed = Date.now() - t0
+  // P1（审计）：登记退避 ~1s 走假时钟
+  const clock = installFakeClock()
+  let res = null, err = null, done = false
+  api.songs.uploadFile(file, { title: '登记重试' }, (done_, total, info) => progress.push({ done: done_, total, ...info })).then((r) => { res = r }, (e) => { err = e }).then(() => { done = true })
+  for (let k = 0; k < 400 && !done; k++) await clock.advance(500)
+  const elapsed = clock.now
+  clock.restore()
   xhr.restore()
-  ok(res.song?.id === 'id_reg_ok' && res.via === 'direct', '登记第 1 次网络错误、第 2 次成功 → 仍走直传返回 song（不落分片）')
+  ok(!err && res?.song?.id === 'id_reg_ok' && res.via === 'direct', `登记第 1 次网络错误、第 2 次成功 → 仍走直传返回 song（不落分片）${err ? '（' + err.message + '）' : ''}`)
   ok(xhr.calls.length === 1 && fetches.filter((f) => f.u === '/api/songs/upload-url').length === 1, '登记重试不重传文件本体（PUT 仍只 1 次、签发 1 次）')
   ok(completes.length === 2 && completes[0].uploadId === completes[1].uploadId && completes[0].path === completes[1].path, '登记 POST 重发 2 次，使用同一 uploadId / path')
   ok(elapsed >= 900 && elapsed < 3000, `登记重试退避约 1s（实测 ${elapsed}ms）`)
@@ -618,11 +661,15 @@ console.log('\n== 6.7 R7-01 直传登记有界重试 + 幂等回读恢复 ==')
   const blob = new Blob([new Uint8Array(14 * MB)], { type: 'video/webm' })
   const cover = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' })
   const progress = []
-  const t0 = Date.now()
-  const res = await api.videos.uploadResultFile('id_r7v', { blob, ext: 'webm', cover }, (done, total, info) => progress.push({ ...info }))
-  const elapsed = Date.now() - t0
+  // P1（审计）：成片登记退避 ~1s 走假时钟
+  const clock = installFakeClock()
+  let res = null, err = null, done = false
+  api.videos.uploadResultFile('id_r7v', { blob, ext: 'webm', cover }, (done, total, info) => progress.push({ ...info })).then((r) => { res = r }, (e) => { err = e }).then(() => { done = true })
+  for (let k = 0; k < 400 && !done; k++) await clock.advance(500)
+  const elapsed = clock.now
+  clock.restore()
   xhr.restore()
-  ok(res.video?.status === 'exported' && resultCalls.length === 2 && resultCalls[0].uploadId === resultCalls[1].uploadId && resultCalls[0].coverUploadId === 'cr7_0001', '成片登记网络错误重试成功（同一 uploadId + coverUploadId 重发 2 次）')
+  ok(!err && res?.video?.status === 'exported' && resultCalls.length === 2 && resultCalls[0].uploadId === resultCalls[1].uploadId && resultCalls[0].coverUploadId === 'cr7_0001', `成片登记网络错误重试成功（同一 uploadId + coverUploadId 重发 2 次）${err ? '（' + err.message + '）' : ''}`)
   ok(issueN === 1 && xhr.calls.filter((c) => c.body === blob).length === 1 && xhr.calls.filter((c) => c.body === cover).length === 1, '登记重试不重传文件本体（成片 PUT 1 次、封面 PUT 1 次、签发 1 次）')
   ok(elapsed >= 900 && elapsed < 3000 && progress.some((p) => p.saving && p.retry?.attempt === 1), '成片登记重试退避约 1s 并回报 saving+retry')
 }
@@ -647,35 +694,6 @@ console.log('\n== 6.7 R7-01 直传登记有界重试 + 幂等回读恢复 ==')
 
 console.log('\n== 6.8 R7-02 xhrPut 停滞看门狗（无固定总超时）+ 49MiB 直传阈值 ==')
 {
-  function installFakeClock() {
-    const realSetTimeout = globalThis.setTimeout
-    const realClearTimeout = globalThis.clearTimeout
-    const realNow = Date.now
-    let now = 0
-    let seq = 0
-    const timers = new Map()
-    globalThis.setTimeout = (fn, ms = 0, ...args) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn: () => fn(...args) }); return id }
-    globalThis.clearTimeout = (id) => { timers.delete(id) }
-    Date.now = () => now
-    const flush = async () => { for (let i = 0; i < 300; i++) await Promise.resolve() }
-    async function advance(ms) {
-      const target = now + ms
-      for (;;) {
-        let nextId = null
-        let nextAt = Infinity
-        for (const [id, t] of timers) if (t.at < nextAt) { nextAt = t.at; nextId = id }
-        if (nextId === null || nextAt > target) break
-        now = nextAt
-        const t = timers.get(nextId)
-        timers.delete(nextId)
-        try { t.fn() } catch { /* 忽略 */ }
-        await flush()
-      }
-      now = target
-      await flush()
-    }
-    return { advance, get now() { return now }, restore() { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout; Date.now = realNow } }
-  }
   function installTimedXHR(handler) {
     const calls = []
     class TimedXHR {
@@ -824,11 +842,15 @@ console.log('\n== 6.9 R7-03 封面 PUT 有界重试（复用同一 cover URL，�
   const xhr = installMockXHR((rec, i) => (i === 0 ? { status: 201, steps: [50, 100] } : i === 1 ? { networkError: true, steps: [10] } : { status: 201, steps: [60, 100] }))
   const blob = new Blob([new Uint8Array(14 * MB)], { type: 'video/webm' })
   const cover = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' })
-  const t0 = Date.now()
-  const res = await api.videos.uploadResultFile('id_cov1', { blob, ext: 'webm', cover }, () => {})
-  const elapsed = Date.now() - t0
+  // P1（审计）：封面退避 ~500ms 走假时钟
+  const clock = installFakeClock()
+  let res = null, err = null, done = false
+  api.videos.uploadResultFile('id_cov1', { blob, ext: 'webm', cover }, () => {}).then((r) => { res = r }, (e) => { err = e }).then(() => { done = true })
+  for (let k = 0; k < 400 && !done; k++) await clock.advance(300)
+  const elapsed = clock.now
+  clock.restore()
   xhr.restore()
-  ok(res.video?.status === 'exported' && resultCalls.length === 1, '封面重试成功：成片照常登记')
+  ok(!err && res?.video?.status === 'exported' && resultCalls.length === 1, `封面重试成功：成片照常登记${err ? '（' + err.message + '）' : ''}`)
   ok(xhr.calls.filter((c) => c.body === blob).length === 1 && issueN === 1, '成片 PUT 仅 1 次，且不重新签发 upload-url（签发 1 次）')
   const coverCalls = xhr.calls.filter((c) => c.body === cover)
   ok(coverCalls.length === 2 && coverCalls[0].url === 'https://adep.top/put/ccov1' && coverCalls[1].url === 'https://adep.top/put/ccov1', '封面 PUT 复用同一个 cover URL 重试 1 次（共 2 次）')
@@ -982,18 +1004,21 @@ console.log('\n== 6.10 R7-04 超大无损 WAV 客户端 16-bit 重打包 ==')
 
 console.log('\n== 6.11 R7-05 幂等请求（GET/PUT/DELETE）遇 5xx / 断网自动重试 1 次；POST 不重试 ==')
 {
-  // GET 504 → 重试 1 次成功（2 次 fetch，间隔约 600ms）
+  // GET 504 → 重试 1 次成功（2 次 fetch，间隔约 600ms；P1：退避走假时钟）
   let n = 0
   globalThis.fetch = async () => {
     n++
     if (n === 1) return jsonResp({ ok: false, error: 'HTTP_504', message: '网关超时' }, 504)
     return jsonResp({ ok: true, videos: [{ id: 'id_retry_get' }] })
   }
-  const t0 = Date.now()
-  const r = await api.videos.list()
-  const elapsed = Date.now() - t0
-  ok(r.videos?.[0]?.id === 'id_retry_get' && n === 2, 'GET 504 → 自动重试 1 次成功（共 2 次请求）')
-  ok(elapsed >= 550 && elapsed < 2000, `重试延迟约 600ms（实测 ${elapsed}ms）`)
+  const clock = installFakeClock()
+  let r = null, err = null, done = false
+  api.videos.list().then((v) => { r = v }, (e) => { err = e }).then(() => { done = true })
+  for (let k = 0; k < 200 && !done; k++) await clock.advance(200)
+  const elapsed = clock.now
+  clock.restore()
+  ok(!err && r?.videos?.[0]?.id === 'id_retry_get' && n === 2, `GET 504 → 自动重试 1 次成功（共 2 次请求）${err ? '（' + err.message + '）' : ''}`)
+  ok(elapsed >= 550 && elapsed < 2000, `重试延迟约 600ms（虚拟 ${elapsed}ms）`)
 }
 {
   // PUT 503 → 重试 1 次成功且只发 2 次（同一 body）
@@ -1033,14 +1058,17 @@ console.log('\n== 6.11 R7-05 幂等请求（GET/PUT/DELETE）遇 5xx / 断网自
   ok(n === 1 && caught?.code === 'NETWORK_ERROR', 'POST 网络错误 → 不自动重试（避免重复创建），只发 1 次')
 }
 {
-  // GET 连续网络错误：重试 1 次后仍失败 → 按原错误抛，friendlyError 正常
+  // GET 连续网络错误：重试 1 次后仍失败 → 按原错误抛，friendlyError 正常（P1：退避走假时钟）
   let n = 0
   globalThis.fetch = async () => { n++; throw new TypeError('Failed to fetch') }
   let caught = null
-  const t0 = Date.now()
-  try { await api.videos.list() } catch (e) { caught = e }
-  const elapsed = Date.now() - t0
-  ok(n === 2 && caught?.code === 'NETWORK_ERROR' && elapsed >= 550, 'GET 连续 2 次网络失败：重试 1 次后仍失败按原错误抛出（共 2 次请求）')
+  const clock = installFakeClock()
+  let done = false
+  api.videos.list().catch((e) => { caught = e }).then(() => { done = true })
+  for (let k = 0; k < 200 && !done; k++) await clock.advance(200)
+  const elapsed = clock.now
+  clock.restore()
+  ok(n === 2 && caught?.code === 'NETWORK_ERROR' && elapsed >= 550, `GET 连续 2 次网络失败：重试 1 次后仍失败按原错误抛出（共 2 次请求，虚拟 ${elapsed}ms）`)
   ok(friendlyError(caught) === '网络开小差了，请检查网络后重试', '重试仍失败后 friendlyError 正常映射中文网络提示')
 }
 {
