@@ -5,18 +5,26 @@
 // v3.211（发布提速）：默认并行调度——无浏览器段里带实际耗时门槛的步骤（布局/物理基准、verify-ux、
 // 250 关快照）与浏览器段里带导出时长门槛的步骤（export-webm / export-twice）和效果模式切换回归保持独占串行，
 // 其余步骤用固定并发（默认 3）执行；步骤集合与失败判定与串行完全一致（不放宽任何门槛）。
-// --serial（或 env VERIFY_ALL_SERIAL=1）退回原来的逐步串行；env VERIFY_ALL_JOBS 可调并发数（1–8）。
+// --serial（或 env VERIFY_ALL_SERIAL=1/true/yes/on）退回原来的逐步串行；VERIFY_ALL_SERIAL=0/false/no/off 或不设 = 并行（默认）；
+// 非法取值直接 exit 2（解析口径见 serial-mode.mjs）。VERIFY_ALL_JOBS 可调并发数（1–8）。
 // 用法：bun run verify:all [-- --fast | --no-browser | --with-snapshot | --serial]
 import { spawnSync, spawn } from 'node:child_process'
 import { existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseSerialMode } from './serial-mode.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2)
 const noBrowser = args.includes('--no-browser') || args.includes('--fast')
 const DEV_URL = process.env.DEV_URL || 'http://127.0.0.1:5173'
-const SERIAL = args.includes('--serial') || /^(0|false|no|off)$/i.test(process.env.VERIFY_ALL_SERIAL || '')
+// 审计 P0-1：开关解析走表驱动纯函数；非法取值显式报错退出，不静默当某一态。
+const mode = parseSerialMode({ args, env: process.env })
+if (mode.serial === null) {
+  console.error(`\n✗ ${mode.error}`)
+  process.exit(2)
+}
+const SERIAL = mode.serial
 const JOBS = Math.max(1, Math.min(8, Number(process.env.VERIFY_ALL_JOBS || 3) || 3))
 
 // 可选机器可读报告（发布门禁 P1-6 用）：VERIFY_ALL_REPORT=<path> 时把每步真实耗时/结果落 JSON，
@@ -40,13 +48,16 @@ function finish(code) {
   process.exit(code)
 }
 
-function run(label, cmd, argv, optional = false, browser = false) {
+// 步骤稳定 ID：取脚本名（无 argv 时用标签），供报告按 ID 聚合与跨轮对比。
+const stepId = (label, argv) => (Array.isArray(argv) && argv[0] ? String(argv[0]).split('/').pop() : label)
+
+function run(label, cmd, argv, optional = false, browser = false, exclusive = false) {
   process.stdout.write(`\n━━━ ${label} ━━━\n`)
   const t0 = Date.now()
   const r = spawnSync(cmd, argv, { stdio: 'inherit', env: process.env })
   const code = r.status ?? 1
   const ms = Date.now() - t0
-  report.steps.push({ label, cmd, argv, optional, browser, ms, ok: code === 0 })
+  report.steps.push({ id: stepId(label, argv), label, cmd, argv, optional, browser, exclusive, startedAt: new Date(t0).toISOString(), ms, ok: code === 0 })
   if (code !== 0 && !optional) {
     console.error(`\n✗ ${label} 失败（exit ${code}）`)
     finish(code)
@@ -70,9 +81,10 @@ const EXCLUSIVE_BROWSER = new Set([
   'scripts/verify/verify-render-mode-browser.mjs',
 ])
 
-function runCaptured(label, cmd, argv, optional, browser) {
+function runCaptured(label, cmd, argv, optional, browser, exclusive) {
   return new Promise((res) => {
     const t0 = Date.now()
+    const startedAt = new Date(t0).toISOString()
     const chunks = []
     let spawnErr = null
     const child = spawn(cmd, argv, { env: process.env })
@@ -87,7 +99,7 @@ function runCaptured(label, cmd, argv, optional, browser) {
       if (body) process.stdout.write(body.endsWith('\n') ? body : body + '\n')
       if (spawnErr) process.stdout.write(`spawn error: ${spawnErr.message}\n`)
       if (exit !== 0 && !optional) console.error(`\n✗ ${label} 失败（exit ${exit}）`)
-      report.steps.push({ label, cmd, argv, optional, browser, ms, ok: exit === 0 })
+      report.steps.push({ id: stepId(label, argv), label, cmd, argv, optional, browser, exclusive, startedAt, ms, ok: exit === 0 })
       res({ code: exit, optional })
     })
   })
@@ -106,7 +118,7 @@ async function runPool(phaseName, items) {
     const launch = () => {
       if (failedCode) { if (active === 0) resolveDone(); return }
       while (active < JOBS && next < items.length) {
-        const [label, cmd, argv, optional = false, browser = false] = items[next++]
+        const [label, cmd, argv, optional = false, browser = false, exclusive = false] = items[next++]
         active++
         const s = Date.now()
         runCaptured(label, cmd, argv, optional, browser).then(({ code, optional: opt }) => {
@@ -134,9 +146,9 @@ async function devUp() {
 }
 
 // 缺基线时的跳过提示：按步骤顺序打印，不当作失败、不占退出码
-function skipStep(label, argv) {
+function skipStep(label, argv, exclusive = false) {
   process.stdout.write(`\n━━━ ${label} ━━━\n${argv[0]}\n`)
-  report.steps.push({ label, cmd: null, argv, optional: true, browser: false, ms: 0, ok: true, skipped: true })
+  report.steps.push({ id: stepId(label, argv), label, cmd: null, argv, optional: true, browser: false, exclusive, startedAt: new Date().toISOString(), ms: 0, ok: true, skipped: true })
 }
 
 const unitSteps = []
@@ -251,16 +263,16 @@ browserSteps.push(['E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突�
 browserSteps.push(['v3.203 效果模式浏览器回归（经典默认 / 多球实验标识 / 三步出片引导）', 'node', ['scripts/verify/verify-render-mode-browser.mjs'], false, true])
 browserSteps.push(['v3.200 编排台控制面板重设计（常驻播放坞 + 分组导航 + 漏迁样式补齐 + 紧凑排版）', 'node', ['scripts/verify/verify-control-panel.mjs'], false, true])
 
-// 串行路径（--serial 或单测调试）：完全保持原顺序与逐步输出。
+// 串行路径（--serial 或单测调试）：完全保持原顺序与逐步输出；串行即全部独占。
 function runSerialUnitSteps() {
   for (const [label, cmd, argv] of unitSteps) {
-    if (cmd === null) { skipStep(label, argv); continue }
-    run(label, cmd, argv, false, false)
+    if (cmd === null) { skipStep(label, argv, true); continue }
+    run(label, cmd, argv, false, false, true)
   }
 }
 
 function runSerialBrowserSteps() {
-  for (const [label, cmd, argv] of browserSteps) run(label, cmd, argv, false, true)
+  for (const [label, cmd, argv] of browserSteps) run(label, cmd, argv, false, true, true)
 }
 
 function stepMatches(set, step) {
@@ -276,11 +288,11 @@ async function main() {
     const exclusiveUnit = []
     const pooledUnit = []
     for (const step of unitSteps) {
-      if (step[1] === null) { skipStep(step[0], step[2]); continue }
+      if (step[1] === null) { skipStep(step[0], step[2], true); continue }
       if (stepMatches(EXCLUSIVE_UNIT, step)) exclusiveUnit.push(step)
       else pooledUnit.push(step)
     }
-    for (const [label, cmd, argv] of exclusiveUnit) run(label, cmd, argv, false, false)
+    for (const [label, cmd, argv] of exclusiveUnit) run(label, cmd, argv, false, false, true)
     const codeUnit = await runPool('unit', pooledUnit)
     if (codeUnit !== 0) {
       console.error(`\n✗ verify:all 并行无浏览器段有步骤失败（exit ${codeUnit}）`)
@@ -310,7 +322,7 @@ async function main() {
       if (stepMatches(EXCLUSIVE_BROWSER, step)) exclusiveBrowser.push(step)
       else pooledBrowser.push(step)
     }
-    for (const [label, cmd, argv] of exclusiveBrowser) run(label, cmd, argv, false, true)
+    for (const [label, cmd, argv] of exclusiveBrowser) run(label, cmd, argv, false, true, true)
     const codeBrowser = await runPool('browser', pooledBrowser)
     if (codeBrowser !== 0) {
       console.error(`\n✗ verify:all 并行浏览器段有步骤失败（exit ${codeBrowser}）`)

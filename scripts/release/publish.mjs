@@ -409,6 +409,16 @@ async function runFullGate({ root, wtDir, args, shortSha }) {
   if (existsSync(reportFile)) {
     try { report = JSON.parse(readFileSync(reportFile, 'utf8')) } catch { report = null }
   }
+  // 审计 P0-1：退出码 0 不保证浏览器段真的执行——显式核对报告存在、浏览器段为 run、有步骤记录。
+  if (code === 0) {
+    if (!report) fatal(`发布前完整门禁报告缺失或不可解析：${reportFile}（verify:all exit 0 但无证据，中止发布）`, { status: 'failed', ms, port, url, browserSegment: 'unknown', steps: [], exitCode: code, reportFile })
+    if (report.browserSegment !== 'run') {
+      fatal(`发布前完整门禁浏览器段未执行（browserSegment=${report.browserSegment}，exit 0 不能代替），中止发布`, { status: 'failed', ms, port, url, browserSegment: report.browserSegment, steps: [], exitCode: code, reportFile })
+    }
+    if (!Array.isArray(report.steps) || report.steps.length === 0) {
+      fatal('发布前完整门禁报告无步骤记录（verify:all exit 0 但无证据），中止发布', { status: 'failed', ms, port, url, browserSegment: 'run', steps: [], exitCode: code, reportFile })
+    }
+  }
   const steps = (report?.steps || []).map((s) => ({ label: s.label, ms: s.ms, ok: s.ok, browser: !!s.browser, optional: !!s.optional, skipped: !!s.skipped }))
   const fullGate = {
     status: code === 0 ? 'passed' : 'failed',
