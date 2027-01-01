@@ -87,6 +87,15 @@ ok('Drop.vue 引擎按模式建台', /renderMode:\s*renderModeKey\.value/.test(d
 ok('Drop.vue 提供效果模式选择卡', /testid="render-mode"/.test(drop) && /@change="setRenderMode"/.test(drop))
 ok('Drop.vue 多球组提供「原版风味」开关卡（仅多球可见）', /testid="classic-flavor"/.test(drop) && /@change="setClassicFlavor"/.test(drop) && /v-if="!isClassic" class="drop-group" data-group="multi"/.test(drop))
 ok('__dropTiming 上报 renderMode 与 levelVersion', /renderMode:\s*renderModeKey\.value,\s*levelVersion:\s*levelVer/.test(drop))
+ok('经典模式隐藏并禁用舞台双球合奏入口',
+  /const showDuet = computed\(\(\) => !isClassic\.value && canDuet\.value/.test(drop) &&
+  /v-if="showDuet"/.test(drop) &&
+  /function toggleDuet\(\) \{\s*if \(isClassic\.value\) return/.test(drop) &&
+  /if \(k === DEFAULT_RENDER_MODE\) \{\s*cfg\.ensemble\.enabled = false\s*cfg\.ensemble\.relay = false\s*\}/.test(drop) &&
+  /if \(isClassic\.value\) \{\s*cfg\.ensemble\.enabled = false\s*cfg\.ensemble\.relay = false\s*\}/.test(drop))
+const demo = read('web/src/demo.js')
+ok('内置示例只在显式多球模式自动启用双球合奏',
+  /export function useDemoDuet\(video\) \{[\s\S]{0,120}d\.renderMode === 'multi'/.test(demo))
 ok('SW 缓存前缀仍只含 /marble-drop/ 与 /assets/', read('public/sw.js').includes('const SCOPE = /^\\/(marble-drop|assets)\\//'))
 
 // 原版风味接线：multi 模式把墙面装饰/贴纸/歌词排版拉回 v1 单球口径（只改视觉层）

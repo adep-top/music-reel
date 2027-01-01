@@ -44,10 +44,11 @@ function looksLikeDemo(video) {
     && lines.every((l, i) => l?.text === DEMO_LYRICS[i].text)
 }
 
-// Upgrade only an uncustomized built-in demo. Saved split/voice choices win.
+// Upgrade only an uncustomized built-in demo that explicitly selects multi-ball mode.
+// Classic mode stays single-ball; saved split/voice choices also win in multi mode.
 export function useDemoDuet(video) {
   const d = video?.config?.drop || {}
-  return video?.title === DEMO_TITLE && looksLikeDemo(video) && !d.ensemble &&
+  return d.renderMode === 'multi' && video?.title === DEMO_TITLE && looksLikeDemo(video) && !d.ensemble &&
     (!d.split || d.split === 'auto') && d.balls == null && !d.disabledBands?.length
 }
 

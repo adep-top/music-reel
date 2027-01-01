@@ -124,9 +124,12 @@ function checkBounce(lv) {
 }
 
 export async function checkMoonlight() {
-  const video = {title:DEMO_TITLE,config:DEMO_VIDEO_CONFIG}
+  const classic = {title:DEMO_TITLE,config:DEMO_VIDEO_CONFIG}
+  assert.equal(useDemoDuet(classic),false,'经典模式不得自动启用示例双球')
+  assert.equal(useDemoDuet({...classic,config:{...classic.config,drop:{renderMode:'classic'}}}),false)
+  const video = {title:DEMO_TITLE,config:{...DEMO_VIDEO_CONFIG,drop:{renderMode:'multi'}}}
   assert.ok(useDemoDuet(video))
-  for (const drop of [{split:'count'}, {balls:1}, {ensemble:{enabled:false}}, {disabledBands:[1]}])
+  for (const drop of [{renderMode:'multi',split:'count'}, {renderMode:'multi',balls:1}, {renderMode:'multi',ensemble:{enabled:false}}, {renderMode:'multi',disabledBands:[1]}])
     assert.equal(useDemoDuet({...video,config:{...video.config,drop}}),false)
   const options = await moonlightFixture()
   for (let seed=1;seed<=5;seed++) {

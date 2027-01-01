@@ -72,6 +72,8 @@ try {
   ok('经典引擎 LEVEL_VERSION=2 且单球', c.timing?.levelVersion === 2 && c.timing?.balls === 1, `level=${c.timing?.levelVersion} balls=${c.timing?.balls}`)
   ok('经典画面非空白（有层次）', c.canvas && c.canvas.std > 8, JSON.stringify(c.canvas))
   ok('经典模式隐藏多球专属面板', (await page.locator('[data-testid="split-card"]').count()) === 0)
+  ok('经典模式隐藏舞台双球合奏入口', (await page.locator('[data-testid="wall-duet"]').count()) === 0)
+  ok('经典模式保留普通舞台播放按钮', (await page.locator('[data-testid="wall-play"]').count()) === 1)
 
   await page.click('[data-testid="render-mode-multi"]')
   await waitMode('multi')
@@ -80,6 +82,7 @@ try {
   ok('多球宿主 iframe 为 /marble-drop/host.html', m.iframes.some((s) => (s || '').includes('/marble-drop/host.html')), m.iframes.join(','))
   ok('多球引擎 LEVEL_VERSION=12', m.timing?.levelVersion === 12, `level=${m.timing?.levelVersion}`)
   ok('多球画面非空白', m.canvas && m.canvas.std > 8, JSON.stringify(m.canvas))
+  ok('显式多球模式保留舞台双球合奏入口', (await page.locator('[data-testid="wall-duet"]').count()) === 1)
 
   await page.click('[data-testid="render-mode-classic"]')
   await waitMode('classic')

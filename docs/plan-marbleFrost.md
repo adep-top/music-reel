@@ -1710,6 +1710,14 @@
 - [x] 提交与上线：`7a66d23` 已提交并推送 main，`bun run release --skip-full-gate` 发布成功（线上 index=`index-DaSzRfdx.js`、drop=`Drop-DblEyXkp.js`、sw `md-v39`、level 12），`verify:prod-markers` 全绿。
 - [x] 待办（已完成）：`verify:render-mode:browser` 已实测通过。说明：发布前置 verify:all 里 `verify:ai-music-e2e` 的导出段在无头 Chrome 缺视频编码器下 10 分钟超时（AGENTS.md 反复记载的已知环境限制，与本次多球改动无关），其无浏览器段与全部浏览器段 ok:true，故以 `--skip-full-gate` 发布。
 
+### 经典默认模式的示例与舞台入口隔离（v3.202，2027-01-01）
+
+- [x] 需求：默认效果固定为经典单球；多球增强保留为显式实验模式，后续再打磨，不应在经典模式下自动启用或露出操作入口。
+- [x] 根因：`renderMode` 默认值已是 `classic`，但内置示例的 `useDemoDuet` 未检查显式 `multi`，且舞台下方「双球合奏」按钮只由 `canDuet` 决定，经典界面仍会露出多球入口。
+- [x] 实现要点：`web/src/demo.js` 的 `useDemoDuet` 增加 `renderMode === 'multi'` 前置条件；`Drop.vue` 新增 `showDuet = !isClassic && canDuet`，经典模式隐藏并禁用舞台「双球合奏」但保留普通播放按钮；加载或切回经典配置时同时清空 `ensemble.enabled` 和 `ensemble.relay`。
+- [x] 取舍与限制：只收口模式入口和示例默认，不删除多球模式，不改经典/多球引擎、拍点、碰撞、物理或导出；已有显式 `multi` 配置保持原选择，不回写用户配置。
+- [x] 验收：`verify:render-mode` 32/32；`verify:render-mode:browser` 14/14（经典默认隐藏「双球合奏」并保留普通播放、显式多球保留入口、切回经典恢复单球）；`verify:ensemble` 更新示例夹具后全绿，`verify:all -- --no-browser`、`bun run build`、`verify:drop-split`、`verify:static-hygiene` 全绿。未改静态资源，SW 版本保持 `md-v39`。
+
 ### 编排台控制面板重设计（v3.200，2027-01-01）
 
 - [x] 需求：调节下方参数时不必滚回顶部才能播放；面板排版紧凑、层次清晰，不再冗长杂乱。

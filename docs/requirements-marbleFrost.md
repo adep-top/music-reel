@@ -687,6 +687,8 @@
 
 ## 1. 项目与模板概述
 
+> **v3.202 最新变更摘要（2027-01-01）**：经典单球模式继续保持默认，并收口模式入口——内置示例只在显式 `multi` 模式自动启用双球，经典模式隐藏并禁用舞台「双球合奏」但保留普通播放按钮，恢复或切回经典配置时清理 `ensemble` / `relay`。多球模式仍保留为可选实验特性；经典/多球引擎、拍点、碰撞、物理与导出链路未改。静态门禁 32/32，浏览器门禁 14/14，`verify:all -- --no-browser` 全绿。
+
 `music-reel` 是音乐情绪卡片 MV 生成器（Vue 3 + Vite 前端；ADEP 云函数 + 项目库 + 存储）。渲染全部在浏览器内完成：
 
 - 2D 主画布：背景、氛围、刻字、光晕、粒子
@@ -703,6 +705,7 @@
 
 | 编号 | 约束 |
 | --- | --- |
+| H31 | **经典模式不得自动启用或露出多球入口（v3.202）**。`renderMode` 默认必须是 `classic`；只有用户显式选择 `multi` 时才可启用多球、自动合奏与舞台「双球合奏」。内置示例的自动双球只在显式 `multi` 下生效，经典配置恢复或切回时必须清空 `ensemble.enabled` 与 `ensemble.relay`，经典界面必须隐藏多球分组和舞台「双球合奏」入口，同时保留普通播放按钮。本约束收口 H25 的示例默认与 H27 的模式边界，不删除多球实验能力；门禁 `verify:render-mode` 与 `verify:render-mode:browser` 守护。 |
 | H29 | **编排台参数面板必须常驻可播且分组紧凑（v3.200）**。播放/进度/速度/画质与分组导航必须收进 `.side-dock` 常驻（`position: sticky`，桌面贴侧栏顶、移动端 `top: var(--topbar-h)`），调节任意参数时无需滚回顶部即可播放；分组导航只滚参数容器、不滚走预览画布；六组默认全展开且不隐藏任何既有控件以便回归，样式必须覆盖 E-31 拆分出的全部容器类，禁止 `.style-chip` / 诊断车道退化为竖排。门禁 `verify:control-panel` 守护（侧栏 <3200px、坞高 <200px、滚到底播放可见、导航定位误差 ≤24px、移动端零溢出）。 |
 | H30 | **多球模式必须提供「原版风味」选项，墙面装饰/贴纸/歌词排版拉回 v1 单球口径（v3.201）**。多球模式下用户可选「原版风味」：墙面装饰物、插在墙面上的东西、墙面可交互物件、歌词排版与贴纸避让全部退回 v1 单球口径（只改视觉层），弹珠本体与多球分球保持不变；**禁止**改动拍点、碰撞、物理或弹道。`plan.wallFlavor === 'classic'` 时 `decorate()` 的多球专属排版分支与贴纸球道整体避让（`lanes`）整体关闭；经典链路（`public/marble-drop/classic/*`、`mdPlanClassic.js`）逐字节不变。门禁 `verify:render-mode` 守护（含 classicFlavor 接线断言）。 |
 | H28 | **运镜俯仰不得造成墙面图标压扁/间距突变（v3.199）**。`directorPlan.js` 强拍锚点的 `pitch` 绝对值必须 ≤0.05 rad，强拍冲击只由 `punch`（均匀推镜）承担；引擎 `scene.js` 的总俯仰必须封顶在 `[0.28, 0.62] rad`，避免任意镜头计划让斜视墙面产生明显纵向透视压缩。门禁 `verify:camera`（静态幅度 + 封顶）与 `verify:wall-stability`（全曲拍点俯仰跳变 ≤0.06 rad、墙面透视高度比 ≥0.97、首强拍前后贴纸像素纵横比 0.94~1.06）守护；改变锚点俯仰幅度必须递增 `CAMERA_DIRECTOR_VERSION` 并同步 `public/sw.js` 的 `CACHE_VERSION`。 |
@@ -855,6 +858,8 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 ---
 
 ## 4. 代码实现映射
+
+**v3.202 模式入口隔离**。`web/src/demo.js` 的 `useDemoDuet` 仅在 `video.config.drop.renderMode === 'multi'` 时为未自定义内置示例启用双球；`web/src/pages/Drop.vue` 的 `showDuet` 与 `toggleDuet` 按 `isClassic` 隔离，经典模式隐藏并禁用舞台「双球合奏」且保留普通播放按钮，经典配置恢复或切换时同步清空 `ensemble.enabled` / `ensemble.relay`。门禁位于 `scripts/verify/verify-render-mode.mjs`（32 项）与 `scripts/verify/verify-render-mode-browser.mjs`（14 项）。
 
 **纸墙双球与固定挡板**。`web/src/demo.js` 识别示例，`Drop.vue` 提供画面下方开关，`EnsemblePanel.vue` 区分交替接拍和估计声部。`ensemblePlan.js` 分配起音，`mdPlan.js` 处理开场标题与淡入。引擎 `level.js` 的 `wallPath` 预排高度，`ensembleRoute` 规划每颗球的横向跨度与落差，`ensembleFlights` 反解初速度与斜板法线，`attachEnsemble` 按时间采样，`props.js` 的 `wallShelf` 生成双销、板体与星饰，`scene.js` 按镜头裁剪并采样球深度。`LEVEL_VERSION=10`、`CACHE_VERSION=md-v27`。`host.html` 回传布局版本，`marbleDrop.js` 的 `assertEnsembleStage` 在 `Drop.vue` 写缓存前执行。回归见 `scripts/verify/ensemble-wall.mjs` 和 `ensemble-song-clip.mjs --demo`。
 
@@ -1042,6 +1047,7 @@ config(ball/physics)┼──► validateMarbleInput：静态上限（曲长/总
 
 | 轮次 | 提交 | 用户诉求 | 落地要点 |
 | --- | --- | --- | --- |
+| 经典默认模式入口收口（v3.202，2027-01-01） | 本地实现 | 默认应为经典单球，多球只作为以后打磨的显式实验模式 | 示例自动双球仅在显式 `multi` 启用；经典模式隐藏并禁用「双球合奏」，恢复经典配置时清空 `ensemble` / `relay`；新增静态与浏览器门禁。 |
 | 智能精彩片段节拍修复（v3.152，2026-12-31） | 本地修复 | 片段作品开头停拍、球看起来不动 | `shiftRhythmForClip` 把候选窗口内真实起音平移为新歌 0 基拍点；裁剪 WAV 时把 `rhythm` 元数据随新歌上传，并用 `highlight` 标记来源、范围、命中数与标签。不插值、不虚构拍点。 |
 | 个人模板收藏首闭环（v3.152，2026-12-31） | 本地实现 | 用户想把满意的画风 / 分球 / 合奏策略复用到其他作品 | `dropPresets.js` 只保存视觉与编排白名单，本机 ≤10 条，支持命名、重命名、删除和应用；应用不改拍点 / 歌词 / 相位 / 分段。 |
 | 同曲风格对比首闭环（v3.153，2026-12-31） | 本地实现 | 用户想先比较不同画风再决定应用 | 当前舞台在同一真实拍点串行渲染三张 9:16 预览；确认后才切换画风并重建，不并行建台、不改拍点。 |

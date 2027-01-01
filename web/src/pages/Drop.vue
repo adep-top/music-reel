@@ -285,7 +285,10 @@ function setRenderMode(mode) {
   const k = normalizeRenderMode(mode)
   if (k === renderModeKey.value) return
   cfg.renderMode = k
-  if (k === DEFAULT_RENDER_MODE) cfg.ensemble.enabled = false
+  if (k === DEFAULT_RENDER_MODE) {
+    cfg.ensemble.enabled = false
+    cfg.ensemble.relay = false
+  }
   scheduleRebuild(0)
 }
 
@@ -321,6 +324,7 @@ let tailPlaying = false
 
 const returnToEnsemble = ref(false)
 function toggleDuet() {
+  if (isClassic.value) return
   if (duet.value) {
     if (returnToEnsemble.value) changeEnsemble({})
     else setSplit(splitKey.value)
@@ -331,6 +335,7 @@ function toggleDuet() {
 }
 const duet = computed(() => cfg.ensemble.enabled && cfg.ensemble.relay)
 const canDuet = computed(() => splitBeats.value && !splitBeats.value.uniformFallback && splitBeats.value.grid.length >= 2)
+const showDuet = computed(() => !isClassic.value && canDuet.value)
 function changeEnsemble(patch) {
   if (loading.value || exporting.value) return
   pause()
@@ -2264,6 +2269,7 @@ function loadCfgFrom(videoRow) {
   cfg.ratio = normalizeExportRatio(d.ratio)
   if (Array.isArray(d.structure)) cfg.structure = d.structure.map((s) => ({ startSec: Number(s.startSec) || 0, endSec: Number(s.endSec) || 0, label: String(s.label || 'verse') }))
   cfg.autoStyle = normalizeAutoStyle(d.autoStyle)
+  cfg.renderMode = normalizeRenderMode(d.renderMode)
   // P2-78 多球：老作品缺 split/balls 按 auto（不回写），有 band 数据默认 B 档按声部
   if (useDemoDuet(videoRow)) Object.assign(cfg.ensemble, { enabled: true, relay: true })
   if (d.ensemble && typeof d.ensemble === 'object') {
@@ -2272,12 +2278,14 @@ function loadCfgFrom(videoRow) {
       maxTracks: e.maxTracks === 4 || e.maxTracks === 3 ? e.maxTracks : 2,
       edits: e.edits || {}, identity: e.identity, score: e.score, gains: e.gains || {}, sound: e.sound === true })
   }
-  cfg.renderMode = normalizeRenderMode(d.renderMode)
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
   cfg.classicFlavor = d.classicFlavor === true
   // 经典模式下不让示例合奏作品自动打开多球（v1 效果必须单球）
-  if (isClassic.value) cfg.ensemble.enabled = false
+  if (isClassic.value) {
+    cfg.ensemble.enabled = false
+    cfg.ensemble.relay = false
+  }
   // 只在内容变化时才赋新数组：否则 mount 时即触发 deep watch → 白跑一次 PUT 保存（无改动也写库）
   const db = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
   if (db.join(',') !== (cfg.disabledBands || []).join(',')) cfg.disabledBands = db
@@ -3464,11 +3472,13 @@ onBeforeUnmount(() => {
           <button type="button" class="btn ghost sm" data-testid="wall-play" @click="togglePlay">
             <Icon :name="playing ? 'pause' : 'play'" :size="14" />{{ playing ? '暂停' : '播放' }}
           </button>
-          <button type="button" class="btn ghost sm" :aria-pressed="duet" data-testid="wall-duet"
-            @click="toggleDuet">
-            <i class="duet-pair" aria-hidden="true"></i>双球合奏
-          </button>
-          <span>{{ ensemble?.input === 'relay' ? '斜板弹跳 · 轮流接拍' : ensemble ? '动态合奏' : '按原编排' }}</span>
+          <template v-if="showDuet">
+            <button type="button" class="btn ghost sm" :aria-pressed="duet" data-testid="wall-duet"
+              @click="toggleDuet">
+              <i class="duet-pair" aria-hidden="true"></i>双球合奏
+            </button>
+            <span>{{ ensemble?.input === 'relay' ? '斜板弹跳 · 轮流接拍' : ensemble ? '动态合奏' : '按原编排' }}</span>
+          </template>
         </div>
         <p v-if="stage && !loading && !exporting && !video?.resultUrl" class="stage-hint preview-first" data-testid="preview-first-hint">
           <b>先预览，满意再保存：</b>点播放 / 拖动进度条 / 换一套都可以；确认效果后点右上角「导出并保存」，才会开始编码并保存到作品库。
