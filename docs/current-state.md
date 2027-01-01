@@ -6,9 +6,9 @@
 ## 版本与发布标记
 
 - 本地需求基线最新：**v3.206**；行动计划最新：**v1.137**。
-- 当前线上版本：**v3.204**（commit `12ee51e`，上线记录在 `output/release/2027-01-01T08-37-45-961Z`，线上 index=`index-CE_5LGc0.js`、drop=`Drop-D_TOg2eo.js`、sw=`md-v39`、level=12；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`12ee51e71011` 与本地 HEAD 一致）。
+- 当前线上版本：**v3.206**（commit `a1ae01f`，上线记录在 `output/release/2027-01-01T09-42-19-583Z`（前端）+ `2027-01-01T09-44-51-696Z`（函数），线上 index=`index-D7NTWd7A.js`、drop=`Drop-Ctb-YFeW.js`、sw=`md-v39`、level=12；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`a1ae01fa8a8f` 与本地 HEAD 一致，`/api/funnel` 冒烟 GET 405 / POST 空体 400 BAD_EVENTS）。
 - 默认效果模式：**经典单球**（`renderMode=classic`，经典引擎 `LEVEL_VERSION=2`，与 v1 逐字节同源）；**多球增强是显式实验特性**（`renderMode=multi`，主引擎 `LEVEL_VERSION=12`）。经典模式隐藏多球分组与舞台「双球合奏」，内置示例只有显式 `multi` 才自动双球；已保存的显式多球配置保持原选择。
-- 引擎缓存版本：`CACHE_VERSION=md-v39`（`public/sw.js`）；v3.204 未改 `public/marble-drop/*`，缓存版本与 `LEVEL_VERSION=12` 保持不变。
+- 引擎缓存版本：`CACHE_VERSION=md-v39`（`public/sw.js`）；v3.205/v3.206 未改 `public/marble-drop/*`，缓存版本与 `LEVEL_VERSION=12` 保持不变。
 - 报告 / 节奏 / 起音 / 分频版本：`report=1 · rhythm=2 · onsets=1 · bands=2`。
 - 各视觉扩展模块版本：场景 `SCENE_VERSION=1`、连锁 `CHAIN_VERSION=1`、弹珠个性化 `BALL_IDENTITY_VERSION=1`、音乐环境 `MUSIC_AMBIENT_VERSION=1`、片头片尾 `INTRO_OUTRO_VERSION=1`、MIDI 导入 `MIDI_IMPORT_VERSION=1`、诊断时间线 `DIAGNOSTIC_VERSION=1`。
 - 配置迁移：`CONFIG_VERSION = 1`（`functions/videos.ts`）；状态速览：`docs/current-state.md`。
