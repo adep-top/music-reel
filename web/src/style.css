@@ -1237,10 +1237,19 @@ kbd {
 @media (min-width: 431px) {
   .nav a.nav-templates { display: inline-flex; }
 }
-/* v3.173：<360 档导航内容仍比可用宽度宽，「首页」被推出视口；只允许导航在窄档收缩到视口内。 */
+/* v3.212：<360 档五个导航项在单行内放不下，原 overflow:hidden 会把右侧第 5 项
+   「主题挑战」裁掉 ~17px 且不可点按；改为导航容器自身横向滑动（不生成整页滚动、
+   顶栏仍单行 ≤52px），全部入口保持可达；配套 verify:topbar 的 320「末项可滚到」断言。 */
 @media (max-width: 359.98px) {
-  .nav { width: 100%; max-width: 100%; overflow: hidden; }
-  .nav a { padding: 1px 0; font-size: 7.5px; }
+  .nav {
+    width: 100%; max-width: 100%;
+    overflow-x: auto; overflow-y: hidden;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .nav::-webkit-scrollbar { display: none; height: 0; }
+  .nav a { padding: 1px 0; font-size: 8px; flex: none; }
 }
 @media (max-width: 359.98px) {
   .points-entry-balance { display: none; }

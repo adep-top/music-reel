@@ -1,6 +1,7 @@
 // P2-65 补：顶栏窄屏分层常驻断言（需 bun run dev，默认 http://127.0.0.1:5173）。
 // 断言口径（稳态：先等 [data-testid=account-entry] 内登录按钮/账号名落定再量，登录位是异步 me() 渲染，早量会少算）：
 //  320（<360 档）：.points-entry-balance 隐藏（display:none 或宽 0），积分按钮宽 32，无横向溢出，首链接完整可见；
+//                 v3.212 追加：导航可横向滑动（overflow-x:auto），滚动到末尾后第 5 项「主题挑战」完整可见（过去被 overflow:hidden 裁掉不可点按）；
 //  360 / 375 / 390（≥360 档）：余额数字可见，积分按钮宽 ≥46px，无横向溢出，五入口全在视口，首链接完整可见。
 // 本地 dev loginEnabled=false，用 route 桩 /api/auth/me 复现稳态登录位；/api/repo 桩 stars:1。
 // 边界：不碰开源图标+星数、不把导航改纯图标、AI 按钮 32×32 与 aria-label 不在此脚本内削弱。
@@ -88,6 +89,26 @@ for (const w of [320, 360, 375, 390]) {
   if (w < 360) {
     ok(!m.balance.visible, `${w} <360：余额数字隐藏（仅 ✦ 图标）`)
     ok(m.points && m.points.w === 32, `${w} 积分按钮宽 32（实测 ${m.points?.w}）`)
+    // v3.212：<360 导航改横向滑动后，第 5 项（主题挑战）必须可滚到并完整可见（原来被 overflow:hidden 裁掉不可点按）
+    const reach = await p.evaluate(() => {
+      const nav = document.querySelector('.nav')
+      const links = [...document.querySelectorAll('.nav a')].filter((l) => l.offsetWidth > 0)
+      const last = links[links.length - 1]
+      return { name: last?.innerText.trim() || '', over: getComputedStyle(nav).overflowX, count: links.length }
+    })
+    ok(reach.count >= 5 && reach.name.length > 0, `${w} <360：导航可见项 ≥5（实测 ${reach.count} 项，末项「${reach.name}」）`)
+    ok(reach.over === 'auto' || reach.over === 'scroll', `${w} <360：导航容器可横向滚动（overflow-x=${reach.over}）`)
+    const lastVisible = await p.evaluate(() => {
+      const nav = document.querySelector('.nav')
+      nav.scrollLeft = nav.scrollWidth
+      const links = [...document.querySelectorAll('.nav a')].filter((l) => l.offsetWidth > 0)
+      const last = links[links.length - 1]
+      const nb = nav.getBoundingClientRect()
+      const b = last.getBoundingClientRect()
+      return b.left >= nb.left - 1 && b.right <= nb.right + 1
+    })
+    ok(lastVisible, `${w} <360：滚动到末尾后第 5 项「${reach.name}」完整可见（可达可点）`)
+    await p.evaluate(() => { const nav = document.querySelector('.nav'); nav.scrollLeft = 0 })
   } else {
     ok(m.balance.visible, `${w} ≥360：余额数字可见`)
     ok(m.points && m.points.w >= 46, `${w} 积分按钮宽 ≥46（实测 ${m.points?.w}）`)
