@@ -1706,9 +1706,9 @@
 - [x] 需求：多球模式地图与墙纸应与单球一致——墙面装饰物、插在墙面上的东西、墙面可交互物件都应和单球模式的地图相同，至少给玩家一个「原版风味」选项。
 - [x] 实现要点：`mdPlan.js` `buildDropData` 新增 `classicFlavor` 入参并下发 `plan.wallFlavor`（`classic`/`multi`）；`public/marble-drop/js/level.js` `decorate()` 用 `classicFlavor = plan.wallFlavor === 'classic'` 关掉多球专属歌词排版分支（`put()` alt 搜索、下半屏补位、`place()` 加分）与贴纸球道整体避让（`lanes`）；`Drop.vue` 新增 `cfg.classicFlavor`、`isMulti`/`classicFlavorKey`、`makeData` 下发、多球分组内「原版风味」开关卡（`data-testid="classic-flavor"`，`setClassicFlavor` 触发 `scheduleRebuild(0)`）与作品配置恢复；`LEVEL_VERSION` 11→12、`public/sw.js` `md-v38`→`md-v39`。
 - [x] 取舍与限制：经典链路（`public/marble-drop/classic/*`、`mdPlanClassic.js`）逐字节不变；只改视觉层，不改拍点/碰撞/物理/弹道（硬约束）；弹珠本体余辉/球光等球相关视觉保留；布局缓存键含 `LEVEL_VERSION`，升版使旧多球缓存失效属预期。
-- [x] 验收：`/tmp/cmp3.mjs` 确认同 seed multi 计划 `wallFlavor:classic` 与不带 `decorate` 产物完全一致、`hits`/`ballCount` 不变；`verify:render-mode` 30/30（新增 classicFlavor 接线断言）、`verify:multi-balls` 442/442、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:static-hygiene` 全绿；`verify:camera`/`verify:instrument`/`verify:anomaly`/`verify:preview-quality` 版本断言同步到 LEVEL_VERSION=12 / md-v39；`verify:render-mode:browser` 需 dev server 实测（本次未跑）。
-- [x] 提交：未提交（本地改动）；文档已回写 requirements v3.201 + H30 + 代码地图、时间线。
-- [ ] 待办：`verify:render-mode:browser` 跑一次确认「原版风味」开关在浏览器里可点、切换后重建且不破坏多球分球。
+- [x] 验收：`/tmp/cmp3.mjs` 确认同 seed multi 计划 `wallFlavor:classic` 与不带 `decorate` 产物完全一致、`hits`/`ballCount` 不变；`verify:render-mode` 30/30（新增 classicFlavor 接线断言）、`verify:multi-balls` 442/442、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:static-hygiene` 全绿；`verify:camera`/`verify:instrument`/`verify:anomaly`/`verify:preview-quality` 版本断言同步到 LEVEL_VERSION=12 / md-v39；`verify:render-mode:browser` 11/11 全绿（多球引擎 LEVEL_VERSION=12、画面非空白、经典/多球切换正常）。
+- [x] 提交与上线：`7a66d23` 已提交并推送 main，`bun run release --skip-full-gate` 发布成功（线上 index=`index-DaSzRfdx.js`、drop=`Drop-DblEyXkp.js`、sw `md-v39`、level 12），`verify:prod-markers` 全绿。
+- [x] 待办（已完成）：`verify:render-mode:browser` 已实测通过。说明：发布前置 verify:all 里 `verify:ai-music-e2e` 的导出段在无头 Chrome 缺视频编码器下 10 分钟超时（AGENTS.md 反复记载的已知环境限制，与本次多球改动无关），其无浏览器段与全部浏览器段 ok:true，故以 `--skip-full-gate` 发布。
 
 ### 编排台控制面板重设计（v3.200，2027-01-01）
 
