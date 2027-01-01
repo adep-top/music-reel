@@ -6,7 +6,7 @@
 ## 版本与发布标记
 
 - 本地需求基线最新：**v3.204**；行动计划最新：**v1.135**。
-- 上次线上版本：**v3.203**（commit `e8ab3aa`，上线记录在 `output/release/2027-01-01T08-11-39-190Z`，线上 index=`index-CAs-JgjR.js`、drop=`Drop-BNBKKa6W.js`、sw=`md-v39`、level=12）；v3.204 为本地新增，上线后再更新本节。
+- 当前线上版本：**v3.204**（commit `12ee51e`，上线记录在 `output/release/2027-01-01T08-37-45-961Z`，线上 index=`index-CE_5LGc0.js`、drop=`Drop-D_TOg2eo.js`、sw=`md-v39`、level=12；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`12ee51e71011` 与本地 HEAD 一致）。
 - 默认效果模式：**经典单球**（`renderMode=classic`，经典引擎 `LEVEL_VERSION=2`，与 v1 逐字节同源）；**多球增强是显式实验特性**（`renderMode=multi`，主引擎 `LEVEL_VERSION=12`）。经典模式隐藏多球分组与舞台「双球合奏」，内置示例只有显式 `multi` 才自动双球；已保存的显式多球配置保持原选择。
 - 引擎缓存版本：`CACHE_VERSION=md-v39`（`public/sw.js`）；v3.204 未改 `public/marble-drop/*`，缓存版本与 `LEVEL_VERSION=12` 保持不变。
 - 报告 / 节奏 / 起音 / 分频版本：`report=1 · rhythm=2 · onsets=1 · bands=2`。

@@ -1,4 +1,4 @@
-- **v1.135（2027-01-01）** · [需求 v3.204](requirements-marbleFrost.md)。承接下一步优化建议落地可复用的产品与工程基础：效果模式加「默认 / 实验」徽标；侧栏加「三步出片」引导与模式胶囊；新增 `review:drop-quality` 质量对照夹具（经典 / 多球 / 原版风味 × 5 真实关卡时间点，联系表 + 指标 + 报告）；效果模式门禁扩到 41 / 16 项并接入 `verify:all`；同步 `docs/current-state.md`。未改引擎、拍点、碰撞、物理，`md-v39` / level 12 不变。
+- **v1.135（2027-01-01）** · [需求 v3.204](requirements-marbleFrost.md)。承接下一步优化建议落地可复用的产品与工程基础：效果模式加「默认 / 实验」徽标；侧栏加「三步出片」引导与模式胶囊；新增 `review:drop-quality` 质量对照夹具（经典 / 多球 / 原版风味 × 5 真实关卡时间点，联系表 + 指标 + 报告）；效果模式门禁扩到 41 / 16 项并接入 `verify:all`；同步 `docs/current-state.md`。未改引擎、拍点、碰撞、物理，`md-v39` / level 12 不变。已上线：`12ee51e`，线上 `index-CE_5LGc0.js` / `Drop-D_TOg2eo.js`，`verify:prod-markers` 与 `release --status` 复核通过。
 - **v1.134（2026-12-31）** · [需求 v3.197](requirements-marbleFrost.md)。完成纸墙静止起点预览与拆分面板样式修复；`verify:drop` 增加首次画布像素和子组件计算样式断言。静止起点使用淡入后的预览帧，播放和导出不改变。构建、组件拆分及模板门禁通过；`verify:drop` 首屏断言通过，后续本地导出失败，完整导出链路尚待复验。
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
 
@@ -1726,6 +1726,7 @@
 - [x] 实现要点：`web/src/render/renderMode.js` 给 `RENDER_MODES` 加 `badge`（经典 `默认`、多球 `实验`），`ModePanel.vue` 渲染 `.mode-badge`；`Drop.vue` 在常驻播放坞下方加 `workflow-guide`（1 选画风 / 2 试听·换一套 / 3 导出并保存）与 `workflow-mode` 胶囊（经典模式 · 默认 / 多球增强 · 实验）。新增 `scripts/review/drop-quality-fixture.mjs` + `package.json` 的 `review:drop-quality`：同一示例作品串行切换经典 / 多球 / 多球+原版风味，对真实关卡 `T0..T1` 的 5 个固定时间点抽帧，落盘 15 张 PNG、`contact-sheet.png`、`report.md`、`metrics.json`（亮度均值/标准差、彩色占比、暗部占比、关卡球数/碰撞/fixed 碰撞/碰撞道具计数）。
 - [x] 取舍与限制：质量对照是人工评审辅助工具，不自动判定「好看」，也不改配置/拍点/碰撞/物理/引擎；默认分组展开、既有 `data-testid`、引擎与链路边界均保持；`output/review/drop-quality/` 产物不入库。
 - [x] 验收：`verify:render-mode` 41/41、`verify:render-mode:browser` 16/16；`bun run review:drop-quality` 在本地示例生成三态 × 5 帧（classic 1 球 51 撞 / multi 2 球 52 撞 / multi-original 2 球 52 撞）与可读联系表；`verify:control-panel` 全绿（经典侧栏 2860px < 3200px、移动端零溢出）；`bun run build` 与 `verify:all -- --no-browser` 全绿。`verify:all` 已把 `verify:render-mode` 静态与浏览器回归纳入门禁。
+- [x] 提交与上线（2027-01-01）：`12ee51e` 已推送 `origin/main`；`bun run release --skip-full-gate` 发布成功（线上 index=`index-CE_5LGc0.js`、drop=`Drop-D_TOg2eo.js`、sw=`md-v39`、level 12，发布账本 `output/release/2027-01-01T08-37-45-961Z`），`verify:prod-markers` 与 `bun run release --status` 通过，线上 sha=`12ee51e71011` 与本地 HEAD 一致。发布前无浏览器全量、构建、渲染模式与面板浏览器门禁均已通过；`--skip-full-gate` 仅因可选 `verify:ai-music-e2e` 的已知无头 Chrome 视频编码器超时。
 - [ ] 后续未做项：多首真实歌曲的盲评/问题标注、`verify:ai-music-e2e` 的 600 秒环境超时处理、真实移动设备的帧率/遮挡/慢放复验与转化漏斗埋点。
 
 ### 双球合奏碰撞目标与「原版风味」隔离（v3.203，2027-01-01）
