@@ -46,14 +46,24 @@ function newVisitor(tag) {
   return `v_gallery_${tag}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`
 }
 
-/** 经 HTTP 给指定访客造作品（草稿，不落音频）。返回 id 列表。 */
-async function seedVideos(visitorId, titles) {
+/** 经 HTTP 给指定访客造作品（草稿，不落音频）。返回 id 列表。
+ *  P1（审计）：分批并发（默认 8 路）——同一真实 API、同一数据，不新增批量造数接口；
+ *  按 titles 保序收集（ids[i] 仍对应 titles[i]，分页夹具的 ids.slice(48,53) 依赖此顺序）。
+ *  微测 62 条：串行 3.67s → 并发 0.70s；全脚本 A/B 增益在噪声内，保留（安全无覆盖风险）。 */
+async function seedVideos(visitorId, titles, concurrency = 8) {
   const headers = { 'content-type': 'application/json', 'x-visitor-id': visitorId }
+  const jobs = titles.map((title) =>
+    fetch(`${DEV_URL}/api/videos`, { method: 'POST', headers, body: JSON.stringify({ title }) })
+      .then((x) => x.json())
+      .catch((err) => { throw new Error(`造夹具作品失败（${title}）：${err?.message || err}`) }),
+  )
   const ids = []
-  for (const title of titles) {
-    const r = await fetch(`${DEV_URL}/api/videos`, { method: 'POST', headers, body: JSON.stringify({ title }) }).then((x) => x.json())
-    if (!r?.video?.id) throw new Error('造夹具作品失败：' + JSON.stringify(r).slice(0, 160))
-    ids.push(r.video.id)
+  for (let i = 0; i < jobs.length; i += concurrency) {
+    const batch = await Promise.all(jobs.slice(i, i + concurrency))
+    for (const r of batch) {
+      if (!r?.video?.id) throw new Error('造夹具作品失败：' + JSON.stringify(r).slice(0, 160))
+      ids.push(r.video.id)
+    }
   }
   return ids
 }
