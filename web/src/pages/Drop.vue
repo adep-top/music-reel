@@ -274,7 +274,7 @@ const CLASSIC_FLAVOR_MODES = [
   { key: 'classic', name: '原版风味' },
 ]
 const classicFlavorInfo = (k) => CLASSIC_FLAVOR_MODES.find((m) => m.key === k) || CLASSIC_FLAVOR_MODES[0]
-const classicFlavorHint = '多球模式下墙面装饰/贴纸/歌词排版拉回 v1 单球口径（只改视觉层，不改拍点、碰撞与弹道）；想要多球新视觉就选「多球新版」。'
+const classicFlavorHint = '多球模式只把墙面非碰撞装饰、贴纸与歌词排版拉回 v1 单球口径；球实际撞击的目标道具保持多球原有选择，不改成经典模式道具。拍点、碰撞与弹道不变。'
 function setClassicFlavor(mode) {
   const k = mode === 'classic' ? 'classic' : 'multi'
   if (classicFlavorKey.value === k) return
@@ -1355,7 +1355,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     chain: cfg.chain, musicAmbient: cfg.musicAmbient, introOutro: cfg.introOutro,
     ballIdentity: cfg.ballIdentity,
     split: splitEffective.value, balls: cfg.balls,
-    classicFlavor: classicFlavorKey.value,
+    classicFlavor: classicFlavorKey.value === 'classic',
     bandInfo: bandInfo.value, disabledBands: cfg.disabledBands,
   })
   // 纯数学比选（短曲几毫秒级、长曲用粗预算几秒）；失败（老浏览器/取不到模块）就退化成直接建第一版
@@ -2295,6 +2295,7 @@ function loadCfgFrom(videoRow) {
 function snapshotDrop() {
   return {
     renderMode: renderModeKey.value,
+    classicFlavor: cfg.classicFlavor === true,
     offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
     lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
     sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,

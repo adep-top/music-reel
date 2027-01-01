@@ -73,6 +73,24 @@ try {
   ok('经典关卡碰撞点全贴真实起音', lv.hits.length === rhythm.beats.length &&
     lv.hits.every((h, i) => Math.abs(h.t - rhythm.beats[i] / 1000) <= 0.025),
     `hits=${lv.hits.length} beats=${rhythm.beats.length}`)
+
+  const { scoreFixture, stageFixture } = await import('./ensemble-fixture.mjs')
+  const fixture = scoreFixture()
+  const multiNormal = await stageFixture({ ...fixture, classicFlavor: false }, 2)
+  const multiFlavor = await stageFixture({ ...fixture, classicFlavor: true }, 2)
+  const targetView = (stageLevel) => stageLevel.hits.map((h) => [
+    h.id, h.ball, h.prop, h.fixed, h.motif, h.t, h.x, h.y, h.s, h.nx, h.ny,
+  ])
+  ok('双球合奏「原版风味」不把碰撞目标改成经典模式道具',
+    multiNormal.lv.ballCount === 2 && multiFlavor.lv.ballCount === 2 &&
+    multiNormal.lv.hits.length > 0 &&
+    multiNormal.lv.hits.every((h) => h.prop === 'bar' && h.fixed === true) &&
+    JSON.stringify(targetView(multiNormal.lv)) === JSON.stringify(targetView(multiFlavor.lv)),
+    `props=${[...new Set(multiNormal.lv.hits.map((h) => h.prop))].join(',')}`)
+  ok('双球合奏「原版风味」不改分段道具、立牌与机关元数据',
+    JSON.stringify(multiNormal.lv.secs.map((s) => s.prop)) === JSON.stringify(multiFlavor.lv.secs.map((s) => s.prop)) &&
+    JSON.stringify(multiNormal.lv.pics) === JSON.stringify(multiFlavor.lv.pics) &&
+    JSON.stringify(multiNormal.lv.meta.instrument) === JSON.stringify(multiFlavor.lv.meta.instrument))
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
@@ -80,6 +98,11 @@ try {
 const drop = read('web/src/pages/Drop.vue')
 ok('Drop.vue 默认 cfg.renderMode=classic', /renderMode:\s*DEFAULT_RENDER_MODE/.test(drop))
 ok('Drop.vue 默认 cfg.classicFlavor=false（原版风味默认关）', /classicFlavor:\s*false/.test(drop))
+ok('Drop.vue 原版风味按布尔值下发并随作品保存',
+  /classicFlavor:\s*classicFlavorKey\.value === 'classic'/.test(drop) &&
+  /function snapshotDrop\(\)[\s\S]{0,260}classicFlavor:\s*cfg\.classicFlavor === true/.test(drop))
+ok('Drop.vue 原版风味提示明确碰撞目标不经典化',
+  /classicFlavorHint[\s\S]{0,180}撞击的目标道具保持多球原有选择/.test(drop))
 ok('Drop.vue 持久化 renderMode 到 video.config.drop', /snapshotDrop\(\)[\s\S]{0,120}renderMode:\s*renderModeKey\.value/.test(drop))
 ok('Drop.vue 经典/多球各自选择编排实现', /planBuilder\.value\(/.test(drop) && /isClassic\.value \? buildClassicDropData : buildDropData/.test(drop))
 ok('Drop.vue 引擎按模式建台', /renderMode:\s*renderModeKey\.value/.test(drop) && /getLevelVersion\(renderModeKey\.value\)/.test(drop) &&
@@ -104,6 +127,10 @@ ok('mdPlan.buildDropData 接收 classicFlavor 并下发 wallFlavor', /classicFla
 const level = read('public/marble-drop/js/level.js')
 ok('多球引擎 decorate 按 wallFlavor=classic 关闭多球专属排版分支', level.includes("const classicFlavor = plan.wallFlavor === 'classic'") &&
   level.includes('(lv.ballCount > 1 && !classicFlavor)') && level.includes('(lv.ensemble && !classicFlavor)'))
+const decorateAt = level.indexOf('function decorate(')
+const flavorUses = [...level.matchAll(/wallFlavor/g)].map((m) => m.index || 0)
+ok('多球引擎 wallFlavor 仅在 decorate 非碰撞装饰层读取',
+  decorateAt > 0 && flavorUses.length > 0 && flavorUses.every((i) => i > decorateAt))
 
 console.log(`\n${pass}/${pass + fails.length} 项通过`)
 if (fails.length) {

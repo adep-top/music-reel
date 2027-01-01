@@ -677,7 +677,7 @@ export function buildDropData({
 
   const splitPlan = resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands })
   const cameraModeValue = normalizeCameraMode(camera)
-  // 原版风味：多球模式可把墙面装饰/贴纸/歌词排版拉回与 v1 单球一致的口径（只改视觉层，不改拍点/碰撞）
+  // 原版风味：只供 decorate() 调整非碰撞墙面装饰/贴纸/歌词排版；碰撞目标道具选择必须独立，禁改为经典模式道具。
   const wallFlavor = classicFlavor === true ? 'classic' : 'multi'
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',

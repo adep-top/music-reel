@@ -1703,7 +1703,7 @@
 
 ### 多球模式「原版风味」选项（v3.201，2027-01-01）
 
-- [x] 需求：多球模式地图与墙纸应与单球一致——墙面装饰物、插在墙面上的东西、墙面可交互物件都应和单球模式的地图相同，至少给玩家一个「原版风味」选项。
+- [x] 需求：多球模式地图与墙纸应与单球一致——墙面装饰物、插在墙面上的东西、墙面可交互物件都应和单球模式的地图相同，至少给玩家一个「原版风味」选项。（v3.203 口径更正：仅非碰撞墙面装饰/贴纸/歌词排版，不包含球实际撞击的目标道具。）
 - [x] 实现要点：`mdPlan.js` `buildDropData` 新增 `classicFlavor` 入参并下发 `plan.wallFlavor`（`classic`/`multi`）；`public/marble-drop/js/level.js` `decorate()` 用 `classicFlavor = plan.wallFlavor === 'classic'` 关掉多球专属歌词排版分支（`put()` alt 搜索、下半屏补位、`place()` 加分）与贴纸球道整体避让（`lanes`）；`Drop.vue` 新增 `cfg.classicFlavor`、`isMulti`/`classicFlavorKey`、`makeData` 下发、多球分组内「原版风味」开关卡（`data-testid="classic-flavor"`，`setClassicFlavor` 触发 `scheduleRebuild(0)`）与作品配置恢复；`LEVEL_VERSION` 11→12、`public/sw.js` `md-v38`→`md-v39`。
 - [x] 取舍与限制：经典链路（`public/marble-drop/classic/*`、`mdPlanClassic.js`）逐字节不变；只改视觉层，不改拍点/碰撞/物理/弹道（硬约束）；弹珠本体余辉/球光等球相关视觉保留；布局缓存键含 `LEVEL_VERSION`，升版使旧多球缓存失效属预期。
 - [x] 验收：`/tmp/cmp3.mjs` 确认同 seed multi 计划 `wallFlavor:classic` 与不带 `decorate` 产物完全一致、`hits`/`ballCount` 不变；`verify:render-mode` 30/30（新增 classicFlavor 接线断言）、`verify:multi-balls` 442/442、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54、`verify:static-hygiene` 全绿；`verify:camera`/`verify:instrument`/`verify:anomaly`/`verify:preview-quality` 版本断言同步到 LEVEL_VERSION=12 / md-v39；`verify:render-mode:browser` 11/11 全绿（多球引擎 LEVEL_VERSION=12、画面非空白、经典/多球切换正常）。
@@ -1718,6 +1718,14 @@
 - [x] 取舍与限制：只收口模式入口和示例默认，不删除多球模式，不改经典/多球引擎、拍点、碰撞、物理或导出；已有显式 `multi` 配置保持原选择，不回写用户配置。
 - [x] 验收：`verify:render-mode` 32/32；`verify:render-mode:browser` 14/14（经典默认隐藏「双球合奏」并保留普通播放、显式多球保留入口、切回经典恢复单球）；`verify:ensemble` 更新示例夹具后全绿，`verify:all -- --no-browser`、`bun run build`、`verify:drop-split`、`verify:static-hygiene` 全绿。未改静态资源，SW 版本保持 `md-v39`。
 - [x] 提交与上线：`1ea20a0` 已推送 `origin/main`。默认 `bun run release` 在可选浏览器用例 `verify:ai-music-e2e` 等待 600 秒超时后中止，未上传；其余浏览器门禁均通过。随后以 `bun run release --skip-full-gate` 上线：线上 `index=index-CHeHOZxu.js`、`drop=Drop-N87g7Ihx.js`、SW `md-v39`、level 12；`verify:prod-markers`、chunk 身份与发布状态复核均通过。
+
+### 双球合奏碰撞目标与「原版风味」隔离（v3.203，2027-01-01）
+
+- [x] 需求：双球合奏/多球模式下，球实际碰撞撞击的目标道具不能改成和经典模式一样（多球固定档板 → 经典图片立牌/彩色道具的反向替换明确禁止）；「原版风味」只允许影响非碰撞墙面装饰、贴纸与歌词排版。
+- [x] 根因与接线：`Drop.vue` 的 `makeData` 把 `classicFlavorKey.value` 字符串 `'classic'`/`'multi'` 传给只判断 `=== true` 的 `buildDropData`，导致 v3.201 原版风味开关实际失效，且 `snapshotDrop()` 未持久化 `classicFlavor`。修正为布尔下发并写入配置快照；双球合奏 `generateEnsemble` 的碰撞目标保持固定 `prop:'bar'`、`fixed:true`、`motif=plan.sections[sec].prop`，不读取 `wallFlavor`。
+- [x] 实现要点：`web/src/pages/Drop.vue` `makeData` 下发 `classicFlavorKey.value === 'classic'`、`snapshotDrop` 保存 `classicFlavor: cfg.classicFlavor === true`，提示文案明确碰撞目标道具保持多球原生选择；`web/src/render/mdPlan.js` 明确 `wallFlavor` 只供 `decorate()` 使用、碰撞目标选择独立；`scripts/verify/verify-render-mode.mjs` 新增真实双球合奏（2 球、31 碰撞）`classicFlavor:false/true` 对比，断言 `hits[].prop/fixed/motif` 与几何逐字段一致且全部为 `bar`，并对比分段道具、立牌、机关元数据与 `wallFlavor` 读取边界。
+- [x] 取舍与限制：不改 `public/marble-drop/*` 静态引擎、不改经典链路、不改拍点/碰撞数量/物理/弹道；`wallFlavor` 仅视觉装饰语义，`LEVEL_VERSION=12`、`CACHE_VERSION=md-v39` 保持不变。
+- [x] 验收：`verify:render-mode` 37/37（新增 2 项双球合奏碰撞目标运行时断言 + 2 项持久化/提示断言 + 1 项引擎读取边界断言）、`verify:multi-balls` 442/442、`verify:drop-hits` 31/31、`verify:drop-styles` 54/54；`verify:all -- --no-browser` 全绿、`bun run build` 成功；`verify:render-mode:browser` 14/14（默认经典、显式多球保留双球入口、切回经典恢复单球与宿主）。
 
 ### 编排台控制面板重设计（v3.200，2027-01-01）
 
