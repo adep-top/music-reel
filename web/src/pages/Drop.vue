@@ -12,6 +12,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { useDemoDuet } from '../demo.js'
+import { trackFunnel } from '../funnel.js'
 import { dropSaveQueue } from '../render/dropSave.js'
 import { fmtTime, friendlyError, toast } from '../ui.js'
 import { DropStage, asExportEngine, assertEnsembleStage } from '../render/marbleDrop.js'
@@ -165,6 +166,10 @@ const exportPct = ref(0)
 const exportPhase = ref('') // '' | render | upload | done | error | cancelled
 const downloadUrl = ref('')
 const shareOpen = ref(false)
+function openShareDialog() {
+  shareOpen.value = true
+  trackFunnel('share_open', video.value?.id || '')
+}
 const downloadName = ref('reel.mp4')
 // 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
 const exportReport = ref(null)
@@ -1129,7 +1134,7 @@ function pause() {
 function togglePlay() {
   if (exporting.value || loading.value) return
   if (playing.value) pause()
-  else play()
+  else { play(); trackFunnel('play', video.value?.id || '') }
 }
 
 function seekTo(value) {
@@ -2568,6 +2573,7 @@ async function init() {
 
 async function rebuild() {
   if (exporting.value || loading.value) return
+  trackFunnel('rebuild', video.value?.id || '')
   pause()
   loading.value = true
   loadingText.value = '正在换一套道具与墙面…'
@@ -2658,6 +2664,7 @@ async function onExport() {
   // 预检/预扣不再把 exporting 回落成 false，避免遮罩闪一下、控件短暂解锁又锁上的困惑。
   resetExportProgress()
   exporting.value = true
+  trackFunnel('export_start', video.value?.id || '')
   exportCtrl = typeof AbortController === 'function' ? new AbortController() : null
   exportPhase.value = 'precheck'
   exportObs.phase = 'render'
@@ -2871,6 +2878,7 @@ async function runExport(pcInfo, heldAttempt, isHd) {
     // 否则只看 __dropExport 的巡检分不清「已上传完成」和「还在上传」。
     exportObs.phase = 'done'
     exportPhase.value = 'done'
+    trackFunnel('export_done', video.value?.id || '')
   } catch (err) {
     console.error('[drop] 导出失败', err)
     const kind = classifyExportError(err)
@@ -2950,6 +2958,7 @@ function retryExport() {
       cachedBlob = null
       exportObs.phase = 'done'
       exportPhase.value = 'done'
+      trackFunnel('export_done', video.value?.id || '')
     }).catch(async (err) => {
       console.error('[drop] 补上传失败', err)
       const kind = classifyExportError(err)
@@ -3363,7 +3372,7 @@ onBeforeUnmount(() => {
           <div class="err-actions">
             <!-- 已有成片出口：本会话刚导出的走 blob，历史成片走作品行的 result_url（不能只绑 blob，否则老作品在降级态下拿不到下载） -->
             <a v-if="downloadUrl || video?.resultUrl" class="btn ghost dl download-btn" data-testid="fmt-download" :href="downloadUrl || video.resultUrl" :download="downloadName">下载已有成片</a>
-            <button v-if="video?.resultUrl" type="button" class="btn ghost" data-testid="fmt-share" @click="shareOpen = true">复制分享链接</button>
+            <button v-if="video?.resultUrl" type="button" class="btn ghost" data-testid="fmt-share" @click="openShareDialog">复制分享链接</button>
             <a class="btn ghost" data-testid="fmt-gallery" href="#/gallery">去作品库查看</a>
           </div>
         </div>
@@ -3490,7 +3499,7 @@ onBeforeUnmount(() => {
 
         <QualityReport :report="exportReport" :has-result="!!video?.resultUrl"
           @download-md="downloadReport('md')" @download-json="downloadReport('json')"
-          @copy="copyReport" @share="shareOpen = true" />
+          @copy="copyReport" @share="openShareDialog" />
       </div>
 
       <aside class="drop-side" :class="{ locked: exporting }" :inert="exporting" :aria-disabled="exporting ? 'true' : undefined">

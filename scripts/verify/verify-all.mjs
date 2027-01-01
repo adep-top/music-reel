@@ -92,6 +92,7 @@ steps.push(['E-30 模板市场（精选模板白名单/本机收藏/应用生成
 steps.push(['E-30 社区模板（用户发布/版本/下架/举报去重/归属隔离）', 'bun', ['scripts/verify/verify-templates.mjs']])
 steps.push(['E-32 配置版本迁移（configVersion/读取兼容/新写入落库）', 'bun', ['scripts/verify/verify-config-migration.mjs']])
 steps.push(['E-31 拆分 Drop.vue 首步（报告卡抽纯展示组件）', 'bun', ['scripts/verify/verify-drop-split.mjs']])
+steps.push(['v3.206 转化漏斗埋点（事件白名单两端同源/UI 六处接线/尽力而为）', 'bun', ['scripts/verify/verify-funnel.mjs']])
 steps.push(['E-19 编码后媒体复核（报告字段/告警分级/导出链路）', 'bun', ['scripts/verify/verify-postcheck.mjs']])
 steps.push(['P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏', 'bun', ['scripts/verify/verify-share.mjs']])
 steps.push(['PAY-03 账单与消费记录：订单分页/关单/汇总/CSV', 'bun', ['scripts/verify/verify-points-bills.mjs']])

@@ -23,7 +23,7 @@ ok(drop.includes('<QualityReport'), 'Drop 使用报告卡组件')
 ok(drop.includes('@download-md="downloadReport'), '下载 md 动作分发回 Drop')
 ok(drop.includes('@download-json="downloadReport'), '下载 json 动作分发回 Drop')
 ok(drop.includes('@copy="copyReport"'), '复制结论动作分发回 Drop')
-ok(drop.includes('@share="shareOpen = true"'), '分享动作分发回 Drop')
+ok(drop.includes('@share="openShareDialog"'), '分享动作分发回 Drop')
 ok(!drop.includes('class="report-card" data-testid="export-report"'), '报告卡 DOM 已移入组件')
 
 console.log('\n== 2b. 预检卡 / 智能封面已抽成纯展示组件 ==')

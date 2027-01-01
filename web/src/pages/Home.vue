@@ -4,6 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { fmtDate, friendlyError, toast } from '../ui.js'
 import { openDemoProject } from '../demo.js'
+import { trackFunnel } from '../funnel.js'
 import Icon from '../components/Icon.vue'
 import DraftThumb from '../components/DraftThumb.vue'
 
@@ -18,6 +19,7 @@ async function tryDemo() {
   demoBusy.value = true
   try {
     const id = await openDemoProject()
+    trackFunnel('demo_open', id)
     router.push(`/drop/${id}`)
   } catch (err) {
     toast(`载入示例作品失败：${friendlyError(err)}`, 'error')

@@ -12,6 +12,7 @@ import { playableUrl } from '../mediaSource.js'
 import { aiConfigState, hasUserAiConfig, openAiConfig, shortBase, toRequestConfig } from '../aiConfig.js'
 import { DEFAULT_AI_MUSIC_COST, openPointsCenter, pointsState, refreshPoints } from '../points.js'
 import { openDemoProject } from '../demo.js'
+import { trackFunnel } from '../funnel.js'
 import { preanalyzeAudioFile } from '../rhythm.js'
 import { clipAudioToWavFile, pickHighlightClips, shiftRhythmForClip } from '../render/highlightClips.js'
 import { SCHEME_PRESETS, applyScheme, normalizeScheme, schemePreset } from '../render/schemePresets.js'
@@ -599,6 +600,7 @@ async function loadDemo() {
   setStatus('正在载入示例作品…')
   try {
     const videoId = await openDemoProject()
+    trackFunnel('demo_open', videoId)
     router.push(`/drop/${videoId}`)
   } catch (err) {
     setStatus(`载入示例作品失败：${friendlyError(err)}`, 'error')

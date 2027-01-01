@@ -16,6 +16,7 @@ import {
   saveAiConfig,
 } from '../aiConfig.js'
 import { openDemoProject } from '../demo.js'
+import { trackFunnel } from '../funnel.js'
 
 const router = useRouter()
 const draft = reactive({ ...AI_DEFAULTS })
@@ -103,6 +104,7 @@ async function tryDemo() {
   demoBusy.value = true
   try {
     const id = await openDemoProject()
+    trackFunnel('demo_open', id)
     closeAiConfig()
     router.push(`/drop/${id}`)
   } catch (e) {

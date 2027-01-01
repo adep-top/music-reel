@@ -457,3 +457,18 @@ WHERE reason = 'pay' AND biz_type IS NULL;
 -- balance_after（变动后余额）运行余额回填：迁移通道不支持相关子查询，由维护脚本
 -- scripts/maintenance/backfill-legacy-points-balance.mjs 按 (visitor_id, created_at, id)
 -- 顺序累计 delta 补齐 NULL 行；脚本幂等——只写 balance_after IS NULL 的行，可重复执行不覆盖已有值。
+
+-- ---------- v3.206 转化漏斗埋点 ----------
+-- 主流程事件（示例→播放→换一套→导出开始/成功→分享）尽力落库；visitor/owner 取自身份层。
+CREATE TABLE IF NOT EXISTS funnel_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  visitor_id TEXT NOT NULL,
+  owner_ref  TEXT,
+  video_id   TEXT,
+  event      TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_funnel_events_owner ON funnel_events (owner_ref, created_at);
+CREATE INDEX IF NOT EXISTS idx_funnel_events_visitor ON funnel_events (visitor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_funnel_events_event ON funnel_events (event, created_at);

@@ -8,6 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import DraftThumb from '../components/DraftThumb.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import { playableUrl, downloadMedia } from '../mediaSource.js'
+import { trackFunnel } from '../funnel.js'
 
 const videos = ref([])
 const error = ref('')
@@ -39,6 +40,7 @@ const deleteWarnings = ref([])
 function openShare(v) {
   shareFor.value = v
   shareOpen.value = true
+  trackFunnel('share_open', v?.id || '')
 }
 
 const counts = computed(() => ({

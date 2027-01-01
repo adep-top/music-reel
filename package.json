@@ -136,6 +136,7 @@
     "verify:templates": "bun scripts/verify/verify-templates.mjs",
     "verify:config-migration": "bun scripts/verify/verify-config-migration.mjs",
     "verify:drop-split": "bun scripts/verify/verify-drop-split.mjs",
+    "verify:funnel": "bun scripts/verify/verify-funnel.mjs",
     "verify:template-market": "bun scripts/verify/verify-template-market.mjs"
   },
   "dependencies": {
