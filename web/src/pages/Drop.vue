@@ -259,8 +259,6 @@ const cfg = reactive({
   split: 'auto', balls: null, disabledBands: [],
   camera: 'auto', material: 'auto', instrument: null, scene: 'none',
   chain: 'auto', ballIdentity: null, musicAmbient: 'auto', introOutro: 'off',
-  // 原版风味（multi 专属）：墙面装饰/贴纸/歌词排版拉回 v1 单球口径，只改视觉层
-  classicFlavor: false,
   structure: [],
   scheme: 'ensemble',
   ratio: '9:16',
@@ -270,22 +268,9 @@ const cfg = reactive({
 const renderModeKey = computed(() => normalizeRenderMode(cfg.renderMode))
 const isClassic = computed(() => renderModeKey.value === DEFAULT_RENDER_MODE)
 const isMulti = computed(() => renderModeKey.value !== DEFAULT_RENDER_MODE)
-const classicFlavorKey = computed(() => (isMulti.value && cfg.classicFlavor) ? 'classic' : 'multi')
 const planBuilder = computed(() => (isClassic.value ? buildClassicDropData : buildDropData))
 const renderModeInfo = (k) => RENDER_MODES.find((m) => m.key === normalizeRenderMode(k)) || RENDER_MODES[0]
-const renderModeHint = '默认使用与 v1 一致的自然单球效果；多球增强为可选实验特性，开启后按声部/数量分球并启用新视觉层（仍在打磨）。'
-const CLASSIC_FLAVOR_MODES = [
-  { key: 'multi', name: '多球新版' },
-  { key: 'classic', name: '原版风味' },
-]
-const classicFlavorInfo = (k) => CLASSIC_FLAVOR_MODES.find((m) => m.key === k) || CLASSIC_FLAVOR_MODES[0]
-const classicFlavorHint = '多球模式只把墙面非碰撞装饰、贴纸与歌词排版拉回 v1 单球口径；球实际撞击的目标道具保持多球原有选择，不改成经典模式道具。拍点、碰撞与弹道不变。'
-function setClassicFlavor(mode) {
-  const k = mode === 'classic' ? 'classic' : 'multi'
-  if (classicFlavorKey.value === k) return
-  cfg.classicFlavor = k === 'classic'
-  scheduleRebuild(0)
-}
+const renderModeHint = '默认使用与 v1 一致的自然单球效果；多球增强为可选实验特性，开启后按声部/数量分球（碰撞目标与墙面统一原版风味）。'
 function setRenderMode(mode) {
   const k = normalizeRenderMode(mode)
   if (k === renderModeKey.value) return
@@ -1360,7 +1345,6 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
     chain: cfg.chain, musicAmbient: cfg.musicAmbient, introOutro: cfg.introOutro,
     ballIdentity: cfg.ballIdentity,
     split: splitEffective.value, balls: cfg.balls,
-    classicFlavor: classicFlavorKey.value === 'classic',
     bandInfo: bandInfo.value, disabledBands: cfg.disabledBands,
   })
   // 纯数学比选（短曲几毫秒级、长曲用粗预算几秒）；失败（老浏览器/取不到模块）就退化成直接建第一版
@@ -2298,7 +2282,6 @@ function loadCfgFrom(videoRow) {
   }
   cfg.split = normalizeSplit(d.split)
   cfg.balls = Number.isInteger(d.balls) && d.balls >= 1 && d.balls <= 6 ? d.balls : null
-  cfg.classicFlavor = d.classicFlavor === true
   // v3.208：乐器机关档位随作品保存（此前漏读，重开作品后机关配置丢失）；缺省走 normalizeInstrument → 默认关闭机关
   if (d.instrument !== undefined && d.instrument !== null) cfg.instrument = normalizeInstrument(d.instrument)
   // 经典模式下不让示例合奏作品自动打开多球（v1 效果必须单球）
@@ -2315,7 +2298,6 @@ function loadCfgFrom(videoRow) {
 function snapshotDrop() {
   return {
     renderMode: renderModeKey.value,
-    classicFlavor: cfg.classicFlavor === true,
     offsetMs: offMs(), lineShifts: cfg.lineShifts, snap: cfg.snap,
     lyrics: cfg.lyrics, lyricsOrig: cfg.lyricsOrig, lyricsSource: lyricsSource.value, lyricsFit: lyricsFit.value,
     sections: cfg.sections, safe: cfg.safe, loop: cfg.loop,
@@ -3583,10 +3565,6 @@ onBeforeUnmount(() => {
               @split="setSplit" @toggle-duet="toggleDuet" @ensemble="changeEnsemble"
               @listen="listenTo" @sound="setSound" @toggle-band="toggleBand" @balls="setBalls"
               @flush-save="cfgWrites.flush()" />
-            <ModePanel title="原版风味" testid="classic-flavor" :current="classicFlavorKey" :modes="CLASSIC_FLAVOR_MODES"
-              :info="classicFlavorInfo" aria-label="原版风味" :hint="classicFlavorHint"
-              :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
-              @change="setClassicFlavor" />
             <CameraModePanel :current="currentCameraMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"
               @change="setCameraMode" />
             <SceneWorldPanel :current="sceneMode" :loading="loading" :exporting="exporting" :silent-building="silentBuilding"

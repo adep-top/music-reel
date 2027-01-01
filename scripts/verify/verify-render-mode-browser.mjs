@@ -88,7 +88,7 @@ try {
   const m = await snapshot()
   ok('显式切换进入多球增强模式', m.timing?.renderMode === 'multi', `current=${m.renderModeCurrent}`)
   ok('多球宿主 iframe 为 /marble-drop/host.html', m.iframes.some((s) => (s || '').includes('/marble-drop/host.html')), m.iframes.join(','))
-  ok('多球引擎 LEVEL_VERSION=12', m.timing?.levelVersion === 12, `level=${m.timing?.levelVersion}`)
+  ok('多球引擎 LEVEL_VERSION=13', m.timing?.levelVersion === 13, `level=${m.timing?.levelVersion}`)
   ok('多球画面非空白', m.canvas && m.canvas.std > 8, JSON.stringify(m.canvas))
   ok('显式多球模式保留舞台双球合奏入口', (await page.locator('[data-testid="wall-duet"]').count()) === 1)
   const guideMulti = await page.evaluate(() => ({

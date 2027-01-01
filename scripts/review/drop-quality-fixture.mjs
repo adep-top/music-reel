@@ -1,5 +1,5 @@
 // 弹珠落片质量对照夹具（人工评审工具，不是自动“好看”判定）：
-// 同一个示例作品串行切换「经典 / 多球增强 / 多球+原版风味」，每个状态在真实关卡 T0..T1
+// 同一个示例作品串行切换「经典 / 多球增强」（多球统一原版风味），每个状态在真实关卡 T0..T1
 // 的固定 5 个时间点抽帧，输出单帧 PNG、总览联系表、像素指标与关卡真相摘要。
 // 只读现有舞台输出，不改拍点、碰撞、物理、配置或引擎；默认落盘 output/review/drop-quality/<时间戳>/。
 // 用法（需先 bun run dev）：bun run review:drop-quality [-- --video-id <id>] [--out <目录>]
@@ -134,17 +134,9 @@ try {
   seq = await waitBuild('multi', seq + 1)
   const multi = await capture('multi')
 
-  await page.click('[data-testid="classic-flavor-classic"]')
-  await page.waitForFunction(() => {
-    const b = document.querySelector('[data-testid="classic-flavor-classic"]')
-    return !!b && b.classList.contains('active') && !document.querySelector('.stage-mask')
-  }, null, { timeout: 30000 })
-  seq = await waitBuild('multi', seq + 1)
-  const multiFlavor = await capture('multi-original')
-
   if (errors.length) console.warn(`  ⚠ 页面异常 ${errors.length} 条：${errors.slice(0, 5).join(' | ')}`)
 
-  const states = [classic, multi, multiFlavor]
+  const states = [classic, multi]
   const report = {
     generatedAt: new Date().toISOString(),
     videoId,
@@ -173,7 +165,7 @@ try {
     .meta b{display:block;font-size:15px;color:#fff}.meta span{display:block;font-size:11px;color:#a7a1bd;margin-top:4px}
     figure{margin:0;background:#1d2030;border:1px solid rgba(255,255,255,.08);border-radius:12px;overflow:hidden}
     img{display:block;width:100%;height:auto}figcaption{padding:6px 8px;font-size:11px;color:#b7b0cd;display:flex;justify-content:space-between}
-    </style></head><body><h1>弹珠落片 · 经典 / 多球 / 原版风味对照</h1>
+    </style></head><body><h1>弹珠落片 · 经典 / 多球（原版风味）对照</h1>
     <div class="sub">同一作品 · 真实关卡固定时间点 · ${states.length} 状态 × ${SAMPLE_US.length} 帧 · 仅作视觉评审</div>
     ${states.map((s) => `<div class="row"><div class="meta"><b>${s.label}</b><span>${s.timing.renderMode} · level ${s.timing.levelVersion}</span><span>${s.timing.balls} 球 · ${s.timing.hits} 撞</span><span>${Object.entries(s.timing.propCounts).map(([k, v]) => `${k}:${v}`).join(' ')}</span></div>${s.frames.map((f) => `<figure><img src="${f.dataUrl}" alt="${s.label} ${f.t}s"><figcaption><span>${f.t}s</span><span>sd ${f.metrics.std}</span></figcaption></figure>`).join('')}</div>`).join('')}
     </body></html>`

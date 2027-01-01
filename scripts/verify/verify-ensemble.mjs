@@ -417,8 +417,9 @@ async function checkDecorations({key,theme},lines,seed) {
   const {lv} = await stageFixture(decorated,seed)
   assert.ok(lv.stickers.length)
   for (const s of lv.stickers) for (const h of lv.hits) {
-    const extent = s.r * Math.SQRT2 * 1.13
-    assert.ok(Math.abs(s.x-h.x) >= extent + Math.max(R,h.cr) + .259)
+    // 原版风味定稿：贴纸不再为整条球道让位，按真实障碍圆间距避让（decorate clearAt 口径）
+    const clear = Math.hypot(s.x - h.cx, s.y - h.cy) - h.cr
+    assert.ok(clear >= 0.42 - 1e-6, `贴纸压到原版道具：clear=${clear.toFixed(3)}`)
   }
   const labels = lv.decals.filter(d=>d.kind==='lyric')
   assert.equal(labels.map(d=>d.text).join(''),lines.map(l=>l.text).join(''))

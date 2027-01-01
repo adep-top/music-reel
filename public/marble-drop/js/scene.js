@@ -674,7 +674,8 @@ export class Stage {
       const ownerBall = this.ballById.get(h.ball);
       const instrumentColor = lv.ensemble ? h.color : (lv.ballCount > 1 ? ownerBall?.color : null);
       const opts = instrument ? { ...propOpts, instrument, instrumentColor } : propOpts;
-      const p = makeProp(h, lv.ensemble ? [h.color] : lv.secs[h.sec].palette, opts);
+      // 碰撞目标统一用原版（v1）分段色板，不再把合奏挡板染成球色（v3.209 原版风味定稿）
+      const p = makeProp(h, lv.secs[h.sec].palette, opts);
       p.theta = p.group.rotation.z;
       p.cull = { obj: p.group, x: h.x, y: h.y, r: 1.2, on: false };
       this.cull.push(p.cull);

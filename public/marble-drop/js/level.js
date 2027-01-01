@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 12; // 合奏按入射、出射速度定板面；原版风味开关改变多球墙面装饰/贴纸/歌词排版语义
+export const LEVEL_VERSION = 13; // v3.209：碰撞目标统一原版（v1）分段道具 + 原版风味定稿（移除风味切换）；旧布局缓存必须失效
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -619,7 +619,7 @@ function ensembleFlights(life, hits, cup, Y) {
     h.ny = ay / impulse;
     h.dir = Math.sign(vx);
     // Centre the support under the contact, leaving room for both pins.
-    h.off = clamp(.42 * h.nx / (h.ny * PROPS.bar.rad * h.s), -.58, .58);
+    h.off = clamp(.42 * h.nx / (h.ny * PROPS[h.prop].rad * h.s), -.58, .58);
     vxIn = vx;
     vyIn = coast ? -10 : (dy - arc) / dt;
     return { id, t: h.t, end, vx, vy, arc, coast, landing, exiting, endY };
@@ -639,6 +639,13 @@ function generateEnsemble(plan, ev, beats, seed, d0, items) {
   const pitch = [0, 0, 2.62, 1.86, 1.44][specs.length];
   const swing = [0, 1.86, .81, .48, .30][specs.length];
   const barScale = [0, 1, .83, .65, .5][specs.length];
+  const firstOfSec = new Map();
+  ev.forEach((e, i) => { if (!firstOfSec.has(e.sec)) firstOfSec.set(e.sec, i); });
+  const propOf = (i) => {
+    const sec = plan.sections[ev[i].sec];
+    const list = Array.isArray(sec.prop) ? sec.prop : [sec.prop || 'bar'];
+    return list[(i - firstOfSec.get(ev[i].sec)) % list.length];
+  };
   const balls = specs.map((sp, k) => {
     const lane = (k - (specs.length - 1) / 2) * pitch;
     const own = lives.filter(l => l.trackId === sp.trackId);
@@ -647,11 +654,12 @@ function generateEnsemble(plan, ev, beats, seed, d0, items) {
       const e = ev[i], life = indices.get(e.lifeId);
       if (!life || e.t < life.first || e.t >= life.release) throw Error('合奏事件与出场区间不匹配');
       (life.hitIds ||= []).push(i);
+      // 碰撞目标只用原版（v1）分段道具：按段内事件顺序轮换 sec.prop，不再强制多球固定 bar 挡板。
+      const prop = propOf(i), sh = PROPS[prop] || PROPS.bar;
       const h = hits[i] = {
         id: i, eventId: e.eventId, lifeId: e.lifeId, t: e.t, sec: e.sec, ball: k,
-        acc: e.s, prop: 'bar', fixed: true,
-        motif: plan.sections[e.sec].prop,
-        s: (sp.melody ? .82 : 1.08) * barScale,
+        acc: e.s, prop,
+        s: clamp((sp.melody ? .82 : 1.08) * barScale, sh.smin, 1),
         r1: rnd(), r2: rnd(), color: sp.color,
       };
       return h;
@@ -677,12 +685,8 @@ function generateEnsemble(plan, ev, beats, seed, d0, items) {
   }
   for (const h of hits) {
     obst.push(setGeom(h));
-    // Horizontal projection of the rotated enamel, pins and inset badge.
-    // cx lies .05 below the striking face, the badge extends down to .49.
-    const tilt = Math.abs(h.nx);
-    const plank = h.cr * h.ny + .19 * tilt;
-    const badge = h.motif === 'star' ? Math.min(.25, h.cr) * h.ny + .44 * tilt : 0;
-    h.reach = Math.abs(h.cx - h.x) + Math.max(plank, badge, h.cr);
+    // 原版道具外形（板类/圆类/图片立牌）的横向占位：道具中心到接触点的偏移 + 自身半径余量。
+    h.reach = Math.abs(h.cx - h.x) + h.cr + 0.25 * Math.abs(h.nx);
   }
   const lv = {
     seed, d0, T0: -(plan.lead ?? 2.2), T1: Math.max(beats.duration, tLand + 1.25, ...lives.map(l => l.end + .3)),
@@ -1566,7 +1570,7 @@ const textWidth = (text) => [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 
 function decorate(lv, plan, manifest) {
   const { hits } = lv;
   const rnd = mulberry32((plan.seed || 1) * 977 + 5);
-  // 原版风味：多球模式把墙面装饰/贴纸/歌词排版拉回 v1 单球口径（只改视觉层，不改拍点/弹道/碰撞）
+  // 原版风味定稿（v3.209）：多球模式贴纸不再为整条球道让位（回 v1 单球口径，只改视觉层）；歌词仍保留多球可读性兜底
   const classicFlavor = plan.wallFlavor === 'classic';
   const obst = lv.obst.map(o => [o.x, o.y, o.r]).sort((a, b) => b[1] - a[1]);
   const path = lv.smp.map(s => [s.x, s.y, R]).sort((a, b) => b[1] - a[1]);
@@ -1598,11 +1602,11 @@ function decorate(lv, plan, manifest) {
       for (const [tx, k] of [[alt, 0.92], [text, 0.8], [alt, 0.76]]) {
         if (!tx || dc.c >= 0.2) continue;
         const b = place(tx, size * k, ax, ay, search);
-      if (b.c > dc.c + 0.08 || ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && b.ok && !dc.ok)) dc = b;
+      if (b.c > dc.c + 0.08 || ((lv.ballCount > 1) && o.kind === 'lyric' && b.ok && !dc.ok)) dc = b;
       }
     }
-    // 多球占满行首附近的空间时，在同一镜头内再检查下半屏，仍保留原行的起音。
-    if ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && !dc.ok) {
+    // 多球占满行首附近的空间时，在同一镜头内再检查下半屏，仍保留原行的起音（原版风味下也保留此可读性兜底）。
+    if ((lv.ballCount > 1) && o.kind === 'lyric' && !dc.ok) {
       const cy = lv.camAt(o.t + 0.3)[1];
       for (const tx of [text, twoLines(text)]) {
         if (!tx || dc.ok) continue;
@@ -1629,7 +1633,7 @@ function decorate(lv, plan, manifest) {
           if (Math.abs(dc.y - y) < dc.hh + hh + 0.5 && Math.abs(dc.x - x) < dc.hw + hw + 0.6) c = Math.min(c, -0.5);
         }
         const score = Math.min(c, cap) - 0.14 * Math.hypot(gx, gy * 1.2)
-          + ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && c > 0.05 ? 1 : 0);
+          + ((lv.ballCount > 1) && o.kind === 'lyric' && c > 0.05 ? 1 : 0);
         if (!best || score > best.score) best = { score, x, y, c };
       }
     }

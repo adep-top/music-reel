@@ -554,7 +554,6 @@ export function buildDropData({
   ballIdentity = null,
   musicAmbient = 'auto',
   introOutro = 'off',
-  classicFlavor = false,
 }) {
   // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
   const styleKey = normalizeDropStyle(style)
@@ -677,8 +676,8 @@ export function buildDropData({
 
   const splitPlan = resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands })
   const cameraModeValue = normalizeCameraMode(camera)
-  // 原版风味：只供 decorate() 调整非碰撞墙面装饰/贴纸/歌词排版；碰撞目标道具选择必须独立，禁改为经典模式道具。
-  const wallFlavor = classicFlavor === true ? 'classic' : 'multi'
+  // 原版风味定稿（v3.209）：多球模式不再提供风味切换，墙面装饰/贴纸/歌词排版统一回 v1 口径
+  const wallFlavor = 'classic'
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     // 分球（v3.x 多球）：split=auto 时有声部数据就用声部分球，否则退到按密度轮流；球数按密度推荐值封顶
