@@ -47,6 +47,7 @@
     "verify:render-mode": "node scripts/verify/verify-render-mode.mjs",
     "verify:render-mode:browser": "node scripts/verify/verify-render-mode-browser.mjs",
     "verify:control-panel": "node scripts/verify/verify-control-panel.mjs",
+    "review:drop-quality": "node scripts/review/drop-quality-fixture.mjs",
     "verify:wall-stability": "node scripts/verify/verify-wall-stability.mjs",
     "verify:determinism": "bun scripts/verify/verify-determinism.mjs",
     "marble:snapshot": "bun scripts/build/snapshot-250.mjs",

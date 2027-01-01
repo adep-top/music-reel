@@ -2,7 +2,7 @@
 //
 // - classic：默认。沿用 v1（多球改造前，db09157 / P2-77）的引擎与 mdPlan 实现，
 //   生成与 v1 分支逐字节一致的 MV 效果（LEVEL_VERSION=2，单球，无多球/新视觉层）。
-// - multi：用户显式开启。走 main 现有多球引擎与扩展编排（LEVEL_VERSION=11），
+// - multi：用户显式开启。走 main 现有多球引擎与扩展编排（LEVEL_VERSION=12），
 //   多球效果仍在打磨，作为可选特性提供。
 //
 // 经典引擎放在 /marble-drop/classic/ 下：与 /marble-drop/ 共享字体、贴纸、道具与 vendor three，
@@ -12,11 +12,13 @@ export const RENDER_MODES = [
   {
     key: 'classic',
     name: '经典效果',
+    badge: '默认',
     desc: '与 v1 分支一致的单球自然弹跳效果（默认，稳定）',
   },
   {
     key: 'multi',
     name: '多球增强',
+    badge: '实验',
     desc: '按声部/数量分球并启用新视觉层（实验特性，仍在打磨）',
   },
 ]

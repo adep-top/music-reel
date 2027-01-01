@@ -24,6 +24,9 @@ const mode = await import(pathToFileURL(join(root, 'web/src/render/renderMode.js
 ok('默认效果模式为 v1 经典', mode.DEFAULT_RENDER_MODE === 'classic' && mode.normalizeRenderMode(undefined) === 'classic')
 ok('任意未知值兜底经典', ['', null, 'legacy', 'MULTI'].every((v) => mode.normalizeRenderMode(v) === 'classic'))
 ok('多球必须显式开启 multi', mode.normalizeRenderMode('multi') === 'multi')
+ok('效果模式档位明确标出默认 / 实验',
+  mode.RENDER_MODES.find((m) => m.key === 'classic')?.badge === '默认' &&
+  mode.RENDER_MODES.find((m) => m.key === 'multi')?.badge === '实验')
 ok('两套宿主与关卡模块隔离',
   mode.HOST_BY_MODE.classic === '/marble-drop/classic/host.html' &&
   mode.HOST_BY_MODE.multi === '/marble-drop/host.html' &&
@@ -96,6 +99,21 @@ try {
 }
 
 const drop = read('web/src/pages/Drop.vue')
+const modePanel = read('web/src/components/drop/ModePanel.vue')
+const pkg = JSON.parse(read('package.json'))
+const qualityFixture = read('scripts/review/drop-quality-fixture.mjs')
+ok('效果模式面板渲染档位徽标', /m\.badge/.test(modePanel) && /class="mode-badge"/.test(modePanel))
+ok('编排台展示三步出片引导与当前模式',
+  /data-testid="workflow-guide"/.test(drop) &&
+  /data-testid="workflow-mode"/.test(drop) &&
+  /isClassic \? '经典模式 · 默认' : '多球增强 · 实验'/.test(drop))
+ok('质量对照夹具注册并覆盖三态固定抽帧',
+  pkg.scripts?.['review:drop-quality'] === 'node scripts/review/drop-quality-fixture.mjs' &&
+  existsSync(join(root, 'scripts/review/drop-quality-fixture.mjs')) &&
+  qualityFixture.includes("render-mode-multi") &&
+  qualityFixture.includes("classic-flavor-classic") &&
+  qualityFixture.includes('contact-sheet.png') &&
+  qualityFixture.includes('metrics.json'))
 ok('Drop.vue 默认 cfg.renderMode=classic', /renderMode:\s*DEFAULT_RENDER_MODE/.test(drop))
 ok('Drop.vue 默认 cfg.classicFlavor=false（原版风味默认关）', /classicFlavor:\s*false/.test(drop))
 ok('Drop.vue 原版风味按布尔值下发并随作品保存',

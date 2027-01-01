@@ -31,7 +31,7 @@ const infoFn = (typeof props.info === 'function' ? props.info : props.info?.info
         :data-testid="`${testid}-${m.key}`" :title="m.desc"
         :disabled="loading || exporting || silentBuilding"
         @click="emit('change', m.key)"
-      >{{ m.name }}</button>
+      ><span>{{ m.name }}</span><span v-if="m.badge" class="mode-badge" :data-testid="`${testid}-${m.key}-badge`">{{ m.badge }}</span></button>
     </div>
     <p class="hint tight">{{ hint }}</p>
   </div>

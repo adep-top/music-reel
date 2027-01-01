@@ -114,6 +114,7 @@ steps.push(['P2-78 声部分析与缓存', 'node', ['scripts/verify/verify-bands
 steps.push(['P2-78 原始起音到多球最终碰撞', 'node', ['scripts/verify/verify-multi-balls.mjs']])
 steps.push(['动态合奏与多轨齐奏', 'node', ['scripts/verify/verify-ensemble.mjs']])
 steps.push(['动态合奏设置跨连接保存', 'bun', ['scripts/verify/ensemble-storage.mjs']])
+steps.push(['v3.203 效果模式与双球碰撞目标隔离（默认经典 / 多球实验 / 引导标识）', 'node', ['scripts/verify/verify-render-mode.mjs']])
 // 250 关离线排布一致性快照（H17：建台提速/布局改动后必须逐字段对基线；停止判据不依赖墙钟，纯 CPU ~162–296s）。
 // 基线在 output/ 下不入库（.gitignore）：CI/新克隆没有基线时跳过，本地有基线照旧强制跑；
 // --with-snapshot 可强制跑（无基线会 exit 2，属预期）。
@@ -213,6 +214,9 @@ if (!run('P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 +
 }
 if (!run('E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突增、像素纵横比稳定）', 'node', ['scripts/verify/verify-wall-stability.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:wall-stability 失败'); finish(1)
+}
+if (!run('v3.203 效果模式浏览器回归（经典默认 / 多球实验标识 / 三步出片引导）', 'node', ['scripts/verify/verify-render-mode-browser.mjs'], true, true)) {
+  console.error('\n✗ verify:all：verify:render-mode:browser 失败'); finish(1)
 }
 if (!run('v3.200 编排台控制面板重设计（常驻播放坞 + 分组导航 + 漏迁样式补齐 + 紧凑排版）', 'node', ['scripts/verify/verify-control-panel.mjs'], true, true)) {
   console.error('\n✗ verify:all：verify:control-panel 失败'); finish(1)

@@ -74,6 +74,14 @@ try {
   ok('经典模式隐藏多球专属面板', (await page.locator('[data-testid="split-card"]').count()) === 0)
   ok('经典模式隐藏舞台双球合奏入口', (await page.locator('[data-testid="wall-duet"]').count()) === 0)
   ok('经典模式保留普通舞台播放按钮', (await page.locator('[data-testid="wall-play"]').count()) === 1)
+  const guideClassic = await page.evaluate(() => ({
+    text: document.querySelector('[data-testid="workflow-mode"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+    badge: document.querySelector('[data-testid="render-mode-classic-badge"]')?.textContent?.trim() || '',
+    steps: Array.from(document.querySelectorAll('[data-testid="workflow-guide"] .wg-steps li')).map((el) => el.textContent.trim()),
+  }))
+  ok('三步出片引导在经典模式可见且标明默认',
+    /经典模式.*默认/.test(guideClassic.text) && guideClassic.badge === '默认' && guideClassic.steps.length === 3,
+    JSON.stringify(guideClassic))
 
   await page.click('[data-testid="render-mode-multi"]')
   await waitMode('multi')
@@ -83,6 +91,13 @@ try {
   ok('多球引擎 LEVEL_VERSION=12', m.timing?.levelVersion === 12, `level=${m.timing?.levelVersion}`)
   ok('多球画面非空白', m.canvas && m.canvas.std > 8, JSON.stringify(m.canvas))
   ok('显式多球模式保留舞台双球合奏入口', (await page.locator('[data-testid="wall-duet"]').count()) === 1)
+  const guideMulti = await page.evaluate(() => ({
+    text: document.querySelector('[data-testid="workflow-mode"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+    badge: document.querySelector('[data-testid="render-mode-multi-badge"]')?.textContent?.trim() || '',
+  }))
+  ok('切多球后引导与选项明确标为实验特性',
+    /多球增强.*实验/.test(guideMulti.text) && guideMulti.badge === '实验',
+    JSON.stringify(guideMulti))
 
   await page.click('[data-testid="render-mode-classic"]')
   await waitMode('classic')

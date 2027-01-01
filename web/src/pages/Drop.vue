@@ -3509,6 +3509,20 @@ onBeforeUnmount(() => {
           </nav>
         </div>
 
+        <div class="workflow-guide" data-testid="workflow-guide" aria-label="出片流程">
+          <div class="wg-head">
+            <strong>三步出片</strong>
+            <span class="wg-mode" :class="{ experimental: !isClassic }" data-testid="workflow-mode">
+              {{ isClassic ? '经典模式 · 默认' : '多球增强 · 实验' }}
+            </span>
+          </div>
+          <ol class="wg-steps">
+            <li><b>1</b><span>选画风</span></li>
+            <li><b>2</b><span>试听 / 换一套</span></li>
+            <li><b>3</b><span>导出并保存</span></li>
+          </ol>
+        </div>
+
         <section class="drop-group" data-group="visual">
           <div class="group-head">
             <h2>画面与风格</h2>
@@ -3939,6 +3953,12 @@ onBeforeUnmount(() => {
   cursor: pointer; transition: border-color .16s, background .16s, opacity .16s;
 }
 .drop-page .split-chip.active, .drop-page .ball-num.active { border-color: rgba(143,212,255,.7); background: rgba(143,212,255,.16); font-weight: 650; }
+.drop-page .split-chip .mode-badge {
+  display: inline-flex; align-items: center; margin-left: 5px; padding: 1px 5px; border-radius: 999px;
+  background: rgba(255,208,138,.14); color: #ffd89a; font-size: 9.5px; font-weight: 650; line-height: 1.35;
+  vertical-align: 1px;
+}
+.drop-page .split-chip.active .mode-badge { background: rgba(255,208,138,.22); color: #ffe3b8; }
 .drop-page .balls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .drop-page .balls-row .dim { font-size: 12px; margin-right: 4px; }
 .drop-page .ball-num { min-width: 44px; padding: 0 8px; }
@@ -4044,6 +4064,27 @@ onBeforeUnmount(() => {
 .drop-page .pb-seek .seek { margin-top: 5px; height: 12px; }
 .drop-page .pb-seek .meta { margin-top: 0; font-size: 10px; opacity: .55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drop-page .side-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.drop-page .workflow-guide {
+  padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(143,212,255,.16);
+  background: linear-gradient(135deg, rgba(143,212,255,.07), rgba(143,123,255,.05));
+}
+.drop-page .wg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drop-page .wg-head strong { font-size: 11.5px; color: #d7ecff; letter-spacing: .04em; }
+.drop-page .wg-mode {
+  font-size: 10px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(120,220,170,.14); color: #b6f2d2; white-space: nowrap;
+}
+.drop-page .wg-mode.experimental { background: rgba(255,208,138,.14); color: #ffd89a; }
+.drop-page .wg-steps {
+  list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  margin: 7px 0 0; padding: 0;
+}
+.drop-page .wg-steps li { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 10.5px; color: #c9c5df; }
+.drop-page .wg-steps b {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 17px; width: 17px; height: 17px;
+  border-radius: 50%; background: rgba(143,212,255,.16); color: #d6f2ff; font-size: 10px;
+}
+.drop-page .wg-steps span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop-page .nav-chip {
   min-height: 26px; padding: 2px 9px; border-radius: 8px;
   border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.045);
