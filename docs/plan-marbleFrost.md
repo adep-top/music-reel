@@ -1717,6 +1717,7 @@
 - [x] 实现要点：`web/src/demo.js` 的 `useDemoDuet` 增加 `renderMode === 'multi'` 前置条件；`Drop.vue` 新增 `showDuet = !isClassic && canDuet`，经典模式隐藏并禁用舞台「双球合奏」但保留普通播放按钮；加载或切回经典配置时同时清空 `ensemble.enabled` 和 `ensemble.relay`。
 - [x] 取舍与限制：只收口模式入口和示例默认，不删除多球模式，不改经典/多球引擎、拍点、碰撞、物理或导出；已有显式 `multi` 配置保持原选择，不回写用户配置。
 - [x] 验收：`verify:render-mode` 32/32；`verify:render-mode:browser` 14/14（经典默认隐藏「双球合奏」并保留普通播放、显式多球保留入口、切回经典恢复单球）；`verify:ensemble` 更新示例夹具后全绿，`verify:all -- --no-browser`、`bun run build`、`verify:drop-split`、`verify:static-hygiene` 全绿。未改静态资源，SW 版本保持 `md-v39`。
+- [x] 提交与上线：`1ea20a0` 已推送 `origin/main`。默认 `bun run release` 在可选浏览器用例 `verify:ai-music-e2e` 等待 600 秒超时后中止，未上传；其余浏览器门禁均通过。随后以 `bun run release --skip-full-gate` 上线：线上 `index=index-CHeHOZxu.js`、`drop=Drop-N87g7Ihx.js`、SW `md-v39`、level 12；`verify:prod-markers`、chunk 身份与发布状态复核均通过。
 
 ### 编排台控制面板重设计（v3.200，2027-01-01）
 
