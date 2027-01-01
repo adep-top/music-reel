@@ -1,7 +1,7 @@
 // v3.211 发布提速门禁（离线纯静态，秒级）：守护 verify:all 的并行调度与带计时门槛步骤的独占执行口径。
 //
 // 背景：`bun run release` 的 fullgate 会跑完整 verify:all；v3.211 起 verify:all 默认并行（并发默认 3）把门禁压到 ~3 分钟。
-// 风险：带墙钟开销门槛的步骤（export-webm/export-twice 的导出 ≤1.5×曲长、布局/物理耗时基准、verify-ux 退避计时、
+// 风险：带墙钟开销门槛的步骤（export-twice 首轮导出 ≤1.5×曲长——P0-2 起 export-webm 并入本入口、布局/物理耗时基准、verify-ux 退避计时、
 // 250 关快照）若被错误并入并发行，会被 CPU 争用拉长导致假红或假绿；反过来若并行调度被删除/逃生开关失效，
 // release 耗时又会回到 6 分钟以上。本门禁把这些结构约束钉死：
 //   ① verify:all 默认并行 + `--serial` / VERIFY_ALL_SERIAL / VERIFY_ALL_JOBS 逃生开关存在；
@@ -10,7 +10,7 @@
 //   ③ 发布门禁仍然默认跑完整 verify:all（publish.mjs 未把 --skip-full-gate 变成默认，仍传 VERIFY_ALL_REPORT；
 //      exit 0 之外还显式核对报告存在、浏览器段真的执行、有步骤记录）；
 //   ④ 报告保留 parallel 元数据（真实耗时/并发度可诊断），步骤带稳定 ID、起止时间与独占标记。
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSerialMode } from './serial-mode.mjs'
@@ -54,14 +54,21 @@ const exBrowser = block('EXCLUSIVE_BROWSER')
 ok(exUnit.includes("'scripts/verify/verify-marble.mjs'") && exUnit.includes("'scripts/verify/verify-multi-balls.mjs'")
   && exUnit.includes("'scripts/verify/verify-anomaly.mjs'") && exUnit.includes("'scripts/verify/verify-ux.mjs'")
   && exUnit.includes("'scripts/build/snapshot-250.mjs'"), '带墙钟门槛的无浏览器步骤在 EXCLUSIVE_UNIT（布局/物理/异常/ux/250 快照）')
-ok(exBrowser.includes("'scripts/verify/export-webm.mjs'") && exBrowser.includes("'scripts/verify/export-twice.mjs'")
+ok(exBrowser.includes("'scripts/verify/export-twice.mjs'")
   && exBrowser.includes("'scripts/verify/verify-render-mode-browser.mjs'"), '导出耗时门槛与效果模式切换回归在 EXCLUSIVE_BROWSER')
-ok(!exBrowser.includes('verify-drop-lyrics') && !exBrowser.includes('export-unsupported'), '独占集合未误吞普通浏览器回归（仍并入池并行）')
+ok(!exBrowser.includes('export-webm') && !exBrowser.includes('verify-drop-lyrics') && !exBrowser.includes('export-unsupported'), '独占集合未误吞普通浏览器回归（export-webm 已并入 export-twice，其余仍入池并行）')
 
-// 步骤集未缩水：20 个浏览器步骤仍在册（含三个独占项）
+// 步骤集未缩水：19 个浏览器步骤（20 − export-webm 并入 export-twice），三个独占项不变
 const browserCount = (all.match(/^browserSteps\.push\(/gm) || []).length
-ok(browserCount === 20, 'browserSteps 仍为 20 步（与并行化前一致）', `count=${browserCount}`)
+ok(browserCount === 19, 'browserSteps 仍为 19 步（export-webm 并入 export-twice，其余不动）', `count=${browserCount}`)
+ok(!all.includes('export-webm.mjs'), 'verify:all 不再单列 export-webm 步骤（P0-2 去重）')
 ok(pub.includes("['run', 'verify:all']"), 'verify:all 入口保留')
+
+// P0-2 合并迁移：产物清单与默认格式断言一起迁移，防止只改数量丢覆盖
+const twice = read('scripts/verify/export-twice.mjs')
+ok(twice.includes('marbleFrost-sample.webm') && twice.includes('marbleFrost-export-2'), '合并入口保留首轮 marbleFrost-sample.webm 与第二轮 marbleFrost-export-2 产物')
+ok(twice.includes("defaultFmt !== 'webm'"), '合并入口断言未手动选择时默认 WebM（默认格式错必须触发失败）')
+ok(existsSync(join(ROOT, 'scripts/verify/export-webm.mjs')) && read('package.json').includes('verify:export'), 'export-webm.mjs 保留为 verify:export 单跑 CLI')
 
 ok(/const out = \{ sha: 'HEAD'.*skipFullGate: false/.test(pub), 'release 默认 skipFullGate=false（完整门禁默认开启）', '')
 ok(pub.includes("spawnSync(process.execPath, ['run', 'verify:all']") && pub.includes('VERIFY_ALL_REPORT: reportFile'), 'release fullgate 仍执行 verify:all 并注入 VERIFY_ALL_REPORT')

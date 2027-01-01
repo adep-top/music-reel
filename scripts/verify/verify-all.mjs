@@ -67,7 +67,7 @@ function run(label, cmd, argv, optional = false, browser = false, exclusive = fa
 
 // 带墙钟门槛的步骤必须独占运行（不能被并行 CPU 争用拉长导致假红）：
 // - 无浏览器段：布局/物理耗时基准、异常检测耗时、verify-ux 退避计时、250 关快照；
-// - 浏览器段：导出时长门槛（export-webm ≤1.5×曲长、export-twice 首次 ≤1.5×曲长）与效果模式切换（并发下曾见一次 waitMode 超时）。
+// - 浏览器段：导出时长门槛（export-twice 首轮 ≤1.5×曲长，P0-2 起 export-webm 并入本入口）与效果模式切换（并发下曾见一次 waitMode 超时）。
 const EXCLUSIVE_UNIT = new Set([
   'scripts/verify/verify-marble.mjs',
   'scripts/verify/verify-multi-balls.mjs',
@@ -76,7 +76,7 @@ const EXCLUSIVE_UNIT = new Set([
   'scripts/build/snapshot-250.mjs',
 ])
 const EXCLUSIVE_BROWSER = new Set([
-  'scripts/verify/export-webm.mjs',
+  // P0-2（审计）：首轮默认 WebM 与同页 MP4 合并为本单入口；原单跑脚本保留为 verify:export CLI，不再进总门禁。
   'scripts/verify/export-twice.mjs',
   'scripts/verify/verify-render-mode-browser.mjs',
 ])
@@ -245,8 +245,7 @@ unitSteps.push(['生产构建', 'bun', ['run', 'build']])
 browserSteps.push(['浏览器抽帧（WebGL + 2D 回退 + night）', 'bun', ['scripts/verify/render-frames.mjs'], false, true])
 browserSteps.push(['纸墙预览播完自动回开头循环（直到点暂停）', 'node', ['scripts/verify/verify-preview-loop.mjs'], false, true])
 browserSteps.push(['纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）', 'node', ['scripts/verify/verify-drop-lyrics.mjs', '--browser'], false, true])
-browserSteps.push(['端到端导出 WebM（≤45s）', 'bun', ['scripts/verify/export-webm.mjs'], false, true])
-browserSteps.push(['同页连续导出回归（WebM→MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], false, true])
+browserSteps.push(['旧编排台导出合并回归（默认 WebM ≤45s → 同页 MP4，无终帧穿插）', 'bun', ['scripts/verify/export-twice.mjs'], false, true])
 browserSteps.push(['小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）', 'bun', ['scripts/verify/drop-calib.mjs'], false, true])
 browserSteps.push(['P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）', 'bun', ['scripts/verify/verify-ai-music-e2e.mjs'], false, true])
 browserSteps.push(['贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）', 'bun', ['scripts/verify/verify-sticker-lazy.mjs'], false, true])

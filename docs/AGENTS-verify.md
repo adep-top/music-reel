@@ -8,7 +8,7 @@
 ```bash
 bun run patrol:prod                        # 线上巡检（全量，约 4–5 分钟）：线上 prod 跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据
 bun run patrol:prod:quick                  # 线上快速巡检：functional + capture + prod-e2e 建台观测判定（stage 子段中位对基线出「正常/退化/环境」行，落 patrol-summary；本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
-bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export/export2）
+bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export2——export2 已含 export 首轮默认 WebM 场景）
 bun run verify:drop                        # 3D 纸墙版（#/drop/:id）端到端 25 项（含导出后自检报告帧数/体积/无 NaN 断言 + 进度序列/单调不减/N==dropTries 真值/无脏文本断言）：需 dev server，含导出帧数与「非静帧」守卫
 bun run verify:export-unsupported          # P2-62 导出能力全不可用态负向断言：stub isTypeSupported→false 降级面板可读/按钮禁用/无脏文本，撤 stub 正常态恢复（需 dev server）
 bun run verify:align                       # 3D 纸墙对位纯函数单测（75 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附与置信度 / 相位估计 / 关卡 offset·lineShifts·分段覆盖（时间锚点）/ 起音缓存载荷校验 / 成片自检报告判定与文件名
@@ -28,7 +28,7 @@ bun run verify:ai-music-e2e                # P2-66 AI 音乐浏览器闭环门�
 bun run verify:no-tts                      # 无 TTS 单字念白回归（14 项，不联网）
 bun run release                           # 统一发布入口：干净工作树 + 发布锁 + 隔离 worktree 构建 + 前置完整 verify:all 门禁（fullgate：独立 dev server 跑含浏览器段的 verify:all（v3.211 起默认并行 fullgate ~190s、整次发布 ~3.7 分钟、`--serial` 逃生、meta 记 totalMs/5min 预算告警），失败中止不上传）+ 线上身份复核 + 账本/身份表；默认前端，--only functions 发函数，--dry-run 只构建预检不上传，--skip-full-gate 跳过门禁（留痕不静默），--simulate-gate-fail 反证门禁失败；本机 fake-ip 环境自动兜底 DNS（探测到 198.18.0.0/15 解析才注入仓库内 `scripts/release/dns-patch.cjs`，公网解析正常不动；开关 `RELEASE_DNS_PATCH=0` 关闭、`=1` 强制，目标 IP/域名集 env 覆盖，账本/meta 记 `dnsPatch`）
 bun run verify:dns-patch                  # 运维11 release fake-ip DNS 兜底离线门禁（47 项，不联网：fake-ip 边界/决策矩阵/env 解析/NODE_OPTIONS 幂等注入/node 子进程补丁语义/反证）
-bun run verify:release-parallel           # v3.211 发布并行提速静态门禁（19 项，不联网）：verify:all 默认可并行 + --serial/VERIFY_ALL_SERIAL/VERIFY_ALL_JOBS（开关解析走 serial-mode.mjs 表驱动纯函数：未设/0/1/false/true/CLI 优先/非法值逐一验证，非法值 exit 2 不静默）+ 墙钟门槛步骤独占集合 + release 默认不跳过 fullgate 且 exit 0 外显式核对报告/浏览器段/步骤记录
+bun run verify:release-parallel           # v3.211 发布并行提速静态门禁（23 项，不联网）：verify:all 默认可并行 + --serial/VERIFY_ALL_SERIAL/VERIFY_ALL_JOBS（开关解析走 serial-mode.mjs 表驱动纯函数：未设/0/1/false/true/CLI 优先/非法值逐一验证，非法值 exit 2 不静默）+ 墙钟门槛步骤独占集合（P0-2：export-webm 并入 export-twice，19 步、产物清单/默认格式断言迁移）+ release 默认不跳过 fullgate 且 exit 0 外显式核对报告/浏览器段/步骤记录
 bun run verify:prod-markers                # 只读线上身份校验：8 条标记 + 版本 + 缓存头；标记缺失/版本/缓存头不符 exit 1，环境不可达记 unknown exit 0
 bun run patrol:lite                        # 弱网最小判活（只读、无浏览器、预算 50,000B）：以 release-manifest.json 为准，chunk HEAD 探活 + 版本 + 8 标记 + 缓存头；任一不可达/缺清单/清单陈旧/版本不符/标记缺失即 exit 1
 bun run dev:worktree [--branch=<名>|--detached] [--port=5174]  # 仓库外隔离 worktree + node_modules 软链 + dev server；端口已有实例拒绝并打印占用者

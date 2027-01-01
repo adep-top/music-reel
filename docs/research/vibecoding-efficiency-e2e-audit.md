@@ -2,7 +2,7 @@
 
 2027-01-02 · 基线 `58bc53a`（v3.212）· 仅供决策。本次只新增本文，未改产品、门禁、CI 或发布配置。下文的时间均指墙钟时间，预测单列。
 
-> **执行状态（2027-01-02 追加）**：P0-1 已落地——`verify:all` 开关解析移入 `scripts/verify/serial-mode.mjs` 表驱动纯函数（未设/0/1/false/true/CLI 优先/非法值逐一验证，非法值 exit 2 不静默），`verify-release-parallel` 静态门禁加 7 项表驱动用例（12→19 项），报告步骤补稳定 ID/起止时间/独占标记，`publish.mjs` fullgate 在 exit 0 外显式核对报告存在、浏览器段为 run、有步骤记录。P0-2/P0-3 待做。
+> **执行状态（2027-01-02 追加）**：P0-1 已落地——`verify:all` 开关解析移入 `scripts/verify/serial-mode.mjs` 表驱动纯函数（未设/0/1/false/true/CLI 优先/非法值逐一验证，非法值 exit 2 不静默），`verify-release-parallel` 静态门禁加 7 项表驱动用例（12→19 项），报告步骤补稳定 ID/起止时间/独占标记，`publish.mjs` fullgate 在 exit 0 外显式核对报告存在、浏览器段为 run、有步骤记录。P0-2 已落地——`export-webm` 与 `export-twice` 合并为 `export-twice` 单入口（首轮断言未手动选择时默认 WebM + UI 截图 + `marbleFrost-sample.webm` + 计时 ≤45s，同页切 MP4 第二轮检查链接变化/按钮复位/时间戳不回退/无终帧插入），`export-webm.mjs` 保留为 `verify:export` 单跑 CLI，总门禁浏览器步 20→19，静态门禁改验场景 ID/独占组/产物清单（19→23 项），ffmpeg 分析异常显式记未验证（工具缺失跳过、工具在但失败按失败）。P0-3 待做。
 
 ## 一页结论
 
