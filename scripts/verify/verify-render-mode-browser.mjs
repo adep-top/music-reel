@@ -78,7 +78,7 @@ try {
   const m = await snapshot()
   ok('显式切换进入多球增强模式', m.timing?.renderMode === 'multi', `current=${m.renderModeCurrent}`)
   ok('多球宿主 iframe 为 /marble-drop/host.html', m.iframes.some((s) => (s || '').includes('/marble-drop/host.html')), m.iframes.join(','))
-  ok('多球引擎 LEVEL_VERSION=11', m.timing?.levelVersion === 11, `level=${m.timing?.levelVersion}`)
+  ok('多球引擎 LEVEL_VERSION=12', m.timing?.levelVersion === 12, `level=${m.timing?.levelVersion}`)
   ok('多球画面非空白', m.canvas && m.canvas.std > 8, JSON.stringify(m.canvas))
 
   await page.click('[data-testid="render-mode-classic"]')

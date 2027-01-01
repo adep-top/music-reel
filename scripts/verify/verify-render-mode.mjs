@@ -52,7 +52,7 @@ ok('经典 host.html 仅改资源路径与兼容观测字段',
 const lvClassic = await import(pathToFileURL(join(root, 'public/marble-drop/classic/js/level.js')).href)
 const lvMulti = await import(pathToFileURL(join(root, 'public/marble-drop/js/level.js')).href)
 ok('经典引擎 LEVEL_VERSION=2', Number(lvClassic.LEVEL_VERSION) === 2, `实际 ${lvClassic.LEVEL_VERSION}`)
-ok('多球引擎 LEVEL_VERSION=11 未退化', Number(lvMulti.LEVEL_VERSION) === 11, `实际 ${lvMulti.LEVEL_VERSION}`)
+ok('多球引擎 LEVEL_VERSION=12 未退化', Number(lvMulti.LEVEL_VERSION) === 12, `实际 ${lvMulti.LEVEL_VERSION}`)
 
 // 运行时：经典编排 + 经典引擎产出与 v1 逐字段一致
 const tmp = mkdtempSync(join(tmpdir(), 'mr-render-mode-'))
@@ -79,13 +79,22 @@ try {
 
 const drop = read('web/src/pages/Drop.vue')
 ok('Drop.vue 默认 cfg.renderMode=classic', /renderMode:\s*DEFAULT_RENDER_MODE/.test(drop))
+ok('Drop.vue 默认 cfg.classicFlavor=false（原版风味默认关）', /classicFlavor:\s*false/.test(drop))
 ok('Drop.vue 持久化 renderMode 到 video.config.drop', /snapshotDrop\(\)[\s\S]{0,120}renderMode:\s*renderModeKey\.value/.test(drop))
 ok('Drop.vue 经典/多球各自选择编排实现', /planBuilder\.value\(/.test(drop) && /isClassic\.value \? buildClassicDropData : buildDropData/.test(drop))
 ok('Drop.vue 引擎按模式建台', /renderMode:\s*renderModeKey\.value/.test(drop) && /getLevelVersion\(renderModeKey\.value\)/.test(drop) &&
   /pickBestSeed\(\{[\s\S]{0,260}renderMode:\s*renderModeKey\.value/.test(drop))
 ok('Drop.vue 提供效果模式选择卡', /testid="render-mode"/.test(drop) && /@change="setRenderMode"/.test(drop))
+ok('Drop.vue 多球组提供「原版风味」开关卡（仅多球可见）', /testid="classic-flavor"/.test(drop) && /@change="setClassicFlavor"/.test(drop) && /v-if="!isClassic" class="drop-group" data-group="multi"/.test(drop))
 ok('__dropTiming 上报 renderMode 与 levelVersion', /renderMode:\s*renderModeKey\.value,\s*levelVersion:\s*levelVer/.test(drop))
 ok('SW 缓存前缀仍只含 /marble-drop/ 与 /assets/', read('public/sw.js').includes('const SCOPE = /^\\/(marble-drop|assets)\\//'))
+
+// 原版风味接线：multi 模式把墙面装饰/贴纸/歌词排版拉回 v1 单球口径（只改视觉层）
+const plan = read('web/src/render/mdPlan.js')
+ok('mdPlan.buildDropData 接收 classicFlavor 并下发 wallFlavor', /classicFlavor\s*=\s*false/.test(plan) && /wallFlavor\s*=\s*classicFlavor\s*===\s*true\s*\?\s*'classic'\s*:\s*'multi'/.test(plan))
+const level = read('public/marble-drop/js/level.js')
+ok('多球引擎 decorate 按 wallFlavor=classic 关闭多球专属排版分支', level.includes("const classicFlavor = plan.wallFlavor === 'classic'") &&
+  level.includes('(lv.ballCount > 1 && !classicFlavor)') && level.includes('(lv.ensemble && !classicFlavor)'))
 
 console.log(`\n${pass}/${pass + fails.length} 项通过`)
 if (fails.length) {

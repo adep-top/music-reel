@@ -554,6 +554,7 @@ export function buildDropData({
   ballIdentity = null,
   musicAmbient = 'auto',
   introOutro = 'off',
+  classicFlavor = false,
 }) {
   // 画风模板：锁定主题 + 色板 + 氛围；auto 时保持原来的歌词驱动逻辑（旧作品行为不变）
   const styleKey = normalizeDropStyle(style)
@@ -676,6 +677,8 @@ export function buildDropData({
 
   const splitPlan = resolveDropSplit(beats, { split, balls, ballPlan, bandInfo, disabledBands })
   const cameraModeValue = normalizeCameraMode(camera)
+  // 原版风味：多球模式可把墙面装饰/贴纸/歌词排版拉回与 v1 单球一致的口径（只改视觉层，不改拍点/碰撞）
+  const wallFlavor = classicFlavor === true ? 'classic' : 'multi'
   const plan = {
     title: cleanTitle(title), artist, audio: '', seed: sd, lead: 2.2, auto: true, lyricMode: 'wall',
     // 分球（v3.x 多球）：split=auto 时有声部数据就用声部分球，否则退到按密度轮流；球数按密度推荐值封顶
@@ -689,6 +692,7 @@ export function buildDropData({
     ballIdentity: ballIdentity ? ballIdentityPlan(ballIdentity) : { version: 1, trail: 'auto', label: 'none', colors: {} },
     musicAmbient: normalizeMusicAmbientMode(musicAmbient),
     introOutro: normalizeIntroOutroMode(introOutro),
+    wallFlavor,
     ball: { color: styleDef?.ball || BALLS[sd % BALLS.length], material: materialPlan(materialModeValue, styleDef?.material || 'auto') },
     sections,
     // 版数预算随曲长缩放：短曲 24 版（挑得细，实测 0.14s×24 也不到 1s）；长曲（≥160 拍）单版就 1s 以上，

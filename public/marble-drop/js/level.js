@@ -3,7 +3,7 @@
 
 // 布局引擎版本号（P2-49）：布局缓存键必须带上它。改 level.js 的排布/选版/选点语义就递增；
 // 跨会话缓存命中比对到这个号，旧引擎产出的布局不会被套到新引擎上。
-export const LEVEL_VERSION = 11; // 合奏按入射、出射速度定板面
+export const LEVEL_VERSION = 12; // 合奏按入射、出射速度定板面；原版风味开关改变多球墙面装饰/贴纸/歌词排版语义
 
 export const G = 28;      // 重力（世界单位 / s²）
 export const R = 0.3;     // 小球半径
@@ -1566,6 +1566,8 @@ const textWidth = (text) => [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 
 function decorate(lv, plan, manifest) {
   const { hits } = lv;
   const rnd = mulberry32((plan.seed || 1) * 977 + 5);
+  // 原版风味：多球模式把墙面装饰/贴纸/歌词排版拉回 v1 单球口径（只改视觉层，不改拍点/弹道/碰撞）
+  const classicFlavor = plan.wallFlavor === 'classic';
   const obst = lv.obst.map(o => [o.x, o.y, o.r]).sort((a, b) => b[1] - a[1]);
   const path = lv.smp.map(s => [s.x, s.y, R]).sort((a, b) => b[1] - a[1]);
   const near = (arr, y, span, fn) => {
@@ -1596,11 +1598,11 @@ function decorate(lv, plan, manifest) {
       for (const [tx, k] of [[alt, 0.92], [text, 0.8], [alt, 0.76]]) {
         if (!tx || dc.c >= 0.2) continue;
         const b = place(tx, size * k, ax, ay, search);
-        if (b.c > dc.c + 0.08 || (lv.ballCount > 1 && o.kind === 'lyric' && b.ok && !dc.ok)) dc = b;
+      if (b.c > dc.c + 0.08 || ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && b.ok && !dc.ok)) dc = b;
       }
     }
     // 多球占满行首附近的空间时，在同一镜头内再检查下半屏，仍保留原行的起音。
-    if (lv.ballCount > 1 && o.kind === 'lyric' && !dc.ok) {
+    if ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && !dc.ok) {
       const cy = lv.camAt(o.t + 0.3)[1];
       for (const tx of [text, twoLines(text)]) {
         if (!tx || dc.ok) continue;
@@ -1627,7 +1629,7 @@ function decorate(lv, plan, manifest) {
           if (Math.abs(dc.y - y) < dc.hh + hh + 0.5 && Math.abs(dc.x - x) < dc.hw + hw + 0.6) c = Math.min(c, -0.5);
         }
         const score = Math.min(c, cap) - 0.14 * Math.hypot(gx, gy * 1.2)
-          + (lv.ballCount > 1 && o.kind === 'lyric' && c > 0.05 ? 1 : 0);
+          + ((lv.ballCount > 1 && !classicFlavor) && o.kind === 'lyric' && c > 0.05 ? 1 : 0);
         if (!best || score > best.score) best = { score, x, y, c };
       }
     }
@@ -1731,9 +1733,12 @@ function decorate(lv, plan, manifest) {
     let side = rnd() < 0.5 ? 1 : -1;
     // Reserve the full lane for the fixed shelves and moving ball. Include depth
     // parallax and use the sticker's full rotating diagonal below.
-    const lanes = lv.ensemble && lv.balls.map(b => ({
-      x: b.lane, reach: Math.max(...b.hits.map(h => Math.abs(h.x - b.lane) + Math.max(R, h.reach))),
-    }));
+    // 原版风味时 lanes 置空：贴纸不再为多球球道整体避让，回到 v1 单球口径。
+    const lanes = (lv.ensemble && !classicFlavor)
+      ? lv.balls.map(b => ({
+        x: b.lane, reach: Math.max(...b.hits.map(h => Math.abs(h.x - b.lane) + Math.max(R, h.reach))),
+      }))
+      : null;
     const relay = lv.ensemble?.input === 'relay';
     const clearAt = (x, y) => {
       let c = 1e9;
