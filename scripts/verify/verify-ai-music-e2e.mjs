@@ -135,7 +135,9 @@ async function waitExportTerminal(page) {
     if (Date.now() - lastMoveAt >= stallMs) {
       return { envLimited: true, reason: `导出状态 ${Math.round(stallMs / 1000)}s 无推进（phase=${obs?.phase || '-'} frames=${obs?.frames ?? 0} parts=${obs?.parts ?? 0}）` }
     }
-    await page.waitForTimeout(4000)
+    // P1（审计）：终态轮询 4s → 500ms 轻量轮询（终态发现最多少等约 3.5s，编码成本仍在）；
+    // 停滞判定仍按 120s 无推进窗口，总时限与 envLimited 语义不变。
+    await page.waitForTimeout(500)
   }
   const tail = await page.evaluate(() => window.__dropExport?.() || null)
   return { envLimited: true, reason: `导出 ${Math.round(capMs / 1000)}s 未达终态（phase=${tail?.phase || '-'} frames=${tail?.frames ?? 0} parts=${tail?.parts ?? 0}）` }
@@ -147,11 +149,13 @@ async function waitExportTerminal(page) {
 async function clickExportToTerminal(page) {
   const attempts = 5
   for (let i = 1; i <= attempts; i++) {
+    // P1（审计）：删掉点击前固定 1.2s 空等（重建窗口时长是猜的）——联合条件等
+    // 「按钮可用且无静默重建/导出中」，重建窗口内继续等；点击后由 started 判据确认导出真的启动。
     await page.waitForFunction(() => {
       const b = document.querySelector('.drop-actions button.btn.primary')
-      return !!b && !b.disabled
+      const bs = window.__dropBtnState?.()
+      return !!b && !b.disabled && !!bs && !bs.silentBuilding && !bs._building && !bs.exporting
     }, null, { timeout: 30000 }).catch(() => null)
-    await page.waitForTimeout(1200)
     const clicked = await page.evaluate(() => {
       const b = document.querySelector('.drop-actions button.btn.primary')
       if (!b || b.disabled) return false
