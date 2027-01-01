@@ -1996,8 +1996,10 @@ async function applyImported(lines, from = 'import') {
   cfg.lineShifts = []
   cfg.lyricsOff = false
   lyricsSource.value = from
-  if (fitted.ok && fitted.changed) setLyricsFitMeta(fitted)
-  else lyricsFit.value = null
+  if (fitted.ok && fitted.changed) {
+    rememberOriginalLyrics(raw)
+    setLyricsFitMeta(fitted)
+  } else lyricsFit.value = null
   lyricPanel.open = false
   lyricPanel.text = ''
   readOriginLines()
@@ -2424,9 +2426,10 @@ function deleteSavedPreset(id) {
   deletePreset(id)
   presetList.value = readPresets()
 }
-// 初始化歌词（v3.116）：在拿到节拍后、建台前统一处理三件事——
+// 初始化歌词（v3.116 / v3.210）：在拿到节拍后、建台前统一处理：
 // 1) 上传页开了「自动生成歌词」→ 按真实节拍生成合法氛围短句（不再 0 句）；
-// 2) 已存/歌曲自带歌词总字数超限（含 AI 生成长歌词、上一版遗留的 485 字歌词）→ 自动精简并落说明；
+// 2) 已存/歌曲自带/导入歌词落在当前支持域外（超 150 字 / 超 20 字 / 快段字距护栏等）→ 自动 fitLyricsToGuard 精简或句内分段，
+//    只要适配结果通过校验就自动套用并落说明（原文保存在 lyricsOrig，可一键恢复完整歌词）；
 // 3) 纯音乐模式（renderLyrics=false 且未存 drop.lyricsOff）→ 不读歌词、不进守卫。
 function prepareLyricsOnInit() {
   if (cfg.lyricsOff) { readOriginLines(); return null }
@@ -2448,8 +2451,11 @@ function prepareLyricsOnInit() {
   if (v.ok) return null
   const hasTotal = v.errors.some((e) => e.code === 'E_TOTAL_CHARS')
   const autoOrigin = lyricsSource.value === 'lrclib' || lyricsSource.value === 'auto' || (!hasCfg && song.value?.source === 'ai')
-  if (!(hasTotal || autoOrigin)) return null
   const rep = fitLyricsToGuard({ durationMs, lines: cur, rhythm: rhythmCache })
+  // v3.210（RS-01）：导入歌词/旧作品配置里被快段字距护栏拦下（E_FAST_LONG_DENSE / E_FAST_SHORT_DENSE 等）时，
+  // 只要 fitLyricsToGuard 能修成通过校验的结果就自动套用，不再让用户停在「建台成功但导出禁用」。
+  const timingRepairable = rep.ok && rep.changed && v.errors.some((e) => ['E_FAST_LONG_DENSE', 'E_FAST_SHORT_DENSE', 'E_SLOW_LONG_DENSE', 'E_SLOW_DENSE'].includes(e.code))
+  if (!(hasTotal || autoOrigin || timingRepairable)) return null
   if (!rep.changed) return null
   rememberOriginalLyrics(cur)
   cfg.lyrics = rep.lines.map((l) => ({ startMs: Number(l.startMs) || 0, text: String(l.text || '') }))

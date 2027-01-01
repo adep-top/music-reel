@@ -5,7 +5,7 @@
 
 ## 版本与发布标记
 
-- 本地需求基线最新：**v3.209**；行动计划最新：**v1.140**。
+- 本地需求基线最新：**v3.210**；行动计划最新：**v1.141**。
 - 当前线上版本：**v3.209**（commit `b2eace9`，上线记录在 `output/release/2027-01-01T12-07-56-683Z`（前端；函数仍为 v3.208 的 `videos` v46），线上 index=`index-6hX7MzW4.js`、drop=`Drop-Cd9CnH4X.js`、sw=`md-v40`、level=13；`verify:prod-markers` 与 `bun run release --status` 复核通过，线上 sha=`b2eace9a2135` 与本地 HEAD 一致，`verificationComplete=true`）。
 - 默认效果模式：**经典单球**（`renderMode=classic`，经典引擎 `LEVEL_VERSION=2`，与 v1 逐字节同源）；**多球增强是显式实验特性**（`renderMode=multi`，主引擎 `LEVEL_VERSION=13`）。经典模式隐藏多球分组与舞台「双球合奏」，内置示例只有显式 `multi` 才自动双球；已保存的显式多球配置保持原选择。多球模式已无「原版风味」切换开关，墙面装饰/贴纸与碰撞目标统一原版（v1）风味。
 - 引擎缓存版本：`CACHE_VERSION=md-v40`（`public/sw.js`）；v3.209 改 `public/marble-drop/*`（原版碰撞目标定稿）后递增，多球 `LEVEL_VERSION=13`，经典引擎仍 `LEVEL_VERSION=2`。
@@ -18,6 +18,7 @@
 - **效果模式边界（v3.198–v3.209）**：默认经典、显式多球实验；档位「默认 / 实验」徽标与侧栏三步出片引导；**多球不再提供「原版风味」切换**，墙面装饰/贴纸统一回 v1 口径，双球合奏碰撞目标改为原版（v1）分段道具轮换（不再固定 `bar` 墙架/机关）；`verify:render-mode` 39/39、`verify:render-mode:browser` 全绿，并已接入 `verify:all`。
 - **质量对照夹具（v3.204）**：`bun run review:drop-quality` 在本地示例实测生成 3 状态 × 5 帧（classic 1 球 51 撞 / multi 2 球 52 撞 / multi-original 2 球 52 撞），输出 `contact-sheet.png`、`report.md`、`metrics.json` 与 15 张单帧 PNG 到 `output/review/drop-quality/`（不入库）；只读真实舞台，不改配置/拍点/碰撞/物理/引擎。
 - **发布门禁 envLimited 收口（v3.205）**：`verify:ai-music-e2e` 导出段先做 WebCodecs/MediaRecorder 能力探测，点导出前等按钮可用并确认 `phase` 启动（避开静默重建守卫窗口、未启动重试 ≤5），轮询终态时 120s 无推进或 `AI_E2E_EXPORT_TIMEOUT_MS` 总时限（默认 600s）到时按 envLimited 跳过、exit 0，不再 600s 空等拖死常规发布；只改门禁脚本，未动产品代码；真浏览器实测导出 `phase=done frames=1482` + 分享页可播（parts=12）。
+- **导入/旧作品歌词自动过护栏（v3.210，RS-01 收口）**：`Drop.vue` `prepareLyricsOnInit` 对可修复时序护栏（快段长句/短句、慢段密度）自动 `fitLyricsToGuard` 句内分段，仅通过校验时套用并把原文存 `lyricsOrig` 可一键恢复；`applyImported` 补记原文；未放宽任何 `MARBLE_LIMITS` 阈值。真实歌曲 10 首复跑导出守卫 6/10→**10/10 通过**，此前 4 首被拦曲目导出探针全部 done（21s/42s/37s/33s），合计探针 7/7 成功；`verify-drop-lyrics` 增补快段护栏纯函数与浏览器自动适配/恢复断言全绿；未改引擎/拍点/碰撞/物理，`md-v40` / level 13 不变；**尚未发布**。
 - **碰撞目标原版风味定稿（v3.209）**：移除多球「原版风味」切换开关（`classic-flavor`/`cfg.classicFlavor`）；`mdPlan` 固定 `wallFlavor='classic'`，贴纸不再为整条球道整列让位（歌词保留多球可读性兜底）；双球合奏碰撞目标不再固定 `bar` 墙架/机关，改为原版（v1）分段 `sec.prop` 轮换（含图片立牌）并用原版分段色板渲染；`LEVEL_VERSION` 12→13、`CACHE_VERSION` md-v40；`review:drop-quality` 收为经典/多球两态；`verify:render-mode` 39/39、`verify:ensemble`、`verify:multi-balls`、`verify:render-mode:browser` 全绿。拍点/碰撞数量/物理/导出不变，classic v1 逐字节不变；已上线（前端）。
 - **碰撞道具默认回退 v1 外观（v3.208）**：多球模式乐器机关缺省档由「画风自动（主旋律→钢琴键）」改为「关闭机关（off）」，碰撞道具默认恢复 v1 原道具外观；修复 `normalizeInstrument` 不认字符串档位导致面板切「关闭机关」无效，`Drop.vue` 补读已保存的 `drop.instrument`，`TemplateMarket` 默认 `off`；`functions/videos.ts` `CONFIG_VERSION` 1→2，旧作品 `instrument.mode==='auto'` 读取时迁移为 `off`；显式选择「画风自动 / 自定义映射」仍可选且生效。classic 引擎不变；未改拍点/碰撞/物理/引擎，`md-v39` / level 12 不变；已上线（前端 + videos 函数）。
 - **真实歌曲经典模式质量回归（v3.207）**：新增 `scripts/review/real-songs-corpus.mjs`（10 首：慢歌 / 快歌 / 长句 / 纯音乐）+ `review:drop-quality-real`（每首新页面 reload、建台完成与导出可用解耦、`__dropBtnState` DEV 诊断归因、`--with-export` 逗号多选）；全量 10/10 建台抽到 6 帧 + 联系表（页面异常 0 / 控制台错误 0），6/10 导出守卫通过、4/10 快段字距护栏拦截单列，3 首导出探针 `phase=done`（15s / 39s / 39s）；问题清单草稿见 `docs/reviews/real-songs-quality.md`（RS-01 导入歌词无自动适配待拍板、RS-03/04/05 待人工目检联系表）。未改引擎/拍点/碰撞/物理，无需发布。
@@ -33,7 +34,7 @@
 
 ## 未完成 / 待真机验证
 
-- **真实歌曲人工盲评（下一步 P0）**：10 首语料 + `review:drop-quality-real` 夹具 + 问题清单草稿已由 v3.207 落地（10/10 建台抽帧、3 首导出探针 done），但人工盲评/6 维标注仍需看 `output/review/real-songs/` 联系表逐首确认；其中 RS-01「导入歌词路径 4/10 快段护栏拦截」待产品拍板是否自动适配/拆句。
+- **真实歌曲人工盲评（下一步 P0）**：10 首语料 + `review:drop-quality-real` 夹具 + 问题清单已由 v3.207/v3.210 落地；RS-01 导入/旧作品歌词自动过护栏已修复（导出守卫 10/10、探针 7/7 done），`docs/reviews/real-songs-quality.md` 仅剩 RS-03/04/05 待人工看最新联系表逐首 6 维标注（首帧可读/按拍落位/球可见/镜头稳定）。
 - **多球模式收敛**：多球继续按实验特性打磨；碰撞目标与墙面已在 v3.209 统一原版风味（无切换开关）；候选方向是更干净的默认预设（保守运镜 / 低密度合奏）与多球质检对照，不先改核心物理；等真实歌曲问题清单出来再决定。
 - **发布门禁环境问题（v3.205 已收口）**：`verify:ai-music-e2e` 导出段已做 envLimited 感知——导出前探测 WebCodecs/MediaRecorder 能力、点导出前等按钮可用并确认启动（避开静默重建窗口）、轮询终态时 120s 无推进或总时限（`AI_E2E_EXPORT_TIMEOUT_MS` 可放宽，默认 600s）到时按环境限制跳过并 exit 0，不再空等 600s 拖死常规 `bun run release`。常规发布已可尝试不带 `--skip-full-gate`；完整 `verify:all`（含全部浏览器段）在 CI/标准环境稳定跑通后，`--skip-full-gate` 逃生开关可进一步降级为仅 CI 环境使用。
 - **移动端真机**：iOS Safari / Android Chrome 的预览、吸底导出、安全区、低性能设备慢放/多球帧率仍待真机验证。
@@ -44,7 +45,7 @@
 
 ## 下一步优先级（roadmap）
 
-1. **P0 真实歌曲质量回归**：10 首语料与 `review:drop-quality-real` 已落地（v3.207，问题清单草稿 `docs/reviews/real-songs-quality.md`）；下一步人工看联系表做 6 维标注、拍板 RS-01 导入歌词护栏适配，优先修经典模式主线问题，多球只做实验性收敛。
+1. **P0 真实歌曲质量回归**：10 首语料、`review:drop-quality-real` 与 RS-01 导入歌词自动过护栏已完成（v3.207/v3.210，导出守卫 10/10、探针 7/7 done）；下一步人工看最新联系表（`output/review/real-songs/2027-01-01T12-26-23-984Z/`）做 6 维标注 RS-03/04/05，优先修经典模式主线问题。
 2. **P1 主流程转化**：三步出片引导已上线到工作台，基础漏斗事件（示例→播放→换一套→导出开始/成功/分享）已由 v3.206 埋点落地并接入 `funnel_events` 表；下一步等真实漏斗数据积累后做首次访问路径验证，再决定是否折叠高级参数。
 3. **P1 移动端真机**：iOS Safari / Android Chrome 预览、吸底导出、安全区与低性能设备。
 4. **P2 生态与扩展**：各比例专属构图、更多曲风校准、云端渲染队列、每周主题挑战运营化。

@@ -3,7 +3,8 @@
 // 2) 浏览器（需 dev server 5173）：上传页顶层 config.renderLyrics/genLyrics 生效、
 //    - 纯音乐：0 句 / 无 E_TOTAL_CHARS 守卫 / 顶部说明卡可一键启用并自动精简；
 //    - 自动生成歌词：开关联动 renderLyrics，纸墙按节拍生成氛围短句并显示说明；
-//    - 超长歌词：自动精简到 ≤150 字、无守卫、刷新后保持。
+//    - 超长歌词：自动精简到 ≤150 字、无守卫、刷新后保持；
+//    - v3.210 快段字距护栏：自动句内分段、无守卫、导出可用、可恢复原文。
 // 用法：node scripts/verify/verify-drop-lyrics.mjs [--unit|--browser]
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -64,6 +65,18 @@ if (!browserOnly) {
   ok(rv.ok && !rv.changed, '合法歌词不做改动')
   const rShort = fitLyricsToGuard({ durationMs: 12000, lines: lines.slice(0, 5), rhythm })
   ok(!rShort.ok && rShort.errors.some((e) => e.code === 'E_DURATION_OUT'), '曲长超域无法靠精简修回：如实返回 ok=false + E_DURATION_OUT')
+
+  // v3.210（RS-01）：快段字距护栏（E_FAST_LONG_DENSE / E_FAST_SHORT_DENSE）自动句内分段后通过，不丢字序
+  const denseLines = [
+    { startMs: 1000, text: '我们踩着拍子' },
+    { startMs: 5000, text: '快歌加长句十八字看球和字是否都能跟上节拍' },
+  ]
+  const vDense = validateMarbleInput({ durationMs: 30000, lines: denseLines, rhythm })
+  ok(!vDense.ok && vDense.errors.some((e) => e.code === 'E_FAST_LONG_DENSE'), '快段长句/短句字距命中护栏（适配前）')
+  const rDense = fitLyricsToGuard({ durationMs: 30000, lines: denseLines, rhythm })
+  ok(rDense.ok && rDense.changed && rDense.splitCount > 0, '快段字距护栏可由 fitLyricsToGuard 自动句内分段修回', `拆 ${rDense.splitCount} 处`)
+  ok(rDense.keptChars === rDense.originalChars && isSubseq(charsOfLines(rDense.lines), charsOfLines(denseLines)), '快段护栏自动适配不丢字序（保留全部字符）')
+  ok(validateMarbleInput({ durationMs: 30000, lines: rDense.lines, rhythm }).ok, '快段护栏适配结果通过 validateMarbleInput（未放宽阈值）')
 
   // ---- P2-8：固定 485 字 / 41 句真实口径夹具（LRC 解析 → fitLyricsToGuard 全路径） ----
   console.log('\n== 1b) 485 字 / 41 句固定夹具（真实口径全路径） ==')
@@ -276,6 +289,26 @@ if (!unitOnly) {
       restore: !!document.querySelector('[data-testid=restore-original-lyrics]'),
     }))
     ok(refit.fit?.fitted && refit.lyrics > 0 && refit.lyrics <= 150 && !refit.disabled && refit.restore, '再次自动精简恢复可用且恢复入口保留')
+  }
+  // D. v3.210（RS-01）：导入歌词命中快段字距护栏 → 初始化自动适配，不再建台成功但导出被禁
+  {
+    const dense = [
+      { startMs: 600, text: '月光落在旧窗台' },
+      { startMs: 9533, text: '风把思念轻轻吹来' },
+      { startMs: 18467, text: '夜色慢慢白' },
+      { startMs: 27400, text: '雨滴敲醒沉睡的街' },
+    ]
+    const sid = await makeSong('歌词夹具-快段护栏', dense)
+    const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' })
+    const r = await waitStable(vid)
+    ok(r.timing?.lyricsFit?.fitted && /歌词已自动适配/.test(r.fitNote), '导入歌词快段字距护栏进入纸墙自动适配', `${r.timing?.lyrics} 句`)
+    ok(!r.guard && !r.exportDisabled, '自动适配后无护栏且导出按钮可用')
+    const dOrig = await page.evaluate(() => ({
+      detail: !!document.querySelector('[data-testid=orig-lyrics-detail]'),
+      restore: !!document.querySelector('[data-testid=restore-original-lyrics]'),
+      summary: (document.querySelector('[data-testid=orig-lyrics-detail] summary')?.textContent || '').trim(),
+    }))
+    ok(dOrig.detail && dOrig.restore && /4 句/.test(dOrig.summary), '快段护栏自动适配保留原始歌词恢复入口', dOrig.summary)
   }
   ok(errors.length === 0, '无页面/控制台异常', errors.slice(0, 2).join(' | '))
   await browser.close()
