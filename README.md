@@ -22,6 +22,8 @@
 ## 玩法
 
 > **v3.204 创作引导与质量对照**：效果模式档位显示「默认 / 实验」徽标，侧栏新增「三步出片」引导与当前模式提示；新增 `bun run review:drop-quality`（需先 `bun run dev`）把同一作品按经典 / 多球 / 原版风味三态在真实关卡固定 5 个时间点抽帧，输出联系表、逐帧 PNG 与指标，供后续视觉打磨做前后对照。夹具只读舞台输出，不改拍点、碰撞、物理、配置或引擎。v3.204 已上线（`12ee51e`，线上 `index-CE_5LGc0.js` / `Drop-D_TOg2eo.js`，`md-v39` / level 12 不变，`verify:prod-markers` 与 `release --status` 通过）。
+
+> **v3.205 发布门禁收口**：`verify:ai-music-e2e` 导出段已做 envLimited 感知——导出前探测 WebCodecs/MediaRecorder 编码能力，点导出前等按钮可用并确认导出真正启动（避开静默重建窗口），轮询终态时进度停滞或超时按环境限制跳过并 exit 0，不再 600s 空等拖死常规 `bun run release`；只改门禁脚本，未动产品代码。
 >
 > **v3.203 原版风味边界收紧**：多球「原版风味」只调整非碰撞墙面装饰、贴纸与歌词排版；球实际撞击的目标道具保持多球原生选择（双球合奏保持固定墙架 `bar` + `motif`），不改成经典模式的图片立牌/彩色道具。同时修复原版风味开关的布尔下发与配置持久化；拍点、碰撞与弹道不变。**v3.202 起**默认经典单球；经典模式隐藏并禁用舞台「双球合奏」，内置示例只在显式选择「多球增强」时自动启用双球。已保存的显式多球配置保持原选择。v3.203 已上线（`e8ab3aa`，线上 `index-CAs-JgjR.js` / `Drop-BNBKKa6W.js`，`md-v39` / level 12 不变）。
 
@@ -272,7 +274,7 @@ bun run verify:mp3-duration # P2-66 MP3/WAV 帧解析 + 魔数 + 时长门槛纯
 bun run verify:ai-progress  # P2-82 AI 生成进度与预计剩余时间纯函数门禁（假时钟 15 项：单调渐近/真值优先/终态/边界）
 bun run verify:composer-ui  # P2-82 音乐台重设计静态结构门禁（双栏一屏/常驻操作栏/控制台动画与 ETA/刷新续查/后端进度透出）
 bun run verify:ai-music-flow # P2-66 AI 音乐生成链路离线门禁：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回 + 30s 下限与纸墙 minDurationMs 同源断言（不联网）
-bun run verify:ai-music-e2e # P2-66 AI 音乐浏览器闭环门禁（需 bun run dev）：配置→生成→实测时长→纸墙→导出→分享 + HTML 失败终态 + 402 余额不足面板断言；实测约 26s，进 verify:all 浏览器段 optional
+bun run verify:ai-music-e2e # P2-66 AI 音乐浏览器闭环门禁（需 bun run dev）：配置→生成→实测时长→纸墙→导出→分享 + HTML 失败终态 + 402 余额不足面板断言；实测约 26s；v3.205 起导出段 envLimited 感知（缺编码器/导出未启动时按环境限制跳过、不再 600s 空等），AI_E2E_EXPORT_TIMEOUT_MS 可覆盖总时限，进 verify:all 浏览器段 optional
 bun run verify:isolation # 访客归属隔离 + 存储 URL 归一化 + 分片上传 + 直传签发/归属/登记（含幂等恢复）+ 删除清理/惰性清扫单测（179 项，不联网：跨访客读/改/删/成片登记被拒、历史无主隐藏、URL 相对化、分片上传/缺片/越权/旧记录兼容；第 6 节 33 项覆盖直传：无访客 400、平台无 public 能力静默回退、路径/扩展名、未 PUT 登记 400、跨访客盗用凭证 403 不消费、重复登记幂等 already:true 且记录数不增（R7-01）、成片/封面双凭证、旧分片清零；第 7 节 R6-02 删除清理 19 项：直传/分片成片与歌曲回收对象、list 前缀残留分片、相邻 id 不误删、/assets 站内与 site/ 不可删、单对象失败不阻断、B 删 A 对象留存、upload 凭证行一并删；第 8 节 R6-03 惰性清扫 14 项：过期未消费对象在/不在、未过期保留、已消费 7 天内/外、每次最多 20 行、新签发凭证保留、remove 抛错/表查询抛错吞掉不阻塞签发；第 9 节 R7-01 登记幂等与崩溃恢复 14 项：歌曲/成片凭证重放 already:true 不插行不覆盖不写 parts、B 访客 403/404、凭证已用但歌曲产物不存在→重新登记插入、成片 result_url 非本凭证 path→重新登记覆盖并清旧分片；第 11 节 P2-57 布局结论服务端缓存：owner 归属隔离、非法载荷 400 不落库、幂等更新、删除作品级联清理且不删他人行）
 bun run verify:ux        # 体验/性能单测（185 项，不联网：friendlyError 中文错误映射不漏英文、分片并发 3 路乱序合并、单片失败重试/4xx 不重试、onProgress 单调、小文件单次上传兼容、request 层网络/响应异常归一；第 6/7 节 21 项覆盖 ≤49MiB 直传优先（签发→XHR PUT 带进度→登记、不带访客头）、PUT 失败回退单次/分片、DIRECT_UPLOAD_UNAVAILABLE 回退分片、登记失败回退、>49MiB 仍走分片并发≤3、mediaSource 直链优先 fetch 失败回退 /api/audio、旧 .partN 直接走代理；第 6.5 节 R6-01 重试 22 项：网络错误后重试成功只登记 1 次且每次重新签发新 uploadId、TIMEOUT/503 重试、403 不重试直接回退、连续 3 次网络错误退避 1s+2s 后回退分片并发布 fallback 事件、ABORTED 不重试不回退、成片重试封面失败跳过；第 6.6 节 R6-04 码率 9 项：30s 封顶 6Mbps / 60s 5.74Mbps / 180s 1,829,341bps / 600s 触底 1.5Mbps / 单调不增；第 6.7 节 R7-01 登记重试 7 项：登记第 1 次 NETWORK_ERROR 第 2 次成功仍直传不落分片且只重发同一 uploadId、登记 409 UPLOAD_USED 回读恢复、成片登记重试/回读；第 6.8 节 R7-02 假时钟 12 项：持续有进度 200s 不超时、停滞 44% 后 45s 看门狗 abort 重新签发重试且进度单调不归零、49MiB 边界、>49MiB .wav 重打包不可用回退提示；第 6.9 节 R7-03 封面重试 8 项：封面第 1 次网络错第 2 次成功带 coverUploadId、成片 PUT 仅 1 次、同 URL、403 不重试；第 6.10 节 R7-04 重打包 36 项：encodeWav16/probeWavHeader/shouldRepackWav/repackWav16/prepareLargeWavUpload（成功 notice「（x MB）」/tooBig/失败）/uploadFile 集成（48kHz 原采样率解码、PUT 4044 字节、未回退）；第 6.11 节 R7-05 幂等请求重试 12 项：GET/PUT/DELETE 遇 504/503/502/断网重试 1 次、POST 不重试、404 不重试、ABORTED 不重试）
 bun run verify:no-tts    # 无 TTS 单字念白回归（14 项，不联网：voice.js/tts.ts 已删，Editor/exporter 不引用念白，仅保留原声 + 瓷片叮当）

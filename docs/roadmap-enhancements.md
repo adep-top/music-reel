@@ -5,7 +5,8 @@
 - 来源：v3.143 本地验证完成后的产品扩展建议评审。
 - 状态：全部条目为**建议与候选路线**，尚未拍板为需求基线，也未承诺排期。落地时必须按 `AGENTS.md` 同步 `docs/requirements-marbleFrost.md`、`docs/plan-marbleFrost.md`、README、必要提示文案与验证门禁。
 - 边界：不改变既有硬约束；任何视觉、镜头、场景和编排增强都不得改拍点、不得静默丢字、不得引入文生视频、不得破坏碰撞守恒与确定性。
-- **v3.204 补充（2027-01-01）**：先落地创作引导收敛与 `review:drop-quality` 质量对照夹具（经典 / 多球 / 原版风味三态固定抽帧、联系表与指标），并把效果模式静态与浏览器门禁接入 `verify:all`；已上线 `12ee51e`（线上 `index-CE_5LGc0.js` / `Drop-D_TOg2eo.js`，`md-v39` / level 12，`verify:prod-markers` 与 `release --status` 通过）。其余路线仍为候选，后续优先级为真实歌曲盲评、多球实验性收敛、`verify:ai-music-e2e` 环境超时收口与移动端真机。
+- **v3.205 发布门禁收口（2027-01-01）**：`verify:ai-music-e2e` 导出段 envLimited 感知（能力探测 + 按钮/启动确认重试 + 停滞/时限轮询），不再依赖 `--skip-full-gate` 绕开 600s 空等；只改门禁脚本，未动产品代码，`md-v39` / level 12 不变，无需发布。完整常规 `verify:all`（含全部浏览器段）在 CI/标准环境稳定跑通后，逃生开关进一步降级。
+- **v3.204 补充（2027-01-01）**：先落地创作引导收敛与 `review:drop-quality` 质量对照夹具（经典 / 多球 / 原版风味三态固定抽帧、联系表与指标），并把效果模式静态与浏览器门禁接入 `verify:all`；已上线 `12ee51e`（线上 `index-CE_5LGc0.js` / `Drop-D_TOg2eo.js`，`md-v39` / level 12，`verify:prod-markers` 与 `release --status` 通过）。其余路线仍为候选，后续优先级为真实歌曲盲评、多球实验性收敛与移动端真机。
 
 ## 1. 目标
 

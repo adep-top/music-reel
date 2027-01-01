@@ -1,3 +1,4 @@
+- **v1.136（2027-01-01）** · [需求 v3.205](requirements-marbleFrost.md)。发布门禁收口第一刀：`verify:ai-music-e2e` 导出段 envLimited 感知（导出前 WebCodecs/MediaRecorder 能力探测；点导出前等按钮可用并确认启动、避静默重建窗口；轮询终态时 120s 停滞或 `AI_E2E_EXPORT_TIMEOUT_MS` 时限到时按环境限制跳过、exit 0），不再 600s 空等拖死常规 `bun run release`。只改门禁脚本，未动产品代码，`md-v39` / level 12 不变，无需发布。
 - **v1.135（2027-01-01）** · [需求 v3.204](requirements-marbleFrost.md)。承接下一步优化建议落地可复用的产品与工程基础：效果模式加「默认 / 实验」徽标；侧栏加「三步出片」引导与模式胶囊；新增 `review:drop-quality` 质量对照夹具（经典 / 多球 / 原版风味 × 5 真实关卡时间点，联系表 + 指标 + 报告）；效果模式门禁扩到 41 / 16 项并接入 `verify:all`；同步 `docs/current-state.md`。未改引擎、拍点、碰撞、物理，`md-v39` / level 12 不变。已上线：`12ee51e`，线上 `index-CE_5LGc0.js` / `Drop-D_TOg2eo.js`，`verify:prod-markers` 与 `release --status` 复核通过。
 - **v1.134（2026-12-31）** · [需求 v3.197](requirements-marbleFrost.md)。完成纸墙静止起点预览与拆分面板样式修复；`verify:drop` 增加首次画布像素和子组件计算样式断言。静止起点使用淡入后的预览帧，播放和导出不改变。构建、组件拆分及模板门禁通过；`verify:drop` 首屏断言通过，后续本地导出失败，完整导出链路尚待复验。
 # 弹珠落片 · 霜玻风铃（marbleFrost）路线图与行动计划
@@ -1727,7 +1728,15 @@
 - [x] 取舍与限制：质量对照是人工评审辅助工具，不自动判定「好看」，也不改配置/拍点/碰撞/物理/引擎；默认分组展开、既有 `data-testid`、引擎与链路边界均保持；`output/review/drop-quality/` 产物不入库。
 - [x] 验收：`verify:render-mode` 41/41、`verify:render-mode:browser` 16/16；`bun run review:drop-quality` 在本地示例生成三态 × 5 帧（classic 1 球 51 撞 / multi 2 球 52 撞 / multi-original 2 球 52 撞）与可读联系表；`verify:control-panel` 全绿（经典侧栏 2860px < 3200px、移动端零溢出）；`bun run build` 与 `verify:all -- --no-browser` 全绿。`verify:all` 已把 `verify:render-mode` 静态与浏览器回归纳入门禁。
 - [x] 提交与上线（2027-01-01）：`12ee51e` 已推送 `origin/main`；`bun run release --skip-full-gate` 发布成功（线上 index=`index-CE_5LGc0.js`、drop=`Drop-D_TOg2eo.js`、sw=`md-v39`、level 12，发布账本 `output/release/2027-01-01T08-37-45-961Z`），`verify:prod-markers` 与 `bun run release --status` 通过，线上 sha=`12ee51e71011` 与本地 HEAD 一致。发布前无浏览器全量、构建、渲染模式与面板浏览器门禁均已通过；`--skip-full-gate` 仅因可选 `verify:ai-music-e2e` 的已知无头 Chrome 视频编码器超时。
-- [ ] 后续未做项：多首真实歌曲的盲评/问题标注、`verify:ai-music-e2e` 的 600 秒环境超时处理、真实移动设备的帧率/遮挡/慢放复验与转化漏斗埋点。
+- [ ] 后续未做项：多首真实歌曲的盲评/问题标注、真实移动设备的帧率/遮挡/慢放复验与转化漏斗埋点（`verify:ai-music-e2e` 的 600 秒空等已由 v3.205 envLimited 收口，不再列入）。
+
+### 发布门禁收口：verify:ai-music-e2e 导出段 envLimited 感知（v3.205，2027-01-01）
+
+- [x] 需求：常规发布不应被可选浏览器用例 `verify:ai-music-e2e` 在无视频编码器/静默重建竞态下空等 600s 拖死；编码能力缺失或导出确未启动按环境限制（envLimited）跳过（exit 0，不算通过、不记失败），不吞真失败。
+- [x] 根因：①无头/本地 Chrome 无视频编码能力时产品层禁用导出（`data-testid="export-unsupported"` / `.fmt-unsupported`），点击导出后 `__dropExport().phase` 恒为空，`waitForFunction(…, { timeout: 600000 })` 空等 600s 超时；②即便有编码器，页面若处于后台静默重建守卫窗口（`silentBuilding` / `rebuildTimer` / `_building`），`onExport` 直接 return 不启动导出（`phase` 保持空），同样空等（本机实测：修复前 90s 停滞即被新一轮轮询捕获）。
+- [x] 实现要点：`probeExportCapability`（WebCodecs `isConfigSupported` + MediaRecorder webm/mp4 MIME）；`clickExportToTerminal`（等导出按钮可用 → 留 1.2s 重建窗口 → 点击 → 等 `phase` 启动，未启动重试 ≤5 次）；`waitExportTerminal`（轮询 `done/error/cancelled`，120s 无推进或 `AI_E2E_EXPORT_TIMEOUT_MS` 总时限到时按 envLimited 返回）；页面导出禁用态直接按环境限制跳过。
+- [x] 取舍与限制：总时限默认保留 600s 预算（真实慢速软件编码仍可走完），只加停滞判定不砍额度；envLimited 跳过打印原因、不算通过、不记失败；未改 `web/src/*`、`functions/*`、`public/marble-drop/*`，拍点/碰撞/物理/导出链路不受影响，`md-v39` / level 12 不变，无前端产物变化、无需发布。
+- [x] 验收：真浏览器实测 `verify:ai-music-e2e` 全链 exit 0——能力探测 webcodecs=true、导出 `phase=done frames=1482`、分享弹层给出 `/api/share/<code>`、分享页可播（parts=12）、HTML 失败路径中文可读、402 子项按站点 env 未配置 skip；修复前同环境导出停在 `phase=-`（点击撞静默重建窗口）并 90s 停滞按 envLimited 退出，不再空等 600s。
 
 ### 双球合奏碰撞目标与「原版风味」隔离（v3.203，2027-01-01）
 
