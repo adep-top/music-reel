@@ -140,15 +140,46 @@ if (!unitOnly) {
     return r.video.id
   }, { visitorId, songId, config })
 
-  const waitStable = async (vid) => {
-    await page.goto(`${DEV_URL}/#/drop/${vid}`, { waitUntil: 'domcontentloaded' })
-    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
-    await page.waitForTimeout(600)
-    for (let i = 0; i < 4; i++) {
-      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
-      await page.waitForFunction(() => { const b = document.querySelector('.export-btn'); return !!b && !b.disabled && !document.querySelector('.stage-mask') }, null, { timeout: 30000 }).catch(() => {})
-      await page.waitForTimeout(600)
+  // P0-3（审计）：删掉 600ms×4 + 前置 600ms 的固定空等（名义 12s，且 30s 超时被吞掉难定位），
+  // 换成联合条件：路由命中当前作品 + 本次构建数据就绪（hits>0）+ 业务元素就绪（导出按钮可用、
+  // 无遮罩、无静默建台/导出中/加载中）+ 场景歌词预期。未达条件立即输出最后状态并使场景失败；
+  // 超时不再吞掉。轮询走 waitForFunction（rAF），不空睡；慢构建靠 120s 窗口容忍，慢失败显式暴露。
+  const waitBuilt = async (expect = {}, vid = null) => {
+    const expLyrics = expect.lyrics
+    const expMinLyrics = expect.minLyrics
+    const expSource = expect.lyricsSource
+    const expFitted = expect.fitted
+    const expText = expect.textIncludes
+    try {
+      await page.waitForFunction(({ vid, expLyrics, expMinLyrics, expSource, expFitted, expText }) => {
+        if (vid && !location.hash.includes(`/drop/${vid}`)) return false // 路由命中当前作品：防跨导航旧页面残留提前满足
+        const t = window.__dropTiming
+        if (!t || !(t.hits > 0)) return false // 数据对应本次构建（空态/未建台不算就绪）
+        const b = document.querySelector('.export-btn')
+        if (!b || b.disabled) return false // 业务元素就绪：导出可用
+        if (document.querySelector('.stage-mask')) return false // 遮罩消失不作唯一条件，还要按钮可用
+        const bs = window.__dropBtnState?.()
+        if (bs && (bs.silentBuilding || bs._building || bs.exporting || bs.loading)) return false // 无静默建台/导出中
+        if (expLyrics !== undefined && t.lyrics !== expLyrics) return false
+        if (expMinLyrics !== undefined && !(t.lyrics >= expMinLyrics)) return false
+        if (expSource !== undefined && t.lyricsSource !== expSource) return false
+        if (expFitted !== undefined && !(t.lyricsFit?.fitted === true)) return false
+        if (expText && !t.lyricTexts?.join('').includes(expText)) return false // 数据身份：歌词内容必须含本作品标记（同文档 hash 导航会短暂残留上一作品数据）
+        return true
+      }, { vid, expLyrics, expMinLyrics, expSource, expFitted, expText }, { timeout: 120000 })
+    } catch (err) {
+      const state = await page.evaluate(() => ({
+        hash: location.hash,
+        timing: window.__dropTiming ? { hits: window.__dropTiming.hits, lyrics: window.__dropTiming.lyrics, lyricsSource: window.__dropTiming.lyricsSource, fitted: window.__dropTiming.lyricsFit?.fitted, buildSeq: window.__dropBuildSeq } : null,
+        btn: window.__dropBtnState?.(),
+        mask: !!document.querySelector('.stage-mask'),
+      })).catch(() => null)
+      throw new Error(`waitBuilt 120s 未达联合条件：${JSON.stringify(expect)}；最后状态：${JSON.stringify(state)}`)
     }
+  }
+  const waitStable = async (vid, expect = {}) => {
+    await page.goto(`${DEV_URL}/#/drop/${vid}`, { waitUntil: 'domcontentloaded' })
+    await waitBuilt(expect, vid)
     return page.evaluate(() => ({
       timing: window.__dropTiming,
       guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
@@ -164,7 +195,7 @@ if (!unitOnly) {
   {
     const sid = await makeSong('歌词夹具-自动生成', [])
     const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: true, autoLyrics: false, stage: 'drop' })
-    const r = await waitStable(vid)
+    const r = await waitStable(vid, { minLyrics: 1, lyricsSource: 'auto' })
     ok(r.timing?.lyrics > 0, '顶层 genLyrics=true：纸墙生成歌词（不再 0 句）', `${r.timing?.lyrics} 句`)
     ok(r.timing?.lyricsSource === 'auto', '歌词来源标记 auto')
     ok(!r.guard && /已按节拍生成/.test(r.fitNote), '显示自动生成说明卡且无守卫')
@@ -184,11 +215,11 @@ if (!unitOnly) {
     const seqA = await page.evaluate(() => window.__dropBuildSeq || 0)
     await page.getByTestId('autolyric-style-night').click()
     await page.waitForFunction((x) => (window.__dropBuildSeq || 0) > x, seqA, { timeout: 60000 })
-    await page.waitForTimeout(700)
-    for (let i = 0; i < 3; i++) {
-      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
-      await page.waitForTimeout(500)
-    }
+    await page.waitForFunction(() => {
+      const bs = window.__dropBtnState?.()
+      const b = document.querySelector('.export-btn')
+      return !!b && !b.disabled && !document.querySelector('.stage-mask') && !!bs && !bs.silentBuilding && !bs._building && !bs.exporting
+    }, null, { timeout: 60000 })
     const r2 = await page.evaluate(() => ({
       timing: window.__dropTiming,
       guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
@@ -203,11 +234,9 @@ if (!unitOnly) {
     ok(!/NaN|undefined|Infinity/.test(JSON.stringify(r2.timing?.lyricTexts)), '切套后歌词无脏文本')
 
     // 刷新后风格与歌词仍保持（drop.autoStyle 已回写服务端）
-    await page.waitForTimeout(900)
     const afterSwitchTexts = JSON.stringify(r2.timing?.lyricTexts || [])
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
-    await page.waitForTimeout(900)
+    await waitBuilt({ minLyrics: 1 })
     const r3 = await page.evaluate(() => ({
       timing: window.__dropTiming,
       guard: !!document.querySelector('.frost-guard'),
@@ -222,16 +251,16 @@ if (!unitOnly) {
   {
     const sid = await makeSong('歌词夹具-纯音乐', longLines)
     const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: false, genLyrics: false, autoLyrics: false, stage: 'drop' })
-    const r = await waitStable(vid)
+    const r = await waitStable(vid, { lyrics: 0 })
     ok(r.timing?.lyrics === 0 && !r.guard, '纯音乐：0 句且不触发 E_TOTAL_CHARS 守卫')
     ok(/当前为纯音乐模式/.test(r.pureNote), '顶部显示纯音乐说明卡与启用入口')
     ok(!r.exportDisabled, '纯音乐模式导出可用')
     await page.getByTestId('enable-lyrics').click()
-    await page.waitForFunction(() => (window.__dropTiming?.lyrics || 0) > 0, null, { timeout: 60000 })
-    for (let i = 0; i < 3; i++) {
-      await page.waitForFunction(() => !document.querySelector('.stage-mask'), null, { timeout: 30000 }).catch(() => {})
-      await page.waitForTimeout(500)
-    }
+    await page.waitForFunction(() => {
+      const bs = window.__dropBtnState?.()
+      const b = document.querySelector('.export-btn')
+      return (window.__dropTiming?.lyrics || 0) > 0 && !!b && !b.disabled && !document.querySelector('.stage-mask') && !!bs && !bs.silentBuilding && !bs._building && !bs.exporting
+    }, null, { timeout: 60000 })
     const r2 = await page.evaluate(() => ({
       timing: window.__dropTiming,
       guard: (document.querySelector('.frost-guard')?.innerText || '').replace(/\s+/g, ' ').trim(),
@@ -245,7 +274,7 @@ if (!unitOnly) {
   {
     const sid = await makeSong('歌词夹具-超长', longLines)
     const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' })
-    const r = await waitStable(vid)
+    const r = await waitStable(vid, { minLyrics: 1, fitted: true })
     const t = r.timing
     ok(t?.lyrics > 0 && t?.lyricsFit?.fitted, '超长歌词进入纸墙自动精简', `${t?.lyricsFit?.originalChars}→${t?.lyricsFit?.keptChars} 字 / ${t?.lyrics} 句`)
     ok(t?.lyricsFit?.keptChars <= 150 && !r.guard, '精简后 ≤150 字且无 E_TOTAL_CHARS 守卫')
@@ -253,8 +282,7 @@ if (!unitOnly) {
     ok(!r.exportDisabled, '自动精简后导出可用')
     const before = JSON.stringify(t?.lyricsFit?.keptChars)
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForFunction(() => !!window.__dropTiming && window.__dropTiming.hits > 0, null, { timeout: 120000 })
-    await page.waitForTimeout(900)
+    await waitBuilt({ minLyrics: 1, fitted: true })
     const r2 = await page.evaluate(() => ({
       fit: window.__dropTiming?.lyricsFit,
       note: (document.querySelector('[data-testid=lyric-fit-note]')?.innerText || '').replace(/\s+/g, ' '),
@@ -300,7 +328,7 @@ if (!unitOnly) {
     ]
     const sid = await makeSong('歌词夹具-快段护栏', dense)
     const vid = await makeVideo(sid, { template: 'marbleFrost', renderLyrics: true, genLyrics: false, autoLyrics: false, stage: 'drop' })
-    const r = await waitStable(vid)
+    const r = await waitStable(vid, { minLyrics: 1, fitted: true, textIncludes: '雨滴敲醒' })
     ok(r.timing?.lyricsFit?.fitted && /歌词已自动适配/.test(r.fitNote), '导入歌词快段字距护栏进入纸墙自动适配', `${r.timing?.lyrics} 句`)
     ok(!r.guard && !r.exportDisabled, '自动适配后无护栏且导出按钮可用')
     const dOrig = await page.evaluate(() => ({
