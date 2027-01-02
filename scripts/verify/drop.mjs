@@ -1,8 +1,9 @@
 // 小球坠落（3D 纸墙）端到端验证：需先 bun run dev。
 // 断言：①关卡建成（碰撞数 > 0、每段都有碰撞、没有几秒的空墙）；②逐帧画面非空白（抽 4 帧取像素方差）；
 //      ③导出走精确帧通道，帧数 = 时长 × fps，成片时长 = 关卡时长（含片头静音垫）；④成片落库可下载。
-// 用法：bun run verify:drop            # MP4（默认）
+// 用法：bun run verify:drop            # 全量（主流程 + 六个反证段）
 //      FORMAT=webm bun run verify:drop # WebM
+//      bun run verify:drop -- --scenario=encode-fail,cancel-leave   # 开发时分场景（主流程恒跑）
 import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +22,17 @@ const ok = (cond, msg, extra = '') => {
   if (cond) console.log(`✓ ${msg}${extra ? `  ${extra}` : ''}`)
   else { console.log(`✗ ${msg}${extra ? `  ${extra}` : ''}`); fails.push(msg) }
 }
+
+// P1（审计）：开发时分场景跑——主流程恒跑，反证段按 --scenario= 逗号列表选择；
+// 全量入口（不传）默认全跑，场景集与断言完全不变。多次补上传（upload-fail-twice）
+// 验证产物在连续失败后仍可用，只有一次的用例无法覆盖，故全量必须含它。
+const ALL_SCENARIOS = ['encode-fail', 'upload-fail', 'upload-fail-twice', 'cancel-leave', 'cancel-overlay', 'multi-ball']
+const scenarioArg = process.argv.slice(2).find((a) => a.startsWith('--scenario='))
+const SCENARIOS = new Set(scenarioArg ? scenarioArg.slice('--scenario='.length).split(',').map((s) => s.trim()).filter(Boolean) : ALL_SCENARIOS)
+if (scenarioArg && SCENARIOS.size === 0) { console.error('✗ --scenario= 至少给一个场景'); process.exit(2) }
+const unknown = [...SCENARIOS].filter((s) => !ALL_SCENARIOS.includes(s))
+if (unknown.length) { console.error(`✗ 未知场景：${unknown.join(',')}（可选：${ALL_SCENARIOS.join('/')}）`); process.exit(2) }
+console.log(`场景选择：${SCENARIOS.size === ALL_SCENARIOS.length ? '全量' : [...SCENARIOS].join('+')}（主流程恒跑）`)
 
 await assertDevServer()
 const browser = await launchBrowser()
@@ -611,6 +623,7 @@ async function waitExportFailure(p, { timeout = 180000 } = {}) {
 }
 
 // 反证①：强制编码失败 → 可读归因 + 重试入口，编码只跑一次
+if (SCENARIOS.has('encode-fail')) {
 const c1 = await openReadyDrop()
 await c1.p.evaluate(() => { window.__FORCE_ENCODE_FAIL__ = true })
 await c1.p.click('.drop-actions button.btn.primary')
@@ -628,8 +641,10 @@ ok(e1.ui.retry, '失败后出现重试入口')
 ok(e1.encodeRuns === 1, '编码失败只跑一次（encodeRuns=1）', `encodeRuns=${e1.encodeRuns}`)
 ok(!!e1.lastError, '失败码进入折叠诊断（lastError 非空）', `lastError=${e1.lastError}`)
 await c1.ctx.close()
+}
 
 // 反证②：上传途中断网 → 超时/网络可读归因，保留编码产物；恢复网络后重试只补上传（encodeRuns 不变）
+if (SCENARIOS.has('upload-fail')) {
 const c2 = await openReadyDrop()
 await c2.p.route('**/api/videos/**', (route) => route.abort())
 await c2.p.click('.drop-actions button.btn.primary')
@@ -649,8 +664,10 @@ await c2.p.waitForFunction(async (id) => {
 const e2b = await c2.p.evaluate(() => window.__dropExport?.() || null)
 ok(e2b?.encodeRuns === 1, '重试只补上传、未重编码（encodeRuns 仍=1）', `encodeRuns=${e2b?.encodeRuns} uploadRuns=${e2b?.uploadRuns}`)
 await c2.ctx.close()
+}
 
 // 反证②b：连续两次补上传失败 → 第三次成功；两次失败之间编码产物与本地下载链接都保留（「只补上传」不是一次性的）
+if (SCENARIOS.has('upload-fail-twice')) {
 const c4 = await openReadyDrop()
 await c4.p.route('**/api/videos/**', (route) => route.abort())
 await c4.p.click('.drop-actions button.btn.primary')
@@ -681,8 +698,10 @@ ok(e4c.encodeRuns === 1, '第三次成功后编码仍只跑一次（encodeRuns=1
 ok(e4c.uploadRuns === 3, '上传共跑三次（uploadRuns=3，前两次失败 + 第三次成功）', `uploadRuns=${e4c.uploadRuns}`)
 ok(e4c.dl, '成功后本地下载链接仍在')
 await c4.ctx.close()
+}
 
 // 反证③④：在途切路由被拦下（leave-mask）；放弃并离开即取消，不产生已导出记录、不留孤儿成片
+if (SCENARIOS.has('cancel-leave')) {
 const c3 = await openReadyDrop()
 await c3.p.click('.drop-actions button.btn.primary')
 await c3.p.waitForSelector('.export-elapsed', { timeout: 60000 })
@@ -706,8 +725,10 @@ ok(/临时分片|临时对象|不会合成|不登记/.test(`${e3ui.reason} ${e3u
 const orphan3 = await savedResultUrl(c3.p, c3.vid)
 ok(!orphan3.resultUrl, '取消后无「已导出」记录、无孤儿成片', `status=${orphan3.status} resultUrl=${orphan3.resultUrl}`)
 await c3.ctx.close()
+}
 
 // P2-77 反证：遮罩内「取消生成」按钮在编码中可直接取消（不用先点回作品库再放弃），取消后不登记成片
+if (SCENARIOS.has('cancel-overlay')) {
 const c5 = await openReadyDrop()
 await c5.p.click('.drop-actions button.btn.primary')
 await c5.p.waitForSelector('[data-testid=export-mask]', { timeout: 30000 })
@@ -722,8 +743,10 @@ const orphan5 = await savedResultUrl(c5.p, c5.vid)
 ok(e5?.phase === 'cancelled', '遮罩内取消生成 → 进入取消态', `phase=${e5?.phase} cancelled=${e5?.cancelled}`)
 ok(!orphan5.resultUrl, '遮罩内取消后不登记成片', `status=${orphan5.status} resultUrl=${orphan5.resultUrl}`)
 await c5.ctx.close()
+}
 
 // ---------- P2-78 多球分球：观测字段 / 一音一球 / 改球数与换策略真重建 / 缓存键隔离 ----------
+if (SCENARIOS.has('multi-ball')) {
 const mb = await openReadyDrop()
 // v3.198：多球是显式可选特性，先切到 multi 模式再验分球链路（经典默认路径见首段断言）
 await mb.p.click('[data-testid=render-mode-multi]')
@@ -802,6 +825,7 @@ ok(fallback.split === 'count' && fallback.balls === 3 && fallback.hits === mb0.h
   (await mb.p.textContent('[data-testid=split-current]')).includes('3 颗球 · 按数量'),
   '声部分析失败后界面与计划同步回退数量档，保留手选球数与全部碰撞')
 await mb.ctx.close()
+}
 
 await browser.close()
 console.log(`\n${fails.length ? `✗ 失败 ${fails.length} 项：${fails.join(' / ')}` : '✓ 全部通过'}`)
