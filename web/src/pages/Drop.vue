@@ -67,6 +67,8 @@ import { resolveSongRhythm, decodeAndAnalyzeRhythm } from '../rhythm.js'
 import { MARBLE_LIMITS, validateMarbleInput, guardVerdict, autoRepairLines, formatInputErrors } from '../render/marbleLimits.js'
 import { buildAutoLyrics, normalizeAutoStyle, AUTO_LYRIC_STYLES } from '../autoLyrics.js'
 import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
+import { classifyStageError } from '../stageError.js'
+import { classifyExportError, EXPORT_ERROR_TEXT } from '../exportError.js'
 import Icon from '../components/Icon.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import QualityReport from '../components/drop/QualityReport.vue'
@@ -907,36 +909,6 @@ function startElapsedTimer() { stopElapsedTimer(); elapsedTimer = setInterval(()
 function stopElapsedTimer() { if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = 0 } }
 
 // ── P2-53 失败归因与可恢复动作 ──────────────────────────────────────
-function classifyStageError(err, ctx) {
-  const raw = String(err?.message || err || '')
-  const code = String(err?.code || err?.name || '')
-  const tail = ctx.version && ctx.tries ? `（第 ${ctx.version}/${ctx.tries} 版，已用 ${ctx.elapsedSec} 秒）` : ''
-  if (code === 'ENSEMBLE_MISMATCH') {
-    return { kind: 'ensemble', title: '合奏舞台需要重新加载', canRetry: true,
-      reason: raw, pureMusicNote: '切换纯音乐也需要加载同一版本的引擎。' }
-  }
-  if (code === 'BUILD_TIMEOUT' || /建台超时/.test(raw)) {
-    return { kind: 'build-timeout', title: '3D 引擎建台超时', canRetry: true,
-      reason: `建台等待超过 120 秒仍未完成${tail}。网络较慢时首次打开可能需要多等一会。`,
-      pureMusicNote: '纯音乐版同样要跑 3D 引擎，换纯音乐不能绕过超时。' }
-  }
-  if (/加载超时|引擎加载/.test(raw)) {
-    return { kind: 'loader-timeout', title: '3D 引擎加载超时', canRetry: true,
-      reason: '引擎页面或脚本在 60 秒内没有就绪（网络较慢，或引擎资源被浏览器/网络拦截）。',
-      pureMusicNote: '纯音乐版同样需要 3D 引擎能力，换纯音乐不能绕过加载问题。' }
-  }
-  if (/webgl|gl context|drawing buffer|web gl/i.test(raw)) {
-    return { kind: 'webgl', title: '当前设备无法启用 3D 渲染', canRetry: true,
-      reason: '浏览器没有可用的 WebGL 图形环境，3D 舞台起不来。',
-      pureMusicNote: '纯音乐版同样要跑 3D 引擎，不能绕过；建议换用支持 WebGL 的浏览器（最新 Chrome / Edge / Safari）或另一台设备后重试。' }
-  }
-  if (/404|403|405|failed to fetch|network|fetch failed|load failed|timed out|timeout/i.test(raw)) {
-    return { kind: 'resource', title: '引擎资源加载失败', canRetry: true,
-      reason: '3D 引擎脚本没有下载成功（可能是网络中断，或引擎资源缺失）。',
-      pureMusicNote: '纯音乐版同样需要 3D 引擎能力。' }
-  }
-  return { kind: 'build', title: '3D 舞台搭建失败', canRetry: true, reason: friendlyError(err), pureMusicNote: '' }
-}
 function failStage(err, ctx = {}) {
   const c = classifyStageError(err, ctx)
   stageError.visible = true
@@ -2624,24 +2596,6 @@ async function rebuild() {
 }
 
 // P2-58 失败分类：取消 / 编码 / 配额 / 网络超时 / 服务端 5xx（技术码只进折叠诊断）
-function classifyExportError(err) {
-  const code = String(err?.code || '')
-  const status = Number(err?.status) || 0
-  if (code === EXPORT_CANCELLED || code === 'ABORTED') return 'cancelled'
-  if (code === 'STORAGE_QUOTA_EXCEEDED' || status === 413 || status === 507 || /quota.?exceeded|storage quota/i.test(String(err?.message || ''))) return 'quota'
-  if (code === 'NETWORK_ERROR' || code === 'TIMEOUT' || status === 408 || status === 429) return 'network'
-  if (status >= 500) return 'server'
-  return 'encode'
-}
-
-const EXPORT_ERROR_TEXT = {
-  encode: { title: '编码失败', reason: '当前浏览器可能缺少所需的视频编码器，或渲染中途出错。可重新编码，或换一种导出格式再试。' },
-  quota: { title: '存储空间不足', reason: '成片超过服务端存储配额，建议降低码率或缩短时长后重试。' },
-  network: { title: '网络超时或中断', reason: '上传连接在单片 45 秒 / 合片 120 秒内未完成，或网络被断开；恢复网络后可只重试上传，已编码的成片仍在本机。' },
-  server: { title: '服务暂时不可用', reason: '服务端返回 5xx，稍后可只重试上传。' },
-  cancelled: { title: '已取消', reason: '已取消，未生成成片；已上传的临时分片不会合成成片、也不登记作品，属于服务端临时对象，当前无即时删除接口，随服务端定期清理回收。本次高清导出积分已退回。' },
-}
-
 function resetExportProgress() {
   exportFrames.done = 0; exportFrames.total = 0
   exportParts.done = 0; exportParts.total = 0

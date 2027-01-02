@@ -283,6 +283,18 @@
       ]
     ],
     [
+      "web/src/stageError.js",
+      [
+        "verify-ux"
+      ]
+    ],
+    [
+      "web/src/exportError.js",
+      [
+        "verify-ux"
+      ]
+    ],
+    [
       "web/src/api.js",
       [
         "ai-music-e2e",

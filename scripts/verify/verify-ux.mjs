@@ -3,6 +3,8 @@
 //   R4-04 分片并发上传：并发 2–3 路、乱序完成、单片失败重试、4xx 不重试、onProgress 单调递增、合并接口收到全部 index
 // 运行：bun run verify:ux
 import { friendlyError, fmtBytes } from '../../web/src/ui.js'
+import { classifyStageError } from '../../web/src/stageError.js'
+import { classifyExportError, EXPORT_ERROR_TEXT } from '../../web/src/exportError.js'
 import { api, UPLOAD_CHUNK_SIZE, UPLOAD_CONCURRENCY, DIRECT_UPLOAD_LIMIT, DIRECT_STALL_TIMEOUT_MS, DIRECT_REGISTER_MAX_RETRIES, prepareLargeWavUpload } from '../../web/src/api.js'
 import { encodeWav16, shouldRepackWav, repackWav16, mbText, WAV_HEADER_BYTES, probeWavHeader } from '../../web/src/audioRepack.js'
 import { analyzeRhythm, RHYTHM_VERSION } from '../../web/src/render/marbleRun.js'
@@ -1423,6 +1425,57 @@ console.log('\n== 8. R8 节拍预分析 + 入库缓存（零整段下载）+ 同
     if (realLoc === undefined) delete globalThis.location
     else globalThis.location = realLoc
   }
+}
+
+
+console.log('\n== 9. 错误分类纯函数（P2 Drop.vue 拆分：classifyStageError / classifyExportError） ==')
+{
+  // 建台错误：六类归因 + 兜底 + ctx 尾注
+  const cases = [
+    [{ code: 'ENSEMBLE_MISMATCH', message: 'ensemble mismatch' }, { version: 2, tries: 3, elapsedSec: 45 }, 'ensemble', '合奏舞台需要重新加载'],
+    [{ code: 'BUILD_TIMEOUT' }, {}, 'build-timeout', '3D 引擎建台超时'],
+    [{ message: '建台超时：engine' }, { version: 1, tries: 2, elapsedSec: 130 }, 'build-timeout', '3D 引擎建台超时'],
+    [{ message: '引擎加载超时：60s' }, {}, 'loader-timeout', '3D 引擎加载超时'],
+    [{ message: 'engine load timeout' }, {}, 'resource', '引擎资源加载失败'],
+    [{ message: 'WebGL not available' }, {}, 'webgl', '当前设备无法启用 3D 渲染'],
+    [{ message: 'Failed to fetch' }, {}, 'resource', '引擎资源加载失败'],
+    [{ message: 'net::ERR_TIMED_OUT' }, {}, 'build', '3D 舞台搭建失败'],
+    [{ message: '普通未知错误' }, {}, 'build', '3D 舞台搭建失败'],
+    [null, {}, 'build', '3D 舞台搭建失败'],
+  ]
+  for (const [err, ctx, kind, title] of cases) {
+    const c = classifyStageError(err, ctx)
+    ok(c.kind === kind && c.title === title && c.canRetry === true, `classifyStageError(${JSON.stringify(err).slice(0, 40)}) → ${kind}/${title}`)
+  }
+  const withCtx = classifyStageError({ code: 'BUILD_TIMEOUT' }, { version: 3, tries: 5, elapsedSec: 120 })
+  ok(withCtx.reason.includes('第 3/5 版') && withCtx.reason.includes('120 秒'), 'ctx 尾注（第 x/y 版，已用 n 秒）')
+  const noCtx = classifyStageError({ code: 'BUILD_TIMEOUT' }, {})
+  ok(!noCtx.reason.includes('第 '), '无 ctx 不拼尾注')
+
+  // 导出错误：取消/配额/网络/5xx/兜底编码
+  const exp = [
+    [{ code: 'EXPORT_CANCELLED' }, 'cancelled'],
+    [{ code: 'ABORTED' }, 'cancelled'],
+    [{ code: 'STORAGE_QUOTA_EXCEEDED' }, 'quota'],
+    [{ status: 413 }, 'quota'],
+    [{ status: 507 }, 'quota'],
+    [{ message: 'storage quota exceeded' }, 'quota'],
+    [{ code: 'NETWORK_ERROR' }, 'network'],
+    [{ code: 'TIMEOUT' }, 'network'],
+    [{ status: 408 }, 'network'],
+    [{ status: 429 }, 'network'],
+    [{ status: 502 }, 'server'],
+    [{ status: 500 }, 'server'],
+    [{ message: '编码器崩溃' }, 'encode'],
+    [null, 'encode'],
+  ]
+  for (const [err, kind] of exp) {
+    ok(classifyExportError(err) === kind, `classifyExportError(${JSON.stringify(err)}) → ${kind}`)
+  }
+  for (const [kind, meta] of Object.entries(EXPORT_ERROR_TEXT)) {
+    ok(meta && typeof meta.title === 'string' && meta.title.length > 0 && typeof meta.reason === 'string' && meta.reason.length > 0, `EXPORT_ERROR_TEXT[${kind}] 标题+归因齐全`)
+  }
+  ok(EXPORT_ERROR_TEXT.cancelled.reason.includes('积分已退回'), '取消归因写明积分退回')
 }
 
 globalThis.fetch = realFetch
