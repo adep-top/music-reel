@@ -123,6 +123,26 @@ async function waitEditorReady(p, timeout = 60000) {
   await sleep(500)
 }
 
+// v3.221 flake 容错（CI runner 网络波动，run 53275186690 / 53278214933）：上传链路 =
+// 签发 POST（30s 超时 · 有界重试）+ XHR PUT（45s 停滞看门狗）+ 登记 POST（30s 超时 · 有界重试），
+// 弱网下整链可达分钟级。旧的固定 sleep(3500) / 30s 等待会把「还在传」误判成用例红（两次红点都在上传链路）。
+// 统一以「去编排 MV」按钮可见为上传+建档完成的真实谓词，放宽到 150s，并给一次整链重试。
+const UPLOAD_RESULT_TIMEOUT_MS = 150000
+async function uploadSongAndWait(p, { file, title, lyrics, timeout = UPLOAD_RESULT_TIMEOUT_MS, shot = 'upload-filled' }) {
+  await gotoReady(p, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
+  await sleep(400)
+  await p.locator('input[type=file]').first().setInputFiles(file)
+  await sleep(400)
+  if (title != null) await p.locator('#up-title').fill(title)
+  if (lyrics != null) await p.locator('#up-lyrics').fill(lyrics)
+  await p.screenshot({ path: join(OUT, `${TAG}-${shot}.png`), fullPage: true })
+  await p.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
+  const done = await p.locator('button:has-text("去编排")').waitFor({ state: 'visible', timeout }).then(() => true).catch(() => false)
+  if (done) return { ok: true, url: p.url() }
+  const errText = (await p.locator('.status-line, .toast, .toast-host').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)
+  return { ok: false, errText, url: p.url() }
+}
+
 // ---------- A. 桌面功能走查 ----------
 const ctx = await newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
 const page = await newPage(ctx, 'A')
@@ -181,61 +201,52 @@ await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 })
   }
 
   // A4. 导入上传音乐流程（歌曲 + 纯文本歌词）
-  await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
-  await sleep(600)
-  await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
-  await sleep(600)
-  await page.locator('#up-title').fill('评审走查 · 上传成片')
-  await page.locator('#up-lyrics').fill('月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白')
-  await page.screenshot({ path: join(OUT, `${TAG}-upload-filled.png`), fullPage: true })
-  await page.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
-  await sleep(3500)
-  const afterUpload = await page.evaluate(() => ({ hash: location.hash, body: document.body.innerText.slice(0, 300) }))
-  const uploadedText = await page.locator('body').innerText()
-  add('A4 上传音乐→创建成功', /去编排/.test(uploadedText), /去编排/.test(uploadedText))
-  await page.screenshot({ path: join(OUT, `${TAG}-after-upload.png`), fullPage: true })
-  const goEdit = page.locator('button:has-text("去编排")')
-  if (await goEdit.count()) {
-    await goEdit.click({ noWaitAfter: true }).catch(() => {})
-  } else {
-    // 可能停在预览卡，点“进入编排台”
-    const go = page.locator('button:has-text("进入编排")')
-    if (await go.count()) await go.click({ noWaitAfter: true }).catch(() => {})
-  }
-  await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
-  await bridgeLegacy(page)
-  if (/#\/(?:editor-legacy|editor)\//.test(page.url())) {
-    await waitEditorReady(page)
-    await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
-    const body = await page.locator('.page-root').innerText()
-    add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+\s*片/.test(body) || /已就位/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
+  let up = await uploadSongAndWait(page, { file: join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'), title: '评审走查 · 上传成片', lyrics: '月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白' })
+  if (!up.ok) up = await uploadSongAndWait(page, { file: join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'), title: '评审走查 · 上传成片', lyrics: '月光落在旧窗台\n风把思念轻轻吹来\n夜色慢慢白' }) // 弱网瞬态：整链重试一次
+  const uploadedText = up.ok ? await page.locator('body').innerText() : ''
+  add('A4 上传音乐→创建成功', up.ok && /去编排/.test(uploadedText), up.ok ? '上传成功，出现「去编排 MV」' : `上传 ${UPLOAD_RESULT_TIMEOUT_MS / 1000}s 内未完成（弱网或上传失败）：${up.errText} url=${up.url}`)
+  if (up.ok) {
+    await page.screenshot({ path: join(OUT, `${TAG}-after-upload.png`), fullPage: true })
+    const goEdit = page.locator('button:has-text("去编排")')
+    if (await goEdit.count()) {
+      await goEdit.click({ noWaitAfter: true }).catch(() => {})
+    } else {
+      // 可能停在预览卡，点“进入编排台”
+      const go = page.locator('button:has-text("进入编排")')
+      if (await go.count()) await go.click({ noWaitAfter: true }).catch(() => {})
+    }
+    await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 60000 }).catch(() => {})
+    await bridgeLegacy(page)
+    if (/#\/(?:editor-legacy|editor)\//.test(page.url())) {
+      await waitEditorReady(page)
+      await page.screenshot({ path: join(OUT, `${TAG}-upload-editor.png`) })
+      const body = await page.locator('.page-root').innerText()
+      add('A4b 上传作品进入编排台就位', /\d+\s*\/\s*\d+\s*片/.test(body) || /已就位/.test(body), (body.match(/[^\n]*片[^\n]*/g) || []).slice(0, 3))
+    }
   }
 
-  // A5. 超长单句歌词拦截
-  await gotoReady(page, BASE + '/#/composer?mode=upload', { route: ROUTE.composer })
-  await sleep(500)
-  await page.locator('input[type=file]').first().setInputFiles(join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'))
-  await sleep(500)
-  await page.locator('#up-lyrics').fill('一二三四五六七八九十一二三四五六七八九十一二三四五六')
-  await page.locator('button:has-text("上传并继续")').click({ noWaitAfter: true })
-  await sleep(1200)
-  // 线上弱网下上传 + 建档可能 >3.5s：等「去编排」按钮出现再截图/点击，避免抢跑把下一步的导航打乱
-  const goEdit2 = page.locator('button:has-text("去编排")')
-  await goEdit2.waitFor({ state: 'visible', timeout: 30000 }).catch(() => {})
-  await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
-  if (await goEdit2.count()) {
+  // A5. 超长单句歌词拦截（与 A4 同一上传等待口径：真实谓词 + 150s + 整链重试一次）
+  const LONG_LINE = '一二三四五六七八九十一二三四五六七八九十一二三四五六'
+  let a5 = { ok: false, detail: '' }
+  for (let attempt = 1; attempt <= 2 && !a5.ok; attempt++) {
+    const r = await uploadSongAndWait(page, { file: join(ROOT, 'public/assets/audio/piano-slow-fast.m4a'), lyrics: LONG_LINE, shot: 'upload-filled-long' })
+    if (!r.ok) { a5.detail = `上传阶段未进入编辑器（尝试 ${attempt}/2）：${r.errText} url=${r.url}`; continue }
+    await page.screenshot({ path: join(OUT, `${TAG}-after-upload-long.png`), fullPage: true })
+    const goEdit2 = page.locator('button:has-text("去编排")')
     await goEdit2.click({ noWaitAfter: true }).catch(() => {})
-    await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 30000 }).catch(() => {})
-  await bridgeLegacy(page)
+    await page.waitForURL(/#\/(?:editor|drop)\//, { timeout: 60000 }).catch(() => {})
+    await bridgeLegacy(page)
+    if (/#\/(?:editor-legacy|editor)/.test(page.url())) {
+      await page.locator('.alert-banner').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
+      const banner = await page.locator('.alert-banner').innerText().catch(() => '')
+      await page.screenshot({ path: join(OUT, `${TAG}-blocked-banner.png`) })
+      a5.ok = /超出|拦截/.test(banner)
+      a5.detail = banner.slice(0, 120) || '拦截横幅为空'
+    } else {
+      a5.detail = `上传阶段未进入编辑器（尝试 ${attempt}/2）：url=${page.url()}`
+    }
   }
-  if (/#\/(?:editor-legacy|editor)/.test(page.url())) {
-    await page.locator('.alert-banner').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
-    const banner = await page.locator('.alert-banner').innerText().catch(() => '')
-    await page.screenshot({ path: join(OUT, `${TAG}-blocked-banner.png`) })
-    add('A5 超长单句被拦截且有提示', /超出|拦截/.test(banner), banner.slice(0, 120))
-  } else {
-    add('A5 超长单句被拦截且有提示', false, '上传阶段未进入编辑器：' + (await page.locator('.toast, .toast-host').innerText().catch(() => '')) + ' url=' + page.url())
-  }
+  add('A5 超长单句被拦截且有提示', a5.ok, a5.detail)
 
   // A6. 编辑器模板切换（非 frost 模板）+ 播放无报错
   await gotoReady(page, BASE + '/#/', { route: ROUTE.home })
