@@ -17,6 +17,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # verify-render-mode.mjs 用 `git show v1:<path>` 做逐字节对照，浅克隆（fetch-depth 1）
+      # 里没有 v1 分支 ref；仅补拉 v1 分支到本地 ref（比 fetch-depth:0 全历史轻）。
+      - name: Fetch v1 baseline branch
+        run: git fetch origin refs/heads/v1:refs/heads/v1
       - name: Set up Bun
         run: |
           curl -fsSL -o /tmp/bun.zip "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip"
