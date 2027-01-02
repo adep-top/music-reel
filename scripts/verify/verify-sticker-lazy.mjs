@@ -4,10 +4,12 @@
 //  2) 一级收敛：awaitedDecodes 明显小于本关贴纸数（deferred > 0），firstFrameMs < allMs。
 //  3) A/B 像素：同一 build 默认（按需两级）vs ?stickerAll=1（全解旧行为），t=8s / t=16s
 //     逐像素差异 <1%（口径同 output/bench/ab-pixels.mjs：通道差 >8 计差异像素）。
+//     P1：页内以原分辨率读 RGBA（平时只回传像素统计），失败才存 A/B 差异图。
 //  4) 导出前全解：ensureStickers() 解析后 stage.stickers 没有任何 visible=false。
 // 用法：bun run verify:stickers
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { DEV_URL, launchBrowser, assertDevServer } from './browser.mjs'
 import { ensureDemoVideo } from './fixture-video.mjs'
 import { gotoReady, ROUTE } from '../review/nav.mjs'
@@ -63,8 +65,9 @@ async function decodePng(page, dataUrl) {
     img.src = u
   }), dataUrl)
 }
-async function capture(page, t) {
-  const dataUrl = await page.evaluate((tt) => new Promise((resolve, reject) => {
+// 页内取 draw 后的 dataURL（失败存证用）
+async function captureDataUrl(page, t) {
+  return page.evaluate((tt) => new Promise((resolve, reject) => {
     const tryOnce = () => {
       const h = document.querySelector('iframe')?.contentWindow.__host
       if (!h || !h.ready) return false
@@ -74,7 +77,40 @@ async function capture(page, t) {
     let n = 0
     const iv = setInterval(() => { if (tryOnce()) clearInterval(iv); else if (++n > 100) { clearInterval(iv); reject(new Error('png timeout')) } }, 100)
   }), t)
-  return decodePng(page, dataUrl)
+}
+async function capture(page, t) {
+  return decodePng(page, await captureDataUrl(page, t))
+}
+// P1（审计）：平时不跨进程传整帧——页内以原分辨率读 RGBA（2D 画布直读；WebGL 画布走 PNG 回读，
+// 但不再「传出→传回→JSON 数组」双往返），紧凑 base64 一次传出；失败才走 capture 存 A/B 图。
+async function capturePixels(page, t) {
+  const r = await page.evaluate((tt) => new Promise((resolve, reject) => {
+    const b64 = (d) => { let s = ''; const CH = 0x8000; for (let i = 0; i < d.length; i += CH) s += String.fromCharCode.apply(null, d.subarray(i, i + CH)); return btoa(s) }
+    const tryOnce = () => {
+      const h = document.querySelector('iframe')?.contentWindow.__host
+      if (!h || !h.ready) return false
+      try {
+        h.draw(tt)
+        const cv = h.canvas
+        const ctx2d = cv.getContext('2d') // 2D 画布直接读像素；WebGL 画布返回 null，走 PNG 回读
+        if (ctx2d) { resolve({ b64: b64(ctx2d.getImageData(0, 0, cv.width, cv.height).data), w: cv.width, h: cv.height, via: '2d' }); return true }
+        const url = cv.toDataURL('image/png')
+        const img = new Image()
+        img.onload = () => {
+          const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+          const cx = c.getContext('2d'); cx.drawImage(img, 0, 0)
+          resolve({ b64: b64(cx.getImageData(0, 0, c.width, c.height).data), w: c.width, h: c.height, via: 'png' })
+        }
+        img.onerror = () => reject(new Error('png decode failed'))
+        img.src = url
+        return true
+      } catch { return false }
+    }
+    if (tryOnce()) return
+    let n = 0
+    const iv = setInterval(() => { if (tryOnce()) clearInterval(iv); else if (++n > 100) { clearInterval(iv); reject(new Error('png timeout')) } }, 100)
+  }), t)
+  return { w: r.w, h: r.h, via: r.via, rgba: Buffer.from(r.b64, 'base64') }
 }
 function compare(a, b) {
   const n = a.length / 4
@@ -123,7 +159,7 @@ const hiddenNow = await pageA.evaluate(() => {
 })
 ok(hiddenNow === 0, '导出前全解：无残留 visible=false 贴纸组', `hidden=${hiddenNow}`)
 
-const A = { 8: await capture(pageA, 8), 16: await capture(pageA, 16) }
+const A = { 8: await capturePixels(pageA, 8), 16: await capturePixels(pageA, 16) }
 
 // ---------- B：?stickerAll=1 全解旧行为（A/B 像素对照） ----------
 const pageB = await ctx.newPage()
@@ -137,12 +173,25 @@ const timingB = await readTiming(pageB)
 const statsB = await readStats(pageB)
 console.log('B 侧诊断：', JSON.stringify({ timing: timingB, stats: statsB }))
 ok(errorsB.length === 0, 'B 侧慢字体竞态下无 pageerror', errorsB[0] || '')
-const B = { 8: await capture(pageB, 8), 16: await capture(pageB, 16) }
+const B = { 8: await capturePixels(pageB, 8), 16: await capturePixels(pageB, 16) }
 
-// 断言 3：A/B 逐像素差异 <1%
+// 断言 3：A/B 逐像素差异 <1%（P1：平时只回传像素统计；失败才存 A/B 差异图）
+const framesDir = join(ROOT, 'output', 'verify-frames')
+mkdirSync(framesDir, { recursive: true })
 for (const t of [8, 16]) {
-  const r = compare(A[t], B[t])
-  ok(r.diffPct < 1, `A/B t=${t}s 逐像素差异 <1%`, `diff=${r.diffPct}% · 通道差 ${r.meanChannelDiff} · ${r.pixels}px`)
+  const r = compare(A[t].rgba, B[t].rgba)
+  ok(r.diffPct < 1, `A/B t=${t}s 逐像素差异 <1%`, `diff=${r.diffPct}% · 通道差 ${r.meanChannelDiff} · ${r.pixels}px · 读法=${A[t].via}`)
+  if (r.diffPct >= 1) {
+    // 失败存证：A/B 原图 + 差异像素位置（平时不落盘）
+    const [aPng, bPng] = await Promise.all([captureDataUrl(pageA, t), captureDataUrl(pageB, t)])
+    writeFileSync(join(framesDir, `ab-A-t${t}.png`), Buffer.from(aPng.split(',')[1], 'base64'))
+    writeFileSync(join(framesDir, `ab-B-t${t}.png`), Buffer.from(bPng.split(',')[1], 'base64'))
+    const diffIdx = []
+    for (let i = 0; i < A[t].rgba.length && diffIdx.length < 200; i += 4) {
+      if (Math.max(Math.abs(A[t].rgba[i] - B[t].rgba[i]), Math.abs(A[t].rgba[i + 1] - B[t].rgba[i + 1]), Math.abs(A[t].rgba[i + 2] - B[t].rgba[i + 2])) > 8) diffIdx.push(i / 4)
+    }
+    console.log(`  （已存证：${framesDir}/ab-A-t${t}.png / ab-B-t${t}.png；差异像素前 200 个索引：${diffIdx.slice(0, 20).join(',')}…）`)
+  }
 }
 
 await browser.close()
