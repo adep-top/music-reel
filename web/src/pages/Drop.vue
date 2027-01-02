@@ -68,6 +68,7 @@ import { MARBLE_LIMITS, validateMarbleInput, guardVerdict, autoRepairLines, form
 import { buildAutoLyrics, normalizeAutoStyle, AUTO_LYRIC_STYLES } from '../autoLyrics.js'
 import { fitLyricsToGuard, fitSummary } from '../lyricFit.js'
 import { classifyStageError } from '../stageError.js'
+import { readLayoutCache, layoutMissReason, writeLayoutCache } from '../layoutCache.js'
 import { classifyExportError, EXPORT_ERROR_TEXT } from '../exportError.js'
 import Icon from '../components/Icon.vue'
 import ShareDialog from '../components/ShareDialog.vue'
@@ -1172,33 +1173,6 @@ function layoutFingerprint(lines, beatN, manifest, pics) {
   const style = styleKey.value
   const splitPart = splitLayoutSignature(splitBeats.value, selection.value, cfg.disabledBands)
   return { lineCount: lines.length, secCount: (cfg.sections || []).length, beatN, durMs: durationMs, lineText, shifts, edits: `${edits}|style:${style}${splitPart}|camera:${currentCameraMode.value}|material:${currentMaterialMode.value}|instrument:${normalizeInstrument(cfg.instrument)}`, align, sig, style }
-}
-
-function readLayoutCache(key) {
-  try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return null
-    const e = JSON.parse(raw)
-    return Number.isInteger(e.seed) && Number.isInteger(e.version) ? e : null
-  } catch { return null }
-}
-
-// 失效原因区分：engine-version（同作品旧引擎版条目）/ song-mismatch（同引擎、歌词或配置变了）/ none（无条目）
-function layoutMissReason(ident, levelVer) {
-  let sawOtherEngine = false
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (!k || !k.startsWith(`${LAYOUT_CACHE_PREFIX}${ident}:`)) continue
-      if (k.includes(`:v${levelVer}:`)) return 'song-mismatch'
-      sawOtherEngine = true
-    }
-  } catch { return 'unavailable' } // 禁用本地存储时仍可建台。
-  return sawOtherEngine ? 'engine-version' : 'none'
-}
-
-function writeLayoutCache(key, seed, version) {
-  try { localStorage.setItem(key, JSON.stringify({ seed, version, at: Date.now() })) } catch { /* 忽略 */ }
 }
 
 // P2-53 串行闸：建台（含异步比选/引擎）禁止并发交错——两次 build 交错会出现 stage A + level B 错配。

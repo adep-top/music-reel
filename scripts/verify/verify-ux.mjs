@@ -5,6 +5,7 @@
 import { friendlyError, fmtBytes } from '../../web/src/ui.js'
 import { classifyStageError } from '../../web/src/stageError.js'
 import { classifyExportError, EXPORT_ERROR_TEXT } from '../../web/src/exportError.js'
+import { readLayoutCache, layoutMissReason, writeLayoutCache } from '../../web/src/layoutCache.js'
 import { api, UPLOAD_CHUNK_SIZE, UPLOAD_CONCURRENCY, DIRECT_UPLOAD_LIMIT, DIRECT_STALL_TIMEOUT_MS, DIRECT_REGISTER_MAX_RETRIES, prepareLargeWavUpload } from '../../web/src/api.js'
 import { encodeWav16, shouldRepackWav, repackWav16, mbText, WAV_HEADER_BYTES, probeWavHeader } from '../../web/src/audioRepack.js'
 import { analyzeRhythm, RHYTHM_VERSION } from '../../web/src/render/marbleRun.js'
@@ -1476,6 +1477,43 @@ console.log('\n== 9. 错误分类纯函数（P2 Drop.vue 拆分：classifyStageE
     ok(meta && typeof meta.title === 'string' && meta.title.length > 0 && typeof meta.reason === 'string' && meta.reason.length > 0, `EXPORT_ERROR_TEXT[${kind}] 标题+归因齐全`)
   }
   ok(EXPORT_ERROR_TEXT.cancelled.reason.includes('积分已退回'), '取消归因写明积分退回')
+}
+
+
+console.log('\n== 10. 布局缓存纯函数（P2 Drop.vue 拆分第二步：readLayoutCache / layoutMissReason / writeLayoutCache） ==')
+{
+  const mkStore = () => {
+    const m = new Map()
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, v),
+      key: (i) => ([...m.keys()][i] ?? null),
+      get length() { return m.size },
+    }
+  }
+  const store = mkStore()
+  // 写 → 读回：seed/version 整数校验
+  writeLayoutCache('k1', 5, 9, store)
+  const e = readLayoutCache('k1', store)
+  ok(e && e.seed === 5 && e.version === 9, 'writeLayoutCache → readLayoutCache 回读 seed/version')
+  // 坏数据（缺字段/非整数）→ null
+  store.setItem('bad1', JSON.stringify({ seed: 'x', version: 2 }))
+  store.setItem('bad2', JSON.stringify({ seed: 1 }))
+  ok(readLayoutCache('bad1', store) === null && readLayoutCache('bad2', store) === null, '坏条目（seed 非整数/缺 version）判 null')
+  ok(readLayoutCache('missing', store) === null, '缺失判 null')
+  // 失效归因：song-mismatch（同引擎命中）/ engine-version（仅旧引擎版）/ none（无条目）
+  const P = 'mr-drop-layout:'
+  store.setItem(P + 'id:v12:x', '{}')
+  store.setItem(P + 'id:v11:y', '{}')
+  ok(layoutMissReason('id', 12, store) === 'song-mismatch', '同作品当前引擎版条目存在 → song-mismatch（歌词/配置变了）')
+  ok(layoutMissReason('id', 11, store) === 'song-mismatch', '任一命中当前版条目 → song-mismatch')
+  ok(layoutMissReason('id', 13, store) === 'engine-version', '只有旧引擎版条目 → engine-version')
+  ok(layoutMissReason('other', 12, store) === 'none', '无该作品条目 → none')
+  // localStorage 抛错（禁用存储）→ unavailable / null，不崩
+  const throwing = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') }, key: () => null, get length() { throw new Error('denied') } }
+  ok(layoutMissReason('id', 12, throwing) === 'unavailable', '存储抛错 → unavailable（仍可建台）')
+  ok(readLayoutCache('k1', throwing) === null, '存储抛错读 → null 不崩')
+  ok(writeLayoutCache('k2', 1, 1, throwing) === undefined, '存储抛错写 → 静默忽略不崩')
 }
 
 globalThis.fetch = realFetch
