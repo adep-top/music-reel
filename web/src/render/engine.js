@@ -580,14 +580,19 @@ export class ReelEngine {
     if (this._glassFailed) return false
     try {
       this._glass = new MarbleGlassRenderer(W, H)
+      // THREE 在 context 创建失败时只打 console.error 不抛错（真机黑屏静默根因）：
+      // 显式校验 getContext() 为空即抛错，让 catch 走 2D 回退，而不是带着坏 renderer 继续画黑屏。
+      if (!this._glass.renderer || !this._glass.renderer.getContext()) throw new Error('WebGL context 为空')
       this._glassBg = document.createElement('canvas')
       this._glassBg.width = W
       this._glassBg.height = H
       this._glassBgCtx = this._glassBg.getContext('2d')
       return true
     } catch (err) {
-      console.warn('[marble] WebGL 玻璃渲染不可用，回退 2D 玻璃瓷：', err)
+      console.warn('[marble] WebGL 玻璃渲染不可用，回退 2D 玻璃瓷：', err?.message || err)
       this._glassFailed = true
+      try { this._glass?.renderer?.forceContextRestore?.() } catch { /* noop */ }
+      this._glass = null
       return false
     }
   }

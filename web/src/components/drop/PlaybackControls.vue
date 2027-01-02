@@ -61,7 +61,7 @@ const emit = defineEmits(['play', 'rebuild', 'speed', 'quality', 'seek'])
         :value="pct * 10" :disabled="loading || exporting || !stageReady"
         @input="emit('seek', $event)"
       >
-      <div class="meta">{{ timeLabel }} · {{ sectionCount }} 段 · {{ lineCount }} 句 · 播完自动回到开头循环</div>
+      <div class="meta"><span class="meta-time">{{ timeLabel }}</span><span class="meta-extra"> · {{ sectionCount }} 段 · {{ lineCount }} 句 · 播完自动回到开头循环</span></div>
     </div>
   </div>
 </template>

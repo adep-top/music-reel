@@ -910,6 +910,40 @@ function startElapsedTimer() { stopElapsedTimer(); elapsedTimer = setInterval(()
 function stopElapsedTimer() { if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = 0 } }
 
 // ── P2-53 失败归因与可恢复动作 ──────────────────────────────────────
+// v3.218 渲染自检（黑屏静默 → 可读提示）：建台成功后按节拍采样画布像素方差，
+// 连续 3 次 ≈0（纯黑无输出）判 RENDER_BLACK，走 stageError 遮罩给中文归因 + 重试（超域可读纪律）。
+let renderWatchToken = 0
+function armRenderWatch() {
+  renderWatchToken++
+  const token = renderWatchToken
+  let flat = 0
+  const sample = () => {
+    if (token !== renderWatchToken || stageError.visible || !stage || !canvasEl.value) return
+    try {
+      const c = canvasEl.value
+      const s = document.createElement('canvas')
+      s.width = 32; s.height = 32
+      const sctx = s.getContext('2d', { willReadFrequently: true })
+      sctx.drawImage(c, 0, 0, 32, 32)
+      const d = sctx.getImageData(0, 0, 32, 32).data
+      let sum = 0, sum2 = 0, n = 0
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
+        sum += lum; sum2 += lum * lum; n++
+      }
+      const mean = sum / n
+      const variance = Math.sqrt(sum2 / n - mean * mean)
+      if (variance < 2) flat++ 
+      else flat = 0
+      if (flat >= 3) {
+        failStage({ code: 'RENDER_BLACK', message: '预览画面持续黑屏（渲染无输出）' }, { version: 0, tries: 0, elapsedSec: 0 })
+        return
+      }
+    } catch { /* 采样失败不判红（可能是画布跨域读取限制） */ }
+    setTimeout(sample, 2500)
+  }
+  setTimeout(sample, 2500)
+}
 function failStage(err, ctx = {}) {
   const c = classifyStageError(err, ctx)
   stageError.visible = true
@@ -1364,6 +1398,7 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
   }
   const prevStage = stage
   stage = best
+  armRenderWatch()
   ensemble.value = bestData.plan.ensemble || null
   if (keepVisible && playing.value) startStrikes()
   if (keepVisible && prevStage && prevStage !== best) { try { prevStage.dispose() } catch { /* 忽略 */ } }
@@ -4028,6 +4063,7 @@ onBeforeUnmount(() => {
 .drop-page .quality-row .hint { margin: 0 0 0 auto; font-size: 10.5px; opacity: .62; }
 .drop-page .pb-seek .seek { margin-top: 5px; height: 12px; }
 .drop-page .pb-seek .meta { margin-top: 0; font-size: 10px; opacity: .55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drop-page .pb-seek .meta .meta-time { font-variant-numeric: tabular-nums; }
 .drop-page .side-nav { display: flex; flex-wrap: wrap; gap: 4px; }
 .drop-page .workflow-guide {
   padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(143,212,255,.16);
@@ -4148,7 +4184,10 @@ onBeforeUnmount(() => {
   .drop-page .speed-chip, .drop-page .quality-chip { min-height: 36px; padding: 4px 9px; font-size: 12px; }
   .drop-page .quality-row .lab { display: none; }
   .drop-page .quality-row .hint { font-size: 11px; }
-  .drop-page .pb-seek .meta { display: none; }
+  /* v3.218：移动端不再整行隐藏时间进度——精简为「当前 / 总时长」一行（段/句信息并入 title），
+     用户反馈预览时看不到播放到哪了 */
+  .drop-page .pb-seek .meta { display: block; font-size: 11px; opacity: .7; margin-top: 3px; }
+  .drop-page .pb-seek .meta .meta-extra { display: none; }
   .drop-page .nav-chip { min-height: 34px; padding: 5px 10px; font-size: 12px; }
   .drop-page .style-chip, .drop-page .split-chip, .drop-page .ball-num, .drop-page .band-seg, .drop-page .camera-chip { min-height: 44px; }
   .drop-page .drop-group { scroll-margin-top: calc(var(--topbar-h, 51px) + var(--dock-h, 190px) + 8px); }

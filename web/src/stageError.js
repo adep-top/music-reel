@@ -28,6 +28,11 @@ export function classifyStageError(err, ctx) {
       reason: '浏览器没有可用的 WebGL 图形环境，3D 舞台起不来。',
       pureMusicNote: '纯音乐版同样要跑 3D 引擎，不能绕过；建议换用支持 WebGL 的浏览器（最新 Chrome / Edge / Safari）或另一台设备后重试。' }
   }
+  if (code === 'RENDER_BLACK') {
+    return { kind: 'render-black', title: '预览画面一直黑屏', canRetry: true,
+      reason: '舞台已经搭好但画面一直没有输出：多半是设备 WebGL 初始化异常或 GPU 渲染故障（霜玻主题本身偏暗，若只是尚未点播放，先点播放再看）。',
+      pureMusicNote: '纯音乐版走同一套渲染，换纯音乐不能绕过渲染故障。' }
+  }
   if (/404|403|405|failed to fetch|network|fetch failed|load failed|timed out|timeout/i.test(raw)) {
     return { kind: 'resource', title: '引擎资源加载失败', canRetry: true,
       reason: '3D 引擎脚本没有下载成功（可能是网络中断，或引擎资源缺失）。',

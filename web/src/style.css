@@ -144,6 +144,13 @@ button { font-family: inherit; }
 .brand-sub { font-size: 10.5px; color: var(--faint); letter-spacing: 0.14em; margin-top: 2px; }
 
 .topbar-right { display: flex; align-items: center; gap: 12px; }
+/* v3.218（移动端横屏/窄平板修复）：431–980 宽度下桌面导航一行放不下会把文档撑宽、可左右滑动
+   （用户真机反馈「右边很大的空区域，可以左右滑动」）。窄宽下导航整组换到第二行，
+   --topbar-h 由 App.vue 的 ResizeObserver 实测写入，高度自适应不遮挡内容。 */
+@media (max-width: 980px) {
+  .topbar { flex-wrap: wrap; row-gap: 4px; }
+  .topbar-right { flex-basis: 100%; justify-content: center; }
+}
 .nav {
   display: flex;
   gap: 2px;

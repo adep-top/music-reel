@@ -1439,6 +1439,7 @@ console.log('\n== 9. 错误分类纯函数（P2 Drop.vue 拆分：classifyStageE
     [{ message: '引擎加载超时：60s' }, {}, 'loader-timeout', '3D 引擎加载超时'],
     [{ message: 'engine load timeout' }, {}, 'resource', '引擎资源加载失败'],
     [{ message: 'WebGL not available' }, {}, 'webgl', '当前设备无法启用 3D 渲染'],
+    [{ code: 'RENDER_BLACK', message: '预览画面持续黑屏（渲染无输出）' }, {}, 'render-black', '预览画面一直黑屏'],
     [{ message: 'Failed to fetch' }, {}, 'resource', '引擎资源加载失败'],
     [{ message: 'net::ERR_TIMED_OUT' }, {}, 'build', '3D 舞台搭建失败'],
     [{ message: '普通未知错误' }, {}, 'build', '3D 舞台搭建失败'],
