@@ -294,14 +294,22 @@ ok(pc.n === 7 && pc.bad === 0, '预检抽 7 帧且没有空白帧', `n=${pc.n} b
 ok(pc.loop !== '', '预检给出首尾帧差', `loopDiff=${pc.loop}`)
 
 await clickText('氛围底')
-await page.waitForTimeout(2500)
+// P1（审计）：删掉 2.5s 固定预热——直接等「氛围底开启且逐帧在渲染」的联合条件
+// （canvas.on + __ambientFrames>20，即原固定等待想等到的状态），最多 30s；超时干净断言失败（不崩栈）
+let ambientReady = true
+try {
+  await page.waitForFunction(() => {
+    const c = document.querySelector('canvas.ambient')
+    return !!(c && c.classList.contains('on') && (window.__ambientFrames || 0) > 20)
+  }, null, { timeout: 30000 })
+} catch { ambientReady = false }
 const ambient = await page.evaluate(() => {
   const c = document.querySelector('canvas.ambient')
   if (!c) return { on: false }
   return { on: c.classList.contains('on'), frames: window.__ambientFrames || 0, hasGL: !!c.getContext('webgl2') }
 })
-ok(ambient.on, '氛围底已开启（canvas 进入 on 状态）', JSON.stringify(ambient))
-ok(ambient.frames > 20, '氛围底逐帧在渲染（butterchurn 未停摆）', `frames=${ambient.frames}`)
+ok(ambientReady && ambient.on, '氛围底已开启（canvas 进入 on 状态）', JSON.stringify(ambient))
+ok(ambientReady && ambient.frames > 20, '氛围底逐帧在渲染（butterchurn 未停摆）', `frames=${ambient.frames}`)
 await clickText('氛围底')
 
 // ── ⑥ 歌词导入 / lrclib 检索 ──────────────────────────────────────
@@ -365,13 +373,26 @@ const again = await page.evaluate(() => {
 })
 if (again) {
   const dx = again.w * (0.3 / span)
+  // P1（审计）：监听响应先于触发——等 700ms 防抖保存的 PUT 响应落定（最多 8s），
+  // 不靠固定 1.2s 猜防抖结束；PUT 没来按 timeout 记，恢复后仍缺失由刷新后断言兜住
+  const saved = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('timeout-no-put'), 8000)
+    const handler = (r) => {
+      if (r.request().method() === 'PUT' && /\/api\/videos\/[^/?#]+$/.test(r.url())) {
+        clearTimeout(timer); page.off('response', handler); resolve(r.status())
+      }
+    }
+    page.on('response', handler)
+  })
   await page.mouse.move(again.x, again.y)
   await page.mouse.down()
   await page.mouse.move(again.x + dx, again.y, { steps: 6 })
   await page.mouse.up()
   await waitBuild(pre)
+  console.log(`  防抖保存 PUT 响应：${await saved}`)
+} else {
+  await page.waitForTimeout(300) // 本段无拖拽：无待落库保存，轻量间隔后刷新
 }
-await page.waitForTimeout(1200)   // 等 700ms 的防抖保存落库
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => !!window.__dropTiming, null, { timeout: 180000, polling: 200 })
 const restored2 = await page.evaluate(() => ({

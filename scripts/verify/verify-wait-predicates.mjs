@@ -75,10 +75,21 @@ async function installDelay(page) {
   })
 }
 
+// P1（审计）：旧台就绪标记取代固定 2.5s 预热——等 __editorTiming.stageReadyAt（three 舞台就绪），
+// 预热目的就是让旧页面完全初始化后再切走制造跨页残留，条件等待等价于原意图且不再猜时长。
+async function waitLegacyReady(page) {
+  // 超时返回 false（不抛）：调用方干净记失败，不崩栈（P1 收口）
+  try {
+    await page.waitForFunction(() => !!(window.__editorTiming && window.__editorTiming.stageReadyAt), null, { timeout: 30000 })
+    return true
+  } catch { return false }
+}
+
 async function gotoLegacyThenGallery(page, videoId) {
   await page.goto(`${DEV_URL}/#/editor-legacy/${videoId}`, { waitUntil: 'domcontentloaded' })
-  await sleep(2500)
-  await page.evaluate(() => { location.hash = '#/gallery' })
+  const ready = await waitLegacyReady(page)
+  if (ready) await page.evaluate(() => { location.hash = '#/gallery' })
+  return ready
 }
 
 // ① 反例：跨页残留应被旧判据提前命中（cards=0 假红）
@@ -91,7 +102,12 @@ async function scenarioTrap() {
   await installDelay(page)
 
   await page.goto(`${DEV_URL}/#/editor-legacy/${videoId}`, { waitUntil: 'domcontentloaded' })
-  await sleep(2500)
+  if (!(await waitLegacyReady(page))) {
+    await ctx.close()
+    results.push({ scenario: '① 反例旧判据跨页残留命中', hitMs: -1, cards: 0, detail: [], residualBeforeSwitch: [], pass: false })
+    console.log('① 反例旧判据：✗ 旧台 30s 未就绪（stageReadyAt 未出现），陷阱无法复现')
+    return false
+  }
   const residualBeforeSwitch = await page.evaluate(hitDetail, OLD_WORDS)
   await page.evaluate(() => { location.hash = '#/gallery' })
   const t0 = Date.now()
@@ -118,7 +134,12 @@ async function scenarioNewPredicate() {
   const resps = []
   page.on('response', (r) => { if (isListVideos(r.url(), r.request().method())) resps.push(r) })
   await installDelay(page)
-  await gotoLegacyThenGallery(page, videoId)
+  if (!(await gotoLegacyThenGallery(page, videoId))) {
+    await ctx.close()
+    results.push({ scenario: '② 新判据等到响应', respCount: null, cards: null, pass: false })
+    console.log('② 新判据：✗ 旧台 30s 未就绪（stageReadyAt 未出现），无法制造跨页切换')
+    return false
+  }
 
   let resp = resps[0]
   if (!resp) resp = await page.waitForResponse((r) => isListVideos(r.url(), r.request().method()), { timeout: 20000 }).catch(() => null)
