@@ -496,6 +496,55 @@ export class MarbleSimulation {
    * 于下一拍的 tMs 恰好贴到下一片拨片的表面（目标点是沿来向的接触点，而非圆心），
    * 这样既不会有冲刺/停顿，也不会把球送进拨片内部。
    */
+  /** distPointOBB：球心到旋转矩形（拨片/轨道）的表面距离（px）。 */
+  _distPointOBB(px, py, obb, g) {
+    const dx = px - obb.wx, dy = py - obb.wy
+    const c = Math.cos(obb.tilt), s = Math.sin(obb.tilt)
+    const lx = dx * c + dy * s
+    const ly = -dx * s + dy * c
+    return Math.hypot(Math.max(Math.abs(lx) - g.cw / 2, 0), Math.max(Math.abs(ly) - g.ch / 2, 0))
+  }
+
+  /** T10：沿来向射线（1px 步进）求球心首次贴到 OBB 壳（distPointOBB < 球半径）的穿越点，
+   * 再沿射线内退 2px 保证离散步进下必定触发碰撞；射线全程未穿壳返回 null（调用方退回原落点）。 */
+  _shellEntryAlongRay(from, to, obb, g) {
+    const r = this.ballRadius
+    const dx = to.x - from.x, dy = to.y - from.y
+    const len = Math.hypot(dx, dy)
+    if (!(len > 1e-6)) return null
+    const ux = dx / len, uy = dy / len
+    let prevD = this._distPointOBB(from.x, from.y, obb, g)
+    for (let d = 1; d <= len; d += 1) {
+      const x = from.x + ux * d, y = from.y + uy * d
+      const dist = this._distPointOBB(x, y, obb, g)
+      if (dist < r) {
+        // 落点即壳面穿越点本身（0px 嵌入）：离散步进的沿来向位移自带浅穿透（≤单步位移的法向分量），
+        // 既保证 begin-contact 触发又把穿透压在半步量级（T10 实测 2px 门槛内）
+        // 圆角区（球心落进盒角象限）：离散步会跳过弧形壳面造成深穿透（bass 实测 8.3px），
+        // 沿壳面把落点滑到最近直面——直面区穿透 ≤ 单步位移的法向分量
+        const c = Math.cos(obb.tilt), sn = Math.sin(obb.tilt)
+        const ldx = x - obb.wx, ldy = y - obb.wy
+        const lx = ldx * c + ldy * sn
+        const ly = -ldx * sn + ldy * c
+        if (Math.abs(lx) > g.cw / 2 && Math.abs(ly) > g.ch / 2) {
+          const offX = Math.abs(lx) - g.cw / 2
+          const offY = Math.abs(ly) - g.ch / 2
+          let qlx, qly, nlx, nly
+          if (offX >= offY) { qlx = Math.sign(lx) * g.cw / 2; qly = Math.max(-g.ch / 2, Math.min(g.ch / 2, ly)); nlx = Math.sign(lx); nly = 0 }
+          else { qlx = Math.max(-g.cw / 2, Math.min(g.cw / 2, lx)); qly = Math.sign(ly) * g.ch / 2; nlx = 0; nly = Math.sign(ly) }
+          const qwx = obb.wx + qlx * c - qly * sn
+          const qwy = obb.wy + qlx * sn + qly * c
+          const nwx = nlx * c - nly * sn
+          const nwy = nlx * sn + nly * c
+          return { x: qwx + nwx * r, y: qwy + nwy * r }
+        }
+        return { x, y }
+      }
+      prevD = dist
+    }
+    return null
+  }
+
   _kickRun(nextIndex, fromMs, opts = {}) {
     const next = this.nodes[nextIndex]
     const g = this.geoms[nextIndex]
@@ -519,10 +568,57 @@ export class MarbleSimulation {
     }
     // 目标：下一片最高棱上方一点点「嵌进去」的球心（比刚贴上表面再低 2px），保证离散积分误差下也必定触发碰撞
     const target = this._topCenter(next, g, -2)
-    const dx = target.x - c.x, dy = target.y - c.y
     const gAcc = this.gravity
     // 离散碰撞在球心刚贴上表面的那一步触发，留半步提前量让 begin-contact 落在拍点上
     const T = Math.max(Math.min(gapS, HOP_T) - 0.5 * PHYS.DT, 0.03)
+    // T10（快歌时序）：来向与拨片法线夹角大时，瞄准「法线向嵌入点」会让球从侧面提前擦到
+    // OBB 壳（真歌快歌实测提前 48–111ms，即 WARN 根因）。改沿来向射线求壳面首次穿越点作落点：
+    // 球心恰好在拍点贴到壳面，首次接触即规划时刻。
+    let land = this._shellEntryAlongRay(c, target, next, g)
+    if (land && nextIndex > 0) {
+      // 落点校验：从 c 到射线落点的解抛物线若穿「源片壳」>1.5px（相邻两片壳区重叠时直飞几何无解，
+      // bass node6→7 实测 8.3px），退回法线向嵌入点（旧行为，该类段旧偏差 ≤~50ms 仍在观测线内）
+      const dxl = land.x - c.x, dyl = land.y - c.y
+      const vxs = dxl / T, vys = (dyl - 0.5 * gAcc * T * T) / T
+      const src = this.nodes[nextIndex - 1], sg = this.geoms[nextIndex - 1]
+      let deep = 0
+      for (let t = 0; t <= T; t += 0.0005) {
+        const x = c.x + vxs * t
+        const y = c.y + vys * t + 0.5 * gAcc * t * t
+        const d = this.ballRadius - this._distPointOBB(x, y, src, sg)
+        if (d > deep) deep = d
+      }
+      if (deep > 1.5) land = null
+    }
+    const landFinal = land || target
+    let ox = c.x, oy = c.y
+    const dLen = Math.hypot(landFinal.x - c.x, landFinal.y - c.y)
+    if (dLen > 1e-6 && nextIndex > 0) {
+      // 抛物线感知的按需让位：起飞弧贴着「自己刚离开的源片壳」圆角区会几何穿透
+      //（bass 实测 3–8px；源片碰撞掩码已关，无真实碰撞但度量判红）。沿射线挪起点，
+      // 再沿解出的抛物线校验源片壳穿出深度（≤1.5px 即收），不改到达时刻。
+      const src = this.nodes[nextIndex - 1], sg = this.geoms[nextIndex - 1]
+      const ux = (landFinal.x - c.x) / dLen, uy = (landFinal.y - c.y) / dLen
+      const maxShift = Math.min(dLen * 0.4, this.ballRadius * 1.1)
+      let shift = 0
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const sx = c.x + ux * shift, sy = c.y + uy * shift
+        if (shift > 0 && this._distPointOBB(sx, sy, next, g) < this.ballRadius) break // 让位点落进目标壳：不再让
+        const dxs = landFinal.x - sx, dys = landFinal.y - sy
+        const vxs = dxs / T, vys = (dys - 0.5 * gAcc * T * T) / T
+        let deep = 0
+        for (let t = 0; t <= T; t += 0.0005) {
+          const x = sx + vxs * t
+          const y = sy + vys * t + 0.5 * gAcc * t * t
+          const d = this.ballRadius - this._distPointOBB(x, y, src, sg)
+          if (d > deep) deep = d
+        }
+        if (deep <= 1.5) { ox = sx; oy = sy; break }
+        if (shift >= maxShift) break
+        shift += 4
+      }
+    }
+    const dx = landFinal.x - ox, dy = landFinal.y - oy
     let vx = dx / T
     let vy = (dy - 0.5 * gAcc * T * T) / T
     // 安全上限：单步位移远小于卡宽，杜绝高速穿透
@@ -545,9 +641,24 @@ export class MarbleSimulation {
     const target = this._railCenter(rail, -2)
     const gapS = Math.max((next.rail.tMs - fromMs) / 1000, 0.03)
     const HOP_T = 0.9
-    const dx = target.x - c.x, dy = target.y - c.y
     const gAcc = this.gravity
     const T = Math.max(Math.min(gapS, HOP_T) - 0.5 * PHYS.DT, 0.02)
+    let railLand = this._shellEntryAlongRay(c, target, { wx: rail.wx, wy: rail.wy, tilt: rail.tilt }, rail.geom)
+    if (railLand && nextIndex > 0) {
+      const dxl = railLand.x - c.x, dyl = railLand.y - c.y
+      const vxs = dxl / T, vys = (dyl - 0.5 * gAcc * T * T) / T
+      const src = this.nodes[nextIndex - 1], sg = this.geoms[nextIndex - 1]
+      let deep = 0
+      for (let t = 0; t <= T; t += 0.0005) {
+        const x = c.x + vxs * t
+        const y = c.y + vys * t + 0.5 * gAcc * t * t
+        const d = this.ballRadius - this._distPointOBB(x, y, src, sg)
+        if (d > deep) deep = d
+      }
+      if (deep > 1.5) railLand = null
+    }
+    const land = railLand || target
+    const dx = land.x - c.x, dy = land.y - c.y
     let vx = dx / T
     let vy = (dy - 0.5 * gAcc * T * T) / T
     const vEnd = Math.hypot(vx, vy + gAcc * T)
