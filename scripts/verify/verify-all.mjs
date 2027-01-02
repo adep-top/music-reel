@@ -88,12 +88,12 @@ function finish(code) {
 // 步骤稳定 ID：取脚本名（无 argv 时用标签），供报告按 ID 聚合与跨轮对比。
 const stepId = (label, argv) => (Array.isArray(argv) && argv[0] ? String(argv[0]).split('/').pop() : label)
 
-function run(label, cmd, argv, optional = false, browser = false, exclusive = false) {
+function run(label, cmd, argv, optional = false, browser = false, exclusive = false, env = null) {
   const skip = shouldSkip(label, argv)
   if (skip) { skipStep(label, argv, exclusive, skip); return { code: 0, optional: true } }
   process.stdout.write(`\n━━━ ${label} ━━━\n`)
   const t0 = Date.now()
-  const r = spawnSync(cmd, argv, { stdio: 'inherit', env: process.env })
+  const r = spawnSync(cmd, argv, { stdio: 'inherit', env: env || process.env })
   const code = r.status ?? 1
   const ms = Date.now() - t0
   report.steps.push({ id: stepId(label, argv), label, cmd, argv, optional, browser, exclusive, startedAt: new Date(t0).toISOString(), ms, ok: code === 0 })
@@ -120,7 +120,7 @@ const EXCLUSIVE_BROWSER = new Set([
   'scripts/verify/verify-render-mode-browser.mjs',
 ])
 
-function runCaptured(label, cmd, argv, optional, browser, exclusive) {
+function runCaptured(label, cmd, argv, optional, browser, exclusive, env = null) {
   const skip = shouldSkip(label, argv)
   if (skip) { skipStep(label, argv, exclusive, skip); return Promise.resolve({ code: 0, optional: true }) }
   return new Promise((res) => {
@@ -128,7 +128,7 @@ function runCaptured(label, cmd, argv, optional, browser, exclusive) {
     const startedAt = new Date(t0).toISOString()
     const chunks = []
     let spawnErr = null
-    const child = spawn(cmd, argv, { env: process.env })
+    const child = spawn(cmd, argv, { env: env || process.env })
     child.stdout.on('data', (d) => chunks.push(d))
     child.stderr.on('data', (d) => chunks.push(d))
     child.on('error', (e) => { spawnErr = e })
@@ -302,6 +302,10 @@ browserSteps.push(['P2-74 卡面新模板渲染冒烟（极光/糖果/花信：�
 browserSteps.push(['E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突增、像素纵横比稳定）', 'node', ['scripts/verify/verify-wall-stability.mjs'], false, true])
 browserSteps.push(['v3.203 效果模式浏览器回归（经典默认 / 多球实验标识 / 三步出片引导）', 'node', ['scripts/verify/verify-render-mode-browser.mjs'], false, true])
 browserSteps.push(['v3.200 编排台控制面板重设计（常驻播放坞 + 分组导航 + 漏迁样式补齐 + 紧凑排版）', 'node', ['scripts/verify/verify-control-panel.mjs'], false, true])
+// AI 配置弹窗 + 示例作品全流程：断言旧编排台与静态站服务模型，dev server 模型下断言口径不同（历史实测 .song-card 不出现），
+// 不硬塞进默认门禁——静态站（http://127.0.0.1:8787，bun run build && bun run serve）在场时自动纳入，否则跳过留痕（同 marble snapshot 模式）。
+const STATIC_URL = process.env.VERIFY_ALL_STATIC_URL || 'http://127.0.0.1:8787'
+const aiUiStep = ['AI 配置弹窗 + 示例作品全流程（静态站）', 'bun', ['scripts/verify/verify-ai-config-ui.mjs'], false, true, false, { BASE_URL: STATIC_URL }]
 
 // 串行路径（--serial 或单测调试）：完全保持原顺序与逐步输出；串行即全部独占。
 function runSerialUnitSteps() {
@@ -359,6 +363,15 @@ async function main() {
     const exclusiveBrowser = []
     const pooledBrowser = []
     for (const step of browserSteps) {
+      if (step === aiUiStep) {
+        // 静态站预检：在场才跑，否则跳过留痕（不判红）
+        try {
+          const r = await fetch(STATIC_URL + '/', { signal: AbortSignal.timeout(2500) })
+          if (r.ok) pooledBrowser.push(step)
+          else skipStep(step[0], step[2], false, 'static-site-down')
+        } catch { skipStep(step[0], step[2], false, 'static-site-down') }
+        continue
+      }
       if (stepMatches(EXCLUSIVE_BROWSER, step)) exclusiveBrowser.push(step)
       else pooledBrowser.push(step)
     }
