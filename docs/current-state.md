@@ -2,6 +2,24 @@
 
 > 集中记录当前生产版本、本地实验功能、已验证能力、未完成事项与下一步优先级，减少在超长需求与路线图中查找有效决策的成本。
 > 唯一需求真相源仍是 `docs/requirements-marbleFrost.md`；路线图见 `docs/roadmap-enhancements.md`；行动计划见 `docs/plan-marbleFrost.md`。
+> **高频功能速查表**（效率审计落地）：按任务定位入口用本表，替代通读三份主文档（约 51.5 万 token）；命中后再按锚点取需求条目。
+
+## 高频功能速查（功能 → 约束锚点 → 入口符号 → 首测 → 扩验条件）
+
+| 功能域 | 现行约束锚点（requirements-marbleFrost.md） | 入口符号 | 首测 | 扩验条件 |
+|---|---|---|---|---|
+| 3D 纸墙主链（建台/碰撞/导出） | marbleFrost 核心硬约束（一字一片、240Hz 子步、默认 36/36 命中） | `web/src/pages/Drop.vue`、`render/marbleRun.js`、`render/marblePhysics.js`、`render/engine.js` | `verify:drop`（全量主流程+反证，`--scenario=` 分场景） | 改布局/物理：`marble:snapshot` 250 关基线复算、`verify:drop-hits`、`verify:determinism`、`verify:render-mode` |
+| 节拍/起音/对位 | R8 节拍缓存（改 `analyzeRhythm` 递增 `RHYTHM_VERSION`；起音表随歌入库，改 `analyzeVocal` 递增 `ONSET_VERSION`） | `render/marbleRun.js`、`functions/_shared/rhythm.ts`、`render/marbleRun.js` analyzeVocal | `verify:ux` §节拍 + `verify:isolation` §10 | 线上大文件：`prod-e2e --case=big`；节拍缓存零下载断言 |
+| 效果模式边界 | v3.198–v3.209：默认经典、显式多球实验；多球无「原版风味」开关 | `Drop.vue` renderMode、`render/mdPlan.js` wallFlavor | `verify:render-mode` + `verify:render-mode:browser` | 改引擎：`verify:multi-balls`、`review:drop-quality`、`verify:ensemble` |
+| 导出链路（精确帧/预扣/取消） | 导出可感知可恢复：五类失败、取消不登记、预扣 TTL | `render/exporter.js`、`api.js` uploadResultFile、`Drop.vue` runExport | `verify:export2`（首轮默认 WebM + 同页 MP4） | AI 闭环 `verify:ai-music-e2e`；付费档 `verify:export-pay`；编码后复核 `verify:postcheck` |
+| 歌词链路 | P2-80 自动生成/超长精简；RS-01 导入歌词自动过护栏（不放宽 MARBLE_LIMITS） | `lyricFit.js`、`Drop.vue` prepareLyricsOnInit/applyImported | `verify:drop-lyrics --unit` / `--browser` | 校准台 `verify:drop:calib`；快段字距护栏纯函数断言 |
+| 贴纸按需解码 | v3.50 两级解码、慢字体竞态、导出前全解 | engine iframe `__host.ensureStickers/stickerStats/draw` | `verify:stickers` | 同脚本：导出前无 visible=false 断言；A/B 像素 <1% |
+| 作品库/删除/分享/积分 | P2-67 列表真值、P2-83 批量删除、P2-59 分享三态、PAY 扣费幂等 | `functions/videos.ts`、`Gallery.vue`、`functions/points*.ts` | `verify:gallery`、`verify:gallery-batch`、`verify:share` | 归属隔离 `verify:isolation`；账单/发票/风控各自 verify |
+| 等待谓词/跨页残留 | H21：响应就绪 + 卡片数一致 + 0 条可读红；旧台残留陷阱 | `Gallery.vue` 列表判据、`nav.mjs` | `verify:wait-predicates` | 同脚本 ①反例②新判据③空态 |
+| 移动端 | <360px 顶栏横滑（v3.212）；导出条吸底常驻 | `style.css` nav、Drop 底部导出条 | `verify:topbar`、`verify:mobile-sticky-export` | 窄屏矩阵 320/360/375/390；遮罩不压导出条 |
+| 发布门禁 | v3.211 并行口径：墙钟门槛步骤独占、逃生开关表驱动（serial-mode.mjs） | `verify-all.mjs`、`publish.mjs`、`serial-mode.mjs` | `verify:release-parallel` | `release --dry-run` fullgate；`--serial` 对照 |
+| 建台确定性/布局缓存 | P2-49 布局缓存键、250 关快照基线（output/ 不入库） | `dropLayouts` 缓存键、`scripts/build/snapshot-250.mjs` | `verify:determinism`、`marble:snapshot` | 布局改动强制 `--with-snapshot` 复算对基线 |
+| 文档回写 | 需求变更同步三处 + 递增版本；设置提示同步 Editor | `requirements`/`plan`/`README`、`Editor.vue` 提示文案 | `verify:all` 构建段 | 涉用户可见设置时同步 Editor 提示 |
 
 ## 版本与发布标记
 
