@@ -7,6 +7,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: verify-${{ github.ref }}
   cancel-in-progress: true
@@ -32,4 +35,19 @@ jobs:
       - name: Install deps
         run: bun install
       - name: Verify (no browser)
+        env:
+          # 只写 CI artifact 目录，供下方只读步骤抽取白名单事件；不修改仓库文件
+          VERIFY_ALL_REPORT: artifacts/feedback/verify-all-report.json
         run: bun run verify:all -- --no-browser
+      # 反馈 CI 通道（设计 §4.2）：只读抽取失败步骤的允许字段，无密钥、无用户数据、无原始日志
+      - name: Extract feedback events (read-only)
+        if: always()
+        run: node docs/feedback/ci/extract-events.mjs --verify-report artifacts/feedback/verify-all-report.json --out artifacts/feedback/events.ndjson --allow-missing
+      - name: Upload feedback events
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-events
+          path: artifacts/feedback/events.ndjson
+          if-no-files-found: ignore
+          retention-days: 14

@@ -5,6 +5,7 @@ name: patrol
 #   2) 线上快速巡检 bun run patrol:prod -- --quick（functional 34 项 + capture 20 图，走查结束自动清理 prod 访客数据）
 #   3) 失败时若仓库配置了 FEISHU_WEBHOOK secret 则推送飞书通知（未配置静默跳过，不报错）
 #   4) 巡检报告（output/patrol/<时间戳>/）作为 artifact 上传，保留 14 天
+#   5) 只读反馈步骤从 patrol-summary.json 的失败步骤抽取白名单事件到 artifacts/feedback/events.ndjson（无密钥/无用户数据）
 on:
   schedule:
     - cron: '17 1 * * *' # 每日 01:17 UTC = 09:17 Asia/Shanghai
@@ -55,6 +56,26 @@ jobs:
       - name: "Prod patrol (quick: functional + capture)"
         id: patrol
         run: bun run patrol:prod -- --quick --base=https://music-reel.adep.top
+
+      # 反馈 CI 通道（设计 §4.2）：只读抽取失败步骤的允许字段，不读取/输出日志正文、URL、访客 ID
+      - name: Extract feedback events (read-only)
+        if: always()
+        run: |
+          summary=$(ls -t output/patrol/*/patrol-summary.json 2>/dev/null | head -n 1 || true)
+          if [ -n "$summary" ]; then
+            node docs/feedback/ci/extract-events.mjs --patrol-summary "$summary" --out artifacts/feedback/events.ndjson --allow-missing
+          else
+            node docs/feedback/ci/extract-events.mjs --out artifacts/feedback/events.ndjson --allow-missing
+          fi
+
+      - name: Upload feedback events
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-events
+          path: artifacts/feedback/events.ndjson
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload patrol report
         if: always()
