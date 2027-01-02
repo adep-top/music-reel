@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "songs": [
+    {
+      "id": "id_916ae5bf6d54750e01b1",
+      "audioUrl": "/assets/audio/piano-slow-fast.m4a",
+      "durationMs": 30000,
+      "source": "upload"
+    }
+  ]
+}

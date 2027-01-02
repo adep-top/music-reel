@@ -1,0 +1,21 @@
+{
+  "note": "cleanupVisitors(base, tracked visitor ids) 结果（visitor id 已脱敏）",
+  "visitors": 2,
+  "videosDeleted": 1,
+  "songsDeleted": 1,
+  "failed": [],
+  "perVisitor": [
+    {
+      "visitor": "A",
+      "videos": 1,
+      "songs": 1,
+      "failed": []
+    },
+    {
+      "visitor": "B",
+      "videos": 0,
+      "songs": 0,
+      "failed": []
+    }
+  ]
+}

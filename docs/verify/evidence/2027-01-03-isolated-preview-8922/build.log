@@ -1,0 +1,79 @@
+$ bun scripts/build/pack-stickers.mjs && vite build
+✓ music: 16 张 → 484KB（1 个请求）
+✓ stage: 16 张 → 539KB（1 个请求）
+✓ love: 16 张 → 454KB（1 个请求）
+✓ heartbreak: 16 张 → 450KB（1 个请求）
+✓ rain: 16 张 → 561KB（1 个请求）
+✓ sunny: 16 张 → 468KB（1 个请求）
+✓ night: 16 张 → 511KB（1 个请求）
+✓ sea: 16 张 → 504KB（1 个请求）
+✓ winter: 16 张 → 604KB（1 个请求）
+✓ autumn: 16 张 → 585KB（1 个请求）
+✓ spring: 16 张 → 591KB（1 个请求）
+✓ campus: 16 张 → 535KB（1 个请求）
+✓ city: 16 张 → 573KB（1 个请求）
+✓ travel: 16 张 → 557KB（1 个请求）
+✓ home: 16 张 → 668KB（1 个请求）
+✓ guofeng: 16 张 → 629KB（1 个请求）
+✓ dream: 16 张 → 605KB（1 个请求）
+✓ animals: 16 张 → 535KB（1 个请求）
+✓ toys: 16 张 → 606KB（1 个请求）
+✓ food: 16 张 → 560KB（1 个请求）
+
+合计 320 张 / 11021KB（无损拼接，字节与逐张一致）
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 250 modules transformed.
+rendering chunks...
+[plugin vite:reporter] 
+(!) /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/points.js is dynamically imported by /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/account.js but also statically imported by /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/App.vue, /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/components/PointsCenter.vue, /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/pages/AuthCallback.vue, /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/pages/Composer.vue, /Volumes/data/home-offload/works/play/music-reel-verify-8922/web/src/pages/Drop.vue, dynamic import will not move module into another chunk.
+
+computing gzip size...
+site/index.html                                          0.63 kB │ gzip:   0.46 kB
+site/assets/ensemble.worker-CDkQse8W.js                  4.52 kB
+site/assets/PointsPage-DAP8Te8O.css                      1.09 kB │ gzip:   0.44 kB
+site/assets/AuthPopup-C4Uc_rE1.css                       1.14 kB │ gzip:   0.46 kB
+site/assets/AuthCallback-DI_7t2BN.css                    1.22 kB │ gzip:   0.49 kB
+site/assets/Profile-Dcpg2lD4.css                         1.29 kB │ gzip:   0.54 kB
+site/assets/ShareDialog-DwRVt80L.css                     1.49 kB │ gzip:   0.57 kB
+site/assets/Remix-C54T_PlW.css                           1.65 kB │ gzip:   0.64 kB
+site/assets/TemplateMarket-D2CQN43K.css                  1.71 kB │ gzip:   0.59 kB
+site/assets/Gallery-D4Ssgdi1.css                         2.01 kB │ gzip:   0.75 kB
+site/assets/Challenges-8kYzOJ02.css                      3.56 kB │ gzip:   1.03 kB
+site/assets/OpsPage-DZxsbj6r.css                         6.62 kB │ gzip:   1.60 kB
+site/assets/Composer-SrVLJBgt.css                       14.84 kB │ gzip:   3.42 kB
+site/assets/Drop-DbLmslJI.css                           35.43 kB │ gzip:   7.29 kB
+site/assets/index-DwDoQMmX.css                         108.13 kB │ gzip:  21.76 kB
+site/assets/_commonjsHelpers-CqkleIqs.js                 0.12 kB │ gzip:   0.13 kB
+site/assets/ToggleSwitch-BKGV14wA.js                     0.78 kB │ gzip:   0.44 kB
+site/assets/schemePresets-DXjLqvPU.js                    1.22 kB │ gzip:   0.71 kB
+site/assets/AuthPopup-Dx_oV_bE.js                        1.74 kB │ gzip:   1.05 kB
+site/assets/PointsPage-DN8b50gD.js                       2.07 kB │ gzip:   1.03 kB
+site/assets/Profile-CEDGjYDQ.js                          2.13 kB │ gzip:   1.29 kB
+site/assets/dropPresets-p-ddqdWw.js                      2.22 kB │ gzip:   0.96 kB
+site/assets/AuthCallback-gsDenBAA.js                     2.43 kB │ gzip:   1.43 kB
+site/assets/Remix-D3Pke_c8.js                            3.83 kB │ gzip:   2.15 kB
+site/assets/lyricFit-DL_ziWsY.js                         4.35 kB │ gzip:   2.02 kB
+site/assets/Challenges-CVilDGcZ.js                       4.68 kB │ gzip:   2.17 kB
+site/assets/instrumentPlan-C4wBT63O.js                   6.33 kB │ gzip:   2.77 kB
+site/assets/TemplateMarket-DvdqtlIP.js                   7.34 kB │ gzip:   2.92 kB
+site/assets/marbleLimits-Bh4ZrYk0.js                     7.57 kB │ gzip:   3.26 kB
+site/assets/Gallery-DVQGUJIM.js                         15.73 kB │ gzip:   6.00 kB
+site/assets/exporter-CTugJ6S8.js                        19.48 kB │ gzip:   8.48 kB
+site/assets/ShareDialog-C2q3hxRg.js                     19.81 kB │ gzip:   8.01 kB
+site/assets/OpsPage-PQdgXxpb.js                         23.63 kB │ gzip:   7.71 kB
+site/assets/mdPlan-Bjjybdcx.js                          32.70 kB │ gzip:  15.17 kB
+site/assets/Composer-HvUmoGGF.js                        42.47 kB │ gzip:  16.23 kB
+site/assets/butterchurnPresetsMinimal.min-0XzOoC5r.js  189.63 kB │ gzip:  40.46 kB
+site/assets/butterchurn-CDzseDXr.js                    198.38 kB │ gzip:  44.92 kB
+site/assets/Drop-0tCF0YWh.js                           248.88 kB │ gzip:  92.35 kB
+site/assets/index-BhnNkvBx.js                          291.77 kB │ gzip: 108.57 kB
+site/assets/src-D3CrC9ia.js                            787.37 kB │ gzip: 205.30 kB
+site/assets/Editor-DBhYOxd7.js                         933.38 kB │ gzip: 241.55 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 2.08s
+✓ release-manifest：index=index-BhnNkvBx.js drop=Drop-0tCF0YWh.js others=38 markers=8/8 sha=277b7992b80f

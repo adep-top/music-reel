@@ -1,0 +1,10 @@
+HTTP/1.1 200 OK
+Vary: Origin
+Content-Type: text/html
+Cache-Control: no-cache
+Etag: W/"277-0lVltLOjZn7kaBPqX6kuim6Nad0"
+Date: Sat, 02 Jan 2027 16:31:31 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+Content-Length: 631
+

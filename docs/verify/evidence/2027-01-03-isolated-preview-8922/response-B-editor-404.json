@@ -1,0 +1,12 @@
+{
+  "expectedStatus": 404,
+  "observed": [
+    {
+      "scope": "B",
+      "kind": "response",
+      "status": 404,
+      "url": "http://127.0.0.1:4173/api/videos?id=id_91887980ae8f904265e4"
+    }
+  ],
+  "console404Count": 1
+}

@@ -1,0 +1,930 @@
+{
+  "startedAt": "2027-01-02T16:26:43.723Z",
+  "devUrl": "http://127.0.0.1:5173",
+  "browserSegment": "disabled",
+  "parallel": {
+    "enabled": true,
+    "jobs": 3,
+    "phases": [
+      {
+        "name": "unit",
+        "jobs": 3,
+        "steps": 64,
+        "startedAt": "2027-01-02T16:27:00.302Z",
+        "ms": 13031,
+        "busyMs": 35022,
+        "code": 0
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "新克隆跳过 marble:snapshot；本地要跑先 bun run marble:snapshot --write 生成基线，或加 --with-snapshot 强制）",
+      "label": "250 关排布一致性快照（marble:snapshot）",
+      "cmd": null,
+      "argv": [
+        "（未找到快照基线 /Volumes/data/home-offload/works/play/music-reel-verify-8922/output/bench/snapshot-baseline.json：output/ 不入库，CI/新克隆跳过 marble:snapshot；本地要跑先 bun run marble:snapshot --write 生成基线，或加 --with-snapshot 强制）"
+      ],
+      "optional": true,
+      "browser": false,
+      "exclusive": true,
+      "startedAt": "2027-01-02T16:26:43.866Z",
+      "ms": 0,
+      "ok": true,
+      "skipped": true,
+      "skipReason": "missing-baseline"
+    },
+    {
+      "id": "verify-anomaly.mjs",
+      "label": "E-13 弹珠视觉异常检测（六类判据/样曲校准/忽略与报告）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-anomaly.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "exclusive": true,
+      "startedAt": "2027-01-02T16:26:43.867Z",
+      "ms": 911,
+      "ok": true
+    },
+    {
+      "id": "verify-ux.mjs",
+      "label": "R4 体验/性能：friendlyError + 分片并发上传",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-ux.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "exclusive": true,
+      "startedAt": "2027-01-02T16:26:44.778Z",
+      "ms": 9722,
+      "ok": true
+    },
+    {
+      "id": "verify-marble.mjs",
+      "label": "P0/P1 布局·物理·时序·节拍夹具",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-marble.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "exclusive": true,
+      "startedAt": "2027-01-02T16:26:54.500Z",
+      "ms": 1680,
+      "ok": true
+    },
+    {
+      "id": "verify-multi-balls.mjs",
+      "label": "P2-78 原始起音到多球最终碰撞",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-multi-balls.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "exclusive": true,
+      "startedAt": "2027-01-02T16:26:56.180Z",
+      "ms": 4122,
+      "ok": true
+    },
+    {
+      "id": "verify-mp3-duration.mjs",
+      "label": "MP3 帧解析 / 音频魔数与时长校验",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-mp3-duration.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.303Z",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "id": "verify-isolation.mjs",
+      "label": "访客归属隔离 + 存储 URL 归一化",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-isolation.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.303Z",
+      "ms": 41,
+      "ok": true
+    },
+    {
+      "id": "verify-points.mjs",
+      "label": "积分流水底座 + 原子消费幂等",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.320Z",
+      "ms": 25,
+      "ok": true
+    },
+    {
+      "id": "verify-ai-music-flow.mjs",
+      "label": "P2-66 AI 音乐生成闭环：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-music-flow.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.347Z",
+      "ms": 3037,
+      "ok": true
+    },
+    {
+      "id": "verify-ai-progress.mjs",
+      "label": "P2-82 AI 生成进度与预计剩余时间（假时钟/真值优先/边界）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-progress.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.384Z",
+      "ms": 30,
+      "ok": true
+    },
+    {
+      "id": "verify-composer-ui.mjs",
+      "label": "P2-82 音乐台重设计（双栏一屏/常驻操作栏/控制台动画/续查）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-composer-ui.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.415Z",
+      "ms": 27,
+      "ok": true
+    },
+    {
+      "id": "verify-export-pay.mjs",
+      "label": "PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-export-pay.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.442Z",
+      "ms": 24,
+      "ok": true
+    },
+    {
+      "id": "verify-points-page.mjs",
+      "label": "PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points-page.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.466Z",
+      "ms": 19,
+      "ok": true
+    },
+    {
+      "id": "verify-points-ops.mjs",
+      "label": "PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points-ops.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.485Z",
+      "ms": 28,
+      "ok": true
+    },
+    {
+      "id": "verify-residue-local.mjs",
+      "label": "P2-58 分片残留只读观测：真实对象计数/字节和/过滤/鉴权/自清理",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-residue-local.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.513Z",
+      "ms": 22,
+      "ok": true
+    },
+    {
+      "id": "verify-cover.mjs",
+      "label": "E-16 智能封面候选（真实碰撞/首尾避让/空碰撞回退）",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-cover.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.535Z",
+      "ms": 37,
+      "ok": true
+    },
+    {
+      "id": "verify-highlight.mjs",
+      "label": "E-14 智能精彩片段候选（真实起音/边界/短曲档位）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-highlight.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.572Z",
+      "ms": 20,
+      "ok": true
+    },
+    {
+      "id": "verify-scheme.mjs",
+      "label": "E-15 一首歌三方案（纯配置/拍点不受影响/报告溯源）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-scheme.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.592Z",
+      "ms": 18,
+      "ok": true
+    },
+    {
+      "id": "verify-estimate.mjs",
+      "label": "E-20 导出前预估（真实样本/样本不足不编造/导出链路）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-estimate.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.611Z",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "id": "verify-versions.mjs",
+      "label": "E-17 作品版本管理（撤销重做/另存副本/导出状态三态/版本存取）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-versions.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.625Z",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "id": "verify-preset.mjs",
+      "label": "E-24 个人模板收藏（白名单/本机存取/应用范围）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-preset.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.642Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-compare.mjs",
+      "label": "E-25 同曲风格对比（当前舞台截图/单舞台约束/真实拍点）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-compare.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.658Z",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "id": "verify-slowmo.mjs",
+      "label": "E-09 超丝滑慢动作预览（0.25x/0.5x/1x/音频原速/导出不慢放）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-slowmo.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.672Z",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "id": "verify-camera.mjs",
+      "label": "E-01 智能电影运镜（真实拍点锚点/只影响镜头/缓存隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-camera.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.686Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-material.mjs",
+      "label": "E-03 弹珠材质系统（档位/画风继承/只改外观/缓存隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-material.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.701Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-instrument.mjs",
+      "label": "E-02 乐器机关与撞击演出（8 种机关/命中触发/声部映射/拍点守恒）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-instrument.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.716Z",
+      "ms": 54,
+      "ok": true
+    },
+    {
+      "id": "verify-preview-quality.mjs",
+      "label": "E-21 移动端自适应预览画质（档位决策/掉帧提示/预览开销/导出隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-preview-quality.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.770Z",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "id": "verify-export-ratios.mjs",
+      "label": "E-18 多比例智能导出（比例白名单/画幅/配置持久化/导出重建/拍点隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-export-ratios.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.786Z",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "id": "verify-structure.mjs",
+      "label": "E-10 音乐结构识别（能量包络/真实起音候选/人工修正/不改拍点）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-structure.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.800Z",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "id": "verify-midi.mjs",
+      "label": "E-11 MIDI 文件导入（解析/时刻不插值/同轨合并跨轨保留/两轨白名单）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-midi.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.816Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-diagnostic.mjs",
+      "label": "E-12 音乐可视化诊断时间线（事件整合/缩放/局部循环/只看问题/不虚构）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-diagnostic.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.831Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-scenes.mjs",
+      "label": "E-04 场景世界系统（首批两场景/只改视觉层/缓存隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-scenes.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.846Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-chain.mjs",
+      "label": "E-05 机关连锁反应（模式白名单/密度自适应/只由真实命中触发）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-chain.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.861Z",
+      "ms": 13,
+      "ok": true
+    },
+    {
+      "id": "verify-ball-identity.mjs",
+      "label": "E-06 弹珠个性化（拖尾/标签/颜色覆盖/只改外观）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-ball-identity.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.875Z",
+      "ms": 14,
+      "ok": true
+    },
+    {
+      "id": "verify-music-ambient.mjs",
+      "label": "E-07 音乐驱动环境（幅度上下限/低频不抖动/只读叠加）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-music-ambient.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.889Z",
+      "ms": 16,
+      "ok": true
+    },
+    {
+      "id": "verify-intro-outro.mjs",
+      "label": "E-08 创意片头片尾（档位白名单/只叠加视觉不改命中/缓存隔离/报告记录）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-intro-outro.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.905Z",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "id": "verify-share-ext.mjs",
+      "label": "E-26/27/28 分享扩展（创作者主页/作品嵌入/音乐可视化海报）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-share-ext.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.922Z",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "id": "verify-challenges.mjs",
+      "label": "E-29 每周主题挑战（发布/结束/投稿/聚合/不泄露归属）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-challenges.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.939Z",
+      "ms": 22,
+      "ok": true
+    },
+    {
+      "id": "verify-template-market.mjs",
+      "label": "E-30 模板市场（精选模板白名单/本机收藏/应用生成新草稿）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-template-market.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.961Z",
+      "ms": 18,
+      "ok": true
+    },
+    {
+      "id": "verify-templates.mjs",
+      "label": "E-30 社区模板（用户发布/版本/下架/举报去重/归属隔离）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-templates.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:03.979Z",
+      "ms": 23,
+      "ok": true
+    },
+    {
+      "id": "verify-config-migration.mjs",
+      "label": "E-32 配置版本迁移（configVersion/读取兼容/新写入落库）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-config-migration.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.002Z",
+      "ms": 18,
+      "ok": true
+    },
+    {
+      "id": "verify-drop-split.mjs",
+      "label": "E-31 拆分 Drop.vue 首步（报告卡抽纯展示组件）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-split.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.021Z",
+      "ms": 23,
+      "ok": true
+    },
+    {
+      "id": "verify-funnel.mjs",
+      "label": "v3.206 转化漏斗埋点（事件白名单两端同源/UI 六处接线/尽力而为）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-funnel.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.044Z",
+      "ms": 19,
+      "ok": true
+    },
+    {
+      "id": "verify-postcheck.mjs",
+      "label": "E-19 编码后媒体复核（报告字段/告警分级/导出链路）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-postcheck.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.063Z",
+      "ms": 24,
+      "ok": true
+    },
+    {
+      "id": "verify-share.mjs",
+      "label": "P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-share.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.087Z",
+      "ms": 27,
+      "ok": true
+    },
+    {
+      "id": "verify-points-bills.mjs",
+      "label": "PAY-03 账单与消费记录：订单分页/关单/汇总/CSV",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points-bills.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.114Z",
+      "ms": 17,
+      "ok": true
+    },
+    {
+      "id": "verify-invoices.mjs",
+      "label": "PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-invoices.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.131Z",
+      "ms": 21,
+      "ok": true
+    },
+    {
+      "id": "verify-ai-config.mjs",
+      "label": "AI 音乐前端配置 + 云函数解析",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-config.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.302Z",
+      "ms": 4583,
+      "ok": true
+    },
+    {
+      "id": "verify-account.mjs",
+      "label": "PAY-09 账号登录绑定与资产归并：会话/迁移/冲突/越权/幂等",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-account.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.885Z",
+      "ms": 41,
+      "ok": true
+    },
+    {
+      "id": "verify-reconcile.mjs",
+      "label": "PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警去重/修复幂等/范围",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-reconcile.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.927Z",
+      "ms": 341,
+      "ok": true
+    },
+    {
+      "id": "verify-no-tts.mjs",
+      "label": "无 TTS 念白回归（纯音乐原声 + 叮当）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-no-tts.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:05.268Z",
+      "ms": 33,
+      "ok": true
+    },
+    {
+      "id": "verify-points-risk.mjs",
+      "label": "PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points-risk.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:04.152Z",
+      "ms": 1505,
+      "ok": true
+    },
+    {
+      "id": "verify-dns-patch.mjs",
+      "label": "运维11 release fake-ip DNS 兜底（离线决策/注入/补丁语义）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-dns-patch.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:05.658Z",
+      "ms": 98,
+      "ok": true
+    },
+    {
+      "id": "verify-release-parallel.mjs",
+      "label": "v3.211 发布并行提速（并行调度/计时门槛独占/--serial 逃生/门禁不跳过）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-release-parallel.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:05.756Z",
+      "ms": 15,
+      "ok": true
+    },
+    {
+      "id": "verify-points-music.mjs",
+      "label": "PAY-02 站点统一 AI 音乐生成扣费链路",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-points-music.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:00.344Z",
+      "ms": 7540,
+      "ok": true
+    },
+    {
+      "id": "verify-drop-hits.mjs",
+      "label": "P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-hits.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:07.884Z",
+      "ms": 32,
+      "ok": true
+    },
+    {
+      "id": "verify-drop-styles.mjs",
+      "label": "P2-74 纸墙画风模板（9 档锁主题/球色/墙色，拍点不变）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-styles.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:07.916Z",
+      "ms": 33,
+      "ok": true
+    },
+    {
+      "id": "verify-determinism.mjs",
+      "label": "建台确定性（假时钟/锁版/旧 deadlineMs 忽略）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-determinism.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:05.771Z",
+      "ms": 2406,
+      "ok": true
+    },
+    {
+      "id": "verify-bands.mjs",
+      "label": "P2-78 声部分析与缓存",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-bands.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:07.949Z",
+      "ms": 238,
+      "ok": true
+    },
+    {
+      "id": "ensemble-storage.mjs",
+      "label": "动态合奏设置跨连接保存",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/ensemble-storage.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:08.187Z",
+      "ms": 51,
+      "ok": true
+    },
+    {
+      "id": "verify-render-mode.mjs",
+      "label": "v3.203 效果模式与双球碰撞目标隔离（默认经典 / 多球实验 / 引导标识）",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-render-mode.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:08.238Z",
+      "ms": 249,
+      "ok": true
+    },
+    {
+      "id": "verify-ensemble.mjs",
+      "label": "动态合奏与多轨齐奏",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-ensemble.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:08.177Z",
+      "ms": 776,
+      "ok": true
+    },
+    {
+      "id": "verify-fast-song-guard.mjs",
+      "label": "快歌长句拦截可读提示 + 一键拆句",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-fast-song-guard.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:08.953Z",
+      "ms": 118,
+      "ok": true
+    },
+    {
+      "id": "verify-drop-lyrics.mjs",
+      "label": "纸墙歌词链路（超长自动精简/自动生成/纯音乐切换）",
+      "cmd": "node",
+      "argv": [
+        "scripts/verify/verify-drop-lyrics.mjs",
+        "--unit"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:09.072Z",
+      "ms": 54,
+      "ok": true
+    },
+    {
+      "id": "align.mjs",
+      "label": "小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/align.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:09.126Z",
+      "ms": 257,
+      "ok": true
+    },
+    {
+      "id": "rhythm-samples.mjs",
+      "label": "T3 真实歌曲节拍回归",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/rhythm-samples.mjs",
+        "--strict"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:09.383Z",
+      "ms": 526,
+      "ok": true
+    },
+    {
+      "id": "verify-prod-markers-env.mjs",
+      "label": "prod-markers 抓取判定反证（取不到≠没有，离线 stub）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-prod-markers-env.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:05.301Z",
+      "ms": 4847,
+      "ok": true
+    },
+    {
+      "id": "run",
+      "label": "生产构建",
+      "cmd": "bun",
+      "argv": [
+        "run",
+        "build"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:09.910Z",
+      "ms": 2539,
+      "ok": true
+    },
+    {
+      "id": "verify-auto-lyrics.mjs",
+      "label": "无歌词自动歌词（一键生成兜底）",
+      "cmd": "bun",
+      "argv": [
+        "scripts/verify/verify-auto-lyrics.mjs"
+      ],
+      "optional": false,
+      "browser": false,
+      "startedAt": "2027-01-02T16:27:08.487Z",
+      "ms": 4846,
+      "ok": true
+    }
+  ],
+  "exitCode": 0
+}

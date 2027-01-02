@@ -1,0 +1,15 @@
+preview_pid=39640
+  PID  PPID ELAPSED COMMAND
+39640     1   06:19 bun run preview
+--- listen 4173
+COMMAND   PID  USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+node    39642 yunke   20u  IPv4 0x1a247f74972d5b48      0t0  TCP 127.0.0.1:4173 (LISTEN)
+--- listen 59579
+COMMAND   PID  USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+node    39642 yunke   19u  IPv4 0xa17d71c907d73044      0t0  TCP 127.0.0.1:59579 (LISTEN)
+--- .adep
+.adep/data/project.sqlite
+.adep/data/project.sqlite-shm
+.adep/data/project.sqlite-wal
+.adep/doctor-probe.mjs
+.adep/verify-last.json

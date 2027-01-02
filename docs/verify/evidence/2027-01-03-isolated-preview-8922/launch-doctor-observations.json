@@ -1,0 +1,45 @@
+{
+  "note": "按 docs/verify/music-reel-isolated-preview.md Launch/Doctor 逐条实跑观察（独立 worktree：/Volumes/data/home-offload/works/play/music-reel-verify-8922，候选 SHA 277b7992b80f81f30f209c0f1adaca4d1e70c367）",
+  "launch": {
+    "command": "bun run preview > preview.log 2>&1 &",
+    "fresh_tree_had_site_dir": false,
+    "fresh_tree_had_adep_data_dir": false,
+    "first_curl": { "http": 404, "bodyBytes": 0 },
+    "process_stayed_running": true,
+    "startup_exit_code": "n/a（常驻 vite preview 进程；后续停止时 SIGTERM 退出码 143）",
+    "after_bun_run_build": {
+      "buildExitCode": 0,
+      "curlHttp": 200,
+      "contentType": "text/html",
+      "bodyBytes": 631,
+      "rawHtmlContainsDemoEntryText": false,
+      "note": "构建产物 index.html 为 Vue SPA 空壳（<div id=app>），入口文案由 JS 渲染；浏览器渲染后的 DOM 含「一键体验示例作品」"
+    },
+    "internal_adep_dev_port": 59579,
+    "internal_adep_note": "8787 被占用，adep 自动改用随机本地端口；vite preview 仍只监听 127.0.0.1:4173",
+    "isolation": {
+      "data_dir": ".adep/data/project.sqlite（本独立 worktree 新建，无生产/共享数据）",
+      "prod_contact": "无；全程仅请求 http://127.0.0.1:4173"
+    }
+  },
+  "doctor": {
+    "versions": { "bun": "1.3.14", "node": "v26.7.0" },
+    "source_edit_without_rebuild_visible_on_refresh": false,
+    "source_edit_after_bun_run_build_visible_on_refresh": true,
+    "observed_texts": {
+      "baselineButton": "一键体验示例作品",
+      "probeButtonAfterRebuild": "一键体验示例作品·独验探针",
+      "restoredButton": "一键体验示例作品"
+    },
+    "restoredClean": true,
+    "preview_webp": { "http": 200, "contentType": "text/html", "bodyBytes": 631, "isActualImageBytes": false, "note": "返回的是 SPA index.html 回退，site/ 构建产物中未包含 preview.webp" },
+    "other_static_assets": { "indexJsHttp": 200, "indexJsContentType": "text/javascript", "indexJsBytes": 291766 }
+  },
+  "base_gate": {
+    "command": "VERIFY_ALL_REPORT=... bun run verify:all -- --no-browser",
+    "exitCode": 0,
+    "stepsTotal": 69,
+    "stepsFailed": 0,
+    "stepsSkipped": ["250 关排布一致性快照（marble:snapshot）：无 output/bench/snapshot-baseline.json，按既定规则跳过"]
+  }
+}

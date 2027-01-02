@@ -1,0 +1,221 @@
+$ vite preview
+[adep] 已应用数据库结构（--schema database/schema.sql）：72 条语句
+[adep] 端口 8787 被占用，改用随机端口
+[adep] 已应用数据库结构（--schema database/schema.sql）：72 条语句
+[adep] dev server listening on http://127.0.0.1:59579（本地运行时 / SQLite 真实库（node:sqlite），冷启动 10ms）
+[adep] curl 示例：curl http://127.0.0.1:59579/api/assets
+[adep] 能力边界（模拟运行时只替换传输/持久化，不改写语义）：
+[adep]   - [capability] 触发器不自动执行：定时 / 事件触发器只登记，不由模拟器自动触发（本地以手工 HTTP 调用替代）。
+[adep]   - [diff] 无跨实例广播：cloud.realtime 已注入，但为单进程内存广播：不支持跨进程 / 跨实例，线上多实例语义不同。
+[adep]   - [capability] publish 不支持 except：本地不建 WS 握手、无连接身份，故 cloud.realtime.publish 的 except（不发回发送者）无从实现，传入即报错。
+[adep]   - [capability] 无限额等价：本地不执行计量 / 配额门禁（不按函数调用、流量、推送计数），限额语义仅线上生效。
+[adep]   - [diff] 不计量：本模拟运行时不产出计量事件，也不写 billing；离线开发不计费。
+[adep]   - [diff] 出网由白名单控制：cloud.fetch 默认无网络（未配置时调用抛 FN_FETCH_DISABLED）；.env 配 FUNCTIONS_FETCH_ALLOWLIST（逗号分隔主机，*. 通配；FUNCTIONS_FETCH_TIMEOUT_MS 缺省 10s）后重启注入受控 fetch——门禁与线上一致（白名单 / 超时 / 重定向逐跳复检），但本地由开发机网络栈直连，无平台出网中继与审计。
+[adep] 数据库：SQLite 真实库（node:sqlite） → .adep/data/project.sqlite
+[adep] 云函数已就绪：http://127.0.0.1:59579/api/<fn>（vite 代理 /api/* → 云函数）
+  ➜  Local:   http://127.0.0.1:4173/
+[adep] GET /assets -> 200 74ms
+[adep] GET /videos -> 200 54ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 73ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /auth -> 200 85ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 137ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 121ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 127ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /auth -> 200 136ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 150ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 135ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 109ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /auth -> 200 117ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 105ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 129ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 106ms
+[adep] GET /auth -> 200 105ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 132ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 136ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 91ms
+[adep] GET /auth -> 200 103ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 139ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 124ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 71ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /songs -> 200 75ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /videos -> 200 61ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 66ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 67ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] PUT /videos -> 200 75ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 59ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 77ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /funnel -> 200 55ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 81ms
+[adep] GET /auth -> 200 83ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 93ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 72ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 69ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 404 59ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 59ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_015cff5fbaec779a20a0.webm：文件 "videos/id_015cff5fbaec779a20a0.webm" 不存在
+[adep]   [warn] [videos] cascade cleanup failed [object Object]
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_015cff5fbaec779a20a0.mp4：文件 "videos/id_015cff5fbaec779a20a0.mp4" 不存在
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_015cff5fbaec779a20a0-cover.jpg：文件 "videos/id_015cff5fbaec779a20a0-cover.jpg" 不存在
+[adep] DELETE /videos -> 200 48ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 52ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] DELETE /songs -> 200 65ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 55ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 64ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 91ms
+[adep] GET /auth -> 200 98ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 120ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 108ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 63ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /songs -> 200 73ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /videos -> 200 61ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 71ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 57ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] PUT /videos -> 200 93ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 56ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 69ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] POST /funnel -> 200 76ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /repo -> 200 69ms
+[adep] GET /auth -> 200 72ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /points -> 200 83ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 60ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 59ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 404 72ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 133ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_91887980ae8f904265e4.webm：文件 "videos/id_91887980ae8f904265e4.webm" 不存在
+[adep]   [warn] [videos] cascade cleanup failed [object Object]
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_91887980ae8f904265e4.mp4：文件 "videos/id_91887980ae8f904265e4.mp4" 不存在
+[adep]   [warn] [uploads] 删除存储对象失败（已忽略，不阻断响应）：videos/id_91887980ae8f904265e4-cover.jpg：文件 "videos/id_91887980ae8f904265e4-cover.jpg" 不存在
+[adep] DELETE /videos -> 200 115ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 305ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] DELETE /songs -> 200 260ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 180ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 243ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /videos -> 200 79ms
+(node:39642) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[adep] GET /songs -> 200 134ms
+error: script "preview" exited with code 143

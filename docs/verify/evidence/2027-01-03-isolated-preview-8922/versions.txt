@@ -1,0 +1,5 @@
+bun=1.3.14
+node=v26.7.0
+uptime= 0:31  up 19:10, 2 users, load averages: 3.83 4.96 5.75
+candidate_sha=277b7992b80f81f30f209c0f1adaca4d1e70c367
+branch=verify/isolated-preview-8922

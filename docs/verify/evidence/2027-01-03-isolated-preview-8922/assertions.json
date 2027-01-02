@@ -1,0 +1,90 @@
+{
+  "base": "http://127.0.0.1:4173",
+  "startedAt": "2027-01-02T16:30:44.915Z",
+  "finishedAt": "2027-01-02T16:30:51.444Z",
+  "assertions": [
+    {
+      "name": "首页出现「一键体验示例作品」入口",
+      "expected": "entryVisible && htmlContainsText",
+      "actual": {
+        "entryVisible": true,
+        "htmlContainsText": true
+      },
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "访客 A 示例作品可见（编辑器画布挂载 + 状态芯片就绪）",
+      "expected": "canvasAttached === true",
+      "actual": {
+        "editorUrlPath": "/#/editor-legacy/<demo-id>",
+        "canvasAttached": true,
+        "statusChip": "拨片 36 / 36 片已就位 节拍已对齐 · 52 拍"
+      },
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "C6 接口返回的作品/歌曲地址不绑定站点域名（相对路径或平台存储域名 adep.top，R1-02）",
+      "expected": "apiUrls.videos >= 1 && badUrls.length === 0",
+      "actual": {
+        "videos": 1,
+        "songCount": 1,
+        "videoUrlCount": 0,
+        "songUrlCount": 1,
+        "relativeUrlCount": 1,
+        "absoluteUrlCount": 0,
+        "badUrls": []
+      },
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "访客 A 作品列表非空（videos >= 1）",
+      "expected": "videos >= 1",
+      "actual": {
+        "videos": 1
+      },
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "C7 访客隔离（浏览器端）：B 看不到 A 的作品，直访 A 的链接被拒、无数据泄露",
+      "expected": "bGalleryCards === 0 && bHomeText.videos === 0 && bEditorShowsNotFound && bHomeText.visitor !== \"\"",
+      "actual": {
+        "bGalleryCards": 0,
+        "bVideos": 0,
+        "bEditorShowsNotFound": true,
+        "bVisitorPresent": true
+      },
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "C7 错误路径：访客 B 直访 A 编辑器链接产生 404 资源日志（刻意为之）",
+      "expected": "http404Log.responseCount >= 1",
+      "actual": {
+        "responseCount": 1,
+        "consoleCount": 1,
+        "errorPanelText": "无法打开这个作品 作品不存在，或已被删除（每个浏览器访客只能打开自己的作品）。 返回作品库 回到首页"
+      },
+      "ok": true,
+      "exitCode": 0
+    }
+  ],
+  "errors": [],
+  "http404Log": [
+    {
+      "scope": "B",
+      "kind": "response",
+      "status": 404,
+      "url": "http://127.0.0.1:4173/api/videos?id=id_91887980ae8f904265e4"
+    },
+    {
+      "scope": "B",
+      "kind": "console",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    }
+  ],
+  "exitCode": 0
+}

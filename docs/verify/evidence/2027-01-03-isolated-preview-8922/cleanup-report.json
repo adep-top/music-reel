@@ -1,0 +1,14 @@
+{
+  "note": "Cleanup 结果（独立 worktree：/Volumes/data/home-offload/works/play/music-reel-verify-8922）",
+  "visitorDataViaApi": "见 cleanup-api-result.json：videosDeleted=1 songsDeleted=1 failed=[]",
+  "afterApiCleanupNonEmptyTablesBeforeWipe": { "funnel_events": 2 },
+  "afterApiCleanupApiRead": { "A_videos": 0, "A_songs": 0 },
+  "isolatedDataDir": ".adep（含 .adep/data/project.sqlite 与 funnel_events 残留）已整目录删除",
+  "previewProcessStop": { "pid": 39640, "signal": "SIGTERM", "killExitCode": 0, "processGone": true, "childPid39642Gone": true },
+  "portRelease": { "4173": "free（lsof 无监听）", "59579_internalAdepDev": "free（lsof 无监听）" },
+  "postStopCurl": { "http": "000", "curlExitCode": 7 },
+  "worktreeTempArtifactsRemoved": ["node_modules symlink", "site/ 构建产物", ".adep/ 隔离数据与探针脚本"],
+  "tmpFilesRemoved": ["/tmp/music-reel-verify-8922-*（含仅用于清理的访客 id 跟踪文件）"],
+  "prodContactProof": "驱动与所有检查仅发往 http://127.0.0.1:4173；未运行 patrol:prod、未访问 music-reel.adep.top、未开 webhook",
+  "remainingResidue": "仅保留本地分支/工作树中的 docs/verify 证据（已提交）与 output/verify 忽略目录镜像"
+}
