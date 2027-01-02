@@ -47,6 +47,9 @@ html, body {
 }
 
 body { overflow-x: hidden; }
+/* v3.219：html 级兜底裁剪——任何浏览器/任何宽度下装饰元素与突发溢出都不产生横向平移
+   （clip 不创建滚动容器，不影响 position:sticky 与锚点定位）。 */
+html { overflow-x: clip; }
 
 ::selection { background: rgba(255, 143, 192, 0.35); color: #fff; }
 
@@ -149,7 +152,15 @@ button { font-family: inherit; }
    --topbar-h 由 App.vue 的 ResizeObserver 实测写入，高度自适应不遮挡内容。 */
 @media (max-width: 980px) {
   .topbar { flex-wrap: wrap; row-gap: 4px; }
-  .topbar-right { flex-basis: 100%; justify-content: center; }
+}
+/* v3.219 续修：仅把整组挪到第二行还不够——这组内容本身最小宽度 ≈537px（六个导航链接
+   white-space:nowrap 不可收缩），431–980 视口装不下仍会把文档撑到 ≈547px 可左右滑动。
+   改为组内可换行 + 允许收缩，导航胶囊内部也允许链接换行，最小内容宽度降为单个链接。
+   注意区间必须限定 431–980：≤430 有 P2-65 的顶栏单行收纳设计（.topbar-right flex:1 单行），
+   flex-wrap 折行会破坏「顶栏单行 ≤52px」断言与收纳观感。 */
+@media (min-width: 431px) and (max-width: 980px) {
+  .topbar-right { flex-basis: 100%; justify-content: center; flex-wrap: wrap; min-width: 0; row-gap: 6px; }
+  .nav { flex-wrap: wrap; max-width: 100%; row-gap: 2px; justify-content: center; }
 }
 .nav {
   display: flex;
