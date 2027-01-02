@@ -62,6 +62,16 @@ ok(!exBrowser.includes('export-webm') && !exBrowser.includes('verify-drop-lyrics
 const browserCount = (all.match(/^browserSteps\.push\(/gm) || []).length
 ok(browserCount === 19, 'browserSteps 仍为 19 步（export-webm 并入 export-twice，其余不动）', `count=${browserCount}`)
 ok(!all.includes('export-webm.mjs'), 'verify:all 不再单列 export-webm 步骤（P0-2 去重）')
+// P1 场景注册表（审计「一份验证清单驱动多个入口」）：注册表与 verify-all 步骤必须一致——
+// 新增/删除场景只改一处会静默漂移，此门禁把「注册表 ↔ 总调度」钉死。
+const reg = JSON.parse(read('scripts/verify/scenario-registry.json'))
+const regBrowser = reg.scenarios.filter((s) => s.browser)
+ok(regBrowser.length === browserCount, '注册表浏览器场景数与 verify-all browserSteps 一致', `reg=${regBrowser.length} steps=${browserCount}`)
+for (const s of regBrowser) {
+  ok(all.includes(`'${s.argv[0]}'`), `注册表浏览器场景 ${s.id} 的脚本在 verify-all 中存在`)
+  ok(exBrowser.includes(`'${s.argv[0]}'`) === s.exclusive, `注册表浏览器场景 ${s.id} 独占标记与 EXCLUSIVE_BROWSER 一致`)
+}
+ok(reg.scenarios.length >= 80, '注册表场景数未缩水（verify-all 步骤全覆盖）', `reg=${reg.scenarios.length}`)
 ok(pub.includes("['run', 'verify:all']"), 'verify:all 入口保留')
 
 // P0-2 合并迁移：产物清单与默认格式断言一起迁移，防止只改数量丢覆盖

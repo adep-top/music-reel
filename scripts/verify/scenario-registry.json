@@ -1,0 +1,1890 @@
+{
+  "$schema": "场景注册表（审计 P1「一份验证清单驱动多个入口」）：总调度 verify-all、文档命令表与建议首测 verify:suggest 共同读取本文件。pathMap 为改动路径→场景映射（verify:suggest 用）；新增场景必须同步登记，静态门禁 verify-release-parallel 守护本文件与 verify-all 步骤一致。",
+  "generated": "2027-01-02",
+  "pathMap": [
+    [
+      "web/src/pages/Drop.vue",
+      [
+        "drop",
+        "drop-lyrics",
+        "versions",
+        "export-twice",
+        "mobile-sticky-export",
+        "drop-hits",
+        "drop-styles"
+      ]
+    ],
+    [
+      "web/src/pages/Editor.vue",
+      [
+        "composer-ui",
+        "ai-config-ui",
+        "drop-lyrics"
+      ]
+    ],
+    [
+      "web/src/pages/Composer.vue",
+      [
+        "composer-ui",
+        "ai-music-e2e",
+        "ai-progress"
+      ]
+    ],
+    [
+      "web/src/pages/Gallery.vue",
+      [
+        "gallery",
+        "gallery-batch"
+      ]
+    ],
+    [
+      "web/src/pages/Home.vue",
+      [
+        "topbar",
+        "funnel"
+      ]
+    ],
+    [
+      "web/src/pages/Ops.vue",
+      [
+        "ops-entry",
+        "points-ops"
+      ]
+    ],
+    [
+      "web/src/render/marbleRun.js",
+      [
+        "marble",
+        "drop-hits",
+        "multi-balls",
+        "rhythm"
+      ]
+    ],
+    [
+      "web/src/render/marblePhysics.js",
+      [
+        "marble",
+        "multi-balls",
+        "anomaly"
+      ]
+    ],
+    [
+      "web/src/render/engine.js",
+      [
+        "marble",
+        "export-twice",
+        "anomaly"
+      ]
+    ],
+    [
+      "web/src/render/exporter.js",
+      [
+        "export-twice",
+        "postcheck",
+        "export-ratios",
+        "export-pay",
+        "export-unsupported"
+      ]
+    ],
+    [
+      "web/src/render/marbleGlass.js",
+      [
+        "marble"
+      ]
+    ],
+    [
+      "web/src/render/dropVersions.js",
+      [
+        "versions",
+        "drop"
+      ]
+    ],
+    [
+      "web/src/render/dropSave.js",
+      [
+        "versions",
+        "drop"
+      ]
+    ],
+    [
+      "web/src/render/dropPick.js",
+      [
+        "drop",
+        "drop-styles"
+      ]
+    ],
+    [
+      "web/src/render/camera.js",
+      [
+        "camera"
+      ]
+    ],
+    [
+      "web/src/render/material.js",
+      [
+        "material"
+      ]
+    ],
+    [
+      "web/src/render/scenes.js",
+      [
+        "scenes"
+      ]
+    ],
+    [
+      "web/src/render/chain.js",
+      [
+        "chain"
+      ]
+    ],
+    [
+      "web/src/render/ballIdentity.js",
+      [
+        "ball-identity"
+      ]
+    ],
+    [
+      "web/src/render/musicAmbient.js",
+      [
+        "music-ambient"
+      ]
+    ],
+    [
+      "web/src/render/introOutro.js",
+      [
+        "intro-outro"
+      ]
+    ],
+    [
+      "web/src/render/instrument.js",
+      [
+        "instrument"
+      ]
+    ],
+    [
+      "web/src/render/structure.js",
+      [
+        "structure"
+      ]
+    ],
+    [
+      "web/src/render/diagnosticTimeline.js",
+      [
+        "diagnostic"
+      ]
+    ],
+    [
+      "web/src/render/cover.js",
+      [
+        "cover"
+      ]
+    ],
+    [
+      "web/src/render/highlight.js",
+      [
+        "highlight"
+      ]
+    ],
+    [
+      "web/src/render/schemePresets.js",
+      [
+        "scheme",
+        "template-market"
+      ]
+    ],
+    [
+      "web/src/render/estimate.js",
+      [
+        "estimate"
+      ]
+    ],
+    [
+      "web/src/render/slowmo.js",
+      [
+        "slowmo"
+      ]
+    ],
+    [
+      "web/src/render/compare.js",
+      [
+        "compare"
+      ]
+    ],
+    [
+      "web/src/render/preset.js",
+      [
+        "preset"
+      ]
+    ],
+    [
+      "web/src/render/exportRatios.js",
+      [
+        "export-ratios"
+      ]
+    ],
+    [
+      "web/src/render/previewQuality.js",
+      [
+        "preview-quality"
+      ]
+    ],
+    [
+      "web/src/render/postCheck.js",
+      [
+        "postcheck"
+      ]
+    ],
+    [
+      "web/src/render/funnel.js",
+      [
+        "funnel"
+      ]
+    ],
+    [
+      "web/src/render/align.js",
+      [
+        "align"
+      ]
+    ],
+    [
+      "web/src/render/bands.js",
+      [
+        "bands"
+      ]
+    ],
+    [
+      "web/src/components/drop/",
+      [
+        "drop-split",
+        "card-templates",
+        "control-panel",
+        "render-mode"
+      ]
+    ],
+    [
+      "web/src/components/ShareDialog.vue",
+      [
+        "share",
+        "share-ext"
+      ]
+    ],
+    [
+      "web/src/components/RepoStar.vue",
+      [
+        "share",
+        "funnel"
+      ]
+    ],
+    [
+      "web/src/lib/",
+      [
+        "share",
+        "isolation"
+      ]
+    ],
+    [
+      "web/src/api.js",
+      [
+        "ai-music-e2e",
+        "ai-music-flow",
+        "export-pay",
+        "share",
+        "funnel"
+      ]
+    ],
+    [
+      "web/src/style.css",
+      [
+        "topbar",
+        "mobile-sticky-export",
+        "control-panel",
+        "gallery"
+      ]
+    ],
+    [
+      "web/src/App.vue",
+      [
+        "topbar",
+        "ops-entry",
+        "config-migration"
+      ]
+    ],
+    [
+      "web/src/router.js",
+      [
+        "share",
+        "points-page",
+        "ops-entry"
+      ]
+    ],
+    [
+      "functions/share.ts",
+      [
+        "share",
+        "share-ext"
+      ]
+    ],
+    [
+      "functions/videos.ts",
+      [
+        "gallery",
+        "gallery-batch",
+        "versions",
+        "config-migration"
+      ]
+    ],
+    [
+      "functions/songs.ts",
+      [
+        "ai-music-flow",
+        "ai-music-e2e",
+        "isolation"
+      ]
+    ],
+    [
+      "functions/_shared/",
+      [
+        "ai-music-flow",
+        "ai-config",
+        "config-migration",
+        "mp3-duration"
+      ]
+    ],
+    [
+      "functions/points.ts",
+      [
+        "points",
+        "points-music",
+        "export-pay",
+        "points-bills",
+        "points-page",
+        "points-ops",
+        "points-risk",
+        "reconcile",
+        "account"
+      ]
+    ],
+    [
+      "functions/invoices.ts",
+      [
+        "invoices"
+      ]
+    ],
+    [
+      "functions/auth.ts",
+      [
+        "account",
+        "ops-entry",
+        "isolation"
+      ]
+    ],
+    [
+      "functions/challenges.ts",
+      [
+        "challenges"
+      ]
+    ],
+    [
+      "functions/templates.ts",
+      [
+        "templates",
+        "template-market"
+      ]
+    ],
+    [
+      "functions/residue.ts",
+      [
+        "residue-local"
+      ]
+    ],
+    [
+      "scripts/verify/",
+      [
+        "release-parallel",
+        "determinism",
+        "no-tts",
+        "ux"
+      ]
+    ],
+    [
+      "scripts/release/",
+      [
+        "release-parallel",
+        "dns-patch"
+      ]
+    ],
+    [
+      "scripts/build/",
+      [
+        "release-parallel",
+        "determinism"
+      ]
+    ],
+    [
+      "public/marble-drop/",
+      [
+        "drop-styles",
+        "drop",
+        "drop-lyrics"
+      ]
+    ],
+    [
+      "public/sw.js",
+      [
+        "drop-styles",
+        "share"
+      ]
+    ],
+    [
+      "package.json",
+      [
+        "release-parallel",
+        "determinism",
+        "ux",
+        "no-tts"
+      ]
+    ],
+    [
+      "adep.config.ts",
+      [
+        "isolation",
+        "ai-config"
+      ]
+    ],
+    [
+      "vite.config.js",
+      [
+        "release-parallel"
+      ]
+    ],
+    [
+      ".github/",
+      [
+        "release-parallel",
+        "prod-markers"
+      ]
+    ]
+  ],
+  "scenarios": [
+    {
+      "id": "verify-ai-config",
+      "label": "AI 音乐前端配置 + 云函数解析",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-config.mjs"
+      ],
+      "entry": "verify-ai-config",
+      "browser": false,
+      "coverage": "AI 音乐前端配置 + 云函数解析",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-mp3-duration",
+      "label": "MP3 帧解析 / 音频魔数与时长校验",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-mp3-duration.mjs"
+      ],
+      "entry": "verify-mp3-duration",
+      "browser": false,
+      "coverage": "MP3 帧解析 / 音频魔数与时长校验",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-isolation",
+      "label": "访客归属隔离 + 存储 URL 归一化",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-isolation.mjs"
+      ],
+      "entry": "verify-isolation",
+      "browser": false,
+      "coverage": "访客归属隔离 + 存储 URL 归一化",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points",
+      "label": "积分流水底座 + 原子消费幂等",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points.mjs"
+      ],
+      "entry": "verify-points",
+      "browser": false,
+      "coverage": "积分流水底座 + 原子消费幂等",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points-music",
+      "label": "PAY-02 站点统一 AI 音乐生成扣费链路",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points-music.mjs"
+      ],
+      "entry": "verify-points-music",
+      "browser": false,
+      "coverage": "PAY-02 站点统一 AI 音乐生成扣费链路",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-ai-music-flow",
+      "label": "P2-66 AI 音乐生成闭环：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-music-flow.mjs"
+      ],
+      "entry": "verify-ai-music-flow",
+      "browser": false,
+      "coverage": "P2-66 AI 音乐生成闭环：成功/失败 stub 真链路 + 实测时长落库 + 预扣退回",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-ai-progress",
+      "label": "P2-82 AI 生成进度与预计剩余时间（假时钟/真值优先/边界）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-progress.mjs"
+      ],
+      "entry": "verify-ai-progress",
+      "browser": false,
+      "coverage": "P2-82 AI 生成进度与预计剩余时间（假时钟/真值优先/边界）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-composer-ui",
+      "label": "P2-82 音乐台重设计（双栏一屏/常驻操作栏/控制台动画/续查）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-composer-ui.mjs"
+      ],
+      "entry": "verify-composer-ui",
+      "browser": false,
+      "coverage": "P2-82 音乐台重设计（双栏一屏/常驻操作栏/控制台动画/续查）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-export-pay",
+      "label": "PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-export-pay.mjs"
+      ],
+      "entry": "verify-export-pay",
+      "browser": false,
+      "coverage": "PAY-12 高清导出付费档：定价/预扣/结算/退款/幂等/隔离/超时退款",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points-page",
+      "label": "PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points-page.mjs"
+      ],
+      "entry": "verify-points-page",
+      "browser": false,
+      "coverage": "PAY-13 积分中心独立页：路由/深链/页签/账号归属/发票轮询",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points-ops",
+      "label": "PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points-ops.mjs"
+      ],
+      "entry": "verify-points-ops",
+      "browser": false,
+      "coverage": "PAY-14 运营后台：鉴权/兑换码哈希/人工发放幂等/看板/审计/前端门禁",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-residue-local",
+      "label": "P2-58 分片残留只读观测：真实对象计数/字节和/过滤/鉴权/自清理",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-residue-local.mjs"
+      ],
+      "entry": "verify-residue-local",
+      "browser": false,
+      "coverage": "P2-58 分片残留只读观测：真实对象计数/字节和/过滤/鉴权/自清理",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-cover",
+      "label": "E-16 智能封面候选（真实碰撞/首尾避让/空碰撞回退）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-cover.mjs"
+      ],
+      "entry": "verify-cover",
+      "browser": false,
+      "coverage": "E-16 智能封面候选（真实碰撞/首尾避让/空碰撞回退）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-highlight",
+      "label": "E-14 智能精彩片段候选（真实起音/边界/短曲档位）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-highlight.mjs"
+      ],
+      "entry": "verify-highlight",
+      "browser": false,
+      "coverage": "E-14 智能精彩片段候选（真实起音/边界/短曲档位）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-scheme",
+      "label": "E-15 一首歌三方案（纯配置/拍点不受影响/报告溯源）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-scheme.mjs"
+      ],
+      "entry": "verify-scheme",
+      "browser": false,
+      "coverage": "E-15 一首歌三方案（纯配置/拍点不受影响/报告溯源）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-estimate",
+      "label": "E-20 导出前预估（真实样本/样本不足不编造/导出链路）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-estimate.mjs"
+      ],
+      "entry": "verify-estimate",
+      "browser": false,
+      "coverage": "E-20 导出前预估（真实样本/样本不足不编造/导出链路）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-versions",
+      "label": "E-17 作品版本管理（撤销重做/另存副本/导出状态三态/版本存取）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-versions.mjs"
+      ],
+      "entry": "verify-versions",
+      "browser": false,
+      "coverage": "E-17 作品版本管理（撤销重做/另存副本/导出状态三态/版本存取）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-preset",
+      "label": "E-24 个人模板收藏（白名单/本机存取/应用范围）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-preset.mjs"
+      ],
+      "entry": "verify-preset",
+      "browser": false,
+      "coverage": "E-24 个人模板收藏（白名单/本机存取/应用范围）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-compare",
+      "label": "E-25 同曲风格对比（当前舞台截图/单舞台约束/真实拍点）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-compare.mjs"
+      ],
+      "entry": "verify-compare",
+      "browser": false,
+      "coverage": "E-25 同曲风格对比（当前舞台截图/单舞台约束/真实拍点）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-slowmo",
+      "label": "E-09 超丝滑慢动作预览（0.25x/0.5x/1x/音频原速/导出不慢放）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-slowmo.mjs"
+      ],
+      "entry": "verify-slowmo",
+      "browser": false,
+      "coverage": "E-09 超丝滑慢动作预览（0.25x/0.5x/1x/音频原速/导出不慢放）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-camera",
+      "label": "E-01 智能电影运镜（真实拍点锚点/只影响镜头/缓存隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-camera.mjs"
+      ],
+      "entry": "verify-camera",
+      "browser": false,
+      "coverage": "E-01 智能电影运镜（真实拍点锚点/只影响镜头/缓存隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-material",
+      "label": "E-03 弹珠材质系统（档位/画风继承/只改外观/缓存隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-material.mjs"
+      ],
+      "entry": "verify-material",
+      "browser": false,
+      "coverage": "E-03 弹珠材质系统（档位/画风继承/只改外观/缓存隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-instrument",
+      "label": "E-02 乐器机关与撞击演出（8 种机关/命中触发/声部映射/拍点守恒）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-instrument.mjs"
+      ],
+      "entry": "verify-instrument",
+      "browser": false,
+      "coverage": "E-02 乐器机关与撞击演出（8 种机关/命中触发/声部映射/拍点守恒）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-anomaly",
+      "label": "E-13 弹珠视觉异常检测（六类判据/样曲校准/忽略与报告）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-anomaly.mjs"
+      ],
+      "entry": "verify-anomaly",
+      "browser": false,
+      "coverage": "E-13 弹珠视觉异常检测（六类判据/样曲校准/忽略与报告）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-preview-quality",
+      "label": "E-21 移动端自适应预览画质（档位决策/掉帧提示/预览开销/导出隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-preview-quality.mjs"
+      ],
+      "entry": "verify-preview-quality",
+      "browser": false,
+      "coverage": "E-21 移动端自适应预览画质（档位决策/掉帧提示/预览开销/导出隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-export-ratios",
+      "label": "E-18 多比例智能导出（比例白名单/画幅/配置持久化/导出重建/拍点隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-export-ratios.mjs"
+      ],
+      "entry": "verify-export-ratios",
+      "browser": false,
+      "coverage": "E-18 多比例智能导出（比例白名单/画幅/配置持久化/导出重建/拍点隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-structure",
+      "label": "E-10 音乐结构识别（能量包络/真实起音候选/人工修正/不改拍点）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-structure.mjs"
+      ],
+      "entry": "verify-structure",
+      "browser": false,
+      "coverage": "E-10 音乐结构识别（能量包络/真实起音候选/人工修正/不改拍点）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-midi",
+      "label": "E-11 MIDI 文件导入（解析/时刻不插值/同轨合并跨轨保留/两轨白名单）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-midi.mjs"
+      ],
+      "entry": "verify-midi",
+      "browser": false,
+      "coverage": "E-11 MIDI 文件导入（解析/时刻不插值/同轨合并跨轨保留/两轨白名单）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-diagnostic",
+      "label": "E-12 音乐可视化诊断时间线（事件整合/缩放/局部循环/只看问题/不虚构）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-diagnostic.mjs"
+      ],
+      "entry": "verify-diagnostic",
+      "browser": false,
+      "coverage": "E-12 音乐可视化诊断时间线（事件整合/缩放/局部循环/只看问题/不虚构）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-scenes",
+      "label": "E-04 场景世界系统（首批两场景/只改视觉层/缓存隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-scenes.mjs"
+      ],
+      "entry": "verify-scenes",
+      "browser": false,
+      "coverage": "E-04 场景世界系统（首批两场景/只改视觉层/缓存隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-chain",
+      "label": "E-05 机关连锁反应（模式白名单/密度自适应/只由真实命中触发）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-chain.mjs"
+      ],
+      "entry": "verify-chain",
+      "browser": false,
+      "coverage": "E-05 机关连锁反应（模式白名单/密度自适应/只由真实命中触发）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-ball-identity",
+      "label": "E-06 弹珠个性化（拖尾/标签/颜色覆盖/只改外观）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ball-identity.mjs"
+      ],
+      "entry": "verify-ball-identity",
+      "browser": false,
+      "coverage": "E-06 弹珠个性化（拖尾/标签/颜色覆盖/只改外观）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-music-ambient",
+      "label": "E-07 音乐驱动环境（幅度上下限/低频不抖动/只读叠加）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-music-ambient.mjs"
+      ],
+      "entry": "verify-music-ambient",
+      "browser": false,
+      "coverage": "E-07 音乐驱动环境（幅度上下限/低频不抖动/只读叠加）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-intro-outro",
+      "label": "E-08 创意片头片尾（档位白名单/只叠加视觉不改命中/缓存隔离/报告记录）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-intro-outro.mjs"
+      ],
+      "entry": "verify-intro-outro",
+      "browser": false,
+      "coverage": "E-08 创意片头片尾（档位白名单/只叠加视觉不改命中/缓存隔离/报告记录）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-share-ext",
+      "label": "E-26/27/28 分享扩展（创作者主页/作品嵌入/音乐可视化海报）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-share-ext.mjs"
+      ],
+      "entry": "verify-share-ext",
+      "browser": false,
+      "coverage": "E-26/27/28 分享扩展（创作者主页/作品嵌入/音乐可视化海报）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-challenges",
+      "label": "E-29 每周主题挑战（发布/结束/投稿/聚合/不泄露归属）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-challenges.mjs"
+      ],
+      "entry": "verify-challenges",
+      "browser": false,
+      "coverage": "E-29 每周主题挑战（发布/结束/投稿/聚合/不泄露归属）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-template-market",
+      "label": "E-30 模板市场（精选模板白名单/本机收藏/应用生成新草稿）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-template-market.mjs"
+      ],
+      "entry": "verify-template-market",
+      "browser": false,
+      "coverage": "E-30 模板市场（精选模板白名单/本机收藏/应用生成新草稿）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-templates",
+      "label": "E-30 社区模板（用户发布/版本/下架/举报去重/归属隔离）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-templates.mjs"
+      ],
+      "entry": "verify-templates",
+      "browser": false,
+      "coverage": "E-30 社区模板（用户发布/版本/下架/举报去重/归属隔离）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-config-migration",
+      "label": "E-32 配置版本迁移（configVersion/读取兼容/新写入落库）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-config-migration.mjs"
+      ],
+      "entry": "verify-config-migration",
+      "browser": false,
+      "coverage": "E-32 配置版本迁移（configVersion/读取兼容/新写入落库）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-drop-split",
+      "label": "E-31 拆分 Drop.vue 首步（报告卡抽纯展示组件）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-split.mjs"
+      ],
+      "entry": "verify-drop-split",
+      "browser": false,
+      "coverage": "E-31 拆分 Drop.vue 首步（报告卡抽纯展示组件）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-funnel",
+      "label": "v3.206 转化漏斗埋点（事件白名单两端同源/UI 六处接线/尽力而为）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-funnel.mjs"
+      ],
+      "entry": "verify-funnel",
+      "browser": false,
+      "coverage": "v3.206 转化漏斗埋点（事件白名单两端同源/UI 六处接线/尽力而为）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-postcheck",
+      "label": "E-19 编码后媒体复核（报告字段/告警分级/导出链路）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-postcheck.mjs"
+      ],
+      "entry": "verify-postcheck",
+      "browser": false,
+      "coverage": "E-19 编码后媒体复核（报告字段/告警分级/导出链路）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-share",
+      "label": "P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-share.mjs"
+      ],
+      "entry": "verify-share",
+      "browser": false,
+      "coverage": "P2-59 作品分享闭环：三态页面/归属隔离/OG 口径/无泄漏",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points-bills",
+      "label": "PAY-03 账单与消费记录：订单分页/关单/汇总/CSV",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points-bills.mjs"
+      ],
+      "entry": "verify-points-bills",
+      "browser": false,
+      "coverage": "PAY-03 账单与消费记录：订单分页/关单/汇总/CSV",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-invoices",
+      "label": "PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-invoices.mjs"
+      ],
+      "entry": "verify-invoices",
+      "browser": false,
+      "coverage": "PAY-05 发票：抬头 CRUD/可开票订单/申请记录/私有下载/访客隔离",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-points-risk",
+      "label": "PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-points-risk.mjs"
+      ],
+      "entry": "verify-points-risk",
+      "browser": false,
+      "coverage": "PAY-07 运营风控：TTL/限流/批次 FIFO/过期/兑换码/退款逆向/告警",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-account",
+      "label": "PAY-09 账号登录绑定与资产归并：会话/迁移/冲突/越权/幂等",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-account.mjs"
+      ],
+      "entry": "verify-account",
+      "browser": false,
+      "coverage": "PAY-09 账号登录绑定与资产归并：会话/迁移/冲突/越权/幂等",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-reconcile",
+      "label": "PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警去重/修复幂等/范围",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-reconcile.mjs"
+      ],
+      "entry": "verify-reconcile",
+      "browser": false,
+      "coverage": "PAY-11 每日资金对账与补单：鉴权/锁/差异识别/告警去重/修复幂等/范围",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-ux",
+      "label": "R4 体验/性能：friendlyError + 分片并发上传",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ux.mjs"
+      ],
+      "entry": "verify-ux",
+      "browser": false,
+      "coverage": "R4 体验/性能：friendlyError + 分片并发上传",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-no-tts",
+      "label": "无 TTS 念白回归（纯音乐原声 + 叮当）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-no-tts.mjs"
+      ],
+      "entry": "verify-no-tts",
+      "browser": false,
+      "coverage": "无 TTS 念白回归（纯音乐原声 + 叮当）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-prod-markers-env",
+      "label": "prod-markers 抓取判定反证（取不到≠没有，离线 stub）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-prod-markers-env.mjs"
+      ],
+      "entry": "verify-prod-markers-env",
+      "browser": false,
+      "coverage": "prod-markers 抓取判定反证（取不到≠没有，离线 stub）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-dns-patch",
+      "label": "运维11 release fake-ip DNS 兜底（离线决策/注入/补丁语义）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-dns-patch.mjs"
+      ],
+      "entry": "verify-dns-patch",
+      "browser": false,
+      "coverage": "运维11 release fake-ip DNS 兜底（离线决策/注入/补丁语义）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-release-parallel",
+      "label": "v3.211 发布并行提速（并行调度/计时门槛独占/--serial 逃生/门禁不跳过）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-release-parallel.mjs"
+      ],
+      "entry": "verify-release-parallel",
+      "browser": false,
+      "coverage": "v3.211 发布并行提速（并行调度/计时门槛独占/--serial 逃生/门禁不跳过）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-determinism",
+      "label": "建台确定性（假时钟/锁版/旧 deadlineMs 忽略）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-determinism.mjs"
+      ],
+      "entry": "verify-determinism",
+      "browser": false,
+      "coverage": "建台确定性（假时钟/锁版/旧 deadlineMs 忽略）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-marble",
+      "label": "P0/P1 布局·物理·时序·节拍夹具",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-marble.mjs"
+      ],
+      "entry": "verify-marble",
+      "browser": false,
+      "coverage": "P0/P1 布局·物理·时序·节拍夹具",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-drop-hits",
+      "label": "P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-hits.mjs"
+      ],
+      "entry": "verify-drop-hits",
+      "browser": false,
+      "coverage": "P2-73 纸墙碰撞点与真实拍点一一对应（无虚构半拍）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-drop-styles",
+      "label": "P2-74 纸墙画风模板（9 档锁主题/球色/墙色，拍点不变）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-drop-styles.mjs"
+      ],
+      "entry": "verify-drop-styles",
+      "browser": false,
+      "coverage": "P2-74 纸墙画风模板（9 档锁主题/球色/墙色，拍点不变）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-bands",
+      "label": "P2-78 声部分析与缓存",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-bands.mjs"
+      ],
+      "entry": "verify-bands",
+      "browser": false,
+      "coverage": "P2-78 声部分析与缓存",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-multi-balls",
+      "label": "P2-78 原始起音到多球最终碰撞",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-multi-balls.mjs"
+      ],
+      "entry": "verify-multi-balls",
+      "browser": false,
+      "coverage": "P2-78 原始起音到多球最终碰撞",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-ensemble",
+      "label": "动态合奏与多轨齐奏",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-ensemble.mjs"
+      ],
+      "entry": "verify-ensemble",
+      "browser": false,
+      "coverage": "动态合奏与多轨齐奏",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "ensemble-storage",
+      "label": "动态合奏设置跨连接保存",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/ensemble-storage.mjs"
+      ],
+      "entry": "verify:ensemble-storage",
+      "browser": false,
+      "coverage": "动态合奏设置跨连接保存",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-render-mode",
+      "label": "v3.203 效果模式与双球碰撞目标隔离（默认经典 / 多球实验 / 引导标识）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-render-mode.mjs"
+      ],
+      "entry": "verify-render-mode",
+      "browser": false,
+      "coverage": "v3.203 效果模式与双球碰撞目标隔离（默认经典 / 多球实验 / 引导标识）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-auto-lyrics",
+      "label": "无歌词自动歌词（一键生成兜底）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-auto-lyrics.mjs"
+      ],
+      "entry": "verify-auto-lyrics",
+      "browser": false,
+      "coverage": "无歌词自动歌词（一键生成兜底）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-fast-song-guard",
+      "label": "快歌长句拦截可读提示 + 一键拆句",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-fast-song-guard.mjs"
+      ],
+      "entry": "verify-fast-song-guard",
+      "browser": false,
+      "coverage": "快歌长句拦截可读提示 + 一键拆句",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "verify-drop-lyrics",
+      "label": "纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-drop-lyrics.mjs",
+        "--browser"
+      ],
+      "entry": "verify-drop-lyrics",
+      "browser": true,
+      "coverage": "纸墙歌词链路浏览器回归（hx 同型：自动生成/纯音乐/超长自动精简）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "align",
+      "label": "小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/align.mjs"
+      ],
+      "entry": "verify:align",
+      "browser": false,
+      "coverage": "小球坠落·对位纯函数（人声吸附/相位/歌词导入/分段）",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "rhythm-samples",
+      "label": "T3 真实歌曲节拍回归",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/rhythm-samples.mjs",
+        "--strict"
+      ],
+      "entry": "verify:rhythm",
+      "browser": false,
+      "coverage": "真实歌曲节拍回归",
+      "paths": [
+        "web/src/render/marbleRun.js"
+      ],
+      "services": [],
+      "fixtures": [
+        "samples/rhythm/"
+      ],
+      "exclusive": false,
+      "skipConditions": ""
+    },
+    {
+      "id": "render-frames",
+      "label": "浏览器抽帧（WebGL + 2D 回退 + night）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/render-frames.mjs"
+      ],
+      "entry": "verify:render-frames",
+      "browser": true,
+      "coverage": "浏览器抽帧（WebGL + 2D 回退 + night）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-preview-loop",
+      "label": "纸墙预览播完自动回开头循环（直到点暂停）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-preview-loop.mjs"
+      ],
+      "entry": "verify-preview-loop",
+      "browser": true,
+      "coverage": "纸墙预览播完自动回开头循环（直到点暂停）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "export-twice",
+      "label": "旧编排台导出合并回归（默认 WebM ≤45s → 同页 MP4，无终帧穿插）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/export-twice.mjs"
+      ],
+      "entry": "verify:export-twice",
+      "browser": true,
+      "coverage": "旧编排台导出合并回归（默认 WebM ≤45s → 同页 MP4，无终帧穿插）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "drop-calib",
+      "label": "小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/drop-calib.mjs"
+      ],
+      "entry": "verify:drop-calib",
+      "browser": true,
+      "coverage": "小球坠落·校准台端到端（相位/吸附/拖拽/分段/预检/氛围底）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-ai-music-e2e",
+      "label": "P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ai-music-e2e.mjs"
+      ],
+      "entry": "verify-ai-music-e2e",
+      "browser": true,
+      "coverage": "P2-66 AI 生成音乐浏览器闭环（配置→生成→实测时长→纸墙→导出→分享可播 + 失败面板）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-sticker-lazy",
+      "label": "贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-sticker-lazy.mjs"
+      ],
+      "entry": "verify-sticker-lazy",
+      "browser": true,
+      "coverage": "贴纸按需解码回归（竞态/一级收敛/A-B 像素/导出前全解）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-wait-predicates",
+      "label": "等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-wait-predicates.mjs"
+      ],
+      "entry": "verify-wait-predicates",
+      "browser": true,
+      "coverage": "等待谓词跨页残留陷阱回归（H21：响应就绪 + 卡片数一致 + 0 条可读红）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-gallery",
+      "label": "P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-gallery.mjs"
+      ],
+      "entry": "verify-gallery",
+      "browser": true,
+      "coverage": "P2-67 作品库全生命周期（列表真值 + 删除闭环四项 + 错误态重试 + ≥30 规模）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-gallery-batch",
+      "label": "P2-83 作品库批量删除（归属隔离/级联告警/10 条分批/诚实汇总）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-gallery-batch.mjs"
+      ],
+      "entry": "verify-gallery-batch",
+      "browser": true,
+      "coverage": "P2-83 作品库批量删除（归属隔离/级联告警/10 条分批/诚实汇总）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-topbar",
+      "label": "P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-topbar.mjs"
+      ],
+      "entry": "verify-topbar",
+      "browser": true,
+      "coverage": "P2-65 补：顶栏窄屏分层（320 纯图标 / 360·375·390 显余额，无溢出）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-wechat-login",
+      "label": "微信登录交互（桌面弹窗握手/取消恢复/手机降级/微信内入口）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-wechat-login.mjs"
+      ],
+      "entry": "verify-wechat-login",
+      "browser": true,
+      "coverage": "微信登录交互（桌面弹窗握手/取消恢复/手机降级/微信内入口）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-mobile-sticky-export",
+      "label": "P2-10 移动端纸墙导出条吸底常驻（fixed 安全区/无溢出/末尾不遮挡/遮罩不压/桌面不变）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-mobile-sticky-export.mjs"
+      ],
+      "entry": "verify-mobile-sticky-export",
+      "browser": true,
+      "coverage": "P2-10 移动端纸墙导出条吸底常驻（fixed 安全区/无溢出/末尾不遮挡/遮罩不压/桌面不变）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-ops-entry",
+      "label": "P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-ops-entry.mjs"
+      ],
+      "entry": "verify-ops-entry",
+      "browser": true,
+      "coverage": "P2-65 补：canOps 页脚入口显隐（运营可见直达 #/ops，非运营不进 DOM）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-export-unsupported",
+      "label": "P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-export-unsupported.mjs"
+      ],
+      "entry": "verify-export-unsupported",
+      "browser": true,
+      "coverage": "P2-62 导出能力全不可用态：降级面板可读 + 按钮禁用 + 正常态恢复",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-card-templates",
+      "label": "P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）",
+      "command": "bun",
+      "argv": [
+        "scripts/verify/verify-card-templates.mjs"
+      ],
+      "entry": "verify-card-templates",
+      "browser": true,
+      "coverage": "P2-74 卡面新模板渲染冒烟（极光/糖果/花信：有层次 + 有动画 + 无野键）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-wall-stability",
+      "label": "E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突增、像素纵横比稳定）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-wall-stability.mjs"
+      ],
+      "entry": "verify-wall-stability",
+      "browser": true,
+      "coverage": "E-01 多球墙面贴纸防压扁（强拍运镜俯仰不突增、像素纵横比稳定）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-render-mode-browser",
+      "label": "v3.203 效果模式浏览器回归（经典默认 / 多球实验标识 / 三步出片引导）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-render-mode-browser.mjs"
+      ],
+      "entry": "verify-render-mode-browser",
+      "browser": true,
+      "coverage": "v3.203 效果模式浏览器回归（经典默认 / 多球实验标识 / 三步出片引导）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "verify-control-panel",
+      "label": "v3.200 编排台控制面板重设计（常驻播放坞 + 分组导航 + 漏迁样式补齐 + 紧凑排版）",
+      "command": "node",
+      "argv": [
+        "scripts/verify/verify-control-panel.mjs"
+      ],
+      "entry": "verify-control-panel",
+      "browser": true,
+      "coverage": "v3.200 编排台控制面板重设计（常驻播放坞 + 分组导航 + 漏迁样式补齐 + 紧凑排版）",
+      "paths": [],
+      "services": [
+        "dev"
+      ],
+      "fixtures": [],
+      "exclusive": false,
+      "skipConditions": "dev server 未启动时 verify:all 跳过浏览器段"
+    },
+    {
+      "id": "snapshot-250",
+      "label": "250 关排布一致性快照",
+      "command": "bun",
+      "argv": [
+        "scripts/build/snapshot-250.mjs"
+      ],
+      "entry": "marble:snapshot",
+      "browser": false,
+      "coverage": "250 关快照逐字段一致",
+      "paths": [],
+      "services": [],
+      "fixtures": [],
+      "exclusive": true,
+      "skipConditions": "快照基线缺失（output/ 不入库）时自动跳过"
+    }
+  ]
+}

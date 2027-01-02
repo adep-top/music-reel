@@ -8,7 +8,8 @@
 ```bash
 bun run patrol:prod                        # 线上巡检（全量，约 4–5 分钟）：线上 prod 跑 functional 35 项 + capture 20 图 + prod-e2e --case=export；任一步失败/errors 非空/非 direct-single 即非零退出；报告写 output/patrol/<时间戳>/（不入库）；走查自动清理 prod 访客数据
 bun run patrol:prod:quick                  # 线上快速巡检：functional + capture + prod-e2e 建台观测判定（stage 子段中位对基线出「正常/退化/环境」行，落 patrol-summary；本地约 3 分钟；GitHub Actions .github/workflows/patrol.yml 每日 09:17 北京时间跑此档，CI 实测 10–11 分钟，失败且配置 FEISHU_WEBHOOK secret 时推飞书，run 50785268968 首绿）
-bun run verify:all -- --no-browser          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export2——export2 已含 export 首轮默认 WebM 场景）
+bun run verify:all -- --no-browser
+# bun run verify:suggest [--report <verify-all 报告.json>] [--baseline <sha>]   # 建议首测：改动路径→场景映射（读 scenario-registry.json），共享基建/未映射自动回退全量；--report 记录建议集合漏了哪些全量失败          # 一键：AI 配置 + isolation + ux + no-tts + auto + marble + 真实歌曲节拍 + 构建（不带 --no-browser 且 dev server 在线时追加 render/export2——export2 已含 export 首轮默认 WebM 场景）
 bun run verify:drop                        # 3D 纸墙版（#/drop/:id）端到端（全量 135 项：主流程恒跑 + 六个反证段；反证按 --scenario=encode-fail,upload-fail,upload-fail-twice,cancel-leave,cancel-overlay,multi-ball 逗号选择，开发迭代约 3× 提速，断言不变）：需 dev server，含导出帧数与「非静帧」守卫
 bun run verify:export-unsupported          # P2-62 导出能力全不可用态负向断言：stub isTypeSupported→false 降级面板可读/按钮禁用/无脏文本，撤 stub 正常态恢复（需 dev server）
 bun run verify:align                       # 3D 纸墙对位纯函数单测（75 项，不联网）：LRC/SRT/VTT 解析 / lrclib 检索（注入 mock）/ 合成起音误差 ≤25ms / 逐字吸附与置信度 / 相位估计 / 关卡 offset·lineShifts·分段覆盖（时间锚点）/ 起音缓存载荷校验 / 成片自检报告判定与文件名
