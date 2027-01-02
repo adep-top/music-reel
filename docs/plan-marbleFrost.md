@@ -1,3 +1,4 @@
+- **v1.146（2027-01-02）** · [需求 v3.216](requirements-marbleFrost.md)。P2 Drop.vue 拆分收口：纯逻辑边界（错误分类/布局缓存）提取完毕并双验证；buildStageImpl/prepareLyricsOnInit/onExport 族为状态编排核心，提取会拆散同一状态（审计反模式），评估后停止拆分。
 - **v1.145（2027-01-02）** · [需求 v3.215](requirements-marbleFrost.md)。P2 Drop.vue 拆分第二步：布局缓存三件套提取为 layoutCache.js 纯函数，零行为变更，新旧行为对照一致，verify-ux 增第 10 节。
 - **v1.144（2027-01-02）** · [需求 v3.214](requirements-marbleFrost.md)。P2 Drop.vue 拆分第一步：错误分类纯逻辑提取（stageError.js / exportError.js），零行为变更，新旧 24 用例行为对照一致，verify-ux 增第 9 节。
 - **v1.143（2027-01-01）** · [需求 v3.212](requirements-marbleFrost.md)。移动端 <360px 顶栏导航可达性修复：`.nav` 由 `overflow:hidden` 改 `overflow-x:auto` 横向滑动（隐藏滚动条、导航项 `flex:none` 不收缩），第 5 项「主题挑战」在 320px 不再被裁掉约 17px，可滑动后完整可见、可点按；字面 7.5→8px。`verify:topbar` 320 档新增 3 项断言（可见项 ≥5 / 容器可横向滚动 / 滚动到末尾后末项完整可见），360–390 档断言不变。未改引擎/拍点/碰撞/物理/导出，`md-v40` / level 13 不变，仅改前端样式与验证脚本，无需发布。
