@@ -143,7 +143,7 @@ button { font-family: inherit; }
 .brand-mark { display: grid; place-items: center; filter: drop-shadow(0 4px 12px rgba(255, 143, 192, 0.35)); transition: transform 0.3s cubic-bezier(0.4, 1.6, 0.5, 1); }
 .brand:hover .brand-mark { transform: rotate(-12deg) scale(1.06); }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-.brand-name { font-family: var(--font-display); font-weight: 700; font-size: 18.5px; letter-spacing: 0.4px; background: linear-gradient(100deg, #fff 20%, #ffd3ea 55%, #c9c2ff 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand-name { font-family: var(--font-display); font-weight: 700; font-size: 18.5px; letter-spacing: 0.4px; white-space: nowrap; background: linear-gradient(100deg, #fff 20%, #ffd3ea 55%, #c9c2ff 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .brand-sub { font-size: 10.5px; color: var(--faint); letter-spacing: 0.14em; margin-top: 2px; }
 
 .topbar-right { display: flex; align-items: center; gap: 12px; }
@@ -158,6 +158,13 @@ button { font-family: inherit; }
    改为组内可换行 + 允许收缩，导航胶囊内部也允许链接换行，最小内容宽度降为单个链接。
    注意区间必须限定 431–980：≤430 有 P2-65 的顶栏单行收纳设计（.topbar-right flex:1 单行），
    flex-wrap 折行会破坏「顶栏单行 ≤52px」断言与收纳观感。 */
+@media (min-width: 431px) {
+  /* v3.220 续二：981–~1100 的桌面单行其实也装不下——开源按钮带星数（≈117px）时右侧组
+     最小内容 ≈934px，需 vw ≥ ~1100；本地预览 API 失败按钮更窄，曾测不出这段。
+     431+ 一律允许组内换行 + 可收缩：装不下时按钮换到第二行右对齐而不是撑宽文档，
+     >1100px 装得下时零视觉变化。431–980 的居中/整组第二行由下方区间块覆盖。 */
+  .topbar-right { flex-wrap: wrap; min-width: 0; row-gap: 6px; justify-content: flex-end; }
+}
 @media (min-width: 431px) and (max-width: 980px) {
   .topbar-right { flex-basis: 100%; justify-content: center; flex-wrap: wrap; min-width: 0; row-gap: 6px; }
   .nav { flex-wrap: wrap; max-width: 100%; row-gap: 2px; justify-content: center; }

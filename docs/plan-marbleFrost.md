@@ -1,5 +1,5 @@
 - **v1.149（2027-01-02）** · [需求 v3.219](requirements-marbleFrost.md)。T10 快歌时序优化完成：`_kickRun` 瞄准法线向嵌入点导致球提前擦壳（4 首快歌 max 84–95ms WARN）→ 射线落点 `_shellEntryAlongRay`（沿来向 1px 步进取首次穿越点）+ 穿源片壳>1.5px 退回旧法线 + 按需起飞让位（沿飞行方向挪起点解抛物线源壳穿出 ≤1.5px）。实测 max 9.2–11.7ms、穿透 0px，verify:rhythm 9/9 等全绿。
-- **v1.149（2027-01-02）** · [需求 v3.220](requirements-marbleFrost.md)。移动端真机横滑续修：431–980 顶栏组内换行（导航链接逐项折行）根治溢出；根级 `overflow-x:clip` 传播到 viewport 破坏 sticky（播放坞 dockTop=-94）已回退记入；7 路由 × 21 档宽度零横向溢出；`verify:topbar` 断言回归钉住 ≤430 单行收纳。
+- **v1.149（2027-01-02）** · [需求 v3.220](requirements-marbleFrost.md)。移动端真机横滑续修：431+ 顶栏组内换行（431–980 整组第二行 + 导航逐项折行；981–~1100 桌面单行盲区在星数按钮形态下同样溢出，一并收口）；根级 `overflow-x:clip` 传播到 viewport 破坏 sticky（播放坞 dockTop=-94）已回退记入；7 路由 × 25 档宽度（含星数桩）零横向溢出。
 - **v1.148（2027-01-02）** · [需求 v3.218](requirements-marbleFrost.md)。移动端预览三修复：时间进度恢复显示、≤980 顶栏换行消横滑、WebGL 空 context 回退 + 黑屏自检可读提示。
 - **v1.147（2027-01-02）** · [需求 v3.217](requirements-marbleFrost.md)。验证迭代提速：verify:all 增量续跑（--resume/--only/--force，全绿秒级通过）+ 并发对照数据结论（jobs=3 保持默认）。
 - **v1.146（2027-01-02）** · [需求 v3.216](requirements-marbleFrost.md)。P2 Drop.vue 拆分收口：纯逻辑边界（错误分类/布局缓存）提取完毕并双验证；buildStageImpl/prepareLyricsOnInit/onExport 族为状态编排核心，提取会拆散同一状态（审计反模式），评估后停止拆分。
