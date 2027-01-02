@@ -47,9 +47,9 @@ html, body {
 }
 
 body { overflow-x: hidden; }
-/* v3.219：html 级兜底裁剪——任何浏览器/任何宽度下装饰元素与突发溢出都不产生横向平移
-   （clip 不创建滚动容器，不影响 position:sticky 与锚点定位）。 */
-html { overflow-x: clip; }
+/* v3.220 备注：曾试过 html { overflow-x: clip } 兜底，但根元素的 overflow 会传播到 viewport，
+   visible 轴被计算成 clip，破坏 sticky（verify-control-panel 移动端播放坞 dockTop=-94），
+   已撤掉——body 级 hidden 足以裁掉装饰元素，横向溢出根治靠 431–980 顶栏换行。 */
 
 ::selection { background: rgba(255, 143, 192, 0.35); color: #fff; }
 
