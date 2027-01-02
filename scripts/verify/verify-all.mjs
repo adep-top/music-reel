@@ -7,9 +7,11 @@
 // 其余步骤用固定并发（默认 3）执行；步骤集合与失败判定与串行完全一致（不放宽任何门槛）。
 // --serial（或 env VERIFY_ALL_SERIAL=1/true/yes/on）退回原来的逐步串行；VERIFY_ALL_SERIAL=0/false/no/off 或不设 = 并行（默认）；
 // 非法取值直接 exit 2（解析口径见 serial-mode.mjs）。VERIFY_ALL_JOBS 可调并发数（1–8）。
-// 用法：bun run verify:all [-- --fast | --no-browser | --with-snapshot | --serial]
+// 增量续跑（本地迭代提速）：--resume=<上轮 VERIFY_ALL_REPORT 路径> 跳过上轮全绿的步骤（浏览器段要求上轮 browserSegment=run）；
+// --only=<脚本名,...> 只跑指定步骤；--force 忽略续跑。发布门禁仍跑全量，续跑仅用于本地快速迭代。
+// 用法：bun run verify:all [-- --fast | --no-browser | --with-snapshot | --serial | --resume=<file> | --only=<ids> | --force]
 import { spawnSync, spawn } from 'node:child_process'
-import { existsSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSerialMode } from './serial-mode.mjs'
@@ -27,6 +29,36 @@ if (mode.serial === null) {
 const SERIAL = mode.serial
 const JOBS = Math.max(1, Math.min(8, Number(process.env.VERIFY_ALL_JOBS || 3) || 3))
 
+// 增量续跑：--resume=<报告> 跳过上轮全绿步骤；--only=<脚本名,...> 只跑指定步骤；--force 忽略续跑。
+const argOf = (prefix) => { const a = args.find((x) => x.startsWith(prefix)); return a ? a.slice(prefix.length) : '' }
+const RESUME_FILE = argOf('--resume=') || process.env.VERIFY_ALL_RESUME || ''
+const FORCE = args.includes('--force') || process.env.VERIFY_ALL_FORCE === '1'
+const ONLY_IDS = new Set((argOf('--only=') || process.env.VERIFY_ALL_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean))
+const greenIds = new Set()
+if (RESUME_FILE) {
+  if (!existsSync(RESUME_FILE)) {
+    console.error(`\n✗ --resume 报告不存在：${RESUME_FILE}（先跑一轮带 VERIFY_ALL_REPORT 的全量，或去掉 --resume）`)
+    process.exit(2)
+  }
+  try {
+    const prev = JSON.parse(readFileSync(RESUME_FILE, 'utf8'))
+    const browserWasRun = prev.browserSegment === 'run'
+    for (const st of prev.steps || []) {
+      if (st.ok && st.id && !st.skipped && (!st.browser || browserWasRun)) greenIds.add(st.id)
+    }
+    console.log(`\n（增量续跑：上轮报告 ${RESUME_FILE.split('/').pop()} 全绿 ${greenIds.size} 步将跳过${FORCE ? '（--force 已忽略）' : ''}${ONLY_IDS.size ? `；--only 限定 ${ONLY_IDS.size} 步` : ''}）`)
+  } catch {
+    console.error(`\n✗ --resume 报告解析失败，按全量跑`)
+  }
+}
+// 步骤是否被跳过（only-filter / resume-green）：被跳过的步骤记 skipped，不参与失败判定
+const shouldSkip = (label, argv) => {
+  const id = stepId(label, argv)
+  if (ONLY_IDS.size && !ONLY_IDS.has(id)) return 'only-filter'
+  if (!FORCE && greenIds.has(id)) return 'resume-green'
+  return ''
+}
+
 // 可选机器可读报告（发布门禁 P1-6 用）：VERIFY_ALL_REPORT=<path> 时把每步真实耗时/结果落 JSON，
 // 未设置时行为与之前完全一致（不写盘、不新增输出）。
 const REPORT_FILE = process.env.VERIFY_ALL_REPORT || ''
@@ -36,10 +68,15 @@ const report = {
   steps: [], exitCode: null,
 }
 function writeReport() {
-  if (!REPORT_FILE) return
   try {
-    mkdirSync(dirname(REPORT_FILE), { recursive: true })
-    writeFileSync(REPORT_FILE, JSON.stringify(report, null, 2))
+    if (REPORT_FILE) {
+      mkdirSync(dirname(REPORT_FILE), { recursive: true })
+      writeFileSync(REPORT_FILE, JSON.stringify(report, null, 2))
+    }
+    // 续跑基线（--resume 免记路径）：无论是否显式指定报告路径都留一份，VERIFY_ALL_RESUME=<此文件> 即增量续跑。
+    const lastPath = join(ROOT, '.adep/verify-last.json')
+    mkdirSync(dirname(lastPath), { recursive: true })
+    writeFileSync(lastPath, JSON.stringify(report, null, 2))
   } catch { /* 报告落盘失败不影响门禁判定 */ }
 }
 function finish(code) {
@@ -52,6 +89,8 @@ function finish(code) {
 const stepId = (label, argv) => (Array.isArray(argv) && argv[0] ? String(argv[0]).split('/').pop() : label)
 
 function run(label, cmd, argv, optional = false, browser = false, exclusive = false) {
+  const skip = shouldSkip(label, argv)
+  if (skip) { skipStep(label, argv, exclusive, skip); return { code: 0, optional: true } }
   process.stdout.write(`\n━━━ ${label} ━━━\n`)
   const t0 = Date.now()
   const r = spawnSync(cmd, argv, { stdio: 'inherit', env: process.env })
@@ -82,6 +121,8 @@ const EXCLUSIVE_BROWSER = new Set([
 ])
 
 function runCaptured(label, cmd, argv, optional, browser, exclusive) {
+  const skip = shouldSkip(label, argv)
+  if (skip) { skipStep(label, argv, exclusive, skip); return Promise.resolve({ code: 0, optional: true }) }
   return new Promise((res) => {
     const t0 = Date.now()
     const startedAt = new Date(t0).toISOString()
@@ -145,10 +186,10 @@ async function devUp() {
   } catch { return false }
 }
 
-// 缺基线时的跳过提示：按步骤顺序打印，不当作失败、不占退出码
-function skipStep(label, argv, exclusive = false) {
-  process.stdout.write(`\n━━━ ${label} ━━━\n${argv[0]}\n`)
-  report.steps.push({ id: stepId(label, argv), label, cmd: null, argv, optional: true, browser: false, exclusive, startedAt: new Date().toISOString(), ms: 0, ok: true, skipped: true })
+// 跳过提示（缺基线 / only-filter / resume-green）：按步骤顺序打印，不当作失败、不占退出码
+function skipStep(label, argv, exclusive = false, reason = 'missing-baseline') {
+  process.stdout.write(`\n━━━ ${label} ━━━\n[${reason}] ${argv[0] || label}\n`)
+  report.steps.push({ id: stepId(label, argv), label, cmd: null, argv, optional: true, browser: false, exclusive, startedAt: new Date().toISOString(), ms: 0, ok: true, skipped: true, skipReason: reason })
 }
 
 const unitSteps = []

@@ -1,3 +1,4 @@
+- **v1.147（2027-01-02）** · [需求 v3.217](requirements-marbleFrost.md)。验证迭代提速：verify:all 增量续跑（--resume/--only/--force，全绿秒级通过）+ 并发对照数据结论（jobs=3 保持默认）。
 - **v1.146（2027-01-02）** · [需求 v3.216](requirements-marbleFrost.md)。P2 Drop.vue 拆分收口：纯逻辑边界（错误分类/布局缓存）提取完毕并双验证；buildStageImpl/prepareLyricsOnInit/onExport 族为状态编排核心，提取会拆散同一状态（审计反模式），评估后停止拆分。
 - **v1.145（2027-01-02）** · [需求 v3.215](requirements-marbleFrost.md)。P2 Drop.vue 拆分第二步：布局缓存三件套提取为 layoutCache.js 纯函数，零行为变更，新旧行为对照一致，verify-ux 增第 10 节。
 - **v1.144（2027-01-02）** · [需求 v3.214](requirements-marbleFrost.md)。P2 Drop.vue 拆分第一步：错误分类纯逻辑提取（stageError.js / exportError.js），零行为变更，新旧 24 用例行为对照一致，verify-ux 增第 9 节。
