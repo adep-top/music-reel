@@ -3,7 +3,8 @@
 //  390×844 / 360×800：
 //   ① 吸底条 position: fixed，首屏即在视口底部；滚动到底后仍在视口内常驻；
 //   ② scrollWidth === innerWidth，无横向溢出；
-//   ③ 主按钮「导出并保存」可见、未 disabled；
+//   ③ 主按钮「导出并保存」几何在视口内 + 初始化后稳定可用（审计 §2.1 flake 收口：首屏几何与
+//      稳定可用拆开采样——静默重建窗口内按钮会短暂禁用，条件等待骑过该窗口，不写死构建次数）
 //   ④ 吸底条规则含 env(safe-area-inset-bottom)（安全区留白）；
 //   ⑤ 滚到底后，最后一段可见内容的 bottom ≤ 条顶（末尾不被压住）；
 //   ⑥ 导出遮罩显示时，遮罩取消按钮不被吸底条压住；toast-host 层级高于吸底条；
@@ -34,7 +35,39 @@ async function openDrop(page, videoId) {
     const b = document.querySelector('.export-btn')
     return !!b && !b.disabled && !document.querySelector('.stage-mask')
   }, null, { timeout: 120000 })
-  await page.waitForTimeout(150)
+}
+
+// P2-10 时序 flake 收口（审计 §2.1）：首屏可用后 160–187ms 会出现静默重建窗口
+// （silentBuilding/_building、按钮禁用，383–461ms 恢复，buildSeq 1→2）。原固定 150ms +
+// 跨进程开销可能落进该窗口导致假红。改为「稳定可用」条件：按钮可用且无建台/导出标志，
+// 且连续保持 stabilityMs（默认 300ms）——不写死第几次构建、也不盲等固定时长；
+// 重建窗口会被条件自然骑过。返回同一回调内的最终状态供断言。
+async function waitBtnStable(page, { stabilityMs = 300, timeout = 60000 } = {}) {
+  await page.evaluate((ms) => {
+    window.__btnStableSince = 0
+    window.__btnStableObs = setInterval(() => {
+      const b = document.querySelector('.export-btn')
+      const bs = window.__dropBtnState?.() || {}
+      const usable = !!b && !b.disabled && !bs.silentBuilding && !bs._building && !bs.exporting && !bs.loading
+      if (usable && !window.__btnStableSince) window.__btnStableSince = performance.now()
+      else if (!usable) window.__btnStableSince = 0
+    }, 10)
+  }, stabilityMs)
+  try {
+    await page.waitForFunction((ms) => window.__btnStableSince > 0 && performance.now() - window.__btnStableSince >= ms, stabilityMs, { timeout })
+  } finally {
+    await page.evaluate(() => { clearInterval(window.__btnStableObs); delete window.__btnStableSince })
+  }
+  return page.evaluate(() => {
+    const b = document.querySelector('.export-btn')
+    const bs = window.__dropBtnState?.() || {}
+    const rect = b ? b.getBoundingClientRect() : null
+    return {
+      rect: rect ? { top: Math.round(rect.top), bottom: Math.round(rect.bottom) } : null,
+      disabled: b ? b.disabled : null,
+      silentBuilding: bs.silentBuilding, _building: bs._building, exporting: bs.exporting,
+    }
+  })
 }
 
 // 页面内采样：条/按钮/toast/末尾内容矩形 + 样式
@@ -132,26 +165,32 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
   ok(m0.barPos === 'fixed', `${w} 吸底条 fixed 定位（实测 position=${m0.barPos}）`)
   ok(!!m0.bar && m0.bar.bottom <= m0.innerHeight + 2 && m0.bar.bottom >= m0.innerHeight - 30 && m0.bar.top >= 0, `${w} 首屏条在视口底部（bottom=${m0.bar?.bottom} 高=${m0.bar?.h}）`)
   ok(m0.scrollWidth === m0.innerWidth, `${w} 无横向溢出（scrollWidth=${m0.scrollWidth} innerWidth=${m0.innerWidth}）`)
-  ok(!!m0.btn && m0.btn.bottom <= m0.innerHeight && m0.btn.top >= 0 && !m0.btnDisabled, `${w} 主按钮可见未禁（rect=${JSON.stringify(m0.btn)} disabled=${m0.btnDisabled}）`)
+  ok(!!m0.btn && m0.btn.bottom <= m0.innerHeight && m0.btn.top >= 0, `${w} 主按钮首屏几何在视口内（禁用态由「初始化后稳定可用」断言另测，避开静默重建窗口）`)
   ok(m0.hasSafeRule, `${w} 吸底条含 env(safe-area-inset-bottom) 规则（paddingBottom=${m0.barPadBottom}）`)
   ok(!!m0.toast && Number(m0.toastZ) > Number(m0.barZ), `${w} toast 层级高于吸底条（toast z=${m0.toastZ} bar z=${m0.barZ}）`)
 
+  // 初始化后可操作（审计 §2.1 flake 收口）：等静默重建窗口骑过，按钮在稳定态可用
+  const st0 = await waitBtnStable(p)
+  ok(!!st0.rect && st0.rect.bottom <= m0.innerHeight && st0.rect.top >= 0 && !st0.disabled && !st0.silentBuilding && !st0._building,
+    `${w} 主按钮初始化后稳定可用（rect=${JSON.stringify(st0.rect)} disabled=${st0.disabled} 静默建台=${st0.silentBuilding}）`)
+
   // 滚到底部复测常驻与末尾遮挡
   await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-  await p.waitForTimeout(250)
+  const st1 = await waitBtnStable(p)
   const m1 = await p.evaluate(sample())
   console.log(`== 滚到底 ${w}×${h} ==`)
   console.log(JSON.stringify(m1))
   ok(m1.barPos === 'fixed', `${w} 滚底后吸底条仍 fixed（position=${m1.barPos}）`)
   ok(!!m1.bar && m1.bar.bottom <= m1.innerHeight + 2 && m1.bar.bottom >= m1.innerHeight - 30 && m1.bar.top >= 0, `${w} 滚底后条仍在视口内（bottom=${m1.bar?.bottom} top=${m1.bar?.top}）`)
   ok(m1.scrollWidth === m1.innerWidth, `${w} 滚底后无横向溢出（scrollWidth=${m1.scrollWidth} innerWidth=${m1.innerWidth}）`)
-  ok(!!m1.btn && m1.btn.bottom <= m1.innerHeight && m1.btn.top >= 0 && !m1.btnDisabled, `${w} 滚底后主按钮仍可见未禁（rect=${JSON.stringify(m1.btn)}）`)
+  ok(!!st1.rect && st1.rect.bottom <= m1.innerHeight && st1.rect.top >= 0 && !st1.disabled && !st1.silentBuilding && !st1._building,
+    `${w} 滚底后主按钮仍稳定可用（rect=${JSON.stringify(st1.rect)} disabled=${st1.disabled}）`)
   const barTop = m1.bar?.top
   ok(barTop != null && m1.lastBottom <= barTop + 2, `${w} 末尾内容不被压住（lastBottom=${m1.lastBottom} 条顶=${barTop} 末块=${m1.lastTag}）`)
 
-  // 遮罩层叠：回顶部 → 点导出 → 等遮罩 → 取消按钮不得压在条上 → 取消导出
+  // 遮罩层叠：回顶部 → 等按钮稳定可用 → 点导出 → 等遮罩 → 取消按钮不得压在条上 → 取消导出
   await p.evaluate(() => window.scrollTo(0, 0))
-  await p.waitForTimeout(150)
+  await waitBtnStable(p)
   await p.click('.export-btn')
   await p.waitForSelector('[data-testid=export-mask]', { timeout: 15000 })
   await p.waitForTimeout(150)
