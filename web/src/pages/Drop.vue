@@ -174,6 +174,10 @@ const downloadName = ref('reel.mp4')
 // 成片自检报告（v3.26）：导出后随成片给 .md / .json 两份可追溯快照
 const exportReport = ref(null)
 const versionHistory = createVersionHistory()
+// E-17 撤销修复：基线快照（「上次记录的」编排，watch 深监听在突变「后」触发，
+// 入栈必须传它而不是当前快照）与「正在应用版本快照」抑制位（撤销/重做自身不污染历史）
+let lastCfgSnap = null
+let applyingVersion = false
 const savedVersions = ref([])
 const presetList = ref(readPresets())
 const presetLabel = ref('')
@@ -1551,6 +1555,14 @@ async function buildStageImpl(size = PREVIEW, nextSeed = seed.value, { variants 
       vocalStatus: vocalStatus.value,
       buildSeq: window.__dropTiming?.buildSeq ?? null,
     }))
+    // DEV 诊断：导出状态三态输入（审计 E-17 撤销回归定位：改前/改后/撤销/重建完成四次指纹比对）
+    if (import.meta.env.DEV) window.__dropFp = () => ({
+      exported: video.value?.config?.exportFingerprint || '',
+      current: exportFingerprint.value,
+      state: exportState.value.key,
+    })
+    // DEV 诊断：当前编排快照（与 snapshotDrop 同口径，供 Node 侧重算指纹视图 diff）
+    if (import.meta.env.DEV) window.__dropSnap = () => JSON.parse(JSON.stringify(snapshotDrop()))
     // DEV 诊断：当前编辑配置快照（排障 / 测试用，不进构建产物）
     if (import.meta.env.DEV) window.__dropCfg = () => JSON.parse(JSON.stringify({
       offsetMs: cfg.offsetMs, snap: cfg.snap, lineShifts: cfg.lineShifts,
@@ -2295,6 +2307,8 @@ function loadCfgFrom(videoRow) {
   const db = Array.isArray(d.disabledBands) ? d.disabledBands.filter((b) => Number.isInteger(b) && b >= 0 && b < 4) : []
   if (db.join(',') !== (cfg.disabledBands || []).join(',')) cfg.disabledBands = db
   cfgLoaded = true
+  // E-17：载入完成即记基线快照——之后第一次改动才有「改动前」可入栈（cfgLoaded 非响应式，不能用 watch）
+  lastCfgSnap = snapshotDrop()
 }
 
 function snapshotDrop() {
@@ -2317,8 +2331,19 @@ function snapshotDrop() {
 // Avoid writing the hydrated config back as an edit. Later mutations
 // coalesce for 700ms, including changes to nested gains and manual edits.
 watch(cfg, () => {
-  if (cfgLoaded && video.value?.id) { cfgWrites.schedule(snapshotDrop); recordVersionChange() }
+  if (cfgLoaded && video.value?.id) {
+    cfgWrites.schedule(snapshotDrop)
+    // E-17 修复：深监听在突变「后」触发——入栈必须是「改动前」快照（上次记录的值），
+    // 否则撤销回放到改动后状态，等于空操作（审计 E-17 撤销回归根因）。
+    // 应用撤销/重做快照期间产生的 cfg 变更不重复入栈（避免撤销本身污染历史）。
+    if (applyingVersion) { lastCfgSnap = snapshotDrop(); return }
+    recordVersionChange(lastCfgSnap)
+    lastCfgSnap = snapshotDrop()
+  }
 }, { deep: true, flush: 'sync' })
+
+// 载入完成后记一次基线快照（之后的第一次改动才有「改动前」可入栈）——
+// 实际在 hydration 收尾处直接赋值（cfgLoaded 为普通变量，watch 不会触发）。
 
 // ── 作品版本管理（E-17）──────────────────────────────────────────────
 const exportFingerprint = computed(() => configFingerprint(snapshotDrop()))
@@ -2335,23 +2360,27 @@ async function persistExportFingerprint(videoId, fingerprint) {
   } catch { /* 指纹写失败不阻断导出 */ }
 }
 
-/** 改动前把当前编排压进撤销栈（去重）。 */
-function recordVersionChange() {
+/** 改动前把编排压进撤销栈（去重）。@param {object|null} before 改动前快照（深监听回调里传上次记录值；缺省回退当前快照）。 */
+function recordVersionChange(before) {
   if (!video.value?.id) return
-  versionHistory.push(snapshotDrop())
+  versionHistory.push(before ?? snapshotDrop())
 }
 
 function undoVersion() {
   const snap = versionHistory.undo(snapshotDrop())
   if (!snap) return
-  applyVersionSnapshot(cfg, snap)
+  applyingVersion = true
+  try { applyVersionSnapshot(cfg, snap) } finally { applyingVersion = false }
+  lastCfgSnap = snapshotDrop()
   scheduleRebuild(0)
 }
 
 function redoVersion() {
   const snap = versionHistory.redo(snapshotDrop())
   if (!snap) return
-  applyVersionSnapshot(cfg, snap)
+  applyingVersion = true
+  try { applyVersionSnapshot(cfg, snap) } finally { applyingVersion = false }
+  lastCfgSnap = snapshotDrop()
   scheduleRebuild(0)
 }
 
